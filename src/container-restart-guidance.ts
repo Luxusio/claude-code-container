@@ -14,6 +14,18 @@ export class ContainerRestartRequiredError extends Error {
     }
 }
 
+/** Expected refusal: every container of a version before CCC_DOCKER_SOCKET has this access. */
+export class ContainerSocketAccessError extends Error {
+    constructor(
+        readonly workspacePath: string,
+        readonly runtime: RuntimeName,
+        readonly profile?: string,
+    ) {
+        super("Existing container has host Docker access. Preserve files and recreate it without the socket, or explicitly set CCC_DOCKER_SOCKET=1 for trusted work.");
+        this.name = "ContainerSocketAccessError";
+    }
+}
+
 /** A copyable command scoped to the selected workspace, profile and runtime. */
 export function formatContainerLifecycleCommandHint(request: {
     workspacePath: string;
@@ -43,13 +55,22 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
  *  because this command does not load the server that defines them. */
-const expected = ["ProjectError", "ServerError", "TerminalError"];
+const expected = ["AgentError", "ProjectError", "ServerError", "TerminalError"];
 
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
 export function formatContainerStartupError(error: unknown, debug = false, platform = process.platform): unknown {
     if (!debug && error instanceof Error && expected.includes(error.name)) {
         const damaged = "code" in error && error.code === "state-unreadable";
         return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
+    }
+    if (!debug && error instanceof ContainerSocketAccessError) {
+        return "[ccc] The existing container of this workspace can control Docker on this computer. CCC no longer gives this access by default, "
+            + "and left the container unchanged.\n"
+            + "Copy what you need from it first: files outside the project and the mounted settings are deleted with it. "
+            + `Then run in ${formatContainerLifecycleCommandHint({
+                workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
+            }, platform)}\n`
+            + "Then retry your original command. To keep this container and its access for trusted work, set CCC_DOCKER_SOCKET=1.";
     }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
     return `[ccc] Container restart required: ${error.reason}.\n`

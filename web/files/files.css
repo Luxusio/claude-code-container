@@ -1,6 +1,6 @@
 .files,.editor{height:100%;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
 .file-bar{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--border);padding:6px 12px;flex:none}
-.file-bar :is(select,strong){flex:1;min-width:0;font-weight:500}
+.file-bar :is(select,strong){flex:1;min-width:0;max-width:none;font-weight:500}
 .file-bar small{flex:none;max-width:45%}
 .file-problem{flex:none}.file-problem>*{margin:10px 12px 0}
 .file-list{padding:6px 8px;overflow:auto;flex:1}
@@ -13,8 +13,7 @@
 .file-list .link{color:var(--muted)}
 .editor .buffer{flex:1;min-height:0;overflow:hidden}
 .editor .document{height:100%}
-.editor .cm-editor{height:100%;font-size:14px;background:var(--bg)}
-.editor .cm-gutters{background:var(--bg-bar)}
+.editor .cm-editor{height:100%;font-size:14px}
 .editor .cm-scroller{overflow:auto;line-height:1.65}
 .editor .cm-content{font-family:var(--mono);padding:12px 0}
 .editor .cm-line{padding:0 12px}

@@ -9,6 +9,10 @@ import { createEvents } from "../../server/application/events.js";
 import { nativeOperations } from "../../server/composition/operations.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { sessionApi } from "../../server/presentation/api.js";
+import { startsManyProcesses, waitLimit } from "./limits.js";
+
+// Every extension is a process of its own.
+startsManyProcesses();
 
 export const sample = fileURLToPath(new URL("../../../packages/extension-sdk/example",import.meta.url));
 /** Runs the real extension process from the TypeScript sources. */
@@ -54,8 +58,9 @@ export function serverWith(limits: Partial<Limits> = {}, live: {id: string; stat
     }
     return {context,feature,events,sessions,projects,report,call,list,find,connect,service:context.services.extensions!};
 }
-export async function until<T>(check: () => T | Promise<T>, what: string, timeout = 15000): Promise<NonNullable<T>> {
-    for (const end = Date.now() + timeout; Date.now() < end; await new Promise(next => setTimeout(next,40))) {
+export async function until<T>(check: () => T | Promise<T>, what: string, timeout = waitLimit): Promise<NonNullable<T>> {
+    // A test may move Date.
+    for (const end = performance.now() + timeout; performance.now() < end; await new Promise(next => setTimeout(next,40))) {
         const value = await check();
         if (value) return value;
     }

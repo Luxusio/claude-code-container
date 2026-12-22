@@ -13,6 +13,9 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 const id = "a".repeat(64), other = "b".repeat(64);
 let home: string, project: string, features: Feature[] = [], pageSessions: object[];
@@ -130,6 +133,52 @@ it("offers a global default and a choice per project, and refuses a promise Loca
     expect((await server().ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
 });
 
+it("stores a profile only when the user picked one, and keeps that one", async () => {
+    const {ask} = server(), effective = async () => (await ask("environmentList",{project})).effective;
+    const choose = (choice: object | null, own = true) => ask("environmentChoose",{...(own ? {project} : {}),choice});
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await choose({environment:"docker",profile:"work"},false);
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"},false);
+    // Local uses no profile. The one for Docker is still known, so that choosing Docker once does not end in another login.
+    expect((await ask("environmentList",{project})).effective).toEqual({environment:"docker",profile:"work"});
+    expect(await ask("environmentList")).toMatchObject({standard:{environment:"local",profile:"work"},effective:{environment:"local",profile:"work"}});
+    await choose({environment:"docker"},false);
+    expect((await ask("environmentList")).standard).toEqual({environment:"docker",profile:"work"});
+    // "default" is a choice too, once the user picked it.
+    await choose({environment:"docker",profile:"default"});
+    await choose({environment:"local"});
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
+    await choose({environment:"docker",profile:null});
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    // The page can tell a picked profile from one that only applies, also when both have the same name.
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker"});
+    await choose({environment:"docker",profile:"work"});
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"docker",profile:"default"},false);
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"});
+    expect(await effective()).toEqual({environment:"local",profile:"work"});
+    await choose(null);
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
+});
+
+it("reads choices of the first version, where this computer had a profile that nobody picked", async () => {
+    const {ask} = server(), file = join(home,".ccc/server/environment/settings.json");
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await ask("environmentChoose",{choice:{environment:"docker"}});
+    const first = (content: object) => writeFileSync(file,JSON.stringify({version:1,content}),{mode:0o600});
+    const work = {environment:"docker",profile:"work"}, local = {environment:"local",profile:"default"};
+    first({standard:work,projects:{[project]:local}});
+    expect(await ask("environmentList",{project})).toMatchObject({standard:work,project:{environment:"local"},effective:{environment:"local",profile:"work"}});
+    await ask("environmentChoose",{project,choice:{environment:"docker"}});
+    expect((await ask("environmentList",{project})).effective).toEqual(work);
+    first({standard:{environment:"docker"},projects:{}});
+    expect((await ask("environmentList",{project})).refused).toBe("state-unreadable");
+});
+
 it("shows the container and an existing mise.toml without touching either", async () => {
     const {ask} = server();
     expect(await ask("environmentState",{project})).toMatchObject({container:{state:"none"},sessions:[],mise:null,newSocket:false,operation:null});
@@ -166,7 +215,7 @@ it("reports a process that died as unknown instead of repeating its work", async
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     // A new request may start new work.
     expect((await ask("environmentPrepare",{project,requestId:randomUUID()})).operation).toBeDefined();
-},15000);
+});
 
 it("stops and replaces only what the user has seen", async () => {
     const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
@@ -233,7 +282,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
-},15000);
+});
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
     const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];

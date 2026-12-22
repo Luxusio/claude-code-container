@@ -16,7 +16,10 @@ import { createSessions } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { commandLimit, startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+startsManyProcesses();
 
 const id = "a".repeat(64);
 let home: string, features: Feature[] = [];
@@ -37,7 +40,7 @@ afterEach(() => {
     rmSync(home,{recursive:true,force:true});
 });
 const container = (value: object) => writeFileSync(join(home,"container.json"),JSON.stringify(value));
-const git = (cwd: string, ...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+const git = (cwd: string, ...args: string[]) => execFileSync("git",args,{cwd,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 function repository(name: string) {
     const path = join(home,name);
     mkdirSync(path);
@@ -89,7 +92,7 @@ it("neither cleaning a working copy nor removing a worktree takes a running cont
     expect((await clean(copies[0].path)).removed).toBe(copies[0].path);
     expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toBeUndefined();
     expect(connected()).toHaveLength(2);
-},30000);
+});
 
 it("tells other features where new sessions run and whether one could start there now", async () => {
     mkdirSync(join(home,"app"));
@@ -106,6 +109,11 @@ it("tells other features where new sessions run and whether one could start ther
     // Local needs no preparation and uses no profile of CCC. Docker is not asked.
     expect(await ready({project,environment:"local"})).toEqual({environment:"local",profile:"default",ready:true});
     expect(asked()).toBe(before);
+    // Docker chosen once has the login that the user picked for it, also while Local is the usual place.
+    await ask("environmentChoose",{project,choice:{environment:"local"}});
+    expect(await ready({project})).toEqual({environment:"local",profile:"default",ready:true});
+    expect(await ready({project,environment:"docker"})).toEqual({environment:"docker",profile:"work",ready:true});
+    await ask("environmentChoose",{project,choice:{environment:"docker"}});
     // Without Docker it names what a start would be refused with.
     container({state:"unavailable",reason:"engine-missing",claims:[]});
     expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"unavailable",code:"engine-missing"});

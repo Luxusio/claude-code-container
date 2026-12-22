@@ -37,7 +37,7 @@ await sandbox(async t => {
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
         else await l('[data-key="v:' + name + '"]').click();
     };
-    const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h2"};
+    const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h3"};
     /** What the style sheets decide about every element of the shown panel. */
     const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.graph,.dash-file,.inbox")].filter(r => r.offsetParent).flatMap(r => [r,
         ...r.querySelectorAll("*")]).map(e => {
@@ -177,7 +177,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
@@ -203,13 +203,13 @@ await sandbox(async t => {
     assert.deepEqual(await settings(),values("claude",true,26,50));
     await seconds.fill("26");
     // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
-    const offered = () => l(".general select option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
+    const offered = () => l(".general select:not([name=theme]) option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
     const elsewhere = async (from, to) => { await l('[data-section="settings-file"]').click(); await server.api("pageSettingsApply",{candidate:to,expected:from}); await l('[data-section="general"]').click(); };
     assert.deepEqual(await offered(),usual);
     await elsewhere(values("claude",true,26,50),values("opencode",true,26,50));
     await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
     assert.deepEqual(await offered(),[...usual,"opencode"]);
-    await l(".general select").selectOption("codex"); await says("OpenCode → Codex");
+    await l(".general select:not([name=theme])").selectOption("codex"); await says("OpenCode → Codex");
     assert.deepEqual([await offered(),(await settings()).defaultTool],[usual,"codex"]);
     await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
     assert.deepEqual([await offered(),(await form())[0]],[[...usual,"opencode"],"opencode"]);

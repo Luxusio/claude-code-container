@@ -47,6 +47,8 @@ describe("the container of a new session", () => {
 
 describe("a changed setting", () => {
     const settings = (seconds: number, defaultTool = "claude") => ({defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
+    const through = (send: unknown) => ({change:async ({run}: {run(send: unknown): unknown}) => ({value:await run(send),told:false})}) as unknown as
+        Parameters<typeof changeSetting>[0];
     it("keeps what another window changed meanwhile", async () => {
         let current = settings(10), other = true;
         const request = vi.fn(async (action: string, params?: {candidate: typeof current; expected: typeof current}) => {
@@ -58,7 +60,7 @@ describe("a changed setting", () => {
         // Older settings do not say it. Then sessions get names, and the other settings stay as they are.
         expect(fields.names.get(settings(10))).toBe(true);
         expect(fields.names.set(settings(10),false)).toEqual({...settings(10),sessions:{nameFromPrompt:false}});
-        const {before,saved} = await changeSetting({request} as unknown as Parameters<typeof changeSetting>[0],"seconds",30);
+        const {before,saved} = await changeSetting(through(request),"seconds",30);
         expect(before).toBe(10);
         expect(saved).toEqual(settings(30,"codex"));
     });
@@ -68,9 +70,9 @@ describe("a changed setting", () => {
             throw Object.assign(new Error(code),{code});
         });
         const busy = failing("changed"), refused = failing("invalid");
-        await expect(changeSetting({request:busy} as never,"seconds",30)).rejects.toMatchObject({code:"changed"});
+        await expect(changeSetting(through(busy),"seconds",30)).rejects.toMatchObject({code:"changed"});
         expect(busy).toHaveBeenCalledTimes(6);
-        await expect(changeSetting({request:refused} as never,"seconds",30)).rejects.toMatchObject({code:"invalid"});
+        await expect(changeSetting(through(refused),"seconds",30)).rejects.toMatchObject({code:"invalid"});
         expect(refused).toHaveBeenCalledTimes(2);
     });
 });

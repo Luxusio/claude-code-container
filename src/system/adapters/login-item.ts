@@ -47,7 +47,8 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
             const content = saved();
             if (content === undefined) return "off";
             if (!content.includes("<string>" + escape(serverProcess(entry)) + "</string>")) return "other";
-            const line = (await run("print-disabled",domain).catch(() => "")).split("\n").find(l => l.includes('"' + label + '"')) ?? "";
+            // A failure rejects: whether the user turned it off is not known then.
+            const line = (await run("print-disabled",domain)).split("\n").find(l => l.includes('"' + label + '"')) ?? "";
             if (/=> (disabled|true)\s*$/.test(line)) return "blocked";
             // Version managers remove the folder of an earlier Node.js.
             const node = program.exec(content)?.[1];

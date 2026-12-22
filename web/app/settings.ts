@@ -6,10 +6,15 @@ import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
 import { changeSetting, commandOnly, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
+import { onTheme, themeChoice, themeKept } from "./theme";
+import { changeTheme, themeField, themes } from "./theme-setting";
 import "./settings.css";
 
 /** The ccc command knows them, the page cannot start them. Offered only if one is chosen already, so nothing changes unasked. */
 const terminalOnly = commandOnly.map(({value,label}) => ({value,label:label + " (터미널 전용, 웹에서는 Shell)"}));
+
+const every = {...fields,theme:themeField};
+type Any = Name | "theme";
 
 /** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
@@ -17,8 +22,10 @@ function general(root: HTMLElement, app: App): Panel {
     const message = h("span",{attrs:{role:"status"}}), undo = button("되돌리기",takeBack), trouble = h("div",{class:"ui-stack"});
     undo.hidden = true;
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
-    let last: {name: Name; before: Value; now: Value} | undefined;
+    let last: {name: Any; before: Value; now: Value} | undefined;
     let work: Promise<void> = Promise.resolve();
+    // What holds until it is repaired. It has lines of its own, because the message only tells of the last change.
+    const unkept = h("div",{class:"ui-stack",attrs:{role:"status"}}), problem = h("div",{class:"ui-stack",attrs:{role:"status"}});
 
     function choice(name: Name, label: string) {
         const control = select(tools,{onchange(value) { void change(name,value); }});
@@ -56,21 +63,27 @@ function general(root: HTMLElement, app: App): Panel {
     function say(text: string, back = false) {
         setText(message,text);
         undo.hidden = !back;
-        trouble.replaceChildren();
     }
+    const applied = (name: Any) => name === "theme" && !themeKept() ? "적용했습니다. " : "저장했습니다. ";
     const changed = ({name,before,now}: NonNullable<typeof last>) => {
-        const of: Field = fields[name];
-        return "저장했습니다. " + of.label + ": " + of.say(before) + " → " + of.say(now);
+        const of: Field = every[name];
+        return applied(name) + of.label + ": " + of.say(before) + " → " + of.say(now);
     };
+    /** Remembers what a change can be taken back to, and says what happened. */
+    function done(name: Any, before: Value, value: Value, back: boolean, previous: typeof last) {
+        const of: Field = every[name];
+        const first = !back && previous?.name === name ? previous.before : before;
+        last = back || first === value ? undefined : {name,before:first,now:value};
+        const same = (back ? "되돌렸습니다. " : applied(name)) + of.label + ": " + of.say(value);
+        say(last ? changed(last) : same,!!last);
+    }
     async function save(name: Name, value: Value, back = false) {
-        const of: Field = fields[name];
+        const previous = last;
         try {
             const {before,saved} = await changeSetting(app,name,value);
-            const first = !back && last?.name === name ? last.before : before;
-            last = back || first === value ? undefined : {name,before:first,now:value};
             if (back || !waiting) fill(saved,!back);
-            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + of.label + ": " + of.say(value);
-            say(last ? changed(last) : same,!!last);
+            trouble.replaceChildren();
+            done(name,before,value,back,previous);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
             // What is shown must be what is stored. Without an answer it stays, and the notice offers to look again.
@@ -79,6 +92,23 @@ function general(root: HTMLElement, app: App): Panel {
             trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
         }
     }
+    const look = select(themes,{value:themeChoice(),onchange:value => setTheme(value)});
+    look.name = "theme";
+    /** Needs no server, so it waits for none. */
+    function setTheme(value: Value, back = false) {
+        const previous = last, before = changeTheme(value);
+        done("theme",before,value,back,previous);
+    }
+    const showKept = () => setText(unkept,themeKept() ? "" : "브라우저가 저장을 막아 고른 화면 테마는 이 화면을 닫을 때까지만 적용됩니다.");
+    showKept();
+    // Also from another tab. The change that was made here is then no longer the last one.
+    const offTheme = onTheme(() => {
+        look.value = themeChoice();
+        showKept();
+        if (last?.name !== "theme" || last.now === themeChoice()) return;
+        last = undefined;
+        say("");
+    });
     /** One write at a time, in the order of the user. */
     let waiting = 0;
     function queue(run: () => Promise<void>) {
@@ -95,33 +125,43 @@ function general(root: HTMLElement, app: App): Panel {
             controls.hidden = false;
             first.remove();
             // The file cannot be written either until the user repairs it.
-            controls.inert = stored.problem !== undefined;
-            if (stored.problem) {
-                last = undefined;
-                return say(stored.problem);
-            }
-            if (last && fields[last.name].get(stored) !== last.now) last = undefined;
+            setText(problem,stored.problem ?? "");
+            controls.inert = !!stored.problem;
+            trouble.replaceChildren();
+            if (stored.problem && last?.name !== "theme") last = undefined;
+            if (last && every[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);
         } catch (error) {
             first.remove();
-            say("");
+            // The theme is not kept by the server, so its last change still counts.
+            if (last?.name !== "theme") say("");
             trouble.replaceChildren(failure(app,error) ?? "",button("다시 읽기",() => queue(load)));
         }
     }
     function takeBack() {
-        const {name,before} = last ?? {};
-        if (name === undefined || before === undefined) return;
+        if (!last) return;
+        const {name,before} = last;
+        if (name === "theme") {
+            look.focus();
+            setTheme(before,true);
+            return;
+        }
         inputs.get(name)?.focus();
         void queue(() => save(name,before,true));
     }
     const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
         onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
         number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
-        first,controls,h("div",{class:"saved"},message,undo),trouble,h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
+    root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+        h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,
+        first,problem,controls,h("div",{class:"saved"},message,undo),trouble,
+        h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
         button("설정 파일",() => page().store.show({page:"settings-file"}))));
-    return {setVisible(visible) { if (visible) void queue(load); },dispose() {}};
+    return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
 }
+
+/** Still brings its own frame and heading. Take it off when it uses `web/ui`. Never add one. */
+const frameless = new Set(["integrations"]);
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
 export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
@@ -138,9 +178,10 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
         for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
         if (!hosts.has(chosen)) {
-            const element = h("div",{class:"section-panel"});
+            const entry = sections.find(s => s.id === chosen)!, bare = frameless.has(chosen), place = h("div",{});
+            const element = h("div",{class:"section-panel" + (bare ? " bare" : "")},!bare && h("h2",{},entry.title),place);
             stage.append(element);
-            hosts.set(chosen,{root:element,host:createHost(sections.find(s => s.id === chosen)!,element,app,scope),told:scope});
+            hosts.set(chosen,{root:element,host:createHost(entry,place,app,scope),told:scope});
         }
         for (const [id,part] of hosts) {
             part.root.hidden = id !== chosen;

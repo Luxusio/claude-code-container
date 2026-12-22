@@ -51,6 +51,7 @@ export async function checkExtension(folder: string, print: (line: string) => vo
                 answered.add(name);
                 return examples[name];
             },
+            failure:error => ({code:"failed",message:(error as Error).message}),report:() => undefined,
             events:{contributions:() => undefined,problem,gaveUp:problem,idle:() => undefined}});
         output = host.output;
         try {

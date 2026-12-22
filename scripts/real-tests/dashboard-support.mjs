@@ -32,6 +32,7 @@ const app = {
         if (!r.ok) throw new RequestError(v.code,v.message,v.details,{...v,action,original:v.message});
         return v;
     },
+    async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
     onEvents(types, handle) { const e = {types,handle}; handlers.add(e); return () => handlers.delete(e); },
     open: (...a) => opened.push(["open",...a]), select: s => opened.push(["select",s]), say: (t,k) => said.push([t,k]),
         failed: (e,{about} = {}) => { const f = explain(e,about); if (f) said.push([f.text,f.kind]); }, confirm: async () => window.answerConfirm,

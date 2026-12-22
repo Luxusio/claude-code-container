@@ -16,9 +16,10 @@ import { createEvents } from "../server/application/events.js";
 import { delegation } from "../server/composition/delegation.js";
 import { createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
-import { startTerminal, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { openTerminal, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import type { OwnerRequests } from "../terminal/adapters/protocol.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
+import { Hold } from "../terminal/application/hold.js";
 import { TerminalError, type SessionReferences } from "../terminal/domain/session.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -210,19 +211,31 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
 
 it("repeats a start only for an earlier owner that refused the new fields, and leaves every other failure as it is", async () => {
     const refs = {checkouts:[],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"}, without = vi.fn();
-    const request = (more: object = {}) => ({project,client:"c",refs:{...refs,...more}}) as unknown as Start;
-    const failing = (error: Error) => vi.fn(async () => { throw error; });
+    const request = (more: object = {}) => ({project,id:"s",client:"c",refs:{...refs,...more}}) as unknown as Start;
+    const opened = vi.fn(), never = vi.fn();
+    const send = (used: unknown, params: Start) => Hold.during(async hold => {
+        hold.take({opened,never});
+        return openTerminal({call:used,leftovers:() => []} as never,params as never,hold,without);
+    });
+    const failing = (error: Error) => vi.fn(async (method: string) => {
+        // Whether it was opened after all is not the question here.
+        if (method === "opened") throw new TerminalError("closing","");
+        throw error;
+    });
     const refused = new TerminalError("bad-request","unrecognized key");
     const call = vi.fn().mockRejectedValueOnce(refused).mockResolvedValueOnce({id:"s"});
-    expect(await startTerminal({call},request({origin:"user",forkOf:"f"}),without)).toEqual({id:"s"});
+    expect(await send(call,request({origin:"user",forkOf:"f"}))).toEqual({id:"s"});
+    // The refusal of the first attempt settles nothing.
+    expect(opened).toHaveBeenCalledExactlyOnceWith({id:"s"});
+    expect(never).not.toHaveBeenCalled();
     expect(call.mock.calls.map(([,params]) => params.refs)).toEqual([{...refs,origin:"user",forkOf:"f"},refs]);
     expect(without).toHaveBeenCalledOnce();
     // Nothing was left out, so the owner means something else.
     for (const [error,params] of [[refused,request()],[new TerminalError("unconfirmed","lost"),request({origin:"user"})],
         [new TypeError("defect"),request({origin:"user"})],[new TerminalError("unconfirmed","lost"),{project} as unknown as Start]] as const) {
         const once = failing(error);
-        await expect(startTerminal({call:once as never},params,without)).rejects.toBe(error);
-        expect(once).toHaveBeenCalledOnce();
+        await expect(send(once,params)).rejects.toBe(error);
+        expect(once.mock.calls.filter(([method]) => method === "start")).toHaveLength(1);
     }
     expect(without.mock.calls).toEqual([[{origin:"user",forkOf:"f"}]]);
 });

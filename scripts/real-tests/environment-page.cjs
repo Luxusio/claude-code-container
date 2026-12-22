@@ -19,11 +19,12 @@ sandbox(async t => {
     const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
         {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
     const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
-    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review, broken = false;
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review, broken = false, unlisted = false;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
+        if (action === "environmentList" && unlisted) return route.fulfill({status:502,json:{code:"unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") await review;
         if (action === "environmentReview" && broken) return route.fulfill({status:502,json:{code:"engine-unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
@@ -54,10 +55,76 @@ sandbox(async t => {
     assert.deepEqual(await chosen(),["local","default"]);
     await page.keyboard.press("Escape");
     await settings();
+    // Only the place is chosen, so the login that new sessions use stays, also after a look at the other place.
+    const picked = (key, value) => t.until(async () => await saved(key).inputValue() === value,key + " shows " + value);
+    await save("standard-profile","work");
     await save("own-environment","docker");
+    // A profile that nobody picked for the project looks different from a picked one, so the one that applies now can be picked.
+    const followed = () => saved("own-profile").locator("option:checked").textContent();
+    const effective = async () => (await server.api("environmentList",{project})).effective;
+    await picked("own-profile","");
+    assert.equal(await followed(),"모든 프로젝트와 같게 (work)");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"work"});
+    // With the keyboard, like a user: selectOption() reports a change even for the value that is already there.
+    const picking = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose",{timeout:5000});
+    await saved("own-profile").focus();
+    await page.keyboard.press("w");
+    await picking;
+    await picked("own-profile","work");
+    await save("standard-profile","default");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"work"},"a picked profile stays when all projects change");
+    await save("own-profile","");
+    await t.until(async () => await followed() === "모든 프로젝트와 같게 (default)","the profile is open again");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"default"});
+    await save("standard-profile","work");
+    console.log("PASS a picked profile and one that follows all projects are told apart");
+    await save("standard-environment","local");
+    await save("standard-environment","docker");
+    await picked("standard-profile","work");
+    // While this computer is the usual place, for all projects or for this one, Docker still has its usual login.
+    for (const [key,own] of [["standard-environment",""],["own-environment","local"]]) {
+        await save("own-environment",own);
+        if (key === "standard-environment") await save(key,"local");
+        await create();
+        assert.deepEqual(await chosen(),["local","default"]);
+        await pick("environment").selectOption("docker");
+        assert.deepEqual(await chosen(),["docker","work"],"choosing Docker uses another login than the settings say");
+        await dialog.locator(".further summary").getByText("work").waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"detached"});
+        await settings();
+        await save("standard-environment","docker");
+    }
+    await save("own-environment","docker");
+    await save("standard-profile","default");
+    await t.until(async () => await followed() === "모든 프로젝트와 같게 (default)","the project follows");
+    console.log("PASS choosing only the place keeps the profile that applies");
     await save("own-profile","work");
+    // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
+    const second = await t.page(context,server.url), sent = [];
+    await second.route(server.url + "/api",route => {
+        const {action,project,profile} = route.request().postDataJSON();
+        if (["environmentState","environmentPrepare"].includes(action)) sent.push([action,project,profile]);
+        if (action === "environmentState") return route.fulfill({json:state});
+        return action === "environmentPrepare" ? route.fulfill({json:{operation:"x"}}) : route.continue();
+    });
+    await second.locator("#settings").click();
+    await second.locator('.sections [data-section="environments"]').click();
+    await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
+    await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
+    assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
+    assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
+    await second.close();
     ready = {ready:false,reason:"none"};
+    // Without the saved place there is nothing to start from. A default could be another login.
+    unlisted = true;
     await create();
+    await dialog.locator(".choices .ui-notice").waitFor();
+    assert.equal(await pick("environment").count(),0);
+    assert.equal(await dialog.locator("button[type=submit]").isDisabled(),true);
+    unlisted = false;
+    await dialog.getByRole("button",{name:"다시 시도"}).click();
+    await pick("environment").waitFor();
     assert.deepEqual(await chosen(),["docker","work"]);
     await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
@@ -74,6 +141,19 @@ sandbox(async t => {
     await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
+    // The user looks at another container there. The dialog still leads to the one that it is about.
+    await saved("profile").selectOption("default");
+    await create();
+    ready = {ready:false,reason:"replace-needed"};
+    await pick("environment").selectOption("local");
+    await pick("environment").selectOption("docker");
+    assert.deepEqual(await chosen(),["docker","work"]);
+    const led = page.waitForRequest(r => r.postDataJSON()?.action === "environmentState");
+    await dialog.locator(".container-state").getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.waitFor({state:"detached"});
+    assert.equal((await led).postDataJSON().profile,"work");
+    assert.equal(await saved("profile").inputValue(),"work");
+    ready = {ready:false,reason:"none"};
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
@@ -116,6 +196,7 @@ sandbox(async t => {
     await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
     assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace","dialog");
+    // Nobody chose a profile here. "work" is the one of the project in Docker, also while its sessions start on this computer.
     await question.getByText("app · 프로필 work",{exact:true}).waitFor();
     const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();

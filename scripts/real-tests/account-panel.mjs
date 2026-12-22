@@ -47,6 +47,7 @@ const app={async request(action,input={},signal){calls.push(action);if(window.sl
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
  window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
+ async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
  onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(...where){window.opened=where;panel.setVisible(true)},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})});window.offered=next},confirm:async question=>{window.asked=question;return true}};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;
@@ -169,7 +170,7 @@ try {
     await page.evaluate(() => panel.setVisible(true));
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
-    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
+    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
     logins.codex("company","E",hour);
     assert.equal(await page.evaluate(() => asked.signal.aborted),false);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
@@ -253,18 +254,19 @@ try {
     await page.evaluate(() => panel.setVisible(false));
     await dialog.waitFor({state:"detached"});
     await page.evaluate(() => panel.setVisible(true));
-    // The account and its menu are gone afterwards, whether the list arrives before or after the dialog closes.
+    // The account and its menu are gone afterwards. An event of the change itself reads nothing before its answer.
     for (const early of [false,true]) {
         await disconnect();
         await preview.waitFor();
         const remaining = await company.locator(".acct-item").count();
         if (early) {
-            // The change is done and its event draws the list, but the answer is still on its way.
+            // The change is done and its event is here, but the answer is still on its way.
             await page.route("**/api",async route => {
                 const response = await route.fetch();
                 if (route.request().postDataJSON().action === "accountApply") {
                     await page.evaluate(() => handlers[0]([],false));
-                    await company.locator(".acct-item b",{hasText:"새 회사"}).waitFor({state:"detached"});
+                    await page.waitForTimeout(500);
+                    assert.equal(await company.locator(".acct-item").count(),remaining);
                 }
                 await route.fulfill({response});
             });

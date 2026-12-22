@@ -1,8 +1,10 @@
-.ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%}
+.ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%;max-width:none}
 .ui-problem{color:var(--text);font-size:var(--size-small);font-weight:550}.ui-problem:empty{display:none}
 .ui-stack{display:grid;gap:10px}.ui-stack:empty{display:none}
 .ui-stack+.ui-stack{margin-top:10px}
 .ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}.ui-actions.end{justify-content:flex-end;margin-top:18px}
+/* Its text, not its unseen edge, stands below the text above. */
+.ui-actions:not(.end)>.ui-button.quiet:first-child{margin-left:-12px}
 .ui-notice{padding:10px 13px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg-raised);color:var(--text);overflow-wrap:anywhere}
 .ui-notice strong{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-weight:600}.ui-notice code{color:inherit;font:var(--size-small) var(--mono);user-select:all}
 .ui-notice p{margin:2px 0 0;white-space:pre-wrap}
@@ -22,8 +24,9 @@
 :is(button,a).ui-row-main{cursor:pointer;text-decoration:none}:is(button,a).ui-row-main:hover{background:var(--hover)}.ui-row-main[aria-current]{background:var(--active)}
 .ui-row-main[aria-expanded]:before{content:"";flex:none;width:5px;height:5px;margin:0 3px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:-45deg}
 .ui-row-main[aria-expanded=true]:before{rotate:45deg}
-.ui-row-text{flex:1;display:flex;align-items:baseline;gap:10px;min-width:0}.ui-row-text>:first-child{flex:0 1 auto}.ui-row-text>.ui-quiet{margin-left:auto;flex:0 1 auto}
-.ui-row.stacked .ui-row-text{flex-direction:column;align-items:stretch;gap:1px}.ui-row.stacked .ui-quiet{margin:0;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
+/* A long detail never takes the place of the name. */
+.ui-row-text{flex:1;display:grid;grid-template-columns:minmax(0,1fr) fit-content(55%);align-items:baseline;min-width:0}.ui-row-text>.ui-quiet{margin-left:10px}
+.ui-row.stacked .ui-row-text{grid-template-columns:minmax(0,1fr);gap:1px}.ui-row.stacked .ui-quiet{margin:0;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
 .ui-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ui-effects{padding:10px 13px;border:1px solid var(--border-strong);border-radius:var(--radius-card)}.ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
 .ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}

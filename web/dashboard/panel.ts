@@ -1,9 +1,11 @@
 import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
-import { button, dialog, empty, field, form, h, iconButton, input, loading, menu, select, setButton, setOptions, textarea, toggle, type Child,
+import { explain } from "../app/errors";
+import { createReading } from "../app/reading";
+import { button, dialog, empty, field, form, h, iconButton, input, menu, select, setButton, setOptions, textarea, toggle, type Child,
     type MenuItem, type Option } from "../ui";
-import { refuse, showReadingFailure } from "./failure";
+import { refuse } from "./failure";
 import { createGrid, type Grid } from "./grid";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme, panelTitles } from "./scheme";
@@ -22,7 +24,9 @@ const withValue = (value: string, options: Option[]): Option[] =>
 const missingText = "저장하기 전에 표시된 문제를 고치세요.";
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let kind: Kind = "dashboard", scope = first, visible = false, again = false, reading: Promise<void> | undefined, saving = false;
+    let kind: Kind = "dashboard", scope = first, visible = false, saving = false;
+    /** Counts up when what was read before must not be used any more. */
+    let edition = 0;
     let draft: Draft | undefined, grid: Grid | undefined, scheme: ReturnType<typeof createScheme> | undefined;
     let listing: Listing | undefined, catalog: Catalog = {widgets:[],automations:[],projects:[]}, current = "", codeTimer = 0, typing = false;
 
@@ -46,8 +50,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("div",{class:"dash-switch",attrs:{role:"group","aria-label":"편집 방법"}},...views.map(([,b]) => b)),
         add,h("div",{class:"dash-switch"},undo,redo),
         h("div",{class:"dash-end"},button("기본값",toStandard,{kind:"quiet"}),button("편집 끝내기",() => leave().then(() => {})),save));
-    const note = h("p",{class:"dash-note ui-quiet",hidden:true}), main = h("div",{class:"dash-main"},loading());
-    const frame = h("div",{class:"dash-root"},viewBar,editBar,note,main);
+    const note = h("p",{class:"dash-note ui-quiet",hidden:true}), problem = h("div"), main = h("div",{class:"dash-main"});
+    const frame = h("div",{class:"dash-root"},viewBar,editBar,note,problem,main);
     root.replaceChildren(frame);
 
     const titles = () => panelTitles(catalog.panels);
@@ -71,7 +75,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         current = id;
         clear();
         draw();
-        app.request("dashboardSelect",{kind,id}).catch(error => app.failed(error));
+        const of = {kind,id};
+        void app.change({about:"고른 " + area[kind],done:() => undefined,run:send => send("dashboardSelect",of)}).catch(error => app.failed(error));
     }
     function moreItems(): MenuItem[] {
         const now = item(), waiting = now ? "" : "아직 불러오는 중입니다.";
@@ -98,7 +103,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function remove(now: Item) {
         const text = title(now.doc) + " 설정을 삭제합니다. 세션과 자동화는 그대로 둡니다.";
         if (!await app.confirm({title:"삭제할까요?",text,action:"삭제",danger:true})) return;
-        try { await app.request("dashboardRemove",{kind,id:now.id,base:now.revision}); }
+        const of = {kind,id:now.id,base:now.revision};
+        try { await app.change({about:area[kind] + " ‘" + title(now.doc) + "’",done:() => "삭제했습니다.",run:send => send("dashboardRemove",of)}); }
         catch (error) { return app.failed(error,{check:renew}); }
         current = "";
         await renew();
@@ -179,11 +185,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** Until the lists are read again nobody can open what was there before a save, an import or a removal. */
     function renew() {
-        listing = undefined;
-        clear();
-        main.append(loading());
-        drawBar();
-        return read();
+        edition++;
+        return lists.refresh();
     }
     function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); main.replaceChildren(); }
 
@@ -209,27 +212,31 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         saving = true;
         draw();
         try {
-            const {revision} = await app.request<{revision: number}>("dashboardSave",{...of,base,doc:sent});
-            // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
-            d.item = {id,revision,builtin:false,doc:sent};
-            await app.request("dashboardSelect",of);
+            const {told} = await app.change({about:area[kind] + " ‘" + title(sent) + "’",done:() => "저장했습니다.",async run(send) {
+                const {revision} = await send<{revision: number}>("dashboardSave",{...of,base,doc:sent});
+                // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
+                d.item = {id,revision,builtin:false,doc:sent};
+                await send("dashboardSelect",of);
+            }});
             saving = false;
             if (draft === d) {
                 applyCode();
                 current = id;
                 if (changed()) {
-                    await read();
+                    await lists.refresh();
                     app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다.");
                     return;
                 }
                 await leave(false);
             }
-            app.say("저장했습니다.");
+            if (!told) app.say("저장했습니다.");
         } catch (error) {
+            // The page has told it. The draft stays for when the user comes back.
+            if (!explain(error)) return;
             const {code,details} = error as {code?: string; details?: {revision?: number; doc?: Doc; changes?: Change[]; problems?: Problem[]}};
             if (code !== "changed" || !details || draft !== d) {
                 const reasons = (details?.problems ?? []).filter(p => p.level === "error").map(p => p.message);
-                return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:read});
+                return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:lists.refresh});
             }
             const text = details.doc ? "저장된 내용에서 내 내용으로 바뀌는 부분입니다." : "저장된 설정이 삭제됐습니다. 내 내용으로 새로 저장할 수 있습니다.";
             const choice = await dialog<"theirs" | "mine">("다른 화면에서 먼저 저장했습니다",close => [h("p",{},text),changeList(details.changes ?? []),
@@ -402,31 +409,26 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(redo,{blocked:d.future.length ? "" : "다시 실행할 변경이 없습니다."});
         setButton(save,{label:saving ? "저장하는 중…" : "변경 검토",blocked:saving ? "저장이 끝나면 다시 검토할 수 있습니다." : changed() ? "" : "바꾼 내용이 없습니다."});
     }
-    /** One reading at a time. It ends for everybody who asked only when the newest state is there. */
-    function read(): Promise<void> {
-        if (reading) again = true; else reading = readAll();
-        return reading;
-    }
-    async function readAll() {
-        try {
-            do {
-                again = false;
-                const wanted = kind;
-                const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind:wanted}),app.request<Catalog>("dashboardCatalog")]);
-                const issues = about.widgets.find(w => w.id === "ccc.issues");
-                if (issues?.available) issues.available = await issuesConnected(app);
-                if (wanted !== kind) again = true;
-                if (again) continue; // something changed meanwhile, so this is not the newest state
-                if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) scheme = undefined; // it knows the former titles
-                listing = next;
-                catalog = about;
-                if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
-            } while (again);
+    const reading = createReading(app), lists = reading.reader({of:() => ({kind,edition}),place:problem,
+        events:["dashboard.changed","project.changed","automation.rules","extension.changed","integration.changed"],
+        async read({kind},signal) {
+            const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind},signal),app.request<Catalog>("dashboardCatalog",{},signal)]);
+            const issues = about.widgets.find(w => w.id === "ccc.issues");
+            if (issues?.available) issues.available = await issuesConnected(app,signal);
+            return {next,about};
+        },
+        draw(now) {
+            listing = now?.next;
+            if (!now) {
+                clear();
+                return drawBar();
+            }
+            const {next,about} = now;
+            if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) scheme = undefined; // it knows the former titles
+            catalog = about;
+            if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
             if (draft && (kind !== "layout" || scheme)) drawBar(); else draw();
-        } catch (error) {
-            if (listing) app.failed(error,{again:read}); else showReadingFailure(main,app,error,read);
-        } finally { reading = undefined; }
-    }
+        }});
     const keys = (event: KeyboardEvent) => {
         const wanted = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.isComposing;
         if (!draft || !wanted || (event.target as HTMLElement).matches("input,textarea,select")) return;
@@ -441,14 +443,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         drawBar();
     });
     observer.observe(frame);
-    drawBar();
-    const unwatch = app.onEvents(["dashboard.changed","project.changed","automation.rules","extension.changed","integration.changed"],() => {
-        if (visible) void read();
-    });
-    return {
-        setVisible(next) { if (next === visible) return; visible = next; grid?.setVisible(next); if (next) void read(); },
+    return reading.panel({
+        setVisible(next) { visible = next; grid?.setVisible(next); },
         setScope(next) { scope = next; grid?.setScope(next); },
-        dirty: () => { if (draft?.view === "code") applyCode(); return changed(); },
-        dispose() { observer.disconnect(); unwatch(); clear(); draft = undefined; root.replaceChildren(); },
-    };
+        dirty() { if (draft?.view === "code") applyCode(); return changed(); },
+        dispose() {
+            observer.disconnect();
+            clear();
+            draft = undefined;
+            root.replaceChildren();
+        },
+    });
 };

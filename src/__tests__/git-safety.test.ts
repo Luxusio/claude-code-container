@@ -102,6 +102,53 @@ it("keeps the commit of another program when a commit or amend races with it", a
     }
 });
 
+it("knows its commit from Git, also if hooks commit on top", async () => {
+    save("a","1\n");
+    box.put("a","2\n");
+    await f.stage(await f.rows("a"));
+    hook("pre-commit","[ -n \"$INNER\" ] || { echo formatted > a; git add a; }\n");
+    hook("post-commit","[ -n \"$INNER\" ] || INNER=1 git commit -q --allow-empty -m version\n");
+    // The commit of the hook has the same content and is still another one.
+    expect((await f.go({kind:"commit",message:"mine"})).head).toBe(box.git("rev-parse","HEAD^"));
+    expect(box.git("log","--format=%s")).toBe("version\nmine\na");
+    // The commit has what the first hook left, and the second one replaces both the commit and the private copy.
+    box.put("a","3\n");
+    await f.stage(await f.rows("a"));
+    hook("post-commit","[ -n \"$INNER\" ] && exit; export INNER=1; echo x > x; git add x; git commit -qm one; git rm -q --cached x; git commit -qm two; echo y > a; git add a\n");
+    // This was unconfirmed while the content decided. Git names its commit whatever comes after it.
+    expect((await f.go({kind:"commit",message:"still clear"})).head).toBe(box.git("rev-parse","HEAD~2"));
+    expect(box.git("log","-3","--format=%s")).toBe("two\none\nstill clear");
+});
+
+it("never takes the commit of another program with the same content for its own", async () => {
+    save("a","1\n");
+    box.put("a","2\n");
+    await f.stage(await f.rows("a"));
+    // The other program commits the shared index while a hook of this commit runs. Git then refuses this one.
+    const other = "[ -n \"$INNER\" ] && exit 0; unset GIT_INDEX_FILE GIT_REFLOG_ACTION; INNER=1 git commit -q ";
+    hook("commit-msg",other + "-m 'made in the terminal'\n");
+    const error = await f.go({kind:"commit",message:"MINE"}).catch(e => e);
+    expect(error).toMatchObject({code:"unconfirmed",details:{output:expect.stringContaining("cannot lock ref")}});
+    expect(box.git("log","--format=%s")).toBe("made in the terminal\na");
+    rmSync(join(box.root,".git/hooks/commit-msg"));
+    hook("pre-commit",other + "--amend -m 'terminal amend'\n");
+    expect(await code(f.go({kind:"commit",message:"MINE",amend:true}))).toBe("unconfirmed");
+    expect(box.git("log","--format=%s")).toBe("terminal amend\na");
+});
+
+it("knows its commit when one hook changes the message and another one amends", async () => {
+    save("a","1\n");
+    hook("prepare-commit-msg","[ -n \"$INNER\" ] || { printf 'T-1 '; cat \"$1\"; } > \"$1.new\" && [ -z \"$INNER\" ] && mv \"$1.new\" \"$1\"; exit 0\n");
+    // What a hook prints looks like the answer of Git, but does not count as one.
+    hook("post-commit","[ -n \"$INNER\" ] && exit; echo '[main 1234567] not Git'; INNER=1 git commit -q --amend --no-edit --date=2024-01-01T00:00:00Z\n");
+    for (const [i,message] of ["m","a subject with 1234abc] in it"].entries()) {
+        box.put("a","new " + i);
+        await f.stage(await f.rows("a"));
+        expect((await f.go({kind:"commit",message})).head).toBe(box.git("rev-parse","HEAD"));
+        expect(box.git("log","-1","--format=%s")).toBe("T-1 " + message);
+    }
+});
+
 it("accepts a commit that a hook changes once more, and a HEAD that was moved without a record", async () => {
     save("a","1\n"); hook("post-commit","if mkdir " + box.home + "/amended 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
     box.put("a","2\n"); await f.stage(await f.rows("a"));
@@ -249,7 +296,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
     const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
     try {
         save("a","1\n"); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/x`);
-        const id = randomUUID(), fetching = f.run({kind:"fetch",remote:"origin"},{},id).catch(e => e); await expect.poll(() => sockets.length,{timeout:10000}).toBe(1);
+        const id = randomUUID(), fetching = f.run({kind:"fetch",remote:"origin"},{},id).catch(e => e); await expect.poll(() => sockets.length).toBe(1);
         await f.go({kind:"branch-create",name:"x",from:box.git("rev-parse","HEAD"),switch:true}); box.put("a","2\n"); await f.stage(await f.rows("a")); await f.go({kind:"commit",message:"meanwhile"});
         expect(box.git("log","-1","--format=%s","x")).toBe("meanwhile");
         expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true}); expect((await fetching).code).toBe("cancelled"); expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:false});
@@ -260,7 +307,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
-},30000);
+});
 
 it("waits for Git that a killed server left behind", async () => {
     const head = save("a","1\n"), common = join(box.root,".git"); await f.go({kind:"branch-create",name:"x",from:head}); expect(surviving(common)).toBeUndefined();
@@ -278,13 +325,13 @@ it("waits for Git that a killed server left behind", async () => {
 });
 
 /** Git carries out `command`, and fails the first `question` after it. */
-function deaf(command: string, question: string) {
+function deaf(command: string, question: string, answer = 3) {
     const bin = join(box.home,"bin"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),`#!/bin/sh
 case " $* " in
     *" ${command} "*) ${real} "$@"; code=$?; mkdir ${box.home}/ran; exit $code;;
-    *" ${question} "*) if [ -d ${box.home}/ran ] && mkdir ${box.home}/once 2>/dev/null; then exit 3; fi;;
+    *" ${question} "*) if [ -d ${box.home}/ran ] && mkdir ${box.home}/once 2>/dev/null; then exit ${answer}; fi;;
 esac
 exec ${real} "$@"
 `);
@@ -303,13 +350,13 @@ it.each(["log","rev-parse"])("does not call a commit failed because Git gave no 
     expect(await f.run(request,ids,id)).toMatchObject({state:"done",head});
     expect(box.git("rev-list","--count","HEAD")).toBe("2");
 });
-it("finds a merge again after which Git gave no answer", async () => {
+it.each([["ls-files",3],["rev-parse",128]] as const)("finds a merge again after which Git gave no answer (%s, %i)", async (question,answer) => {
     save("a","1\n");
     box.git("switch","-qc","side");
     const side = save("b","1\n");
     box.git("switch","-q","main");
     const request: Request = {kind:"merge",source:"refs/heads/side",mode:"ff"}, {ids} = await f.preview(request), id = randomUUID();
-    deaf("merge","ls-files");
+    deaf("merge",question,answer);
     expect(await code(f.run(request,ids,id))).toBe("unconfirmed");
     expect(await f.run(request,ids,id)).toMatchObject({state:"done",head:side});
 });

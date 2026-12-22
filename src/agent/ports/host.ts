@@ -21,6 +21,8 @@ export interface AgentHost {
     launch(id: string, provider: Provider, prompt: string, finish: Finish, parent?: string, environment?: string, request?: LaunchRequest): () => void;
     /** The environment of new work, for a parent whose place is not registered here, such as a shell. Throws if nobody knows where that works. */
     place?(parent?: string, wanted?: string): Promise<string>;
+    /** Throws if the project takes no new work now. Asked before anything is registered, so every kind of child is refused alike. */
+    checkProject?(): void;
     /** Follow a job that an earlier server launched. */
     resume?(id: string, provider: Provider, finish: Finish): () => void;
     /** Opens a terminal and returns its session, which is registered by then. */

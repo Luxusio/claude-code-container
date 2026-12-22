@@ -26,11 +26,19 @@ export const containerPrefix = (root: string, profile: string) => sessionClaimPr
 
 const inspected = z.object({Id:z.string(),State:z.object({Running:z.boolean()}),Config:z.object({Labels:z.record(z.string(),z.string()).nullish()}),
     Mounts:z.array(z.object({Destination:z.string()})).nullish()});
+/** Whether the engine knows a container with this full ID or name. Undefined: it did not answer. */
+function listed(id: string): boolean | undefined {
+    const result = runtimeSpawnSync(["container","ls","--all","--no-trunc","--format","{{.ID}} {{.Names}}"],
+        {encoding:"utf8",timeout:10000,killSignal:"SIGKILL",maxBuffer:16 * 1024 * 1024});
+    if (result.error || result.status !== 0) return undefined;
+    return result.stdout.split(/[\s,]+/).includes(id);
+}
 /** Null: there is no such container. Undefined: Docker did not answer. */
 function inspect(id: string) {
     const result = runtimeSpawnSync(["container","inspect",id],{encoding:"utf8",timeout:10000,killSignal:"SIGKILL",maxBuffer:16 * 1024 * 1024});
-    if (!result.error && result.status !== 0 && /no such container/i.test(result.stderr)) return null;
-    if (result.error || result.status !== 0) return undefined;
+    if (result.error || result.status === null) return undefined;
+    // The exit code is the same for a missing container and for an engine without an answer. The complete list tells them apart.
+    if (result.status !== 0) return listed(id) === false ? null : undefined;
     try { return z.array(inspected).length(1).parse(JSON.parse(result.stdout))[0]; } catch { return undefined; }
 }
 export function containerRunning(id: string): boolean | undefined {

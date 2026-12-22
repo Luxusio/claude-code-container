@@ -38,7 +38,8 @@ export async function createProject(app: App, back?: Element | null) {
 }
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
-    const project = await app.request<Project>("projectOpen",{path});
+    const about = path + " 프로젝트 추가";
+    const {value:project} = await app.change({about,done:() => "추가했습니다.",run:send => send<Project>("projectOpen",{path})});
     await page().store.load();
     return project;
 }
@@ -46,7 +47,9 @@ export async function openProject(app: App, path: string) {
 export async function connectFolder(app: App, project: Project, checkout?: string) {
     await chooseFolder(app,{title:checkout ? "폴더의 새 위치 연결" : "폴더 연결",
         note:checkout ? "폴더를 옮긴 뒤 새 위치를 알려줄 때 사용합니다." : "같은 프로젝트에서 함께 쓸 저장소나 작업 사본을 연결합니다.",async submit(path) {
-            await app.request(checkout ? "checkoutRelink" : "checkoutConnect",{project:project.id,path,...(checkout ? {checkout} : {})});
+            const params = {project:project.id,path,...(checkout ? {checkout} : {})};
+            await app.change({about:path + " 폴더 연결",done:() => "연결했습니다.",
+                run:send => send(checkout ? "checkoutRelink" : "checkoutConnect",params)});
             await page().store.load();
         }});
 }
@@ -63,12 +66,12 @@ const notes = {
     extension:"확장이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.",
 };
 
-/** Settings, profiles and extensions as they are now. Extensions may be unavailable. The built-in choices work without them. */
+/** Settings, profiles and extensions as they are now. Extensions may be unavailable. The built-in choices work without them.
+ *  Without the saved place or the profiles there is nothing to start from: a default in their place could be another login. */
 async function offers(app: App, project: string) {
     const {store} = page();
-    const [options,usual,extended] = await Promise.all([store.loadOptions().catch(() => store.options()),
-        app.request<{effective: {environment: string; profile: string}}>("environmentList",{project})
-            .then(list => list.effective,() => ({environment:"docker",profile:"default"})),
+    const [options,{effective:usual},extended] = await Promise.all([store.loadOptions(),
+        app.request<{effective: {environment: string; profile: string}}>("environmentList",{project}),
         extensionRuntimes(app).catch(() => ({runtimes:[],environments:[]}))]);
     return {...options,usual,extended};
 }
@@ -86,14 +89,15 @@ export async function createSession(app: App, projectId: string, like?: Session,
     let main: (state: Main) => void = () => { /* until the dialog is there */ }, closed = false;
     const update = () => main(choice?.main() ?? {label:"시작",blocked:"불러오는 중"});
     let choice: ReturnType<typeof sessionChoice> | undefined;
-    void offers(app,projectId).then(offered => {
+    const read = () => offers(app,projectId).then(offered => {
         if (closed) return;
-        const held = document.activeElement === waiting;
+        const held = waiting.contains(document.activeElement);
         choice = sessionChoice(app,project,offered,like,update);
         body.replaceChildren(...choice.nodes);
         choice.draw();
         if (held) choice.focus();
-    }).catch(error => waiting.replaceChildren(failure(app,error) ?? ""));
+    }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
+    void read();
     const accepted = await form({title:"새 세션 · " + project.name,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         submit:() => choice?.submit(),
@@ -144,22 +148,32 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     let closed = false;
     /** Until the user has chosen a place, one that does not work gives way to this computer. */
     let open = true;
-    const place = () => ({project:project.id,checkout:checkout.value,profile:profile.value});
-    const container = createContainer(app,place,{
+    /** CCC took this computer because the wanted place does not work. That is shown, and no wish of the user. */
+    let replaced = false;
+    const target = () => ({project:project.id,checkout:checkout.value,profile:profile.value});
+    /** For another panel. The usual profile is no choice of the user, and that panel finds it by itself. */
+    const place = () => ({project:project.id,checkout:checkout.value,...(wanted.profile === usual.profile ? {} : {profile:wanted.profile})});
+    const container = createContainer(app,target,place,{
         changed({state,label,instead,trouble}) {
             [...environment.options].find(o => o.value === "docker")!.textContent = "Docker 컨테이너" + (label && " (" + label + ")");
-            if (open && state === "blocked") return useLocal(instead + " 이 컴퓨터를 골랐습니다.",trouble);
+            if (open && state === "blocked") {
+                why.replaceChildren(instead + " 이 컴퓨터를 골랐습니다.",trouble ?? "");
+                return useLocal(true);
+            }
             if (state !== "checking") open = false;
             update();
         },
-        local() { useLocal(); environment.focus(); },
+        local() {
+            wanted.environment = "local";
+            useLocal(false);
+            environment.focus();
+        },
     });
-    function useLocal(reason = "", trouble?: HTMLElement) {
+    function useLocal(instead: boolean) {
         open = false;
-        wanted.environment = "local";
+        replaced = instead;
         start = undefined;
-        why.replaceChildren(reason,trouble ?? "");
-        why.hidden = !reason;
+        why.hidden = !instead;
         draw();
     }
 
@@ -205,7 +219,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     }
     function draw() {
         limitPlaces();
-        environment.value = [...environment.options].some(o => o.value === wanted.environment && !o.disabled) ? wanted.environment : "local";
+        const possible = !replaced && [...environment.options].some(o => o.value === wanted.environment && !o.disabled);
+        environment.value = possible ? wanted.environment : "local";
         drawTools();
         limitPlaces();
         const local = environment.value === "local", docker = environment.value === "docker";
@@ -234,7 +249,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     }
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     runtime.addEventListener("change",() => { named = true; tool = runtime.value; });
-    environment.addEventListener("change",() => { open = false; why.hidden = true; wanted.environment = environment.value; });
+    environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
     profile.addEventListener("change",() => { open = false; wanted.profile = profile.value; });
     // After the listeners above, which say what the user wants.
     for (const input of [runtime,environment,profile,account,checkout,...[...others.values()].map(o => o.box)])

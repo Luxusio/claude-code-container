@@ -2,15 +2,22 @@ import { RequestError, type App, type Panel, type PanelEntry, type Scope } from 
 import { button, h, loading as loadingPart, notice } from "../ui";
 import { explain } from "./errors";
 import { load as loadPart, page } from "./page";
+import { staysDark } from "./panels";
+
+/** Whether the page shows what `of` names. */
+const within = (of: Scope, now: Scope) => (Object.keys(of) as (keyof Scope)[]).every(key => of[key] === now[key]);
 
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
  *  An error inside of it is reported and stays inside. The panel keeps what the user wrote there.
- *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again. */
+ *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again.
+ *  What it reads ends with it. What it changes goes on, and the page tells the end if the panel cannot. */
 export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElement, app: App, scope: Scope) {
+    if (staysDark.has(entry.id)) root.classList.add("theme-dark");
     const life = new AbortController();
     const removals = new Set<() => void>();
     let panel: Panel | undefined, body: HTMLElement | undefined;
-    let visible = false, loading = false, wanted = scope, given = "";
+    /** `visible` is also false while the user looks at another tab of the browser, but then they come back to this panel. */
+    let visible = false, inFront = false, loading = false, wanted = scope, given = "";
     const missed = new Set<(events: never[], gap: boolean) => void>();
 
     function safely(run: () => void) {
@@ -23,6 +30,11 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             const answer = await app.request<T>(action,params,signal ? AbortSignal.any([signal,life.signal]) : life.signal);
             if (life.signal.aborted) throw new RequestError("aborted","The panel was closed.");
             return answer;
+        },
+        change({shown = () => within(change.of ?? {},wanted),visible:outer = () => true,...change}) {
+            return app.change({...change,
+                shown:() => !life.signal.aborted && shown(),
+                visible:() => inFront && outer()});
         },
         onEvents(types, react) {
             const handle: typeof react = (events,gap) => safely(() => react(events,gap));
@@ -73,6 +85,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         /** `asked`: the user asked for exactly this, so the panel hears it also after an own change of its place. */
         setScope(next: Scope, asked = false) { wanted = next; if (asked) given = ""; if (visible) sync(); },
         setVisible(next: boolean) {
+            if (!document.hidden) inFront = next;
             if (next === visible) return;
             visible = next;
             if (panel) sync(); else if (visible) void load();

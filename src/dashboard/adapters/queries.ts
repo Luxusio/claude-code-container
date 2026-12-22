@@ -26,8 +26,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             const refs = s.refs, phase = s.agent?.phase;
             // A CLI that ended or broke down reports no end of its helpers. They were part of its process.
             const helpers = s.state === "unknown" ? undefined : s.state === "running" ? reported.get(s.id) : reported.get(s.id)?.map(helper => ({...helper,state:"ended" as const}));
-            // Without a kept terminal only an outcome tells a job from a terminal the user opened elsewhere.
-            const job = "mode" in s ? s.mode === "pipe" : phase === "running" || phase === "failed" || phase === "cancelling" || phase === "cancelled";
+            const job = "mode" in s ? s.mode === "pipe" : s.agent?.job ?? false;
             return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase,job,exitCode:"exitCode" in s ? s.exitCode : undefined,external:s.source === "external",
                 completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,forkOf:s.forkOf,peers:s.agent?.peers ?? [],
                 checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {}),...(s.activity ? {activity:s.activity} : {})};

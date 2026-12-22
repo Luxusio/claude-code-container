@@ -64,6 +64,13 @@ export class TerminalError extends CccError {
     }
 }
 
+/** The connection ended without an answer. `owner`: who may have carried the request out. */
+export class UnansweredRequest extends TerminalError {
+    constructor(readonly owner: string) {
+        super("unconfirmed","The terminal did not confirm this request.");
+    }
+}
+
 /** Whether a request that failed like this may have taken effect all the same: its answer was lost, or this server closed while it was on its way.
  *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
 export const mayHaveHappened = (error: unknown) => error instanceof CccError && error.kind === "unsure";

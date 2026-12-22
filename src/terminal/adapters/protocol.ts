@@ -23,6 +23,8 @@ export const requests = {
         command:z.strictObject({file:text, args:z.array(z.string()).max(4096), cwd:text, env:z.record(z.string(),z.string()), mode:z.enum(["pty","pipe"]),
             cleanup:z.strictObject({file:text,args:z.array(z.string()).max(64),remains:z.array(z.string()).max(64).optional()}).optional()}),
     }),
+    /** What became of a start. If this owner opened nothing under the ID, it refuses the ID from then on, so its answer stays true. */
+    opened:z.strictObject(target),
     read:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(20000).optional()}),
     settled:z.strictObject({...target,wait:z.int().min(0).max(20000)}),
     /** An owner of an earlier version refuses `open`, so nothing is taken from anyone there. */

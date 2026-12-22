@@ -99,7 +99,7 @@ sandbox(async t => {
     await t.tool(page,"repositories");
     const row = page.locator(".repos .repos-folder").filter({hasText:"three"}), dialog = page.locator("dialog[open]");
     await row.getByRole("button",{name:"정리"}).click();
-    await dialog.getByText(/다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
+    await dialog.getByText(/다른 곳에 없는 다음 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
     await shot("repositories-tags");
     await dialog.locator(".ui-button:is(.main,.danger)").click();
     await page.locator(".repos").getByText(/작업 사본을 정리했습니다/).waitFor();

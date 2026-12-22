@@ -1,7 +1,9 @@
 import "./panel.css";
-import { RequestError, type PanelModule } from "../app/contract";
+import { sessionWords } from "../../src/agent/domain/index.js";
+import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, h, loading, notice, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
+import { createReading } from "../app/reading";
+import { button, h, notice, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
 
 interface Live { id: string; project: string; projectName: string; title: string }
 interface State {
@@ -43,8 +45,9 @@ function terminalText({owner,release,update}: State) {
 }
 
 export const mount: PanelModule["mount"] = (root, app) => {
-    let visible = false, disposed = false, busy = false, turn = 0;
-    let state: State | undefined, pressed: HTMLButtonElement | undefined;
+    let visible = false, busy = false;
+    /** `told`: the server that the messages are about. */
+    let told = "", pressed: HTMLButtonElement | undefined;
 
     /** Entries stay the same elements, so the keyboard focus survives a new state. */
     function sessionList() {
@@ -55,10 +58,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 row.remove();
                 entries.delete(id);
             }
-            for (const {id,project,projectName,title} of sessions) {
+            for (const {id,project,projectName,title:started} of sessions) {
+                // The name that the user reads everywhere else. The server only knows the one from the start.
+                const title = app.sessionName?.(project,id) ?? started;
                 const text = JSON.stringify([projectName,title]), old = entries.get(id);
                 if (old?.text === text) continue;
-                const made = row({title,detail:projectName,tone:"good",state:"실행 중",open:() => app.select({project,session:id})});
+                const made = row({title,detail:projectName,tone:"good",state:sessionWords({state:"running"}).label,open:() => app.select({project,session:id})});
                 if (old) old.row.replaceWith(made);
                 else root.append(made);
                 entries.set(id,{text,row:made});
@@ -72,7 +77,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     }
     const facts = (...rows: [string, Child][]) => h("dl",{},...rows.flatMap(([name,value]) => [h("dt",{},name),h("dd",{},value)]));
 
-    const status = h("p",{class:"sys-status",attrs:{role:"status"}}), wrong = h("div",{class:"sys-wrong"},loading());
+    const status = h("p",{class:"sys-status",attrs:{role:"status"}}), wrong = h("div",{class:"sys-wrong"}), problem = h("div",{class:"sys-wrong"});
     const blocked = sessionList(), running = sessionList();
     const apply = act("다시 시작해서 적용",() => restart(),{kind:"main"}), news = h("h3");
     const update = h("div",{class:"sys-news",hidden:true},h("div",{},news,h("p",{},"서버를 다시 시작하면 적용됩니다.")),apply);
@@ -93,7 +98,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         section("터미널 관리",[facts(["상태",terminals],["실행 중인 세션",count]),running.root],
             {hint:"서버와 따로 실행되어 서버를 다시 시작해도 세션을 유지합니다."}),
         section("로그인할 때 시작",[start,login]));
-    root.replaceChildren(h("div",{class:"sys-panel"},update,status,wrong,blocked.root,details));
+    root.replaceChildren(h("div",{class:"sys-panel"},update,status,wrong,blocked.root,problem,details));
 
     function clear() {
         put(status,"");
@@ -107,7 +112,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     }
     function tell(content: NoticeContent, again?: () => unknown) {
         clear();
-        wrong.append(notice(content,{again,check:refresh,...(state ? {close:clear} : {})}));
+        wrong.append(notice(content,{again,check:refresh,close:clear}));
     }
     /** The sessions that stand in the way are listed below the reason. */
     function failed(error: unknown, again?: () => unknown) {
@@ -117,8 +122,18 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }
 
+    const reading = createReading(app), server = reading.reader({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
+        read:(_it,signal) => app.request<State>("systemState",{},signal),
+        draw(state) {
+            if (!state) return;
+            // What was said before is about an earlier server.
+            if (state.id !== told) clear();
+            told = state.id;
+            draw();
+        }});
     function draw() {
-        if (disposed || !state) return;
+        const state = server.value();
+        if (!state) return;
         details.hidden = false;
         const moved = !state.update && document.activeElement === apply;
         update.hidden = !state.update;
@@ -138,23 +153,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         start.hidden = state.login === "unsupported" || state.login === "unknown";
         put(login,logins[state.login]);
     }
-    /** Tells whether the present state is shown now. */
-    async function load(): Promise<boolean> {
-        const mine = ++turn;
-        try {
-            const next = await app.request<State>("systemState");
-            if (mine !== turn || disposed) return false;
-            // What was said before is about an earlier server.
-            if (next.id !== state?.id) clear();
-            state = next;
-            draw();
-            return true;
-        } catch (error) {
-            if (mine === turn && visible && !disposed) failed(error,refresh);
-            return false;
-        }
-    }
-    async function refresh() { if (await load()) clear(); }
+    async function refresh() { if (await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
         if (busy) {
             box.checked = !on;
@@ -163,17 +162,16 @@ export const mount: PanelModule["mount"] = (root, app) => {
         busy = true;
         pressed = undefined;
         draw();
-        let problem: unknown;
         try {
-            const {login} = await app.request<{login: State["login"]}>("systemLogin",{on});
-            if (state) state.login = login;
+            await app.change({about:"로그인할 때 서버 시작",done:() => on ? "켰습니다." : "껐습니다.",
+                run:send => server.during(() => send("systemLogin",{on}))});
             clear();
-        } catch (error) { problem = error; }
+        } catch (error) {
+            // One cause that also stops the reading is said once.
+            if (server.says(error)) clear(); else failed(error);
+        }
         busy = false;
         draw();
-        if (problem === undefined) return;
-        await load();
-        failed(problem);
     }
     async function stopServer() {
         if (busy) return;
@@ -182,7 +180,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const text = "실행 중인 세션은 계속되지만 이 화면은 쓸 수 없습니다. 다시 열려면 " + startAgain;
         if (await app.confirm({title:"서버를 끌까요?",text,action:"서버 끄기"})) {
             try {
-                await app.request("systemStop");
+                // Without a server the footer says so wherever the user is.
+                await app.change({about:"서버 끄기",done:() => undefined,run:send => send("systemStop")});
                 say("서버를 껐습니다. 다시 열려면 " + startAgain);
             } catch (error) { failed(error); }
         }
@@ -190,10 +189,11 @@ export const mount: PanelModule["mount"] = (root, app) => {
         draw();
     }
     async function restart() {
+        const state = server.value();
         if (!state || busy) return;
         busy = true;
         draw();
-        await replaceServer(state);
+        await server.during(() => replaceServer(state));
         busy = false;
         draw();
     }
@@ -203,32 +203,27 @@ export const mount: PanelModule["mount"] = (root, app) => {
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
         if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
         say("다시 시작하는 중입니다.");
-        try { await app.request("systemRestart",{requestId:crypto.randomUUID()}); }
+        // The footer tells wherever the user is that the server is gone, and that it is back.
+        const run = (send: Send) => send("systemRestart",{requestId:crypto.randomUUID()});
+        try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
         catch (error) { if (!lost(error)) return failed(error); }
         let next: State | undefined;
-        for (const end = Date.now() + 40000; Date.now() < end && visible && !disposed; await pause(500)) {
+        for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {
             next = await app.request<State>("systemState").catch(() => undefined);
             if (next && next.id !== id) break;
         }
-        if (disposed || !visible) return clear();
-        if (next) state = next;
+        if (!visible) return clear();
+        if (next) told = next.id;
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
         if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
         if (next) return tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다."});
         tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
-    const stop = app.onEvents(["system.update","session.started","session.ended"],() => { if (visible && !busy) void load(); });
-    return {
-        setVisible(next) {
-            if (next === visible) return;
-            visible = next;
-            if (visible && !busy) void load();
-        },
+    return reading.panel({
+        setVisible(next) { visible = next; },
         dispose() {
-            disposed = true;
             visible = false;
-            stop();
             root.replaceChildren();
         },
-    };
+    });
 };

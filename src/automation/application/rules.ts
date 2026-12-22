@@ -17,6 +17,7 @@ const maxChain = 5, maxRules = 500;
 
 export function createRules(ports: RulePorts) {
     const {store,hash,now,maxQueued} = ports;
+    const runOf = (rule: string, event: string) => ports.uuid("run|" + rule + "|" + event);
     const known = (rules: Rule[], id: string) => {
         const rule = rules.find(r => r.id === id && !r.deleted);
         if (!rule) throw new AutomationError("not-found","자동화를 찾을 수 없습니다.");
@@ -132,12 +133,13 @@ export function createRules(ports: RulePorts) {
                 const project = event.project ?? rule.project;
                 try { if (!holds(when ?? [],scope({...event,at:now()},project,() => undefined))) continue; }
                 catch (error) { if (error instanceof AutomationError) continue; throw error; }
-                const run = ports.uuid("run|" + rule.id + "|" + event.id);
+                const run = runOf(rule.id,event.id);
                 if (waiting(rule.id,run) >= maxQueued) full.push(rule);
                 else matched.push({rule,run,version:active.version,definition:active.definition,project});
             }
             return {matched,full,chain:chain ?? []};
         },
+        runOf,
         definitionOf: (rule: Rule) => rule.draft ?? activeVersion(rule)?.definition,
     };
 }

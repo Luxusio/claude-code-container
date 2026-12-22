@@ -4,10 +4,11 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
+import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
 import { inputProblem, readProblem } from "./texts";
-import { onTheme, terminalTheme } from "./theme";
+import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
@@ -236,12 +237,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         setVisible(next: boolean) { visible = next; wake(); },
         wake,
         focus() { if (opened) term.focus(); },
+        /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
+            const from = document.activeElement;
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             input.claimed(lease);
             tell({owner:true,note:undefined});
             void resize();
-            term.focus();
+            // The button they pressed is gone by now, and then nothing has the focus.
+            const now = document.activeElement, stayed = now === from || now === document.body || !now;
+            if (stayed && placed()) term.focus();
         },
         /** Claims first, so stopping also works from a window that only watches. */
         async stop() {

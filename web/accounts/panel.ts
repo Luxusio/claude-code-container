@@ -1,7 +1,9 @@
 import "./panel.css";
+import { sessionWords } from "../../src/agent/domain/index.js";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
-import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, loading, menu, notice, section, select, table, timeText,
+import { createReading } from "../app/reading";
+import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table, timeText,
     type Child, type Field, type MenuItem } from "../ui";
 import { profileName } from "./parts/profile";
 import { questions } from "./parts/question";
@@ -23,54 +25,32 @@ interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
 
 const fixInField = ["invalid","name-taken"];
+/** Only decides when a number is marked. It applies where the setting cannot be read. */
+const usualLimit = 20;
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first ?? {}, visible = false, disposed = false, stale = true, editing = 0, warning = 20;
-    let list: List | undefined, failed: unknown;
+    let scope = first ?? {}, editing = 0;
     const question = questions();
-    const running: {accountList?: AbortController; accountUsage?: AbortController} = {};
-    /** `usageDue`: the usage still has to be asked for once. `lists` counts the lists that arrived. */
-    let usageDue = false, lists = 0;
-    const problem = h("div",{class:"ui-stack"}), content = h("div",{},loading()), cards = new Map<string,{key: string; element: HTMLElement}>();
+    const problem = h("div",{class:"ui-stack"}), content = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"여기서 연결한 계정은 Docker 컨테이너의 세션이 씁니다. 이 컴퓨터에서 직접 실행하는 세션은 컴퓨터에 로그인된 계정을 씁니다."),
-        button("프로필 만들기",() => void create()),button("사용량 확인",() => load("accountUsage"))),problem,content);
+        button("프로필 만들기",() => void create()),button("사용량 확인",() => usage.refresh())),problem,content);
     root.append(page);
 
-    /** A newer request replaces only one of the same kind. The usage can take long, and events load the list meanwhile. */
-    async function load(action: "accountList" | "accountUsage"): Promise<void> {
-        running[action]?.abort();
-        const current = running[action] = new AbortController(), before = lists;
-        if (action === "accountList") stale = false;
-        else usageDue = false;
-        try {
-            const answer = await app.request<List>(action,{},current.signal);
-            if (current.signal.aborted) return;
-            // The usage is known now, but the rest of this answer can be older than the list on screen.
-            if (action === "accountUsage" && lists !== before) return void await load("accountList");
-            list = answer;
-            failed = undefined;
-            if (action === "accountList") lists++;
-        } catch (error) {
-            if (current.signal.aborted) return;
-            failed = error;
-        }
-        draw();
-        if (usageDue && visible && !failed) void load("accountUsage");
-    }
-    function stopLoading() {
-        running.accountList?.abort();
-        running.accountUsage?.abort();
-    }
-    async function reload() {
-        usageDue = true;
-        // Only decides when a number is marked. Without it the usual limit applies.
-        void app.request<{usage?: {warningPercent?: number}}>("settingsRead").then(s => {
-            warning = s.usage?.warningPercent ?? warning;
-            draw();
-        },() => undefined);
-        await load("accountList");
-    }
+    const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
+        events:["account.changed","session.started","session.ended"],
+        async read(_all,signal) {
+            const settings = app.request<{usage?: {warningPercent?: number}}>("settingsRead",{},signal).catch(() => undefined);
+            const data = await app.request<List>("accountList",{},signal);
+            return {data,warning:(await settings)?.usage?.warningPercent ?? usualLimit};
+        },
+        draw:() => draw()});
+    /** Takes long, because logins may have to be renewed. The list knows the usage afterwards. The answer itself can be older than
+     *  the list on the screen, so only its time counts. */
+    const usage = reading.reader({of:() => "all",place:problem,waiting:"",
+        read:(_all,signal) => app.request("accountUsage",{},signal).then(() => Date.now()),
+        draw(at) { if (at !== undefined) void accounts.refresh(); }});
+    const reload = async () => { await reading.refresh(); };
 
     /** A message stays on screen when the user leaves. What it offers happens here. */
     const here = (run: () => Promise<void>) => () => {
@@ -96,15 +76,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function apply(change: Change, preview: Preview) {
+    async function apply(change: Change, preview: Preview, about: string) {
         try {
-            await app.request("accountApply",{change,stamp:preview.stamp,requestId:crypto.randomUUID()});
-            app.say("적용했습니다.");
+            const requestId = crypto.randomUUID();
+            const {told} = await app.change({about,done:() => "적용했습니다.",
+                run:send => accounts.during(() => send("accountApply",{change,stamp:preview.stamp,requestId}))});
+            if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
             app.failed(error,{check:here(reload)});
         }
-        void load("accountList");
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
     async function review(change: Change, title: string, action = "적용", danger = false, signal = question.next()): Promise<void> {
@@ -119,7 +100,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         show();
         // Not awaited: the button that opened it is not busy while the user reads.
         void ask({signal,title,action,danger,body:[shown],failed:shownIn(),async submit() {
-            try { await apply(change,preview); }
+            try { await apply(change,preview,title); }
             catch (error) {
                 if (error instanceof RequestError && error.code === "changed") { preview = await look(change); show(); }
                 throw error;
@@ -143,7 +124,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             opened(set) { main = set; update(); },async submit() {
             const change = {kind:"rename",account:account.id,alias:alias.value.trim()};
             // It has no effects to agree to.
-            await apply(change,await look(change));
+            await apply(change,await look(change),account.alias + " 이름 변경");
         }});
     }
     /** Logins that a profile does not use yet. One that only its own container can renew cannot serve another profile. */
@@ -178,9 +159,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
                 + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + otherwise;
             if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text,signal})) return;
-            const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,
-                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
-            app.select({project:project.id,session:id});
+            const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,
+                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
+            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+                done:() => "프로젝트 " + project.name + "에 로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",
+                run:send => send<{id: string}>("sessionStart",params)});
+            // Who went on to something else stays there.
+            if (!told) app.select({project:project.id,session:id});
         } catch (error) { app.failed(error); }
     }
 
@@ -197,7 +182,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return {failed:false,text:expired ? "로그인 만료됨 · 다음에 쓸 때 갱신" : "로그인 저장됨"};
     }
     const elsewhere = (runtime: Runtime) => h("p",{class:"ui-quiet"},"이 컴퓨터에서 " + names[runtime] + " CLI로 다시 로그인하세요.");
-    const left = (usage?: Remaining) => usage ? remainingUsage(usage,warning) : h("span",{class:"ui-quiet"},"사용량을 아직 확인하지 않음");
+    const left = (usage?: Remaining) => usage ? remainingUsage(usage,accounts.value()?.warning ?? usualLimit)
+        : h("span",{class:"ui-quiet"},"사용량을 아직 확인하지 않음");
 
     function accountItem(data: List, profile: Profile, account: Account, index: number) {
         const {failed,text} = health(account), ready = account.state === "ready", trouble = !ready || failed;
@@ -214,7 +200,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const limit = account.limit && "자동 선택에서 제외됩니다" + (account.limit.until ? " · " + timeText(account.limit.until) + "까지" : "") + ".";
         const origin = [ready && !failed && text,account.sources.map(place).join(", ") || "로그인 위치 없음",account.renewal && renewals[account.renewal]];
         return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(trouble || account.limit ? "wait" : "good"),h("b",{},account.alias),
-            h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 실행 중" : "")),status,
+            h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label : "")),status,
             h("span",{class:"acct-grow"}),
             fresh ? button("새 로그인 사용",use,{data:{key:"use:" + key}})
                 : signInAt && trouble && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
@@ -270,12 +256,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
     function draw() {
-        if (disposed || !visible) return;
-        const shown = failed === undefined ? undefined : explain(failed);
-        problem.replaceChildren(...shown ? [notice(shown,{again:reload,check:reload})] : []);
-        if (!list) return content.replaceChildren(...shown ? [] : [loading()]);
-        if (content.querySelector(".ui-menu:popover-open")) return;
-        const data = list, free = data.logins.filter(l => !l.account), wanted: HTMLElement[] = [];
+        const now = accounts.value();
+        if (!now || content.querySelector(".ui-menu:popover-open")) return;
+        const {data,warning} = now, free = data.logins.filter(l => !l.account), wanted: HTMLElement[] = [];
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
             const key = JSON.stringify(about);
             if (cards.get(id)?.key !== key) cards.set(id,{key,element:build()});
@@ -294,25 +277,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         for (const [id,{element}] of cards) if (!element.isConnected && !wanted.includes(element)) cards.delete(id);
         if (held && !held.isConnected) refocus(held);
     }
-    const off = app.onEvents(["account.changed","session.started","session.ended"],() => {
-        stale = true;
-        if (visible) void load("accountList");
-    });
-    return {
-        setVisible(next) {
-            if (visible === next) return;
-            visible = next;
-            question.setVisible(next);
-            if (!next) {
-                stopLoading();
-                stale = true;
-                return;
-            }
-            draw();
-            if (stale) void reload();
-        },
+    return reading.panel({
+        setVisible:question.setVisible,
         setScope(next) { scope = next; },
         dirty:() => editing > 0,
-        dispose() { disposed = true; question.dispose(); stopLoading(); off(); page.remove(); },
-    };
+        dispose() {
+            question.dispose();
+            page.remove();
+        },
+    });
 };

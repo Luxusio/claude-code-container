@@ -3,15 +3,15 @@
 .dash-bar>.ui-input{flex:0 1 210px}.dash-switch{display:flex;align-items:center;gap:2px}
 .dash-end{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
 .dash-note{flex:none;margin:0;padding:8px 12px 0}
-.dash-main{position:relative;flex:1;min-height:0;overflow:auto;padding:12px}.dash-main>.ui-notice{max-width:560px}
+.dash-main{position:relative;flex:1;min-height:0;overflow:auto;padding:12px}.dash-root>div>:is(.ui-notice,.ui-empty){max-width:560px;margin:12px}
 .dash-grid{position:relative;display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-auto-rows:64px;gap:10px}
 .dash-widget{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--bg-bar)}
 .dash-widget:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .dash-widget>header{flex:none;display:flex;align-items:center;min-height:36px;padding:2px 6px 2px 14px;font-weight:600}.dash-widget>header>.ui-clip{flex:1}
-.dash-body{flex:1;min-height:0;overflow:auto;padding:0 6px 6px}.dash-body>.ui-empty{padding:6px 8px}
-.dash-body>.ui-notice{margin:2px 6px}
+.dash-body{flex:1;min-height:0;overflow:auto;padding:0 6px 6px}.dash-body .ui-empty{padding:6px 8px}
+.dash-body>div>.ui-notice{margin:2px 6px}
 /* The drawing of the relations stands on the widget, not on a ground of its own. */
-.dash-body>div:has(>svg){background:none}
+.dash-content>div:has(>svg){background:none}
 .dash-edit .dash-widget>header{cursor:grab;touch-action:none;user-select:none;background:var(--hover)}
 .dash-edit .dash-moving{z-index:2;opacity:.85;outline:2px solid var(--focus)}
 .dash-handle{position:absolute;right:0;bottom:0;width:var(--target);height:var(--target);cursor:nwse-resize;touch-action:none}
@@ -35,7 +35,6 @@
 .dash-list li{display:flex;gap:9px;padding:6px 2px;border-bottom:1px solid var(--border-faint);overflow-wrap:anywhere}.dash-list li>div{min-width:0}
 .dash-list li:last-child{border:0}.dash-list .ui-dot{margin-top:6px}.dash-list code{color:var(--text-code);font:var(--size-small) var(--mono)}
 .dash-sample{max-height:420px;overflow:auto;padding:10px;border:1px solid var(--border);border-radius:var(--radius-card)}.dash-sample .dash-scheme{height:260px;min-height:0}
-.dash-file{max-width:690px;padding:12px clamp(12px,3vw,36px)}.dash-file h2{margin:0 0 4px;font-size:var(--size-head)}.dash-file>p{margin:0 0 14px}
 .dash-scheme{display:flex;gap:6px;height:60vh;min-height:300px}
 .dash-split{display:flex;gap:6px;min-width:0;min-height:0}.dash-split[data-split=column]{flex-direction:column}
 .dash-group{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;min-width:0;min-height:0;padding:8px;overflow:auto;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg-bar)}
