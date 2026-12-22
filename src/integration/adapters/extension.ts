@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
 import { leadingValues, leadsElsewhere, webAddress, withoutLogin } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
-import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
+import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue,
+    type MergeRequest, type Source } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
@@ -32,24 +34,33 @@ export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Where these settings lead, as far as the extension tells now: its web addresses, and what else decides it, such as a host name
  *  or a marked site. The secrets are bound to both. A login in an address is no part of it. */
 export function leadOf({settings}: AddedKind, entered: Record<string,Value> = {}): Pick<Connection,"baseUrl" | "place" | "service"> {
     const web = settings.filter(s => webAddress(s,entered[s.key]) !== undefined), others = settings.filter(s => !web.includes(s));
     const text = (values: [string,string][]) => values.length ? JSON.stringify(values) : undefined;
-    return {
-        baseUrl:web.map(s => webAddress(s,entered[s.key])).join(" "),
-        place:text(leadingValues(others,entered)),
-        service:text(leadingValues(others,entered,true)),
-    };
+    const baseUrl = web.map(s => webAddress(s,entered[s.key])).join(" "), certain = text(leadingValues(others,entered,true));
+    return {baseUrl,place:text(leadingValues(others,entered)),service:baseUrl || certain ? digest(JSON.stringify([baseUrl,certain])) : undefined};
 }
-export const sameLead = (a: Pick<Connection,"baseUrl" | "place" | "service">, b: typeof a) =>
-    a.baseUrl === b.baseUrl && a.place === b.place && a.service === b.service;
-/** For the entries of `Connection.past`. While the extension is off, the names and values of the settings still tell some. */
-export function tellingSettings(kind: AddedKind | undefined, {settings = {},service}: Connection): string[] {
-    const declared = kind?.settings ?? Object.keys(settings).map(key => ({key,type:"text" as const}));
-    const then = service === undefined ? [] : JSON.parse(service) as [string,string][];
-    return [...then,...leadingValues(declared,settings,true)].map(([key]) => key);
+/** What the extension declares now decides where a connection leads and which of its values are secrets.
+ *  `became`: those that were an ordinary setting until now. Only values that were declared as such are ever stored in `settings`. */
+export function declared(kind: AddedKind, c: Connection): {connection: Connection; became: Record<string,string>} {
+    const isSecret = (key: string) => kind.settings.some(s => s.key === key && s.type === "secret");
+    const open = (all: Record<string,Value>) => Object.fromEntries(Object.entries(all).filter(([key]) => !isSecret(key)));
+    const became = Object.fromEntries(Object.entries(c.settings ?? {}).flatMap(([key,value]) => isSecret(key) && value !== "" ? [[key,String(value)]] : []));
+    const settings = open(c.settings ?? {}), past = c.past?.map(p => ({...p,settings:open(p.settings)}));
+    return {connection:{...c,settings,past,...leadOf(kind,settings),repositories:kind.provider !== undefined},became};
+}
+/** What the user made of a connection. Its assignments keep their name while it leads to the same service, and get it back with that service. */
+export function withValues(kind: AddedKind, next: Connection, before: Connection | undefined): Connection {
+    const {connection} = declared(kind,next), {id,settings = {},service} = connection;
+    const known: Source[] = before?.kind !== next.kind ? [] : [{source:before.source ?? id,settings:before.settings ?? {}},...before.past ?? []];
+    const same = known.find(k => leadOf(kind,k.settings).service === service);
+    // All values, because nobody knows whether one that is not marked names the service too.
+    const values = JSON.stringify(Object.entries(settings).sort(([a],[b]) => a < b ? -1 : 1));
+    const source = same?.source ?? (service === undefined ? id : digest(values)), past = known.filter(k => k.source !== source);
+    return {...connection,source,past:past.length ? past : undefined};
 }
 /** The values that the user entered, checked. */
 export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
@@ -119,6 +130,7 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
             if (error instanceof IntegrationError) throw error;
             const {code = "",message = "",retryAt} = error as {code?: string; message?: string; retryAt?: unknown};
             // The extension may write a login in any form, for example encoded, so nothing of its text is passed on.
+            // Those of the whole extension are not checked for a login.
             const text = kind.settings.some(s => withoutLogin(s,settings[s.key]) !== undefined)
                 ? "주소에 로그인 정보가 들어 있어 확장이 알린 오류 내용은 표시하지 않습니다. 주소에서 로그인 정보를 빼고 저장하세요."
                 : plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);

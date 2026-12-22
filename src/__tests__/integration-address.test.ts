@@ -1,9 +1,8 @@
 import { expect, it } from "vitest";
 import { leadingValues, leadsElsewhere, webAddress, withoutLogin, type Placed } from "../automation/domain/index.js";
-import { decided, digest, pastWithout, scrubbed, settingsWithLogin } from "../integration/adapters/disclosure.js";
-import type { AddedKind } from "../integration/adapters/extension.js";
+import { declared, withValues, type AddedKind } from "../integration/adapters/extension.js";
 import { serviceAddress } from "../integration/adapters/http.js";
-import type { Connection, Past } from "../integration/domain/index.js";
+import type { Connection } from "../integration/domain/index.js";
 
 const text = (key: string, more: Partial<Placed> = {}): Placed => ({key,type:"text",...more});
 const login = "bob:pa55word@";
@@ -45,39 +44,29 @@ it.each(["https://" + login + "one.example","https://bob@one.example","https://b
 });
 
 const kindWith = (...settings: Placed[]) => ({kind:"x.y/z",extension:"x.y",title:"X",settings:settings.map(s => ({...s,title:s.key}))}) as AddedKind;
-const connection = (settings: Connection["settings"], more: Partial<Connection> = {}): Connection =>
-    ({id:"1",kind:"x.y/z",name:"X",baseUrl:"",settings,...more});
-it("decides once what the page gets, and keeps nothing that became secret", () => {
-    const before = connection({url:"https://" + login + "one.example",token:"OLD",gone:"?"});
-    const {connection:now,became} = decided(kindWith(text("url"),{key:"token",type:"secret"}),before);
-    expect(now).toMatchObject({baseUrl:"https://one.example",shown:{url:"https://one.example"}});
-    // The service still needs the login, until the user corrects it.
-    expect(now.settings).toEqual({url:"https://" + login + "one.example",gone:"?"});
-    expect([became,settingsWithLogin(now)]).toEqual([{token:"OLD"},["url"]]);
-    // What a later version does not declare any more stays as it was decided.
-    expect(decided(kindWith(),now).connection.shown).toEqual({url:"https://one.example"});
+const address = "https://one.example", plain = kindWith(text("url"),{key:"tenant",type:"number"},text("token"));
+const marked = kindWith(text("url"),{key:"tenant",type:"number",address:true},{key:"token",type:"secret"});
+const made = (settings: Connection["settings"], before?: Connection, kind = plain) =>
+    withValues(kind,{id:"1",kind:"x.y/z",name:"X",baseUrl:"",settings},before);
+it("moves what became a secret out of the values, also of those of before", () => {
+    const first = made({url:address,token:"OLD",gone:"?"}), second = made({url:"https://two.example",token:"NEWER"},first);
+    const {connection,became} = declared(marked,second);
+    expect(became).toEqual({token:"NEWER"});
+    expect(connection).toMatchObject({baseUrl:"https://two.example",settings:{url:"https://two.example"},past:[{source:first.source,settings:{url:address,gone:"?"}}]});
+    expect(JSON.stringify(connection)).not.toMatch(/OLD|NEWER/);
+    expect(declared(marked,connection)).toEqual({connection,became:{}});
 });
-it("keeps only the hash of an address that held a login or a secret", () => {
-    const plain = kindWith(text("url"),text("hook_url")), secret = kindWith(text("url"),{key:"hook_url",type:"secret"});
-    const old = "https://one.example https://hook.example/S3CRET";
-    const before = connection({url:"https://one.example",hook_url:"https://hook.example/S3CRET"},{baseUrl:old});
-    const {connection:now} = decided(secret,before), past = pastWithout(before,now,() => secret)!;
-    expect(past).toEqual([{kind:"x.y/z",baseUrl:"",name:digest(old),settings:{},unknown:[]}]);
-    expect(pastWithout(before,decided(plain,connection({url:"https://two.example"})).connection,() => plain)![0].baseUrl).toBe(old);
-    const named: Past = {kind:"x.y/z",baseUrl:"",service:JSON.stringify([["host",login + "one"]]),settings:{host:login + "one"}};
-    expect(scrubbed(named,connection({}),() => kindWith(text("host")))).toMatchObject({baseUrl:"",name:expect.any(String),settings:{host:"one"}});
-    // While the extension is off nobody knows what an earlier CCC stored.
-    const unknown = pastWithout(connection({a:"b"},{baseUrl:old}),{id:"1",kind:"gitlab",name:"X",baseUrl:"https://x.example"},() => undefined);
-    expect(JSON.stringify(unknown)).not.toContain("example");
-});
-it("keeps only the hash of an address whose setting is not declared any more", () => {
-    const old = "https://" + login + "one.example", renamed = kindWith(text("url")), kindOf = () => renamed;
-    const before = connection({address:old},{baseUrl:old}), {connection:now} = decided(renamed,before);
-    const past = pastWithout(before,now,kindOf);
-    expect(past).toMatchObject([{baseUrl:"",name:digest(old)}]);
-    expect(JSON.stringify(past)).not.toContain("pa55word");
-    // An earlier version of this rule kept it, and nothing else tells of the login any more.
-    const kept: Past = {kind:"x.y/z",baseUrl:"https://two.example " + old,settings:{address:old}};
-    expect(scrubbed(kept,connection({url:"https://one.example"}),kindOf))
-        .toMatchObject({baseUrl:"",name:digest(kept.baseUrl),settings:{address:"https://one.example"}});
+it("names the assignments of a connection anew only when the user leads it to another service", () => {
+    const first = made({url:address,tenant:1,token:"a"});
+    expect(made({url:address,tenant:1,token:"b"},first).source).toBe(first.source);
+    // An update tells tenants apart. That alone is no change of the user.
+    const {connection:updated} = declared(marked,first);
+    expect(updated.service).not.toBe(first.service);
+    expect(updated.source).toBe(first.source);
+    let now = updated;
+    for (let i = 0; i < 5; i++) for (const tenant of [2,3,1]) now = made({url:address,tenant,note:String(i)},now,marked);
+    expect(now.source).toBe(first.source);
+    expect(now.past).toHaveLength(2);
+    // Connections without any address say nothing about their service.
+    expect([made({tenant:1}).source,made({tenant:1}).service]).toEqual(["1",undefined]);
 });

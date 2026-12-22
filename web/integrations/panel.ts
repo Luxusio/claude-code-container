@@ -1,5 +1,5 @@
 import "./panel.css";
-import type { App, PanelModule } from "../app/contract";
+import type { App, PanelModule, Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, tabs } from "../ui";
 import { connectionsView } from "./connections";
@@ -17,8 +17,14 @@ export interface Attempt {
     /** What tells whether it took effect. By default the state is read again. */
     check?(): unknown;
 }
+/** What only looks. It ends with the panel, so nothing that changes something belongs here. */
+type Reading = "integrationState" | "integrationIssues" | "integrationMergeRequests" | "integrationConnectionTest" | "integrationPreview"
+    | "integrationRepositories" | "projectList";
 export interface Host {
-    request<T>(action: string, params?: object): Promise<T>;
+    request<T>(action: Reading, params?: object): Promise<T>;
+    change: App["change"];
+    /** Changes something and says how it ended, also when the user looks at something else by then. */
+    carryOut<T>(about: string, done: string, run: (send: Send) => Promise<T>): Promise<T>;
     /** Runs a user action and shows its failure. Undefined after a failure. */
     act<T>(work: () => Promise<T>, attempt?: Attempt): Promise<T | undefined>;
     /** What the user can correct before anything is sent. */
@@ -48,6 +54,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
     async function reload() { stale = true; await load(); }
     const host: Host = {
         request:(action,params) => app.request(action,params,ending.signal),
+        change:asked => app.change(asked),
+        async carryOut(about,done,run) {
+            const {value,told} = await app.change({about,done:() => done,run});
+            if (!told) app.say(done);
+            return value;
+        },
         async act(work,attempt) {
             attempt?.place?.replaceChildren();
             try { return await work(); }

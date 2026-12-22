@@ -30,7 +30,7 @@ const many = Array.from({length:40},(_,i) => {
     return {id:"r" + i,connection:jira,key:"AB-" + (i + 1),title:i % 5 ? "이슈 " + (i + 1) : long,origin:"auto",at:now - i,...(reason ? {reason} : {}),plan,
         checkouts:i % 3 ? [] : [{repository:"app",checkout:"gone",branch:"feature/AB-" + (i + 1),base:"develop"}],...rest};
 });
-const issues = many.slice(0,20).map(r => ({id:r.id,key:r.key,title:r.title,url:"https://jira.example.com/browse/" + r.key,status:"진행 중",
+const issues = many.slice(0,20).map(r => ({record:r.id,key:r.key,title:r.title,url:"https://jira.example.com/browse/" + r.key,status:"진행 중",
     fields:{fixVersions:["TMF 5.1"]},decision:{state:"ready",plan,explanation:["모든 값 → 기준 브랜치 develop"]}}));
 const refused = {status:502,body:{code:"login",kind:"outside",message:"Jira의 토큰이 거부되었습니다. 토큰을 확인하세요."}};
 /** Name, state of the server, tab, and what the user does there. */
@@ -53,11 +53,6 @@ const views = [
         connections:[added,{...added,id:randomUUID(),name:long.slice(0,120),saved:["token"]}]},"연결",
         async p => { await p.getByRole("button",{name:"수정"}).first().click(); }],
     ["extension-off",{...base,connections:[{...added,token:false}]},"연결"],
-    ["login",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],connections:[{...added,saved:["token"],login:["settings.host"]}]},"연결",
-        async p => { await p.getByRole("button",{name:"수정"}).click(); }],
-    ["login-refused",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],connections:[added,{...added,id:randomUUID(),name:"Forge 2",saved:["token"],
-        login:["settings.host"],problem:"이 주소의 같은 이슈를 다른 연결에서 이미 시작했습니다. 그 연결을 사용하세요."}]},"연결",
-        async p => { await p.getByText("이 연결은 삭제하세요").waitFor(); }],
     ["issues",{...base,connections:[own],watches:[{...watch,status:{at:now,count:20,complete:true}}],records:many,mapping},"이슈",
         async p => { await p.getByText("이슈 20").first().waitFor(); }],
     ["mapping",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],connections:[own,added],watches:[watch],mapping},"솔루션 매핑"],
