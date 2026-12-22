@@ -1,0 +1,138 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import ts from "typescript";
+import { expect, it } from "vitest";
+import { kindOf } from "../failure/domain/index.js";
+
+const web = join(import.meta.dirname,"../../web");
+/** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
+ *  Take an area off when it is migrated. Never add one. */
+const notMigrated = ["accounts","app","automation","dashboard","environments","extensions","files","git","graph","integrations","messages",
+    "repositories","sessions","system","terminal"];
+const mostAreas = 15;
+
+type Files = Map<string,string>;
+const all: Files = new Map(readdirSync(web,
+    {recursive:true,encoding:"utf8"}).map(f => f.split("\\").join("/")).filter(f => /\.(ts|css)$/.test(f)).map(f => [f,readFileSync(join(web,f),"utf8")]));
+const areaOf = (file: string) => file.split("/")[0];
+
+/** Names that belong to web/ui, also under the names the panels gave them. */
+const partNames = new Set(("button iconButton icon input select toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
+    + "row effects empty loading spinner section details table h el element").split(" "));
+const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/i;
+
+/** What a panel must not bring itself. */
+function own(file: string, text: string): string[] {
+    const found: string[] = [];
+    if (file.endsWith(".css")) return color.test(text.replace(/\/\*[\s\S]*?\*\//g,"").replace(/url\([^)]*\)/g,"")) ? ["color"] : [];
+    const isFunction = (node?: ts.Node) => !!node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
+    const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "createElement") {
+            const [tag] = node.arguments;
+            if (!(ts.isStringLiteralLike(tag) && tag.text === "iframe")) found.push("createElement");
+        }
+        if (ts.isFunctionDeclaration(node) && node.name && partNames.has(node.name.text)) found.push("part " + node.name.text);
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && partNames.has(node.name.text)
+            && isFunction(node.initializer)) found.push("part " + node.name.text);
+        // At least three entries, and at least half of them, are codes of failures with sentences.
+        if (ts.isObjectLiteralExpression(node)) {
+            const entries = node.properties.filter(ts.isPropertyAssignment).map(p => [ts.isStringLiteralLike(p.name) || ts.isIdentifier(p.name)
+                ? p.name.text : "",p.initializer] as const);
+            const codes = entries.filter(([name,value]) => kindOf(name) && ts.isStringLiteralLike(value));
+            if (codes.length >= 3 && codes.length * 2 >= entries.length) found.push("texts for codes");
+        }
+        if (ts.isPropertyAccessExpression(node) && node.name.text === "message"
+            && /^(error|\(error as .*\))$/.test(node.expression.getText())) found.push("error.message");
+        if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) && color.test(node.text)) found.push("color");
+        ts.forEachChild(node,visit);
+    };
+    visit(ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true));
+    return found;
+}
+
+function imports(file: string, text: string, files: Files): string[] {
+    return ts.preProcessFile(text).importedFiles.map(i => i.fileName).filter(f => f.startsWith(".")).map(f => {
+        const path = join(dirname(file),f).split("\\").join("/").replace(/\.js$/,"");
+        return [path + ".ts",path + "/index.ts",path].find(p => files.has(p)) ?? path;
+    });
+}
+/** 1 atoms, 2 molecules, 3 parts of a domain, 4 panels. */
+const layerOf = (file: string) => file.startsWith("ui/atoms/") || file === "ui/element.ts" ? 1 : file.startsWith("ui/molecules/") ? 2
+    : file.startsWith("ui/") ? 2 : file.split("/")[1] === "parts" ? 3 : 4;
+/** Imports that go up, or from the parts of a domain to something that is no part. */
+function upwards(files: Files): string[] {
+    const found: string[] = [];
+    for (const [file,text] of files) {
+        const layer = layerOf(file);
+        if (layer === 4 || !file.endsWith(".ts")) continue;
+        for (const target of imports(file,text,files)) {
+            const shared = target.startsWith("../src/") && /\/domain\//.test(target) && layer === 3;
+            if (!shared && (target.startsWith("..") || layerOf(target) > layer)) found.push(file + " -> " + target);
+        }
+        if (layer === 3 && /\bfetch\(|\.request[(<]/.test(text)) found.push(file + " makes a request");
+    }
+    return found;
+}
+/** Domains whose parts use each other in a circle. */
+function circles(files: Files): string[] {
+    const uses = new Map<string,Set<string>>();
+    for (const [file,text] of files) if (layerOf(file) === 3 && file.endsWith(".ts"))
+        for (const target of imports(file,text,files)) if (layerOf(target) === 3 && areaOf(target) !== areaOf(file)) uses.set(areaOf(file),
+            (uses.get(areaOf(file)) ?? new Set()).add(areaOf(target)));
+    const reach = (from: string, seen = new Set<string>()): Set<string> => {
+        for (const next of uses.get(from) ?? []) if (!seen.has(next)) reach(next,seen.add(next));
+        return seen;
+    };
+    return [...uses.keys()].filter(area => reach(area).has(area)).sort();
+}
+
+it("panels bring no parts, colors or texts for failures of their own", () => {
+    const areas = new Map<string,string[]>();
+    // The editor library, the parts themselves and the page that shows them for development.
+    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && file !== "app/tokens.css") {
+        // The one place that interprets failures, and its texts.
+        const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"] : [];
+        const list = own(file,text).filter(f => !allowed.includes(f));
+        areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
+    }
+    expect([...areas].filter(([area]) => !notMigrated.includes(area)).flatMap(([,list]) => list)).toEqual([]);
+    expect(notMigrated.filter(area => !areas.get(area)?.length),"migrated: take them off the list").toEqual([]);
+    expect(notMigrated.length,"the list may only become shorter").toBeLessThanOrEqual(mostAreas);
+});
+
+it("imports go only downwards, and parts of domains have no circle", () => {
+    expect(upwards(all)).toEqual([]);
+    expect(circles(all)).toEqual([]);
+});
+
+it("the shipped page has no trace of the gallery", () => {
+    for (const [file,text] of all) if (areaOf(file) !== "gallery" && file.endsWith(".ts")) expect(imports(file,text,
+        all).filter(f => areaOf(f) === "gallery"),file).toEqual([]);
+    const assets = join(web,"../dist/web/assets");
+    if (existsSync(assets)) for (const name of readdirSync(assets).filter(f => /\.(js|css)$/.test(f))) expect(readFileSync(join(assets,name),"utf8"),
+        relative(web,name)).not.toContain("gallery-part");
+});
+
+it("notices each thing that a panel must not bring", () => {
+    const code = (text: string) => own("x/panel.ts",text);
+    expect(code("document.createElement('div')")).toEqual(["createElement"]);
+    expect(code("document.createElement('iframe'); document.createElementNS(space,'svg')")).toEqual([]);
+    expect(code("function button() {} const dialog = () => 1; const row = 5; const rows = () => 1")).toEqual(["part button","part dialog"]);
+    expect(code("const css = `.x{color:#fff}` + `${a} rgb(1,2,3) ${b}`")).toEqual(["color","color"]);
+    expect(code("const link = '#p/1', label = '이슈 #12'")).toEqual([]);
+    expect(code("const t = {busy:'x',changed:'y',conflict:'z',other:'w'}")).toEqual(["texts for codes"]);
+    expect(code("const t = {question:'a',approval:'b',conflict:'c',limit:'d',completed:'e',failed:'f',unknown:'g'}")).toEqual([]);
+    expect(code("say((error as Error).message); say(error.message); say(commit.message)")).toEqual(["error.message","error.message"]);
+    expect(own("x/a.css","/* #fff */ .x{color:var(--text)}")).toEqual([]);
+    expect(own("x/a.css",".x{color:#fff}")).toEqual(["color"]);
+});
+
+it("notices imports that go up and circles", () => {
+    const files = new Map(Object.entries({"ui/atoms/a.ts":"import '../molecules/m'",
+        "ui/molecules/m.ts":"import '../atoms/a'; import '../../git/parts/g'",
+        "git/parts/g.ts":"import '../../ui/index'; import '../../inbox/parts/i'; import '../panel'",
+        "inbox/parts/i.ts":"import '../../git/parts/g'; app.request('x')","git/panel.ts":"import './parts/g'","ui/index.ts":""}));
+    expect(upwards(files)).toEqual(["ui/atoms/a.ts -> ui/molecules/m.ts","ui/molecules/m.ts -> git/parts/g.ts","git/parts/g.ts -> git/panel.ts",
+        "inbox/parts/i.ts makes a request"]);
+    expect(circles(files)).toEqual(["git","inbox"]);
+});

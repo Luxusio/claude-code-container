@@ -1,7 +1,8 @@
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
-import type { App, PanelEntry, Scope } from "./contract";
-import { confirm } from "./dialogs";
+import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
+import { explain, setBuild } from "./errors";
+import { confirm, notice, toast } from "../ui";
 import type { Dock } from "./dock";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
@@ -18,9 +19,10 @@ import { workspacePanels } from "./workspace";
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
-const store = createStore(connection,events,error => { if (connection.online()) app.say((error as Error).message,"error"); });
+const store = createStore(connection,events,error => { if (connection.online()) app.failed(error); });
 
 const message = h("span",{id:"status",class:"clip"}), alert = h("div",{id:"alert",hidden:true});
 message.setAttribute("role","status");
@@ -44,6 +46,17 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
+    failed(error,{again,check} = {}) {
+        const shown = explain(error);
+        if (!shown) return;
+        const {next} = shown;
+        // The same failure does not pile up.
+        const close: () => void = toast(notice(shown,{
+            again:again && (() => { close(); return again(); }),
+            check:check && (() => { close(); return check(); }),
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+        }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
+    },
     // Never moves the focus: the user may be typing or composing somewhere else.
     say(text,kind = "info") {
         clearTimeout(quiet);
@@ -57,7 +70,14 @@ const app: App = {
 };
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
-const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
+const failed = (error: unknown) => app.failed(error);
+/** Nobody handled it. An answer of the server keeps its kind, and without a server the footer says so. */
+const unhandled = (error: unknown) => { if (!(error instanceof RequestError && error.code === "offline")) app.failed(error); };
+window.addEventListener("unhandledrejection",event => unhandled(event.reason));
+window.addEventListener("error",event => {
+    // The browser only says that it draws the rest a moment later.
+    if (!event.message.startsWith("ResizeObserver loop")) unhandled(event.error);
+});
 const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
 

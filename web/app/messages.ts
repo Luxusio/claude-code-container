@@ -1,4 +1,5 @@
-const known: Record<string,string> = {
+/** Texts for codes that mean the same everywhere. */
+export const known: Record<string,string> = {
     offline:"CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
@@ -54,12 +55,19 @@ const known: Record<string,string> = {
     "file-binary":"UTF-8 텍스트 파일만 편집할 수 있습니다.",
     "image-type":"PNG, JPEG, GIF, WebP 이미지만 붙여넣을 수 있습니다.",
     "image-large":"20 MB 이하의 이미지만 붙여넣을 수 있습니다.",
+    "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
+    "request-large":"요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있습니다.",
+    disk:"디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인하세요.",
+    busy:"다른 CCC 작업이 끝나지 않았습니다. 잠시 뒤 다시 시도하세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 실행 중인지 확인하세요.",
 };
-/** The core answers in English with stable codes. A Korean message is more exact than ours, and an unknown code keeps its text. */
+export function limitEnd(code: string, details: unknown) {
+    const at = code === "account-limit" ? (details as {retryAt?: unknown} | undefined)?.retryAt : undefined;
+    return typeof at === "number" ? " 가장 이른 초기화: " + new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
+}
+/** Only for panels that are not migrated. The others use `explain` of `errors.ts`.
+ *  The core answers in English with stable codes. A Korean message is more exact than ours, and an unknown code keeps its text. */
 export function explain(code: string, message: string, details?: unknown) {
     if (/[가-힣]/.test(message)) return message;
-    const at = code === "account-limit" ? (details as {retryAt?: unknown} | undefined)?.retryAt : undefined;
-    return (known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")"))
-        + (typeof at === "number" ? " 가장 이른 초기화: " + new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "");
+    return (known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")")) + limitEnd(code,details);
 }

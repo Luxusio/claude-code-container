@@ -37,9 +37,10 @@ await sandbox(async t => {
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
         else await l('[data-key="v:' + name + '"]').click();
     };
-    const ready = {dashboard:".dash-widget .dash-row",graph:".dash-canvas .node",inbox:".dash-card","settings-file":".dash-main h2"};
+    const ready = {dashboard:".dash-widget .dash-row",graph:".dash-canvas .node",inbox:".inbox-card","settings-file":".dash-main h2"};
     /** What the style sheets decide about every element of the shown panel. */
-    const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).flatMap(r => [r,...r.querySelectorAll("*")]).map(e => {
+    const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.inbox")].filter(r => r.offsetParent).flatMap(r => [r,
+        ...r.querySelectorAll("*")]).map(e => {
         const s = getComputedStyle(e), b = e.getBoundingClientRect();
         return [e.tagName,e.getAttribute("class"),s.display,s.position,s.padding,s.margin,s.borderWidth,s.backgroundColor,s.color,s.font,s.flex,s.gridTemplateColumns,s.visibility,Math.round(b.width),Math.round(b.height)].join("|");
     }));

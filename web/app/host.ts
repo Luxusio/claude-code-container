@@ -1,8 +1,10 @@
 import { RequestError, type App, type Panel, type PanelEntry, type Scope } from "./contract";
-import { h } from "./dom";
+import { button, h, loading as loadingPart, notice } from "../ui";
+import { explain } from "./errors";
 import { load as loadPart, page } from "./page";
 
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
+ *  An error inside of it is reported and stays inside. The panel keeps what the user wrote there.
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again. */
 export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElement, app: App, scope: Scope) {
     const life = new AbortController();
@@ -11,6 +13,10 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     let visible = false, loading = false, wanted = scope, given = "";
     const missed = new Set<(events: never[], gap: boolean) => void>();
 
+    function safely(run: () => void) {
+        try { run(); }
+        catch (error) { app.failed(error); }
+    }
     const own: App = {
         ...app,
         async request<T>(action: string, params?: object, signal?: AbortSignal) {
@@ -18,7 +24,8 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             if (life.signal.aborted) throw new RequestError("aborted","The panel was closed.");
             return answer;
         },
-        onEvents(types, handle) {
+        onEvents(types, react) {
+            const handle: typeof react = (events,gap) => safely(() => react(events,gap));
             const stop = app.onEvents(types,(events,gap) => { if (visible) handle(events,gap); else missed.add(handle); });
             const remove = () => { stop(); missed.delete(handle); removals.delete(remove); };
             removals.add(remove);
@@ -27,9 +34,9 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     };
     function sync() {
         if (!panel) return;
-        const key = JSON.stringify(wanted);
-        if (visible && key !== given) { given = key; panel.setScope?.(wanted); }
-        panel.setVisible(visible);
+        const {setScope,setVisible} = panel, key = JSON.stringify(wanted);
+        if (visible && key !== given) { given = key; safely(() => setScope?.call(panel,wanted)); }
+        safely(() => setVisible.call(panel,visible));
         if (!visible) return;
         const late = [...missed];
         missed.clear();
@@ -44,7 +51,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     async function load() {
         if (loading || panel || life.signal.aborted) return;
         loading = true;
-        root.replaceChildren(h("p",{class:"empty"},"불러오는 중…"));
+        root.replaceChildren(loadingPart());
         try {
             const module = await loadPart(entry.load);
             if (life.signal.aborted) return;
@@ -55,10 +62,11 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             sync();
         } catch (error) {
             if (life.signal.aborted) return;
-            const offline = error instanceof RequestError;
-            if (offline) whenBack(); else console.error(error);
-            root.replaceChildren(h("div",{class:"empty"},h("p",{},offline ? error.message : "화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요."),
-                h("button",{class:"plain",onclick:() => void load()},"다시 시도")));
+            // What a panel started before it failed must not go on.
+            for (const remove of [...removals]) remove();
+            if (error instanceof RequestError && error.code === "offline") whenBack();
+            const shown = explain(error);
+            root.replaceChildren(...(shown ? [h("div",{class:"panel-failed"},notice(shown),h("div",{class:"ui-actions"},button("다시 열기",() => load())))] : []));
         } finally { loading = false; }
     }
     return {
@@ -75,7 +83,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             visible = false;
             life.abort();
             for (const remove of [...removals]) remove();
-            panel?.dispose();
+            safely(() => panel?.dispose());
             panel = undefined;
             root.replaceChildren();
         },

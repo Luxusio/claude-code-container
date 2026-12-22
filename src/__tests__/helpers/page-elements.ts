@@ -1,0 +1,37 @@
+import { vi } from "vitest";
+
+/** As much of a document as the parts in web/ui need to be built and pressed without a browser. What the browser itself
+ *  does (focus, popovers, layout) is checked by scripts/real-tests/ui-parts.mjs. */
+export class StandInElement extends EventTarget {
+    className = ""; dataset: Record<string,string> = {}; children: (StandInElement | string)[] = []; attributes = new Map<string,string>();
+    isConnected = true; hidden = false; style: Record<string,string> = {};
+    constructor(readonly tag: string) { super(); }
+    append(...nodes: (StandInElement | string)[]) { this.children.push(...nodes); }
+    replaceChildren(...nodes: (StandInElement | string)[]) { this.children = nodes; }
+    after() { /* no parent */ }
+    remove() { this.isConnected = false; }
+    setAttribute(name: string, value: string) { this.attributes.set(name,value); }
+    getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+    removeAttribute(name: string) { this.attributes.delete(name); }
+    matches() { return false; }
+    showPopover() { /* nothing is drawn */ }
+    hidePopover() { /* nothing is drawn */ }
+    getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }
+    get textContent(): string { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
+    set textContent(text: string) { this.children = text ? [text] : []; }
+    get all(): StandInElement[] { return this.children.flatMap(c => typeof c === "string" ? [] : [c,...c.all]); }
+    querySelector(selector: string) { return this.all.find(e => e.className.split(" ").includes(selector.slice(1))) ?? null; }
+    /** Presses it like a user. Says whether the browser would go on, for example send the form. */
+    press() {
+        const event = new Event("click",{cancelable:true});
+        (this as unknown as {onclick?(event: Event): void}).onclick?.(event);
+        return !event.defaultPrevented;
+    }
+}
+export function standInPage() {
+    const create = (_space: string, tag = _space) => new StandInElement(tag);
+    vi.stubGlobal("document",{createElement:create,createElementNS:create,body:new StandInElement("body")});
+    vi.stubGlobal("innerWidth",1000);
+    vi.stubGlobal("innerHeight",1000);
+}
+export const inPage = (element: unknown) => element as StandInElement;
