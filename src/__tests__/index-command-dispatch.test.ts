@@ -56,8 +56,8 @@ vi.mock("../workspace/adapters/workspace-cli-container-runtime.js", async origin
     const native = await original<typeof import("../workspace/adapters/workspace-cli-container-runtime.js")>();
     return {
         ...native,
-        createNativeWorkspaceCliContainerRuntime: () => native.createNativeWorkspaceCliContainerRuntime(
-            (...args) => fixture.removalRunner(...args), "docker",
+        createNativeWorkspaceCliContainerRuntime: (_runner?: unknown, _cli?: string, force?: boolean) => native.createNativeWorkspaceCliContainerRuntime(
+            (...args) => fixture.removalRunner(...args), "docker", force,
         ),
     };
 });
@@ -187,6 +187,7 @@ beforeEach(() => {
             fixture.removalTrace.push("inventory");
             return { status: 0, stdout: "base\nbase--p--work\nunrelated\n" };
         }
+        if (args[0] === "diff") return { status: 0, stdout: "" };
         if ((args[0] === "stop" || args[0] === "rm") && ["base-native-id", "profile-native-id"].includes(args[1])) {
             fixture.removalTrace.push(`${args[0]}:${args[1]}`); return { status: 0 };
         }
@@ -527,7 +528,9 @@ describe("actual CLI workspace removal composition", () => {
         expect(fixture.removalRunner.mock.calls.map(call => call.slice(0, 2))).toEqual([
             ["docker", ["ps", "-a", "--format", "{{.Names}}"]],
             ["docker", ["stop", "base-native-id"]],
+            ["docker", ["diff", "base-native-id"]],
             ["docker", ["rm", "base-native-id"]],
+            ["docker", ["diff", "profile-native-id"]],
             ["docker", ["rm", "profile-native-id"]],
         ]);
         expect(console.error).not.toHaveBeenCalled();
@@ -607,11 +610,27 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(fixture.removalWorkspace).toHaveBeenCalledOnce();
         expect(fixture.removalRunner.mock.calls.map(call => call[1])).toEqual([
-            ["ps", "-a", "--format", "{{.Names}}"], ["stop", "base-native-id"], ["rm", "base-native-id"],
+            ["ps", "-a", "--format", "{{.Names}}"], ["stop", "base-native-id"], ["diff", "base-native-id"], ["rm", "base-native-id"],
         ]);
         expect(outwardTrace()).toEqual(["stdout:Removing workspace @feature...", "stderr:Error: Failed to remove workspace container.", "exit:1"]);
         expect(fixture.removalStranded).not.toHaveBeenCalled();
         expectOneFailureExit();
+    });
+
+    it("keeps a container with work that cannot be moved, and removes it with -f", async () => {
+        const ordinary = fixture.removalRunner.getMockImplementation()!;
+        fixture.removalRunner.mockImplementation((command: string, args: string[], options: unknown) => {
+            if (args[0] === "diff") return { status: 0, stdout: "A /home/ccc/.ccc-session-1\n" };
+            if (args[0] === "start" || args[0] === "container") return { status: 1, stdout: "" };
+            return ordinary(command, args, options);
+        });
+        await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
+        expect(fixture.removalTrace).not.toContain("rm:base-native-id");
+        expect(outwardTrace().join("\n")).toContain("still has work of earlier sessions in /home/ccc/.ccc-session-1. It was not removed. "
+            + "Copy what you need out of it, then remove it with `docker rm base-native-id`.");
+        await run(["@feature", "rm", "-f"]);
+        expect(fixture.removalTrace).toContain("rm:base-native-id");
+        expect(outwardTrace().join("\n")).toContain("This work is removed with the container.");
     });
 
     it("keeps ownership failure prose and the force restriction in the outward CLI", async () => {
@@ -637,7 +656,7 @@ describe("actual CLI workspace removal composition", () => {
             "stderr:Error: stranded registry unavailable", "exit:1",
         ]);
         expect(fixture.removalWorkspace).toHaveBeenCalledOnce();
-        expect(fixture.removalRunner).toHaveBeenCalledTimes(4);
+        expect(fixture.removalRunner).toHaveBeenCalledTimes(6);
         expectOneFailureExit();
     });
 
@@ -647,7 +666,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace().slice(-3)).toEqual(["stdout:Workspace removed.", "stderr:Error: terminal formatter failed", "exit:1"]);
         expect(fixture.removalWorkspace).toHaveBeenCalledOnce();
-        expect(fixture.removalRunner).toHaveBeenCalledTimes(4);
+        expect(fixture.removalRunner).toHaveBeenCalledTimes(6);
         expectOneFailureExit();
     });
 
