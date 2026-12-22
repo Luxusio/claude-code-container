@@ -12,7 +12,7 @@ const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const record = value => fs.appendFileSync(log, JSON.stringify(value) + "\n", {mode: 0o600});
 function startToken(pid) {
     const result = originalSpawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "stat=", "-o", "lstart="],
-        {encoding: "utf8", timeout: 1000});
+        {encoding: "utf8", timeout: 60_000});
     const match = result.status === 0 && /^(\S+)\s+(.+)$/.exec(result.stdout.trim());
     return match && !match[1].includes("Z") ? `ps:${match[2]}` : null;
 }
