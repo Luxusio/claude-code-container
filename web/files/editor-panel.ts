@@ -138,7 +138,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             const {code,message} = error as RequestError;
             if (code === "offline" || code === "aborted") return;
-            if (code === "file-missing") return differs(d,null);
+            if (code === "file-missing") {
+                // The user asked for a new file and there is still none. Nothing else on the page would show that.
+                if (decided && d.outside === null)
+                    d.refused = "이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이 있거나 접근 권한이 없는지 확인하세요.";
+                return differs(d,null);
+            }
             if (decided) d.refused = message; else d.message = message;
             draw();
         }

@@ -1,7 +1,7 @@
 // The file list follows what a shell or another program does in the folder, without losing what the user opened there.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-files.cjs
 const assert = require("node:assert/strict");
-const { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -118,6 +118,25 @@ sandbox(async t => {
     await action("recreate").click();
     await status.getByText(/디스크 내용을 확인/).waitFor();
     assert.match(readFileSync(join(one,"locked/e.txt"),"utf8"),/mine /);
+    // A file or a link that leads nowhere stands where the folder was. The server finds no such file, before and after.
+    for (const [folder,block] of [["branch",at => writeFileSync(at,"a file")],["other",at => symlinkSync("nowhere",at)]]) {
+        const path = folder + "/x.txt";
+        mkdirSync(join(one,folder));
+        write(path);
+        await at(folder).click();
+        await edit(path);
+        rmSync(join(one,folder),{recursive:true});
+        block(join(one,folder));
+        await action("recreate").waitFor();
+        assert.equal(await status.locator("span").textContent(),missing);
+        await action("recreate").click();
+        await status.getByText(/상위 폴더/).waitFor();
+        assert.match(await status.textContent(),deleted);
+        rmSync(join(one,folder));
+        await action("recreate").click();
+        await status.getByText(/디스크 내용을 확인/).waitFor();
+        assert.match(readFileSync(join(one,path),"utf8"),/mine /);
+    }
     console.log("PASS the editor tells why it could not overwrite or create a file");
 
     // A long list stays where the user scrolled to while the focus is on a row in it.
