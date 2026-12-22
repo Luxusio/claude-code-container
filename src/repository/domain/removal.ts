@@ -41,14 +41,17 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
 /** Everything that speaks against removing the copy. Empty means that nothing would be lost. */
 export const objections = (facts: RemovalFacts) => checks.filter(([,,applies]) => applies(facts)).map(([code,message]) => ({code,message}));
 
-/** A connected folder below the one to be removed. `alone`: its project has no other. */
-export interface FolderBelow { path: string; name: string; archived: boolean; alone: boolean }
+/** A connected folder below the one to be removed. `recorded` is the path that its project shows, an older one if the folder was
+ *  moved. `alone`: its project has no folder outside of the one to be removed. */
+export interface FolderBelow { path: string; recorded: string; project: string; name: string; archived: boolean; alone: boolean }
 /** What the user can do about them, in the language of the page. The last folder of a project cannot be disconnected. */
 export function releaseFirst(folders: FolderBelow[]) {
     if (!folders.length) return undefined;
-    const listed = folders.slice(0,5).map(f => f.path).join(", ") + (folders.length > 5 ? ` 외 ${folders.length - 5}개` : "");
+    const place = ({path,recorded}: FolderBelow) => path + (recorded === path ? "" : ` (프로젝트에는 옮기기 전 위치 ${recorded})`);
+    const listed = folders.slice(0,5).map(place).join(", ") + (folders.length > 5 ? ` 외 ${folders.length - 5}개` : "");
     const lines = ["이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + listed + ". 먼저 그 폴더의 연결을 해제하세요."];
-    for (const {name,archived} of folders.filter(f => f.alone).slice(0,5))
+    const projects = new Map(folders.filter(f => f.alone).map(f => [f.project,f]));
+    for (const {name,archived} of [...projects.values()].slice(0,5))
         lines.push(`프로젝트 ${name}에는 이 안의 폴더만 있으니, ${archived ? "보관한 이 프로젝트를 복원하고 " : ""}다른 폴더를 먼저 연결한 뒤 해제하세요.`);
     return lines.join(" ");
 }

@@ -198,11 +198,12 @@ describe("finishing on this computer", () => {
 
 describe("a request for several repositories that fails", () => {
     /** The second repository needs a filter of the user that takes a while and then fails. */
-    async function failing(meanwhile: (first: string, projects: ReturnType<typeof client>["projects"], p: string) => void) {
+    async function failing(meanwhile: (first: string, projects: ReturnType<typeof client>["projects"], p: string) => void,
+        open: Parameters<typeof client>[0] = []) {
         const a = repository("a"), b = repository("b");
         writeFileSync(join(b,".gitattributes"),"big filter=late\n");commit(b,"big");
         git(home,"config","--global","filter.late.smudge",`touch ${at("filtering")}; while [ ! -f ${at("go")} ]; do sleep .05; done; exit 1`);git(home,"config","--global","filter.late.clean","cat");git(home,"config","--global","filter.late.required","true");
-        const {projects,repositories} = client(), p = projects.open(a).project.id;
+        const {projects,repositories} = client(open), p = projects.open(a).project.id;
         projects.connect(p,b);
         const [first,second] = repositories.list(p).map(r => r.id);
         const failed = refusal(prepare(repositories,p,{repository:first,mode:"fork",branch:"job"},{repository:second,mode:"fork",branch:"job"}));
@@ -219,6 +220,14 @@ describe("a request for several repositories that fails", () => {
         expect(error).not.toHaveProperty("details.left");
         expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)"),git(b,"branch","--format=%(refname:short)")]).toEqual([false,false,"main","main"]);
         expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2);
+        expect((await repositories.overview(p)).others).toEqual([]);
+    });
+    it("takes everything back while a session runs elsewhere whose folder CCC cannot find", async () => {
+        // As a session of an earlier version: it does not say where it was started.
+        const {a,b,p,repositories,error} = await failing(() => undefined,[{checkouts:[id()],state:"running"}]);
+        expect(error).toMatchObject({code:"git-failed"});
+        expect(error).not.toHaveProperty("details.left");
+        expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)")]).toEqual([false,false,"main"]);
         expect((await repositories.overview(p)).others).toEqual([]);
     });
     it("keeps a folder whose checkout broke off when a file that Git had written was edited", async () => {

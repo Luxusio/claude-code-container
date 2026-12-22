@@ -3,7 +3,7 @@ import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
 import { callAboutListed, fateOfStart, openTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { Hold } from "../../terminal/application/hold.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
 const missing = "No confirmed final provider output. Check the CLI login and project setup.";
@@ -81,12 +81,14 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     return {
         /** `prepare` puts what it takes into the hold. The process may exist although nobody confirmed it.
          *  Then it is followed and can be stopped like any other. */
-        launch(id: string, provider: Provider, finish: Finish, prepare: (hold: Hold) => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>) {
+        launch(id: string, provider: Provider, finish: Finish, prepare: (hold: Hold) => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
+            /** Hears what a terminal owner of an earlier version does not keep. */
+            without?: (left: LaterReferences) => void) {
             const started = new Promise<void>((opened,never) => {
                 const uncertain = () => never(new Uncertain());
                 Hold.during(async hold => {
                     hold.take({opened:() => opened(),never,gone:uncertain,unknown:uncertain});
-                    await openTerminal(owner,{...await prepare(hold),project,client,id},hold);
+                    await openTerminal(owner,{...await prepare(hold),project,client,id},hold,without);
                 },report).catch(() => undefined); // the hold has heard the reason
             });
             const job = handle(id,started);

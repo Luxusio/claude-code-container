@@ -21,6 +21,8 @@ interface Facts {
     path: string; branch: string; head?: string; branchEnd?: BranchEnd; missing: boolean; unpushed: number;
     submoduleWork: string[]; users: string[]; unreadable: string[]; nested: string[];
     files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
+    /** Sessions that may work in the folder: CCC cannot find a folder that they were started with. */
+    unlocated: {title: string; project: string}[];
     objections: {code: string}[];
 }
 /** The folder that a working copy is merged into. */
@@ -402,7 +404,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return {content:{kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},
             next:inGit ? {label:"Git 열기",run:() => openGit(project,folder.checkout)} : undefined};
     }
-    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags}: Facts) {
+    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags,unlocated}: Facts) {
         const ends: Record<BranchEnd,{text: string; tone: Tone}> = {
             deleted:{text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치나 태그에 남아 있습니다.",tone:"wait"},
             kept:{text:branch + " 브랜치는 남습니다.",tone:"good"},
@@ -413,6 +415,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
         if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
+        if (unlocated.length) items.push({tone:"bad",text:"작업 폴더를 찾을 수 없는 세션이 이 폴더에서 작업하고 있을 수 있습니다: "
+            + some(unlocated.map(({title,project}) => title + " (프로젝트 " + project + ")")) + ". 그렇다면 정리하지 말고 먼저 그 세션을 끝내세요."});
         return effects(items);
     }
     const openGit = (project: string | undefined, checkout: string) => app.open("git",{project,checkout});

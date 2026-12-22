@@ -141,9 +141,9 @@ export function createSessions(ports: SessionPorts) {
     }
     /** The only way from here to the terminal owner. `about`: what the title of an earlier session said. */
     function openIn({request,project,refs,hold}: Start, id: string, command: Command, runtime = labelOf(request.runtime), about?: string) {
-        const {client,requestId,cols,rows,title,origin,forkOf} = request;
+        const {client,requestId,cols,rows,title} = request;
         return openTerminal(owner,{project:project.id,client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
-            hold,() => names?.began(project.id,id,{origin,forkOf}));
+            hold,left => names?.began(project.id,id,left));
     }
     /** A runtime or an environment of an extension. */
     async function openContributed(start: Start) {
@@ -169,9 +169,10 @@ export function createSessions(ports: SessionPorts) {
         return openIn(start,id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
     }
     async function openAgent(start: Start, runtime: Provider) {
-        const {request,project,checkout,cwd,folder,others,profile,refs,hold} = start;
+        const {request,project,checkout,cwd,startFolder,folder,others,profile,refs,hold} = start;
         const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn} = request;
-        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
+        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
+            parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const earlier = forkOf ?? resumeOf;

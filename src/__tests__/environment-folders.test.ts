@@ -135,6 +135,30 @@ it("deletes no folder around one whose container runs on", async () => {
     expect((await clean()).removed).toBe(path);
 });
 
+it.each(["connected again","connected again and then disconnected","disconnected"])("deletes no moved worktree whose container runs on, %s", async state => {
+    const {ask,projects} = server(), app = repository("app"), {project:{id:project},checkout:{id:main}} = projects.open(app);
+    const path = join(home,"one"), moved = join(home,"moved");
+    git(app,"worktree","add","-q","-b","one",path);
+    const {id:checkout} = projects.connect(project,path).checkouts[1];
+    // The preparation itself records the folder. Its process and the container are stand-ins.
+    expect((await ask("environmentPrepare",{project,checkout,requestId:randomUUID()})).refused).toBeUndefined();
+    operationStore().update(all => { Object.assign(all[0],{state:"done",phase:"setup"}); });
+    container({state:"running",id,kept:true,claims:[]});
+    git(app,"worktree","move",path,moved);
+    if (state !== "disconnected") projects.connect(project,moved);
+    if (state !== "connected again") projects.disconnect(project,checkout);
+    const {worktrees} = await ask("gitReferences",{project,checkout:main});
+    const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === moved).id};
+    const blocked = async () => (await ask("gitPreview",{project,checkout:main,request})).blocked;
+    expect(await blocked()).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    // The settings show the container that has to be stopped.
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path}]);
+    // A copy that has nothing to do with it is not held up.
+    git(app,"worktree","add","-q","-b","two",path);
+    container({state:"stopped",id,claims:[]});
+    expect(await blocked()).toBeUndefined();
+});
+
 it("tells other features where new sessions run and whether one could start there now", async () => {
     mkdirSync(join(home,"app"));
     mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
