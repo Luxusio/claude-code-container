@@ -4,12 +4,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { realBranch, usedBy } from "./branches.js";
-import { parseWorktrees } from "../domain/porcelain.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { worktreeList } from "./reading.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
 
@@ -40,8 +40,8 @@ async function mainFolder(repo: Repository, path: string) {
     return folder ? resolve(repo.commonDir,folder) : path;
 }
 export async function worktrees(repo: Repository): Promise<Found[]> {
-    const [raw,known,main] = await Promise.all([text(repo,["worktree","list","--porcelain","-z"]),registrations(repo),holds(repo.commonDir)]);
-    return Promise.all(parseWorktrees(raw).map(async (w,i) => {
+    const [list,known,main] = await Promise.all([worktreeList(args => text(repo,args)),registrations(repo),holds(repo.commonDir)]);
+    return Promise.all(list.map(async (w,i) => {
         const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, missing = !existsSync(folder);
         const path = missing ? folder : await realpath(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
         return {id:digest(w.path),path,name:basename(path),main:i === 0,here:path === repo.cwd,head:w.head,...(w.branch ? {branch:w.branch} : {}),
@@ -200,8 +200,9 @@ function wording({code,message}: {code: string; message: string}, {facts,hidden,
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));
         case "unpushed": return blocked("lost-commits",lostText + status?.head);
-        case "submodule-work":
-            return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있거나, 다른 폴더가 이 사본을 사용합니다: " + names(facts.submoduleWork));
+        case "submodule-work": return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있습니다. 먼저 저장하세요: " + names(facts.submoduleWork));
+        case "used-elsewhere":
+            return blocked(code,"다른 폴더가 이 사본 안의 저장소를 사용합니다. 제거하면 그 폴더를 Git으로 쓸 수 없습니다: " + names(facts.users));
         case "not-readable": return blocked(code,"Git이 읽지 못하는 저장소가 안에 있어 무엇이 사라지는지 알 수 없습니다. 제거하지 않습니다: " + names(facts.unreadable));
         case "last-folder": return blocked(code,"프로젝트 " + onlyOf + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
         case "nested": return blocked(code,release ?? "다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + names(facts.nested));
