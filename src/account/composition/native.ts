@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
 import { keptLogin, keptProfiles, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
-import { computerAccount, dropLogin, failedRenewal, giveLogin, isLoginBusy, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
+import { computerAccount, dropLogin, failedRenewal, giveLogin, isLoginBusy, LoginUnreadable, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
     renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
@@ -40,7 +40,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         asking.set(name,running);
         return running;
     }
-    async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined> {
+    async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread"> {
         const tool = toolOf(runtime);
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
         const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
@@ -48,8 +48,8 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...(failedAt === undefined ? {} : {failedAt})};
         };
         if (source === "mac") {
-            const login = await readLoginSnapshot(tool,source,host).catch(() => undefined);
-            return login && described(login);
+            try { return described(await readLoginSnapshot(tool,source,host)); }
+            catch (error) { return error instanceof LoginUnreadable ? "unread" : undefined; }
         }
         const kept = tool === "codex" ? keptLogin(source) : undefined;
         if (kept) {
@@ -77,7 +77,8 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 if (login?.state === "ready") return {usable:"host"};
                 // Its own container renews this one. Another profile must not mount it.
                 if (account.sources.includes(profile) && !shared.includes(profile) && profileLogin(tool,profile)?.identity === account.identity) return {usable:"cli"};
-                return login?.state === "expired" && login.renewal ? {notRenewed:true} : {};
+                const passing = login?.state === "unreadable" || (login?.state === "expired" && login.renewal);
+                return passing ? {notRenewed:true} : {};
             },
             hold(runtime,source,identity) {
                 if (runtime !== "codex" || source === "mac" || !renewsOnHost("codex",source,host)) return;

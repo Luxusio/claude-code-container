@@ -26,7 +26,7 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
             // An expired token is not a missing login. Renew it like a session would.
             const found = await readLogin(provider, expected, held, host);
             if (found.state === "ready") payload = JSON.parse(found.login.payload);
-            else if (!others.length) return { ...row, state: found.state === "expired" ? "failed" : "login" };
+            else if (!others.length) return { ...row, state: found.state === "expired" || found.state === "unreadable" ? "failed" : "login" };
         }
         if (!payload) {
             // The CLI in the container renews such a login when it is used next. Until then its usage is unknown.

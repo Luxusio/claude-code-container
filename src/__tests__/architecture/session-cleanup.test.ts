@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { createSessionCleanup } from "../../session/application/session-cleanup.js";
+import { CleanupResponsibilityIncomplete } from "../../session/domain/session-claims.js";
 import type { SessionCleanupPorts } from "../../session/ports/session-cleanup.js";
 
 const portNames = ["projectId", "withLifecycleLock", "peerVetoes", "removeClaim", "cleanupDevices",
@@ -116,7 +117,8 @@ describe("cleanup in an already-held lifecycle guard", () => {
         for (const f of [ordinary, held]) { f.setActive(); f.setForeign(foreign); }
         if (foreign) {
             expect(() => ordinary.app.cleanupSession()).toThrow("session-cleanup-responsibility-incomplete");
-            expect(() => held.runHeld()).toThrow("session-cleanup-responsibility-incomplete");
+            // Whoever waits for a successor asks for the kind of the error, not for its text.
+            expect(() => held.runHeld()).toThrow(CleanupResponsibilityIncomplete);
         } else {
             const outcome = ordinary.app.cleanupSession();
             expect(held.runHeld()).toEqual(outcome);

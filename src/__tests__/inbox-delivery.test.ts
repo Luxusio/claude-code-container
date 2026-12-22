@@ -161,6 +161,28 @@ it("agent question: answered before a restart, picked up once after it", async (
     expect(file()).not.toMatch(/SECRET|keep it|mine/);
 });
 
+it("keeps the question of a running session whose coordinator lost its records, until that session ended", async () => {
+    const one = coordinator(() => () => {}), agent = one.open("claude");
+    one.registry.attention(agent.id,"input","Which branch?");
+    const first = await server(undefined,one);
+    expect(await first.list()).toHaveLength(1);
+    await first.feature.stop!(); one.detach();
+    let state = "running", answers = false;
+    const sessions = {list:async () => { if (!answers) throw new Error("no answer"); return {sessions:[{id:agent.id,source:"ccc",state,refs:{}}]}; }};
+    vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
+    try {
+        const second = await server(undefined,coordinator(() => () => {}),{sessions});
+        const row = async () => { await vi.advanceTimersByTimeAsync(20000); await new Promise(next => setTimeout(next,20)); return (await second.list())[0]; };
+        expect(await row()).toMatchObject({state:"open",text:"Which branch?"});
+        answers = true;
+        expect(await row()).toMatchObject({state:"open"});
+    } finally { vi.useRealTimers(); }
+    await open.at(-1)!.feature.stop!();
+    state = "exited";
+    const third = await server(undefined,coordinator(() => () => {}),{sessions});
+    await vi.waitFor(async () => expect((await third.list())[0].state).toBe("closed"),{timeout:5000});
+});
+
 it("finished jobs and lost sessions become one notice each, and a helper is shown only when its CLI reports it", async () => {
     let done: ((ok: boolean, text: string) => void) | undefined;
     const host = coordinator((_k,_p,_t,finish) => { done = finish; return () => {}; });

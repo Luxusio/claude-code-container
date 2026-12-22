@@ -80,7 +80,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     // Antigravity keeps conversations per account. How it would treat those of another account was never checked.
     const store = shared && layout.home ? layout.home : "/home/ccc/.ccc-mac-" + identity;
     const environment: [string, string][] = [[layout.variable, directory]];
-    const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unavailable"}));
+    const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unreadable"}));
     // Stage with exclusive creation and an atomic rename. Never forward token
     // values through Docker argv, environment, logs or host temporary files.
     const put = (folder: string, file: string, content: string, after = ":") => execute(runner, target,
@@ -90,6 +90,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     // A CLI may replace the link when it saves its login. Then it would never see a renewed one.
     const putLogin = (payload: string) => put(memory, secret, payload, 'if [ ! -L "$4" ]; then /bin/ln -sfn "$1/$2" "$4"; fi');
     const opened = await read();
+    if (opened.state === "unreadable") throw new Error("Could not stage the login. The Keychain gave no answer. Unlock it, then try again.");
     if (opened.state !== "ready") throw new Error(opened.state === "changed" ? "The selected account is no longer signed in there. Choose the account again."
         : "Could not stage the login. Sign in to the selected account again and restart CCC.");
     const first = opened.login;

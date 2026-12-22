@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { CccError } from "../../failure/domain/index.js";
 import { runDir } from "../../home-layout.js";
-import { needsLogin } from "../domain/session-account.js";
+import { codexCommand, codexNeedsLogin } from "../domain/session-account.js";
 import { codexLogin, forgetLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess,
     required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
 import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
@@ -13,6 +13,8 @@ import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "
 export { loginIdentity, type Login } from "./kept-login.js";
 export type Tool = "claude" | "codex" | "agy";
 export type LoginResult = {state: "ready"; login: Login} | {state: "changed" | "unavailable"}
+    /** A place gave no answer, such as a locked Keychain. Nobody knows whether the login is there. */
+    | {state: "unreadable"}
     /** `renewal`: a renewal failed or still runs, which can have a passing cause. Without it nobody on this computer can renew. */
     | {state: "expired"; renewal: boolean};
 /** The official programs of this computer. Tests replace it with stand-ins. */
@@ -34,8 +36,21 @@ function run(host: LoginHost, file: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
         const child = execFile(file, args, { cwd: host.home, timeout: 15000, encoding: "utf8", env: cleanEnvironment(host) },
             // The native error object includes the output, which can be a credential.
-            (error, stdout) => error ? reject(new Error("Login program failed")) : resolve(stdout));
+            (error, stdout) => error ? reject(Object.assign(new Error("Login program failed"), {status:error.code})) : resolve(stdout));
         child.stdin?.end();
+    });
+}
+/** The place of a login gave no answer. That says nothing about the login. */
+export class LoginUnreadable extends Error {
+    constructor() { super("The Keychain gave no answer. Unlock it, then try again."); }
+}
+/** `security` ends with this code if the Keychain has no such item (errSecItemNotFound). Any other failure, a refused question
+ *  and a missing answer leave open whether it has one. */
+const noItem = 44;
+function keychain(host: LoginHost, ...item: string[]): Promise<string> {
+    return run(host, host.security, ["find-generic-password", ...item, "-w"]).catch(error => {
+        if (error.status === noItem) throw error;
+        throw new LoginUnreadable();
     });
 }
 const program = (host: LoginHost, tool: Tool) => host.binaries.map(dir => join(dir, tool)).find(file => existsSync(file));
@@ -86,7 +101,7 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
     if (source === "mac" && host.platform !== "darwin") throw new Error("No macOS login here");
     if (tool === "agy") {
         if (source !== "mac") throw new Error("Unsupported login");
-        const raw = required(await run(host, host.security, ["find-generic-password", "-s", "gemini", "-a", "antigravity-unified", "-w"])).trim();
+        const raw = required(await keychain(host, "-s", "gemini", "-a", "antigravity-unified")).trim();
         const prefix = "go-keyring-base64:";
         const { token, auth_method, unified, id_token_email } = JSON.parse(raw.startsWith(prefix)
             ? Buffer.from(raw.slice(prefix.length), "base64").toString("utf8") : raw);
@@ -98,7 +113,7 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
     if (tool === "claude") {
         if (source !== "mac") throw new Error("Unsupported login");
         const identity = claudeAccount(host.home);
-        const stored = await run(host, host.security, ["find-generic-password", "-s", "Claude Code-credentials", "-a", host.username, "-w"]);
+        const stored = await keychain(host, "-s", "Claude Code-credentials", "-a", host.username);
         // The token and the account name live in two places. Refuse a pair read across a login change.
         if (identity !== claudeAccount(host.home)) throw new Error("Login changed while reading");
         const { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } = JSON.parse(stored).claudeAiOauth;
@@ -182,8 +197,8 @@ export async function plainLogin(profile: string, tool: string | undefined, args
         // Signing out ends the login itself, so the CLI needs the complete one, and an older login of the same account must not stay in use.
         // If the profile has a sign-in to another account, the CLI ends only that.
         // `codex mcp logout <server>` concerns only that server.
-        if (args.includes("logout") && !args.includes("mcp")) giveLogin(profile);
-        else if (needsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
+        if (codexCommand(args) === "logout") giveLogin(profile);
+        else if (codexNeedsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
     } else {
         // Codex may be called inside. Renews and updates the copy if necessary. A slow renewal goes on without this start.
         let timer: NodeJS.Timeout | undefined;
@@ -207,18 +222,21 @@ export async function readLogin(tool: Tool, expected?: string, sources: readonly
     let pinned = expected;
     const due = (login: Login) => login.expiresAt <= Date.now() + renewalWindow;
     const works = (login: Login) => login.expiresAt > Date.now() + margin;
-    async function current(): Promise<{login: Login; found: {login: Login; source: string}[]} | "changed" | "unavailable"> {
+    async function current(): Promise<{login: Login; found: {login: Login; source: string}[]} | "changed" | "unavailable" | "unreadable"> {
         const found: {login: Login; source: string}[] = [];
-        let other = false;
+        let other = false, unread = false;
         for (const source of places) {
             let login: Login;
             try { login = await readLoginSnapshot(tool, source, host); }
-            catch { continue; }
+            catch (error) {
+                unread ||= error instanceof LoginUnreadable;
+                continue;
+            }
             pinned ??= login.identity;
             if (login.identity !== pinned) other = true;
             else found.push({login,source});
         }
-        if (!found.length) return other ? "changed" : "unavailable";
+        if (!found.length) return unread ? "unreadable" : other ? "changed" : "unavailable";
         const best = found.find(f => !due(f.login)) ?? found.reduce((a, b) => b.login.expiresAt > a.login.expiresAt ? b : a);
         return {login:best.login,found};
     }

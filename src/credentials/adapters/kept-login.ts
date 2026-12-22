@@ -14,6 +14,8 @@ export interface Login {
     /** Hash of the provider's account and tenant. The same login has the same value on every source. */
     identity: string;
     expiresAt: number;
+    /** When the provider issued it, if it says so. */
+    issuedAt?: number;
     /** Credential file for one session. Never contains a refresh token. */
     payload: string;
 }
@@ -37,7 +39,7 @@ export function codexLogin({tokens}: CodexFile): Login {
     if (auth.chatgpt_account_id !== account_id || id.chatgpt_account_id !== account_id
         || auth.chatgpt_user_id !== id.chatgpt_user_id || !Number.isSafeInteger(access.exp)) throw new Error("Inconsistent Codex login");
     return {
-        identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000,
+        identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000, issuedAt: access.iat * 1000,
         payload: JSON.stringify({
             auth_mode: "chatgpt", tokens: { account_id, id_token, access_token, refresh_token: "" },
             last_refresh: new Date(access.iat * 1000).toISOString(),
@@ -111,13 +113,16 @@ export function keepLogin(profile: string, identity: string) {
     writeJsonFileAtomically(keptFile(profile),{auth_mode:"chatgpt",tokens:{account_id,id_token,access_token,refresh_token},last_refresh:refreshed.toISOString()});
     shareAccess(profile);
 }
-/** What putting the login back does now. `newer`: the profile has a later sign-in to the same account, so the kept one goes.
- *  `stays`: the profile has another sign-in. Nothing changes, because the kept file is the only one of its account. */
+/** What putting the login back does now. `newer`: the profile has a sign-in to the same account that the provider issued later, so the kept one goes.
+ *  `stays`: the profile has a sign-in to another account, or nobody can tell which one is later. Nothing changes, because the kept file cannot be replaced. */
 export type Return = "returns" | "newer" | "stays";
 export function returnOf(profile: string): Return {
     const own = mountedCodexFile(profile);
     if (!own) return "returns";
-    return decoded(own)?.identity === keptLogin(profile)?.identity ? "newer" : "stays";
+    const mounted = decoded(own), kept = keptLogin(profile);
+    if (!mounted?.issuedAt || !kept?.issuedAt || mounted.identity !== kept.identity || mounted.issuedAt === kept.issuedAt) return "stays";
+    // The file can be older, for example from a backup of the profile.
+    return mounted.issuedAt > kept.issuedAt ? "newer" : "returns";
 }
 /** Puts the complete login back into the profile, as before it was connected. */
 export function returnLogin(profile: string) {

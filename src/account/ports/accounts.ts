@@ -30,8 +30,8 @@ export interface AccountPorts {
     logins: {
         /** Places that can hold a login of this runtime. */
         sources(runtime: Runtime): string[];
-        /** Reads only. Causes no renewal and no request. */
-        find(runtime: Runtime, source: string): Promise<FoundLogin | undefined>;
+        /** Reads only. Causes no renewal and no request. Undefined: there is none. `unread`: the place gave no answer, so nobody knows. */
+        find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread">;
         /** Checks that a session can start now, and renews the login if it is about to expire. */
         usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */

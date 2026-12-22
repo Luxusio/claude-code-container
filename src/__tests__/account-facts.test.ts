@@ -1,0 +1,174 @@
+// What CCC knows about logins, and what it must not conclude from a missing or old answer.
+import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeAccountPorts } from "../account/composition/native.js";
+import { accountFeature } from "../account/presentation/feature.js";
+import { keptDirectory, returnOf } from "../credentials/adapters/kept-login.js";
+import { giveLogin, loginIdentity, plainLogin, readLogin, takeLogin } from "../credentials/adapters/login.js";
+import { quota } from "../credentials/adapters/quota.js";
+import { isRunning, readRenewal, startRenewal } from "../credentials/adapters/renewal.js";
+import { sessionPool } from "../credentials/domain/session-account.js";
+import { buildMcpConfig } from "../mcp-forward.js";
+import { createProfile } from "../profile.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
+import type { Action, FeatureContext } from "../server/presentation/feature.js";
+import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+let home: string, logins: StandinLogins;
+const hour = 3600_000, A = loginIdentity("A","A");
+const alive = (group: number) => { try { process.kill(-group,0); return true; } catch { return false; } };
+beforeEach(async () => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) vi.stubEnv(name,"");
+    logins = await standinLogins(home,0);
+});
+afterEach(() => { vi.useRealTimers(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+function accounts() {
+    const events = createEvents(Date.now,error => { throw error; });
+    const context = {events,operations:nativeOperations(),services:{},projects:nativeProjects()} as unknown as FeatureContext;
+    const ports = (changed: () => void) =>
+        nativeAccountPorts(changed,logins.host,async (provider,source) => ({provider,profile:source,windows:[],state:"failed"}));
+    const feature = accountFeature(ports,50)(context);
+    const ask = async (name: string, input: object = {}) => {
+        const action = (feature.actions as Record<string,Action>)[name];
+        return await action.run(action.input.parse(input) as never) as any;
+    };
+    const apply = async (change: object) => ask("accountApply",{change,stamp:(await ask("accountPreview",{change})).stamp,requestId:randomUUID()});
+    return {ask,apply,service:context.services.accounts!};
+}
+
+const posix = it.skipIf(process.platform === "win32");
+posix("a renewal is stopped by its own clock only, never by another process that counts the hours", {timeout:30000}, async () => {
+    const options = {cwd:home,env:{PATH:"/usr/bin:/bin"}};
+    const run = (await startRenewal(join(home,"slow"),1,["/bin/sleep","60"],options))!;
+    try {
+        // The computer slept in between, or its clock was set.
+        vi.useFakeTimers({toFake:["Date"],now:Date.now() + 8 * hour});
+        expect(isRunning(run)).toBe(true);
+        vi.useRealTimers();
+        await new Promise(done => setTimeout(done,200));
+        expect(alive(run.pid)).toBe(true);
+    } finally { process.kill(-run.pid,"SIGKILL"); }
+    const hanging = (await startRenewal(join(home,"hanging"),1,["/bin/sleep","60"],{...options,limit:1}))!;
+    await vi.waitFor(() => expect(alive(hanging.pid)).toBe(false),{timeout:20000,interval:50});
+    expect(isRunning(readRenewal(hanging.file)!)).toBe(false);
+    // The clock of a run that ended goes with it.
+    const quick = (await startRenewal(join(home,"quick"),1,["/usr/bin/true"],options))!;
+    await vi.waitFor(() => expect(readRenewal(quick.file)!.endedAt).toBeDefined(),{timeout:20000});
+    await vi.waitFor(() => expect(alive(quick.pid)).toBe(false),{timeout:20000,interval:50});
+});
+
+it("keeps the login that was issued later, not the one that lies in the profile", () => {
+    const file = join(home,".ccc/profiles/work/codex/auth.json"), old = join(home,"backup.json");
+    const refresh = () => JSON.parse(readFileSync(file,"utf8")).tokens.refresh_token;
+    logins.codex("work","A",Date.now() + hour);
+    cpSync(file,old);
+    logins.codex("work","A",Date.now() + hour);
+    const later = refresh();
+    takeLogin("work",A);
+    // The user restores a backup of the profile.
+    cpSync(old,file);
+    expect(returnOf("work")).toBe("returns");
+    giveLogin("work");
+    expect(refresh()).toBe(later);
+    expect(existsSync(keptDirectory("work"))).toBe(false);
+    // Two sign-ins of one second: nobody can tell, so both stay.
+    takeLogin("work",A);
+    const kept = join(keptDirectory("work"),"auth.json"), twin = JSON.parse(readFileSync(kept,"utf8"));
+    twin.tokens.refresh_token = "another";
+    writeFileSync(file,JSON.stringify(twin),{mode:0o600});
+    expect(returnOf("work")).toBe("stays");
+    giveLogin("work");
+    expect([refresh(),JSON.parse(readFileSync(kept,"utf8")).tokens.refresh_token]).toEqual(["another",later]);
+});
+
+it("does not take a locked Keychain for a missing login", async () => {
+    logins.claude("A",Date.now() + hour);
+    createProfile("work");
+    const {ask,apply,service} = accounts(), identity = loginIdentity("A","org");
+    const connect = {kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"};
+    const start = () => service.assign({session:randomUUID(),profile:"work",runtime:"claude"});
+    await apply(connect);
+    logins.lock();
+    expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unreadable"});
+    expect((await ask("accountList")).accounts).toMatchObject([{unread:true}]);
+    await expect(start()).rejects.toMatchObject({code:"account-renewal"});
+    expect(await service.capacity("work","claude")).toMatchObject({available:false,retryAt:expect.any(Number)});
+    await expect(ask("accountPreview",{change:connect})).rejects.toMatchObject({code:"not-readable"});
+    expect(await quota("claude","mac",logins.host)).toMatchObject({state:"failed"});
+    logins.lock(false);
+    expect((await start())!.label).toBe("personal");
+    // Here the Keychain itself says that there is no item.
+    rmSync(join(home,"keychain.json"));
+    expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unavailable"});
+    expect((await ask("accountList")).accounts[0]).not.toHaveProperty("unread");
+    await expect(start()).rejects.toMatchObject({code:"account-login"});
+});
+
+it("finds the command of Codex where Codex reads it, not in a prompt or in the value of an option", async () => {
+    logins.codex("work","A",Date.now() + hour);
+    takeLogin("work",A);
+    for (const args of [["exec","logout"],["--model","logout"],["-c","logout","exec","x"],["--","logout"]]) {
+        expect(await plainLogin("work","codex",args,logins.host)).toMatchObject({identity:A});
+        expect(existsSync(keptDirectory("work"))).toBe(true);
+    }
+    expect(sessionPool("codex",["exec","help"],{CCC_CODEX_ACCOUNTS:"mac"})).toBeDefined();
+    expect(sessionPool("codex",["-m","o","login"],{CCC_CODEX_ACCOUNTS:"mac"})).toBeUndefined();
+    await plainLogin("work","codex",["-c","a=b","logout"],logins.host);
+    expect(existsSync(keptDirectory("work"))).toBe(false);
+});
+
+it("does not separate a profile while the servers of the home folder cannot be read", async () => {
+    createProfile("company");
+    const shared = join(home,".claude.json"), file = join(home,".ccc/profiles/company/claude.json"), change = {kind:"separate",profile:"company",separate:true};
+    const content = JSON.stringify({mcpServers:{home:{url:"https://home.example"}}});
+    writeFileSync(shared,content);
+    buildMcpConfig("company");
+    const {ask,apply} = accounts(), {stamp} = await ask("accountPreview",{change}), before = readFileSync(file,"utf8");
+    // Its CLI is writing it right now.
+    writeFileSync(shared,content.slice(0,20));
+    await expect(ask("accountPreview",{change})).rejects.toMatchObject({code:"state-unreadable"});
+    await expect(ask("accountApply",{change,stamp,requestId:randomUUID()})).rejects.toMatchObject({code:"state-unreadable"});
+    expect(readFileSync(file,"utf8")).toBe(before);
+    writeFileSync(shared,content);
+    await apply(change);
+    expect(readFileSync(file,"utf8")).not.toContain("home.example");
+    // Without the file there are none.
+    rmSync(shared);
+    expect((await ask("accountPreview",{change:{...change,separate:false}})).effects).not.toContainEqual(expect.objectContaining({fact:"home-servers-return"}));
+});
+
+it("keeps the connections of profiles whose folders are missing for a while", async () => {
+    for (const name of ["work","company"]) createProfile(name);
+    logins.codex("mac","A",Date.now() + hour);
+    const {ask,apply} = accounts();
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"mac",alias:"personal"});
+    await apply({kind:"separate",profile:"work",separate:true});
+    const folder = join(home,".ccc/profiles/work");
+    renameSync(folder,join(home,"elsewhere"));
+    expect((await ask("accountList")).accounts).toEqual([]);
+    // A change of another profile says nothing about this one.
+    await apply({kind:"separate",profile:"company",separate:true});
+    renameSync(join(home,"elsewhere"),folder);
+    const {accounts:known,profiles} = await ask("accountList");
+    expect(known).toMatchObject([{alias:"personal"}]);
+    expect(profiles.find((p: {name: string}) => p.name === "work")).toMatchObject({separate:true,accounts:[known[0].id]});
+});
+
+it("keeps the settings of a shared profile that it cannot read before it writes new ones", () => {
+    createProfile("work");
+    const folder = join(home,".ccc/profiles/work"), file = join(folder,"claude.json");
+    const kept = () => readdirSync(folder).filter(name => name.includes(".unreadable-"));
+    buildMcpConfig("work");
+    expect(kept()).toEqual([]);
+    writeFileSync(file,'{"projects":{"/project/app":{"history":[1');
+    buildMcpConfig("work");
+    expect(JSON.parse(readFileSync(file,"utf8")).mcpServers).toBeDefined();
+    expect(kept().map(name => readFileSync(join(folder,name),"utf8"))).toEqual(['{"projects":{"/project/app":{"history":[1']);
+});
