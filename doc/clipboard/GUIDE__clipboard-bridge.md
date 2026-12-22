@@ -220,9 +220,14 @@ startup. Both Docker images and the npm package ship the policy; installed
 scripts are normalized to LF.
 
 The singleton identity includes the bridge/policy bytes and a digest of the
-selected URL/token/generation, without persisting raw credentials. A matching
+selected URL/token/generation, without raw credentials in the identity record. A matching
 owned process can be reused; a changed pair follows the existing verified
-replacement path. Container launch waits for bounded `--wait-ready` success
+replacement path, unless a server that the running bridge knows still answers.
+Then the bridge stays and only remembers the new server. Sessions can each have
+a private server that ends with them: when the current one ends, the bridge moves
+to another that answers. The addresses and tokens are in `endpoints`, a private
+file (0600) in the lock directory. The command that starts the bridge gets them in
+a private environment file, never as arguments, and deletes it afterwards. Container launch waits for bounded `--wait-ready` success
 from that selected process after its first successful sync. Failure surfaces
 before the interactive command launches. When no connection is selected,
 the existing graceful no-clipboard startup path remains.
