@@ -36,7 +36,7 @@ export interface Session {
     /** Agents inside its program. */
     subagents?: Helper[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
-    agent?: {phase: string; queued: number; lost: number};
+    agent?: {phase: string; job?: boolean; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; refreshSeconds: number }

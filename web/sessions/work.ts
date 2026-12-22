@@ -8,12 +8,13 @@ import { nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
 
 const live = (s: Session) => s.state === "running" || s.state === "unknown";
-const isJob = (s: Session) => s.mode === "pipe" || (s.source === "external" && s.origin === "agent");
+/** A finished job is still listed after the terminal owner dropped it, but then without a mode. */
+const isJob = (s: Session) => s.mode === "pipe" || s.agent?.job === true;
 
 /** What a session has given to others: one line, or one card for each. */
 export function createWork(app: App) {
     const {store} = page(), root = h("div",{class:"work-strip",hidden:true});
-    const results = new Map<string,string>(), asked = new Set<string>(), waiting = new Map<string,number>();
+    const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
     let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
 
     const failed = (error: unknown) => app.say((error as Error).message,"error");
@@ -30,15 +31,19 @@ export function createWork(app: App) {
         catch (error) { failed(error); }
         await store.loadSessions(s.project);
     }
-    /** The answer of a task that ended. Asked for once, and again after a failure when the card is drawn the next time. */
+    /** The answer of a task that ended. Asked for once, again after the server reports a change of the task,
+     *  and after a failure when the card is drawn the next time. */
     function result(s: Session) {
         if (!isJob(s) || live(s)) return undefined;
         if (!asked.has(s.id)) {
-            asked.add(s.id);
-            app.request<{result?: string}>("delegateResult",{project:s.project,session:s.id}).then(answer => {
-                results.set(s.id,answer.result || "남긴 내용이 없습니다.");
+            const question = {};
+            asked.set(s.id,question);
+            app.request<{result?: string; reading?: boolean}>("delegateResult",{project:s.project,session:s.id}).then(answer => {
+                // A change was reported meanwhile, so a later question has the answer that counts.
+                if (asked.get(s.id) !== question) return;
+                results.set(s.id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
                 draw();
-            },() => { asked.delete(s.id); });
+            },() => { if (asked.get(s.id) === question) asked.delete(s.id); });
         }
         return results.get(s.id);
     }
@@ -69,6 +74,12 @@ export function createWork(app: App) {
         node.scrollTop = scrolled;
         if (focused) (root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? toggle).focus({preventScroll:true});
     }
+    // The list of sessions can stay the same when only the text of a result arrives, so nothing else would draw it.
+    const unwatch = app.onEvents(["delegate.changed"],(events,gap) => {
+        if (gap) asked.clear();
+        for (const event of events) if (event.session) asked.delete(event.session);
+        draw();
+    });
     /** A click needs the same element from its beginning to its end. */
     const press = () => { clearTimeout(letGo); pressed = true; };
     const release = () => { clearTimeout(letGo); letGo = window.setTimeout(() => { if (pressed) { pressed = false; draw(); } }); };
@@ -78,5 +89,5 @@ export function createWork(app: App) {
     for (const end of ends) window.addEventListener(end,release);
     return {root,
         show(next?: Session) { session = next; draw(); },
-        dispose() { clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
+        dispose() { unwatch(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
 }

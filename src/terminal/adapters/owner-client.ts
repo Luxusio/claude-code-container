@@ -196,12 +196,14 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     }
 }
 /** Starts a session, if necessary with a new owner. An owner of an earlier version that still runs refuses what it does not know
- *  before it starts anything. It then keeps the session without that. */
-export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"]): Promise<OwnerReplies["start"]> {
+ *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
+export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"], without?: () => void): Promise<OwnerReplies["start"]> {
     try { return await owner.call("start",request,true); }
     catch (error) {
-        const {refs} = request, unknown = refs.origin !== undefined || refs.forkOf !== undefined;
-        if (!unknown || !(error instanceof TerminalError) || error.code !== "bad-request") throw error;
+        if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
+        const {refs} = request;
+        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
+        without?.();
         return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }

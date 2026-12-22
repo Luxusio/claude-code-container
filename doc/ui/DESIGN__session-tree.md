@@ -6,6 +6,7 @@ Asked for by the user on 2026-12-22: the left side shows only sessions of the us
 
 - Every session records at its start who asked for it: `origin: "user" | "agent" | "automation"`. The server sets it from the way the request came in: the page is `user`, the agent endpoint is `agent`, a rule is `automation`. A client cannot choose it.
 - `parent` alone says nothing about this. A session of an earlier version has no origin and stays on the left, so nothing disappears by an update.
+- A terminal owner of an earlier version that still runs refuses `origin` and `forkOf`. The session is then started without them, and the server keeps them beside names and pins.
 
 ## Left side
 
@@ -17,7 +18,7 @@ Asked for by the user on 2026-12-22: the left side shows only sessions of the us
 
 ## Work of a session
 
-- The session view has a strip 하위 작업, closed to one line if nothing waits, absent if there is none. One card per child: name, tool, what it does now (states of DESIGN__work-first section 1), since when, and its result when it is done. Helpers inside the CLI (`subagents`) are in the same list, marked as such, without an open button, because CCC has no terminal for them.
+- The session view has a strip 하위 작업, closed to one line if nothing waits, absent if there is none. One card per child: name, tool, what it does now (states of DESIGN__work-first section 1), since when (`부터`, only if the beginning of that state is known; otherwise the start of the session as `시작`), and its result when it is done. Helpers inside the CLI (`subagents`) are in the same list, marked as such, without an open button, because CCC has no terminal for them.
 - A card opens the child in the same place, with a path back: `부모 이름 › 자식 이름`. Children of children are cards there.
 - Actions of a card: 열기, 중지, 왼쪽에 표시. The last one lists it on the left from then on (`sessionPin`), and can be taken back.
 - Notices, the number in the tab title and ⌘K include these sessions. The session relations page shows everything as before.

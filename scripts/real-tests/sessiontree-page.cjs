@@ -16,7 +16,10 @@ sandbox(async t => {
     const fork = make("결제 기능 다른 방법",undefined,{origin:"user",forkOf:root.id,fork:"unknown"}), old = make("예전 세션",root,{origin:undefined});
     const first = Array.from({length:3},(_,i) => make("1단계 " + i,root)), second = Array.from({length:4},(_,i) => make("2단계 " + i,first[i % 3]));
     const third = Array.from({length:5},(_,i) => make("3단계 " + i,second[i % 4]));
-    const lost = make("남은 작업",{id:randomUUID()}), list = [root,fork,old,...first,...second,...third,lost];
+    // A task of the user that ended, after the terminal owner dropped it. Its answer is still being read at first.
+    const done = make("끝난 작업",root,{origin:"user",source:"external",mode:undefined,state:"exited",createdAt:at - 5 * 3600_000,
+        agent:{phase:"completed",job:true,peers:[],queued:0,lost:0}});
+    const lost = make("남은 작업",{id:randomUUID()}), list = [root,fork,old,...first,...second,...third,done,lost];
     second[3].state = "exited";
     second[3].exitCode = 0;
     third[0].activity = {state:"waiting",since:at};
@@ -27,9 +30,17 @@ sandbox(async t => {
     for (const [width,height] of [[1440,900],[700,900],[390,800]]) {
         for (const s of list) delete s.pinned;
         const context = await browser.newContext({viewport:{width,height}});
+        let read = false, tell;
+        const told = new Promise(next => { tell = next; });
         await context.route("**/api",async route => {
             const {action,...input} = route.request().postDataJSON() ?? {}, answer = value => route.fulfill({json:value});
             if (action === "sessionList") return answer({sessions:list});
+            if (action === "delegateResult") return answer(read ? {phase:"completed",result:"THE ANSWER"} : {phase:"completed",reading:true});
+            if (action === "eventList" && input.wait && !read) {
+                const real = route.fetch().then(response => response.json()), value = await Promise.race([real.catch(() => undefined),told]);
+                return value ? answer(value === "told" ? {events:[{sequence:input.after,at,type:"delegate.changed",project:project.id,session:done.id}],
+                    sequence:input.after,gap:false} : value) : route.abort();
+            }
             if (action === "sessionPin") { pins.push(input); list.find(s => s.id === input.session).pinned = input.pinned || undefined; return answer({}); }
             if (action === "sessionStart") { starts.push(input); return route.fulfill({status:409,json:{code:"conversation-unknown",message:"unknown"}}); }
             if (["sessionRead","sessionSeen","terminalAttach"].includes(action)) return answer({});
@@ -69,7 +80,15 @@ sandbox(async t => {
         await key("up:" + root.id).focus();
         await page.keyboard.press("Enter");
         await page.locator(".work-card").first().waitFor();
-        assert.equal(await page.locator(".work-card").count(),5);
+        assert.equal(await page.locator(".work-card").count(),6);
+        // The list of sessions stays the same when the text arrives.
+        const ended = page.locator(`.work-card[data-session="${done.id}"]`);
+        await ended.locator(".work-result").getByText("결과를 읽는 중입니다.").waitFor();
+        assert.match(await ended.locator(".work-since").textContent(),/^시작 /);
+        assert.match(await page.locator(".work-card").first().locator(".work-since").textContent(),/^시작 /);
+        read = true;
+        tell("told");
+        await ended.locator(".work-result").getByText("THE ANSWER").waitFor();
         // The one that leads to the question is the first.
         assert.equal(await page.locator(".work-card").first().getAttribute("data-session"),first[0].id);
         assert.equal(await page.locator(".work-card.helper button").count(),0);

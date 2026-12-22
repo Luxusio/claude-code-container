@@ -448,10 +448,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** How far the answer to a question got. Undefined if it is not known here. */
         delivery: (question: string) => messages.find(answerOf(question))?.state,
         expire: messages.expire,
+        /** `reading`: it ended before this server began, and its text is still on its way. */
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);
             if (caller && caller !== s.parent && caller !== id) throw new AgentError("not-owner","Only the parent can retrieve results.");
-            return {id, phase: s.phase, result: s.result};
+            return {id, phase: s.phase, result: s.result, ...(reading.has(id) ? {reading: true as const} : {})};
         },
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);

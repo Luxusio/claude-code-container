@@ -74,7 +74,10 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
                 if (!(await sessions.list(project)).sessions.some(s => s.id === parent)) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
                 return {id:await agents.adopt(parent,{provider:runtime as Provider,task,mode,environment,request:requestId})};
             })),
-        delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => { const {phase,result} = registry(project).result(undefined,id); return {phase,...(result === undefined ? {} : {result})}; })),
+        delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => {
+            const {phase,result,reading} = registry(project).result(undefined,id);
+            return {phase,...(result === undefined ? {} : {result}),...(reading ? {reading} : {})};
+        })),
         delegateCancel:action(z.strictObject(session),({project,session:id}) => plain(() => { registry(project).cancel(undefined,id); })),
     }};
 };

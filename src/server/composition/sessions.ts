@@ -3,7 +3,7 @@ import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { cleanName } from "../../agent/domain/name.js";
-import { isProvider, type Provider } from "../../agent/domain/session.js";
+import { isProvider, type Beginning, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
@@ -122,7 +122,7 @@ export function createSessions(ports: SessionPorts) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
         const agents = ports.hosted(project)?.coordinator.registry.list() ?? [];
-        const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
+        const links = new Map(agents.map(a => [a.id,{phase:a.phase,job:a.mode === "job",peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
         const agentTerminals = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty");
         const known = agentTerminals.length ? conversationsOf(agentTerminals) : new Map<string,string>();
@@ -130,7 +130,8 @@ export function createSessions(ports: SessionPorts) {
         const about = new Map(agents.map(a => [a.id,a]));
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */
         const relations = (id: string, refs?: OwnerReplies["start"]["refs"]) => {
-            const agent = about.get(id), origin = refs?.origin ?? agent?.origin, forkOf = refs?.forkOf ?? agent?.forkOf;
+            const agent = about.get(id), kept = beginnings.get(id);
+            const origin = refs?.origin ?? agent?.origin ?? kept?.origin, forkOf = refs?.forkOf ?? agent?.forkOf ?? kept?.forkOf;
             return {...(origin ? {origin} : {}),...(forkOf ? {forkOf} : {}),...(pinned.has(id) ? {pinned:true as const} : {}),
                 ...(agent?.subagents?.length ? {subagents:agent.subagents} : {})};
         };
@@ -143,6 +144,7 @@ export function createSessions(ports: SessionPorts) {
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         const names = ports.names?.read(project,ports.hosted(project) && new Set([...hosted,...agents].map(s => s.id))) ?? new Map<string,string>();
         const pinned = ports.names?.pinned(project) ?? new Set<string>();
+        const beginnings = ports.names?.beginnings(project) ?? new Map<string,Beginning>();
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         const more = (id: string, title: string, live: boolean) => {
             const activity = live ? activities.get(id) : undefined;
@@ -217,7 +219,7 @@ export function createSessions(ports: SessionPorts) {
             environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
         const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
         const start = (id: string, command: Command, title?: string) => startTerminal(owner,{project:project.id,client:request.client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command});
+            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},() => ports.names?.began(project.id,id,{origin,forkOf}));
 
         if (runtime.includes("/") || environment.includes("/")) {
             // Agents exchange messages over a link that only the built-in environments provide.
