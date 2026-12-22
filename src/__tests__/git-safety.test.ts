@@ -209,11 +209,10 @@ it("opens an existing branch or a bare commit in its own working copy, also with
 it("removes a working copy only after naming what would be lost with it", async () => {
     const head = save("conf","team\n"); save("other","1\n"); await f.go({kind:"worktree-add",from:head,detach:true});
     const [,copy] = await list(), remove = {kind:"worktree-remove" as const,worktree:copy.id}, git = at(copy.path);
-    git("update-index","--skip-worktree","conf"); expect((await f.preview(remove)).confirm).toBeUndefined();
+    git("update-index","--skip-worktree","conf"); const clear = await f.preview(remove); expect(clear.confirm).toBeUndefined();
     writeFileSync(join(copy.path,"conf"),"my local settings\n");
-    const look = await f.preview(remove); expect([look.facts.ignored,look.confirm?.field]).toEqual([["conf"],"ignored"]); expect(look.confirm?.message).toContain("숨긴 수정");
-    git("update-index","--no-skip-worktree","conf"); git("update-index","--assume-unchanged","conf"); expect((await f.preview(remove)).facts.ignored).toEqual(["conf"]);
-    writeFileSync(join(copy.path,"conf"),"newer\n"); expect(await code(f.run({...remove,ignored:true},look.ids))).toBe("changed"); expect(existsSync(copy.path)).toBe(true);
+    expect((await f.preview(remove)).blocked).toMatchObject({code:"hidden",message:expect.stringMatching(": conf$")}); expect(await code(f.run(remove,clear.ids))).toBe("hidden");
+    git("update-index","--no-skip-worktree","conf"); git("update-index","--assume-unchanged","conf"); expect(await code(f.go(remove))).toBe("hidden"); expect(existsSync(copy.path)).toBe(true);
     // The same copy on a disk that is not there at the moment.
     git("commit","-q","--allow-empty","-m","own"); const own = git("rev-parse","HEAD"); renameSync(copy.path,copy.path + "-away");
     expect((await f.preview(remove)).blocked).toMatchObject({code:"lost-commits",message:expect.stringContaining(own)}); expect(at(copy.path + "-away")("rev-parse","HEAD")).toBe(own);

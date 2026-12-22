@@ -1,0 +1,184 @@
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { z } from "zod";
+import { ServerError } from "../../server/adapters/errors.js";
+import { jsonStore } from "../../server/adapters/json-store.js";
+import { digest, fileState, readLink, text } from "./files.js";
+import { maybe, read, text as answer } from "./run.js";
+
+/**
+ * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
+ * Git would run them on this computer. The one rule for all of CCC: such a program runs only after the user allowed
+ * exactly these commands. The same command in the user's own settings needs no question.
+ */
+export type Setting = readonly [key: string, value: string];
+
+/** Settings whose value is a command. Not here: core.fsmonitor and `ext::` addresses, which CCC never uses (process.ts),
+ *  and editors and pagers, for which it always sets another program. */
+const programs = new RegExp("^(core\\.(sshcommand|hookspath|gitproxy|askpass|alternaterefscommand)|credential\\.(.*\\.)?helper"
+    + "|gpg\\.(.*\\.)?(program|defaultkeycommand)|filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver|diff\\.(external|.*\\.(command|textconv))"
+    + "|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\..*\\.update|hook\\..*\\.command|trailer\\..*\\.(command|cmd)|gc\\.recentobjectshook"
+    + "|lfs\\.(extension\\..*\\.(clean|smudge)|customtransfer\\..*\\.path|standalonetransferagent))$","s");
+/** Words that such a setting, or a file with more settings, cannot do without. */
+const hint = /include|worktreeconfig|command|cmd|hook|proxy|askpass|helper|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs/i;
+const sizeLimit = 1024 * 1024;
+
+export interface Settings { own: Setting[]; user: Set<string> }
+const same = (key: string, value: string) => key + "\n" + value;
+/** All settings in one moment, those of the repository apart. Undefined if Git refuses the folder. */
+export async function settingsOf(cwd: string): Promise<Settings | undefined> {
+    const link = readLink(cwd);
+    // A pipe in the place of the file would hold Git up until its time is over.
+    if ("common" in link && existsSync(join(link.common,"config"))) try { text(join(link.common,"config"),sizeLimit); }
+    catch { throw new ServerError("not-readable","저장소의 설정 파일을 읽을 수 없습니다."); }
+    const {code,out,truncated} = await read({cwd},["config","--show-scope","--null","--list"],{codes:[0,1,128]});
+    if (code === 128 || truncated) return undefined;
+    const parts = out.toString("utf8").split("\0"), user = new Set<string>(), own: Setting[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+        const entry = parts[i + 1], end = entry.indexOf("\n");
+        const [key,value] = end < 0 ? [entry,"true"] : [entry.slice(0,end),entry.slice(end + 1)];
+        if (["local","worktree"].includes(parts[i])) own.push([key,value]); else user.add(same(key,value));
+    }
+    return {own,user};
+}
+/** The commands of the repository that the user has not set up for all repositories. */
+export function commandsIn({own,user}: Settings): Setting[] {
+    const found = new Map<string,Setting>();
+    for (const [key,value] of own) {
+        const command = programs.test(key) && value !== "" && (!key.startsWith("submodule.") || value.startsWith("!"));
+        if (command && !user.has(same(key,value))) found.set(same(key,value),[key,value]);
+    }
+    return [...found.values()];
+}
+
+const known = new Map<string,{state: string; paths: string[]}>();
+/** Submodules in the index of a working tree. */
+async function submodulesOf(cwd: string, gitDir: string) {
+    const state = await fileState(gitDir,"index"), last = known.get(gitDir);
+    if (last?.state === state) return last.paths;
+    const rows = (await answer({cwd},["ls-files","--stage","-z"],{limit:1024 * 1024 * 1024,timeout:60000})).split("\0");
+    const paths = rows.filter(row => row.startsWith("160000 ")).map(row => row.slice(row.indexOf("\t") + 1));
+    known.set(gitDir,{state,paths});
+    return paths;
+}
+function suspicious(common: string) {
+    try { return hint.test(text(join(common,"config"),sizeLimit)); } catch { return true; }
+}
+/** Git looks into submodules during some changes, for example a commit, and then uses the settings that are there. */
+export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""): Promise<Setting[]> {
+    const found: Setting[] = [];
+    for (const name of await submodulesOf(cwd,gitDir)) {
+        const folder = join(cwd,name), stat = lstatSync(folder,{throwIfNoEntry:false}), link = stat?.isDirectory() ? readLink(folder) : undefined;
+        if (!link || link.kind === "none") continue;
+        // Git also follows a link that does not lead back.
+        const directory = link.kind === "broken" ? await maybe({cwd:folder},["rev-parse","--absolute-git-dir"]) : link.directory;
+        if (!directory) continue;
+        if (link.kind === "broken" || suspicious(link.common)) {
+            const settings = await settingsOf(folder);
+            if (!settings) throw new ServerError("not-readable","서브모듈의 Git 설정을 읽을 수 없습니다: " + prefix + name);
+            found.push(...commandsIn(settings).map(([key,value]): Setting => [prefix + name + ": " + key,value]));
+        }
+        found.push(...await submoduleCommands(folder,directory,prefix + name + "/"));
+    }
+    return found;
+}
+
+/** By the digest of the shared Git directory: a digest of each command that the user has allowed there. */
+const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
+export const commandsId = (commands: Setting[]) => digest(...commands.flat());
+/** Working copies of one repository can have different commands, so each one is remembered on its own. */
+export function notAllowed(common: string, commands: Setting[]) {
+    const known = new Set(commands.length ? store.read()[common]?.split(" ") : []);
+    return commands.filter(command => !known.has(commandsId([command])));
+}
+export function trust(common: string, commands: Setting[]) {
+    store.update(all => { all[common] = [...new Set([...all[common]?.split(" ") ?? [],...commands.map(command => commandsId([command]))])].join(" "); });
+}
+/** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
+function without(own: Setting[], refused: Setting[]) {
+    const keys = new Set(refused.map(([key]) => key));
+    const sections = refused.flatMap(([key]) => key.startsWith("lfs.") ? ["lfs."] : key.startsWith("filter.") ? [key.slice(0,key.lastIndexOf(".") + 1)] : []);
+    return own.filter(([key]) => !keys.has(key) && !sections.some(section => key.startsWith(section)));
+}
+/** The filters of this folder that the user has allowed, as they are in this moment. */
+export async function allowedFilters(cwd: string, common: string): Promise<Setting[]> {
+    const id = digest(common);
+    if (!store.read()[id]) return [];
+    const settings = await settingsOf(cwd);
+    return settings ? without(settings.own,notAllowed(id,commandsIn(settings))).filter(([key]) => /^(filter|lfs)\..*\./s.test(key)) : [];
+}
+
+/** Settings that name a list of patterns. Git gets a copy of the list. */
+const lists = ["core.excludesfile","core.attributesfile"];
+const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
+/** The text of a settings file, and the lists that it names, by the name of their setting. */
+export interface PrivateFiles { config: string; lists: Map<string,string> }
+export function writeSettings(settings: Setting[], place: string, base: string): PrivateFiles {
+    const files: PrivateFiles = {config:"",lists:new Map()};
+    for (const [key,value] of settings) {
+        const [,section,sub,name] = /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
+        if (!section) continue;
+        let used = value;
+        if (lists.includes(key)) {
+            let patterns = "";
+            // Git also goes on without a list that is not there.
+            try { patterns = text(resolve(base,value.replace(/^~(?=\/)/,homedir())),sizeLimit); } catch { /* empty */ }
+            files.lists.set(name,patterns);
+            used = join(place,name);
+        }
+        files.config += "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(used) + "\n";
+    }
+    return files;
+}
+/** Makes `place` stand for the shared Git directory: other settings, everything else is the real one, also for writing. */
+export function fillPlace(place: string, common: string, files: PrivateFiles) {
+    for (const [name,patterns] of files.lists) writeFileSync(join(place,name),patterns);
+    writeFileSync(join(place,"config"),files.config);
+    for (const name of ["objects","refs","reftable","packed-refs","shallow","HEAD","logs","worktrees","info","lfs"]) {
+        const target = join(common,name), file = ["packed-refs","shallow","HEAD"].includes(name);
+        // Git may create the files later. Through the link they end up in the real directory.
+        if (!file && !existsSync(target)) continue;
+        try { symlinkSync(target,join(place,name),file ? "file" : "junction"); }
+        // Windows allows links to files only with an extra right.
+        catch (error) { if (process.platform !== "win32" || !file) throw error; if (existsSync(target)) copyFileSync(target,join(place,name)); }
+    }
+}
+
+const views = new Map<string,number>(), unusedMs = 10 * 60000;
+let root: string | undefined;
+/** Removes the settings that a killed process left behind: they can hold a login. */
+function clearViews() {
+    for (const name of readdirSync(tmpdir())) {
+        const pid = Number(/^ccc-git-view-(\d+)-/.exec(name)?.[1]);
+        if (!pid) continue;
+        try { process.kill(pid,0); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
+            try { rmSync(join(tmpdir(),name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
+        }
+    }
+}
+/**
+ * How Git reads this folder from now on: with the settings of this very moment, and without commands that are not
+ * allowed. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
+ */
+export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
+    const kept = without(own,refused).filter(([key]) => !/^include(if\..*)?\.path$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
+    if (!root) {
+        clearViews();
+        const made = root = mkdtempSync(join(tmpdir(),`ccc-git-view-${process.pid}-`));
+        process.once("exit",() => rmSync(made,{recursive:true,force:true}));
+    }
+    const links = ["objects","reftable","logs","worktrees","info","lfs"].filter(name => existsSync(join(common,name)));
+    const files = writeSettings(kept,"@",cwd), place = join(root,digest(directory,cwd,...links,files.config,...files.lists.values()));
+    const now = Date.now();
+    for (const [old,used] of views) if (old !== place && now - used > unusedMs) { views.delete(old); rmSync(old,{recursive:true,force:true}); }
+    if (!views.has(place) || !existsSync(join(place,"config"))) {
+        rmSync(place,{recursive:true,force:true});
+        mkdirSync(place,{recursive:true,mode:0o700});
+        fillPlace(place,common,writeSettings(kept,place,cwd));
+    }
+    views.set(place,now);
+    return {GIT_DIR:directory,GIT_COMMON_DIR:place,GIT_WORK_TREE:cwd};
+}

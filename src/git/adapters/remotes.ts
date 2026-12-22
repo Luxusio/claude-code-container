@@ -6,20 +6,20 @@ import { blocked, branchName, plan, refused, type Context, type Of, type Plan } 
 import { digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write } from "./run.js";
 
-const names = async (repo: Repository) => (await text(repo.cwd,["remote"])).split("\n").filter(Boolean);
+const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
 async function known(repo: Repository, remote: string) {
     if (!(await names(repo)).includes(remote)) throw new ServerError("no-remote","저장소에 없는 원격입니다.");
     return remote;
 }
 /** Where a push would go. More than one address cannot be confirmed or checked as one step. */
 async function pushAddress(repo: Repository, remote: string) {
-    const list = (await text(repo.cwd,["remote","get-url","--push","--all",remote])).split("\n").filter(Boolean);
+    const list = (await text(repo,["remote","get-url","--push","--all",remote])).split("\n").filter(Boolean);
     if (list.length !== 1) throw new ServerError("several-addresses","push 주소가 여러 개인 원격입니다. 터미널에서 push하세요.");
     return list[0];
 }
 /** Asks the remote itself. The local copy of its branches may be old. Empty: the branch does not exist there. */
 async function remoteCommit(repo: Repository, address: string, target: string) {
-    const {out,code} = await read(repo.cwd,["ls-remote","--",address,"refs/heads/" + target],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+    const {out,code} = await read(repo,["ls-remote","--",address,"refs/heads/" + target],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
     if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
     return out.toString("utf8").split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
@@ -28,7 +28,7 @@ const silence = 120000;
 export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
-        const written = await write(repo.cwd,["fetch","--progress","--",remote],{idle:silence,signal});
+        const written = await write(repo.cwd,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
         if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
         if (written.code !== 0) throw refused("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
         return {state:"done"};
@@ -37,16 +37,20 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
-    const present = there !== "" && await maybe(repo.cwd,["cat-file","-e",there + "^{commit}"]) !== undefined;
+    const present = there !== "" && await maybe(repo,["cat-file","-e",there + "^{commit}"]) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
         : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Fetch하세요.") : {};
+    // The panel shows no submodule, so it sends none. The check of the user for commits that are missing there stays.
+    const recurse = await maybe(repo,["config","--get","push.recurseSubmodules"]);
+    const submodules = !recurse || /^(no|false|off|0)$/i.test(recurse) ? "no" : "check";
     return plan({head:here,branch:now.branch,address:digest(address),remote:there},{branch:now.branch,head:here,target:remote + "/" + target,targetSha:there,fastForward:!there || ahead,
         commits:sent?.commits,commitCount:sent?.total,lost:lost?.commits,remoteUrl:redact(address)},async (): Promise<Outcome> => {
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
-        const written = await write(repo.cwd,["push","--porcelain","--no-follow-tags","--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
+        const written = await write(repo.cwd,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
+            "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A clear refusal, or a hook on this computer that stopped the push before anything was sent.

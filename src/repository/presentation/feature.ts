@@ -4,6 +4,7 @@ import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
 import { exclusive, guard, nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
+import { busySessions, nativeWorkingCopies } from "../composition/working-copies.js";
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -18,10 +19,8 @@ export function nativeRepositories({projects,sessions,events,operations,beforeDi
     return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
-        async busy(project) {
-            return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
-        },
-        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }});
+        busy:busySessions({projects,sessions}),
+        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},nativeWorkingCopies({projects,sessions},users));
 }
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
@@ -41,7 +40,7 @@ export const createRepositoryFeature: FeatureFactory = context => {
         repositoryTarget:action(z.strictObject({...checkout,...requestId,create:z.boolean().optional()}),input => answer(() => repositories.target(input))),
         repositoryInspect:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
-        repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional()}),input => answer(() => repositories.clean(input))),
+        repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional(),contents:z.string().regex(/^[0-9a-f]{64}$/).optional()}),input => answer(() => repositories.clean(input))),
         repositoryRelink:action(z.strictObject({...checkout,path:z.string().min(1).max(4096)}),({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
         repositoryProviders:action(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),
         repositorySearch:action(z.strictObject({provider:z.string().min(1).max(200),query:z.string().trim().max(200)}),async ({provider,query}) => {
