@@ -25,7 +25,7 @@ export const codes = {
         "no-branch","no-channel","no-commit","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
             "not-found","not-linked","not-ours",
         "not-owner","not-permitted","not-protected","nothing","nothing-staged","older-server","operation","options","other-account","others-staged","overlap",
-        "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","replace-needed",
+        "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","remains","replace-needed",
             "repository-empty","restart-needed",
         "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
             "stopped","submodule-work",

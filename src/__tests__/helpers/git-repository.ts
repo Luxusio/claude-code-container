@@ -28,7 +28,7 @@ export function gitSandbox() {
         events.subscribe(e => seen.push(e));
         const services: FeatureContext["services"] = {};
         const made = gitFeature(async path => outside.has(path) ? 1 : 0)({projects,events,operations:nativeOperations(),services,owner:{},origin:() => "",report() {},
-            sessions:{list:async () => ({sessions:running}),start() { throw new Error(); }}} as unknown as FeatureContext);
+            sessions:{list:async () => ({sessions:running}),isStarting:() => false,vacate:(_path: string,work: () => Promise<unknown>) => work(),start() { throw new Error(); }}} as unknown as FeatureContext);
         const {project,checkout} = projects.open(root), base = {project:project.id,checkout:checkout.id};
         async function api<T>(name: string, params: object = {}): Promise<T> {
             const {input,run} = made.actions![name];

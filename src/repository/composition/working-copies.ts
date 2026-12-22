@@ -13,4 +13,6 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
         [...new Set("checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first])].filter(id => id !== undefined));
 };
 export const nativeWorkingCopies = (sources: Sources, users = outsideUsers) =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,projects:sources.projects,busy:busySessions(sources),outsideUsers:users});
+    createWorkingCopies({git:nativeGit,places:nativePlaces,projects:sources.projects,busy:busySessions(sources),outsideUsers:users,
+        starting:(project,checkout) => sources.sessions.isStarting(project,checkout),
+        vacate:(path,work) => sources.sessions.vacate(path,work)});

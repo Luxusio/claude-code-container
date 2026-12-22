@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sep } from "node:path";
 import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
@@ -96,8 +97,20 @@ export function createSessions(ports: SessionPorts) {
     }
     /** Folders of starts that no list shows yet. */
     const starting = new Set<{project: string; checkouts: string[]}>();
+    /** Folders that are being deleted now, with everything below them. */
+    const vacating = new Set<{path: string}>();
+    /** No session starts at this path or below it until `work` has ended. One that began earlier is found by `isStarting` or in the list. */
+    async function vacate<T>(path: string, work: () => Promise<T>): Promise<T> {
+        const entry = {path};
+        vacating.add(entry);
+        try { return await work(); }
+        finally { vacating.delete(entry); }
+    }
     /** The folders stay connected until the returned function is called. */
     function reserve(project: string, checkouts: string[]) {
+        const places = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => checkouts.includes(c.id)) ?? [];
+        const isGoing = (place: string) => [...vacating].some(({path}) => place === path || place.startsWith(path + sep));
+        if (places.some(c => isGoing(c.path))) throw new ServerError("busy","이 작업 사본을 정리하는 중이라 여기서 시작할 수 없습니다.");
         const entry = {project,checkouts};
         starting.add(entry);
         return () => { starting.delete(entry); };
@@ -255,6 +268,7 @@ export function createSessions(ports: SessionPorts) {
     return {
         list,
         reserve,
+        vacate,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
         async rename(project: string, session: string, title: string) {

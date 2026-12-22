@@ -47,6 +47,10 @@ Only copies in the records can be removed, and only if the folder is still the o
 
 The Git panel uses the same service for the place, the inspection, the objections and the removal (`src/repository/application/working-copies.ts`), so both panels protect a folder in the same way.
 
+A start and a removal of the same copy exclude each other. `remove` first closes the folder and everything below it to new sessions (`vacate` in `src/server/composition/sessions.ts`, refused as `busy`), then asks once more who uses it, and only then starts Git. This holds for both panels, delegated work and automations. A `ccc` command that starts in a terminal after that question is not kept out.
+
+A removal that breaks off stays in the state `removing`, unless Git left the copy whole. Repeating it accepts missing files, but still refuses new or changed ones. If Git's links are already gone, nothing can compare the rest with the commit, so the answer is `remains`: the user deletes the folder, and the next removal drops the registration, the branch and the connection.
+
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
 A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.

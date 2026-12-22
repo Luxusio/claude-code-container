@@ -232,3 +232,19 @@ it("runs the hook of the user in a new copy like Git does, also with a Git that 
     } finally { process.env.PATH = saved; }
     expect(readFileSync(log,"utf8")).toBe(head + " " + head + " 1 1\n");
 });
+
+it("keeps a copy in which a session started after the last look", async () => {
+    const head = save("a","1\n"), path = await copy("late",head), remove = await removal(path);
+    const checkout = f.projects.find(path)!.checkout.id, {ids} = await f.preview(remove), has = box.outside.has.bind(box.outside);
+    box.outside.has = folder => {
+        // The last question of the look. The session appears right after it.
+        if (folder === path && !box.running.length) box.running.push({id:randomUUID(),title:"Shell",state:"running",refs:{checkouts:[checkout],cwdRef:checkout}});
+        return has(folder);
+    };
+    expect(await code(f.run(remove,ids))).toBe("in-use");
+    expect([existsSync(join(path,"a")),f.projects.find(path)?.checkout.id]).toEqual([true,checkout]);
+    box.running.length = 0;
+    box.outside.has = has;
+    await f.go(remove);
+    expect(existsSync(path)).toBe(false);
+});
