@@ -1,8 +1,9 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
@@ -13,14 +14,52 @@ const graceMs = 1000;
 const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 
+interface Native { fork(...args: unknown[]): {fd: number; pid: number; pty: string} }
+/** The open terminal devices of this process. */
+const terminals = () => new Set(readdirSync("/dev/fd").map(Number).filter(fd => isatty(fd)));
+/** On macOS the fork of node-pty 1.1 leaves devices open: one more terminal in every call, its own side of the new one, and
+ *  after a failure all of them. The owner lives for weeks and the computer has only 511 terminals, so they are closed here.
+ *  The call does not return before it is done and nothing else in the owner opens terminals, so every new one is its own. */
+function withoutLeftovers(fork: Native["fork"]): Native["fork"] {
+    return (...args) => {
+        const before = terminals(), exited = args.pop() as (...ending: unknown[]) => void;
+        const added = () => [...terminals()].filter(fd => !before.has(fd));
+        let near: number | undefined;
+        try {
+            const opened = fork(...args,(...ending: unknown[]) => {
+                if (near !== undefined) closeSync(near);
+                exited(...ending);
+            });
+            const device = statSync(opened.pty).rdev;
+            for (const fd of added()) {
+                if (fd === opened.fd) continue;
+                // The library keeps this side until the program ends. Closing it earlier could change how the output ends.
+                if (fstatSync(fd).rdev === device) near = fd;
+                else closeSync(fd);
+            }
+            return opened;
+        } catch (error) {
+            added().forEach(fd => closeSync(fd));
+            throw error;
+        }
+    };
+}
+/** Whether the computer can open one more terminal. The library reports every failure with the same words. */
+function terminalLeft() {
+    if (windows) return true;
+    try { closeSync(openSync("/dev/ptmx",constants.O_RDWR | constants.O_NOCTTY)); return true; }
+    catch { return false; }
+}
+
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
  *  while the owner still runs, and npm may unpack the program without its executable bit. So the owner keeps the program
  *  that belongs to its loaded library and runs a private copy. */
 function keepDarwinHelper(directory: string) {
     if (process.platform !== "darwin") return;
     const utils = load.resolve("node-pty/lib/utils.js");
-    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: {fork(...args: unknown[]): unknown}}}).loadNativeModule("pty");
-    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory), {fork} = module;
+    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: Native}}).loadNativeModule("pty");
+    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory);
+    const fork = withoutLeftovers(module.fork);
     const runnable = () => {
         try {
             const stat = lstatSync(copy);
@@ -107,6 +146,13 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
     const {spawn} = load("node-pty") as typeof import("node-pty");
+    function start({file,args,cwd,env}: Command, size: TerminalSize) {
+        try { return spawn(file,args,{name:"xterm-256color",cwd,env,...size}); }
+        catch (error) {
+            if (terminalLeft()) throw error;
+            throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
+        }
+    }
     return {
         id:randomUUID,
         now:Date.now,
@@ -116,7 +162,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
             if (command.mode === "pipe") return pipe(command,data,exit);
-            const pty = spawn(command.file,command.args,{name:"xterm-256color",cwd:command.cwd,cols,rows,env:command.env});
+            const pty = start(command,{cols,rows});
             let ended = false;
             const stream = pty.onData(data);
             pty.onExit(({exitCode,signal:ending}) => {

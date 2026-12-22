@@ -38,7 +38,7 @@ export const codes = {
             "not-recreated","not-saved",
         "not-responding","offline","owner-not-started","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
         "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused",
-            "time-limit","timeout",
+            "terminals-exhausted","time-limit","timeout",
         "undelivered","unknown-operation","unreachable","unstage-failed","worktree-failed"],
     unsure:["closing","interrupted","owner-unresponsive","raced","uncertain","unconfirmed","unknown-state"],
     defect:["bad-request","internal"],

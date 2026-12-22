@@ -50,6 +50,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - A home folder path longer than about 78 characters cannot hold the local socket.
 - An owner keeps the version it was started with until its shells end.
+- macOS has 511 terminals for all programs together. node-pty 1.1 left one more open for every session, so CCC closes what the library leaves behind (`withoutLeftovers` in `src/terminal/adapters/node-pty.ts`). It also leaves one event queue per session, which CCC cannot recognise as its own; that costs one file number until the owner ends, and no terminal. If the computer has no terminal left, a start is refused with `terminals-exhausted`.
 - Shells inherit the environment of the web server that started them, without the variables that name its terminal (`TERM_PROGRAM`, `TERM_SESSION_ID` and others) or its agent (`CLAUDECODE` and others). Otherwise zsh on macOS would share one history file between all of them.
 - Windows uses a named pipe and was not tested.
 
