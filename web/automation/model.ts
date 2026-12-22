@@ -13,7 +13,9 @@ export interface Catalog {
 }
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles" | "accounts",Choice[]>;
-export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number }
+export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number;
+    /** Why it cannot start by itself now. */
+    trouble?: string }
 export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: {step: string; hash: string}[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }

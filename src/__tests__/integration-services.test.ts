@@ -201,7 +201,8 @@ it("looks for a merge request when an extension fails without a clear answer, an
     const request = {repository:"a/b",source:"s",target:"t",title:"",body:""}, tried = async (error: object, made: boolean) => {
         const merges: object[] = [];
         let sent = 0;
-        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},search:async () => [],findMergeRequest:async () => merges[0] as never,
+        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},
+        search:async () => [],findMergeRequest:async () => merges[0] as never,
             async createMergeRequest() { sent++; if (made) merges.push({id:"1",url:"",state:"open",source:"s",target:"t"}); throw error; }};
         const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",extension:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
         const result = await ensureMergeRequest(added.mergeRequests!(),request,async () => undefined).catch((e: {code?: string}) => e.code);
@@ -211,4 +212,19 @@ it("looks for a merge request when an extension fails without a clear answer, an
     expect(await tried(plain,true)).toEqual(["1",1]);
     for (const error of [plain,coded("timeout"),coded("crashed"),coded("unconfirmed")]) expect(await tried(error,false),String(error)).toEqual(["unconfirmed",1]);
     expect(await tried(coded("refused"),false)).toEqual(["refused",1]);
+});
+
+it("gives the secret of an extension only to a connection with the address of the extension", async () => {
+    const settings = [{key:"address",title:"주소",type:"text" as const},{key:"token",title:"토큰",type:"secret" as const}], seen: unknown[] = [];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},
+        search:async (given: object) => { seen.push(given); return []; },get:async () => undefined as never};
+    const kind = {kind:"x/work" as const,extension:"x",title:"Work",settings,tracker}, shared = {address:"https://mine.example",token:"SECRET"};
+    const ask = (own: Record<string,string>, secrets: Record<string,string> = {}) =>
+        addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},{kind:() => kind,shared:() => shared,secrets:() => secrets}).search("",[],1);
+    await ask({});
+    await ask({address:"https://mine.example/"});
+    await ask({address:"https://other.example"});
+    await ask({address:"https://other.example"},{token:"own"});
+    expect(seen).toEqual([shared,{address:"https://mine.example/",token:"SECRET"},
+        {address:"https://other.example"},{address:"https://other.example",token:"own"}]);
 });

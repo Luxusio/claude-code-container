@@ -50,13 +50,19 @@ export function fits(from: Schema, to: Schema): boolean {
     if (!a || !b) return true;
     return a.some(t => b.includes(t) || t === "integer" && b.includes("number"));
 }
+/** An event may fill in arguments, but neither the first word nor any part of the name of a command. */
+function eventChoosesCommand(text: string) {
+    if (/^\s*(\{\{|-)/.test(text)) return true;
+    return /^\s*\//.test(text) && references(text).length > 0 && !/^\s*\/[^\s{}/][^\s{}]*\s/.test(text);
+}
 /** Problems of one written input against the schema of its step. */
 export function mismatches(value: Json, target: Schema, at: (path: string[]) => Schema | undefined, name = ""): string[] {
     const label = name || "입력", actual = inferred(value,at);
     if (!fits(actual,target)) return [`${label}: ${kinds(target)!.join("/")} 형식이 필요합니다. 연결한 값은 ${kinds(actual)!.join("/")}입니다.`];
     const problems: string[] = [];
     if (target.enum && !references(value).length && !target.enum.includes(value)) problems.push(`${label}: 선택할 수 없는 값입니다.`);
-    if (target["x-ccc-fixed-start"] && typeof value === "string" && /^\s*(\{\{|-)/.test(value)) problems.push(`${label}: 고정된 문구로 시작해야 합니다.`);
+    if (target["x-ccc-fixed-start"] && typeof value === "string" && eventChoosesCommand(value))
+        problems.push(`${label}: ${value.trimStart().startsWith("/") ? "/ 뒤의 명령 이름은 전부 직접 써야 합니다." : "고정된 문구로 시작해야 합니다."}`);
     if (isObject(value)) {
         for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(`${name ? name + "." : ""}${key}: 값이 필요합니다.`);
         for (const [key,item] of Object.entries(value)) {

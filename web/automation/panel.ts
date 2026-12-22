@@ -54,7 +54,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         ({rules} = await app.request<{rules: RuleSummary[]}>("automationList"));
         if (!disposed) drawList();
     }
+    /** Follows the list, because the form itself is not drawn again while somebody works in it. */
+    let trouble: HTMLElement | undefined;
+    function drawTrouble() {
+        const text = rules.find(r => r.id === work?.rule?.id)?.trouble;
+        if (!trouble) return;
+        trouble.hidden = !text;
+        trouble.textContent = text ? "이 자동화는 지금 스스로 시작하지 못합니다. " + text : "";
+    }
     function drawList() {
+        drawTrouble();
         side.replaceChildren();
         const bar = add(side,"div","auto-bar");
         button(bar,"새 자동화",() => leave(() => openWork({name:"새 자동화",project,draft:empty()})),"auto-primary");
@@ -66,6 +75,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             item.setAttribute("aria-pressed",String(work?.rule?.id === r.id));
             add(item,"b","",r.name);
             const place = projects.find(p => p.id === r.project)?.name ?? "모든 프로젝트";
+            if (r.trouble) add(item,"span","auto-problem","시작하지 못함");
             add(item,"small","",[r.enabled ? "켜짐" : "꺼짐",place,r.open ? `진행 ${r.open}` : "",r.failed ? `실패 ${r.failed}` : "",r.changed ? "적용 전 변경 있음" : "",r.next ? "다음 " + time(r.next) : ""].filter(Boolean).join(" · "));
         }
     }
@@ -140,6 +150,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             await app.request("automationDelete",{rule:rule.id});
             close(); await list(); void draw();
         }),"auto-danger");
+        trouble = add(main,"p","auto-problem");
+        trouble.setAttribute("role","status");
+        drawTrouble();
         const tabs = add(main,"div","auto-bar");
         tabs.setAttribute("role","tablist");
         for (const [id,label] of [["edit","화면 편집"],["code","전체 코드"],["preview","미리보기"],["runs","실행 기록"]] as [View,string][]) {

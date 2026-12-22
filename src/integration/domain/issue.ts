@@ -62,6 +62,10 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
 export type Repair = "login" | "setup";
 export const repairOf = (code: IntegrationCode | undefined): Repair | undefined => code === "login" ? "login" : code === "not-configured" ? "setup" : undefined;
 
+/** After these a later attempt may work by itself. After any other one a watch goes on only when the user changed something. */
+const passing: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>(["limited","unreachable","failed","changed","in-use","exists","unconfirmed"]);
+export const needsRepair = (error: unknown) => error instanceof IntegrationError && !passing.has(error.code);
+
 /** Pause before the next look at a tracker. `random` is 0 to 1. */
 export function nextDelay(watch: {everySeconds: number}, failures: number, random: number, now: number, retryAt?: number) {
     const base = Math.min(watch.everySeconds * 1000 * 2 ** Math.min(failures,10),Math.max(30 * 60000,watch.everySeconds * 1000));
