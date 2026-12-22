@@ -1,7 +1,7 @@
 import { kindOf, type Kind } from "../../src/failure/domain/index.js";
 import type { NoticeContent } from "../ui/molecules/notice";
 import { RequestError, type Scope } from "./contract";
-import { known, limitEnd } from "./messages";
+import { fileOf, known, particulars } from "./messages";
 
 /** Where the user can do something about it. */
 export interface Next { label: string; panel: string; scope?: Scope }
@@ -95,8 +95,8 @@ function textOf(own: Words | undefined, code: string, kind: Kind, original: stri
     // First, because an English message can hold a Korean name of a branch, a folder or a project.
     if (own !== undefined) return typeof own === "string" ? own : own(details);
     // Without a text of the feature, a Korean message names the very thing it is about.
-    if (/[가-힣]/.test(original)) return original;
-    return Object.hasOwn(known,code) ? known[code] + limitEnd(code,details) : general[kind] + " (" + code + ")";
+    if (!fileOf(details) && /[가-힣]/.test(original)) return original;
+    return Object.hasOwn(known,code) ? known[code] + particulars(code,details) : general[kind] + " (" + code + ")";
 }
 /** Codes of CCC that only have the general sentence of their kind. */
 export const hasText = (code: string) => Object.hasOwn(known,code) || kindOf(code) === "defect"

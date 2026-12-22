@@ -26,7 +26,8 @@ const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1
 export type ServerDescriptor = z.infer<typeof descriptor>;
 
 const stored = (path: string) => readPrivateJson(path,4 * 1024 * 1024);
-const unsafe = (path: string) => new ServerError("state-unreadable","This file of the server must be a regular file that only you can read: " + path);
+const unsafe = (path: string) => new ServerError("state-unreadable",
+    "This file of the server must be a regular file that only you can read: " + path,{file:path});
 
 async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object) {
     const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
@@ -91,7 +92,7 @@ export function readCoordinator(project: string): SavedCoordinator | undefined {
     const head = found.kind === "value" ? linksHead.safeParse(found.value).data : undefined;
     if (head && head.version > linksVersion) throw new ServerError("state-newer","A newer CCC wrote the agent links of this project. Install it again to use agents here.");
     if (head && found.kind === "value") try { return parseCoordinator(found.value); } catch { /* damaged */ }
-    throw new ServerError("state-unreadable","The agent links of this project are damaged: " + file);
+    throw new ServerError("state-unreadable","The agent links of this project are damaged: " + file,{file});
 }
 /** Keeps an unreadable file under another name. Returns the port that running agents know, if it can still be read. */
 export function setCoordinatorAside(project: string): number | undefined {

@@ -8,6 +8,7 @@ export const known: Record<string,string> = {
     "folder-replaced":"같은 경로에 다른 폴더가 있습니다. 사용하려면 다시 연결하세요.",
     "folder-outside":"프로젝트 안의 폴더를 선택하세요.",
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",
+    "folder-connected":"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
     "folder-unreadable":"이 폴더를 읽을 수 없습니다. 시스템 설정에서 접근 권한을 확인하세요.",
     archived:"보관한 프로젝트입니다. 먼저 복원하세요.",
@@ -37,7 +38,7 @@ export const known: Record<string,string> = {
     closing:"서버가 종료되는 중입니다. 다시 연결된 뒤 시도하세요.",
     undelivered:"터미널 프로세스에 연결하지 못했습니다. 실행되지 않았으니 다시 시도하세요.",
     unsupported:"선택한 도구, 실행 위치, 프로필, 폴더 조합은 지원하지 않습니다. 이 컴퓨터에서 직접 실행하면 컴퓨터의 로그인을 사용하고, CCC 프로필은 Docker에서만 쓸 수 있습니다.",
-    "state-unreadable":"CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 서버 기록에서 파일 위치를 확인하세요.",
+    "state-unreadable":"CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다.",
     "not-responding":"실행 중인 CCC 서버가 응답하지 않습니다.",
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
@@ -64,13 +65,21 @@ export const known: Record<string,string> = {
     busy:"다른 CCC 작업이 끝나지 않았습니다. 잠시 뒤 다시 시도하세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 실행 중인지 확인하세요.",
 };
-export function limitEnd(code: string, details: unknown) {
+/** The file that the server names in the details of a failure. Its message is English then, and the path in it can be Korean. */
+export function fileOf(details: unknown) {
+    const file = (details as {file?: unknown} | undefined)?.file;
+    return typeof file === "string" ? file : undefined;
+}
+/** What the text of a code says about this one failure. */
+export function particulars(code: string, details: unknown) {
+    const file = fileOf(details);
+    if (code === "state-unreadable" && file) return "\n파일: " + file;
     const at = code === "account-limit" ? (details as {retryAt?: unknown} | undefined)?.retryAt : undefined;
     return typeof at === "number" ? " 가장 이른 초기화: " + new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 }
 /** Only for panels that are not migrated. The others use `explain` of `errors.ts`.
  *  The core answers in English with stable codes. A Korean message is more exact than ours, and an unknown code keeps its text. */
 export function explain(code: string, message: string, details?: unknown) {
-    if (/[가-힣]/.test(message)) return message;
-    return (known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")")) + limitEnd(code,details);
+    if (!fileOf(details) && /[가-힣]/.test(message)) return message;
+    return (known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")")) + particulars(code,details);
 }
