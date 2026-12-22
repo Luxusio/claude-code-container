@@ -176,11 +176,11 @@ it("keeps the question of a running session whose coordinator lost its records, 
         expect(await row()).toMatchObject({state:"open",text:"Which branch?"});
         answers = true;
         expect(await row()).toMatchObject({state:"open"});
+        // The same server sees the end, which can be any time later.
+        expect(await row()).toMatchObject({state:"open"});
+        state = "exited";
+        expect(await row()).toMatchObject({state:"closed"});
     } finally { vi.useRealTimers(); }
-    await open.at(-1)!.feature.stop!();
-    state = "exited";
-    const third = await server(undefined,coordinator(() => () => {}),{sessions});
-    await vi.waitFor(async () => expect((await third.list())[0].state).toBe("closed"),{timeout:5000});
 });
 
 it("finished jobs and lost sessions become one notice each, and a helper is shown only when its CLI reports it", async () => {

@@ -82,13 +82,14 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
             }
         }
     }
-    /** Closes only what surely ended. The user can still read any other question and answer it in the terminal. */
+    /** Closes only what surely ended. The user can still read any other question and answer it in the terminal.
+     *  Nobody else tells the end of such a session, so its question is looked at until it is no longer open. */
     async function settle() {
+        const isOpen = (key: string) => inbox.list().some(n => n.key === key && n.state === "open");
         for (const [key,{project,session}] of [...orphans]) {
-            const running = await runs(project,session);
-            if (running === undefined) continue;
-            if (!running) inbox.close(key);
-            orphans.delete(key);
+            const running = isOpen(key) ? await runs(project,session) : undefined;
+            if (running === false && isOpen(key)) inbox.close(key);
+            if (!isOpen(key)) orphans.delete(key);
         }
     }
     /** Answers that wait for their session. */
@@ -123,7 +124,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
     return {
         /** Questions and ends of jobs are stored at once. This finds what was missed: other views, ended sessions, new projects. */
         poll,
-        /** Repeats for questions whose session could not be looked up. */
+        /** Repeats for questions whose session still runs or could not be looked up. */
         settle,
         stop() { for (const unwatch of restored.values()) unwatch(); restored.clear(); },
         /** Keeps the coordinator from waiting for a question the user has put aside. */
