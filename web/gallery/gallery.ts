@@ -1,3 +1,4 @@
+import "../app/theme";
 import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";

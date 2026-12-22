@@ -13,6 +13,7 @@ import { load, setPage } from "./page";
 import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { createStore } from "./store";
+import "./theme";
 import { createUsage } from "./usage";
 import { workspacePanels } from "./workspace";
 

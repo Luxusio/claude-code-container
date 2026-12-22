@@ -1,0 +1,198 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { afterEach, expect, it, vi } from "vitest";
+import { pageHtml, themeScript } from "../web/presentation/page.js";
+
+const web = join(import.meta.dirname,"../../web");
+const files = new Map(readdirSync(web,{recursive:true,encoding:"utf8"}).map(f => f.split("\\").join("/")).filter(f => /\.(ts|css)$/.test(f))
+    .map(f => [f,readFileSync(join(web,f),"utf8")]));
+const bare = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g,"");
+type Tokens = Map<string,string>;
+const read = (text: string): Tokens => new Map([...text.matchAll(/--([a-z0-9-]+):([^;}]+)/g)].map(([,name,value]) => [name,value]));
+const [dark,light] = [/:root,\.theme-dark\{([^}]*)\}/,/:root\[data-theme=light\]\{([^}]*)\}/]
+    .map(block => read(block.exec(bare(files.get("app/tokens.css")!))?.[1] ?? ""));
+const isColor = (value: string) => value.startsWith("#");
+const themes = [["dark",dark],["light",light]] as const;
+
+type Rgba = [number,number,number,number];
+function rgba(hex: string): Rgba {
+    const digits = hex.slice(1), full = digits.length < 6 ? [...digits].map(d => d + d).join("") : digits;
+    const [r,g,b,a = 255] = full.match(/../g)!.map(part => parseInt(part,16));
+    return [r,g,b,a / 255];
+}
+/** What is seen of a color that lets something through. */
+const over = ([r,g,b,a]: Rgba, below: Rgba): Rgba => [r * a + below[0] * (1 - a),g * a + below[1] * (1 - a),b * a + below[2] * (1 - a),1];
+function brightness([r,g,b]: Rgba) {
+    const [x,y,z] = [r,g,b].map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+}
+/** WCAG 2.2. `layers` lie above each other, the lowest first. */
+function contrast(front: string, ...layers: string[]) {
+    const behind = layers.map(rgba).reduce((below,layer) => over(layer,below)), seen = over(rgba(front),behind);
+    const [low,high] = [brightness(seen),brightness(behind)].sort((a,b) => a - b);
+    return (high + 0.05) / (low + 0.05);
+}
+
+/** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
+const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
+    .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"]]);
+/** Rules that name both colors. The same rule in code, a style sheet or a string. */
+function pairs(text: string) {
+    const found: [string,string][] = [], alone: string[] = [];
+    for (const [,rule] of bare(text).matchAll(/\{([^{}]*)\}/g)) {
+        const front = /(?:^|[;\s])color:\s*"?var\(--([a-z0-9-]+)/.exec(rule)?.[1];
+        const back = /(?:^|[;\s])background(?:-color)?:\s*"?var\(--([a-z0-9-]+)/.exec(rule)?.[1];
+        if (front && back) found.push([front,back]); else if (front) alone.push(front);
+    }
+    return {found,alone};
+}
+/** Colors that are only used on one ground, written in another rule. */
+const grounds: Record<string,string[][]> = {
+    "on-main":[["main"],["main-hover"],["green"]],"on-danger":[["danger"],["danger-hover"]],"on-alert":[["alert"]],
+    "on-diff-added":[["diff-added"],["bg-raised"],["bg-code"]],"on-diff-removed":[["diff-removed"],["bg-raised"],["bg-code"]],
+    "editor-text":[["editor"],["editor-selected"]],
+};
+/** [front, ground, least]. Text that a library draws, and everything that is no text. */
+const others: [string,string[],number][] = [
+    ...["terminal-text"].flatMap((c): [string,string[],number][] => [[c,["terminal"],4.5],[c,["terminal-selected"],4.5]]),
+    ...["keyword","name","function","constant","type","operator","comment","string"].map((c): [string,string[],number] => ["code-" + c,["editor"],4.5]),
+    ["muted",["editor-side"],4.5],["red",["editor"],4.5],["focus",["editor"],3],["terminal-cursor",["terminal"],3],
+    // Names of branches and tags stand in the row of their commit.
+    ...[1,2,3,4].flatMap(n => [["group"],["group","hover"],["selected"]].map((g): [string,string[],number] => ["lane-" + n,g,4.5])),
+    ...[5,6,7,8].flatMap(n => [["group"],["selected"]].map((g): [string,string[],number] => ["lane-" + n,g,3])),
+    ...["text","text-soft","muted","text-strong"].map((c): [string,string[],number] => [c,["selected"],4.5]),
+    ...["bg","bg-raised","group"].map((g): [string,string[],number] => ["yellow",[g,"yellow-soft"],4.5]),
+    ...["bg","bg-raised","group"].map((g): [string,string[],number] => ["text",[g,"yellow-soft"],4.5]),
+    // The side of a field, a button and a switch, the ring around what has the focus, and dots that say a state.
+    ...["border-field","border-control","focus","off","green","yellow","red","blue"].flatMap(c =>
+        ["bg","bg-side","bg-bar","bg-raised","group"].map((g): [string,string[],number] => [c,[g],3])),
+    ["border-field",["bg-field"],3],["border-field",["bg-code"],3],["focus",["bg-code"],3],["focus",["tab-shown"],3],["focus",["terminal"],3],
+    ["knob",["off"],3],["on-main",["green"],3],["meter-fill",["meter"],3],["yellow",["meter"],3],["main",["bg"],3],["danger",["bg"],3],
+];
+
+it("every color has a value in both themes", () => {
+    const names = (tokens: Tokens) => [...tokens].filter(([,value]) => /#[0-9a-f]{3,8}/.test(value)).map(([name]) => name).sort();
+    expect(names(dark).length).toBeGreaterThan(60);
+    expect(names(light)).toEqual(names(dark));
+    const used = new Set([...files.values()].flatMap(text => [...bare(text).matchAll(/var\(--([a-z0-9-]+)\)/g)].map(([,name]) => name)));
+    const unknown = [...used].filter(name => !dark.has(name)
+        && ![...files.values()].some(text => text.includes("--" + name + ":") || text.includes(`"--${name}"`)));
+    expect(unknown).toEqual([]);
+});
+
+it.each(themes)("text has a contrast of 4.5 and controls of 3 in the %s theme", (_name,tokens) => {
+    const low: string[] = [];
+    const check = (front: string, ground: string[], least: number) => {
+        const [color,...layers] = [front,...ground].map(name => tokens.get(name) ?? "");
+        // Not a color of this page, for example `inherit`.
+        if (![color,...layers].every(isColor)) return low.push([front,...ground].join(" ") + " has no value");
+        const value = contrast(color,...layers);
+        if (value < least) low.push(`${front} on ${ground.join(" + ")}: ${value.toFixed(2)} < ${least}`);
+    };
+    const all = [...files].filter(([file]) => file !== "app/tokens.css").map(([,text]) => pairs(text));
+    expect(all.flatMap(p => p.found).length).toBeGreaterThan(10);
+    for (const [front,back] of all.flatMap(p => p.found)) {
+        const through = rgba(tokens.get(back) ?? "#000")[3] < 1;
+        for (const ground of through ? [["bg",back],["bg-side",back],["bg-raised",back]] : [[back]]) check(front,ground,4.5);
+    }
+    for (const front of new Set(all.flatMap(p => p.alone))) {
+        const only = grounds[front] ?? (/^(code|lane|on)-/.test(front) ? [] : front === "text-side" ? [["bg-side"],["bg-side","active"]] : surfaces);
+        for (const ground of only) check(front,ground,4.5);
+    }
+    for (const [front,ground,least] of others) check(front,ground,least);
+    expect([...new Set(low)]).toEqual([]);
+});
+
+it("knows the contrast of WCAG", () => {
+    expect(contrast("#000","#fff")).toBeCloseTo(21);
+    expect(contrast("#777","#fff")).toBeCloseTo(4.48,2);
+    expect(contrast("#ffffff80","#000")).toBeCloseTo(contrast("#808080","#000"),0);
+});
+
+/** Everything a panel is made of, without the page and the shared parts. */
+function madeOf(start: string) {
+    const seen = new Set<string>(), visit = (file: string) => {
+        if (seen.has(file) || /^(app|ui)\//.test(file)) return;
+        seen.add(file);
+        if (!file.endsWith(".ts")) return;
+        for (const {fileName} of ts.preProcessFile(files.get(file)!).importedFiles) {
+            if (!fileName.startsWith(".")) continue;
+            const path = join(dirname(file),fileName).split("\\").join("/"), found = [path + ".ts",path + "/index.ts",path].find(p => files.has(p));
+            if (found) visit(found);
+        }
+    };
+    visit(start);
+    return [...seen];
+}
+it("a panel with colors of its own stays dark, and no other one does", () => {
+    const list = /staysDark[^[]*\[([^\]]*)\]/.exec(files.get("app/theme.ts")!)![1], stays = [...list.matchAll(/"([^"]+)"/g)].map(([,id]) => id);
+    const entries = [...(files.get("app/panels.ts")! + files.get("app/workspace.ts")!).matchAll(/id:"([^"]+)".*?import\("\.\.\/([^"]+)"\)/g)];
+    const own = entries.filter(([,,path]) => madeOf(path + ".ts").some(file => /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i.test(bare(files.get(file)!))))
+        .map(([,id]) => id);
+    // The check is worth nothing if it does not find the panels.
+    for (const id of ["git","inbox","editor","terminal"]) expect(entries.map(e => e[1])).toContain(id);
+    expect(stays.filter(id => !own.includes(id)),
+        "has only tokens now: take it off `staysDark` in web/app/theme.ts and look at it in the light theme").toEqual([]);
+    expect(own.filter(id => !stays.includes(id)),"has colors of its own, which the light theme does not change: use tokens").toEqual([]);
+});
+
+/** The parts of a browser that the theme uses. */
+function browser(saved: string | null, bright: boolean) {
+    const store = new Map(saved === null ? [] : [["ccc-theme",saved]]);
+    const media = Object.assign(new EventTarget(),{matches:bright}), page = new EventTarget(), dataset: Record<string,string> = {};
+    const localStorage = {getItem:(n: string) => store.get(n) ?? null,
+        setItem:(n: string, v: string) => void store.set(n,v),removeItem:(n: string) => void store.delete(n)};
+    return {store,media,page,dataset,globals:{document:{documentElement:{dataset}},matchMedia:() => media,localStorage,window:page}};
+}
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+async function start(made: ReturnType<typeof browser>) {
+    for (const [name,value] of Object.entries(made.globals)) vi.stubGlobal(name,value);
+    return import("../../web/app/theme.js");
+}
+
+it.each([[null,true,"light"],[null,false,"dark"],["dark",true,"dark"],["light",false,"light"],["odd",true,"light"]])(
+    "saved %s, bright system %s: %s before the first paint and afterwards", async (saved,bright,expected) => {
+        const made = browser(saved,bright);
+        runInNewContext(themeScript,made.globals);
+        expect(made.dataset.theme).toBe(expected);
+        const {theme} = await start(made);
+        expect(theme()).toBe(expected);
+    });
+
+it("sets the theme before the style sheet is there, with the nonce of the page", () => {
+    const html = pageHtml("k","n0","b",new Map([["app.js","x"],["app.css","y"]]));
+    const script = html.indexOf(`<script nonce="n0">${themeScript}</script>`);
+    expect(script).toBeGreaterThan(0);
+    expect(script).toBeLessThan(html.indexOf("rel=\"stylesheet\""));
+});
+
+it("works in a browser that keeps nothing", async () => {
+    const made = browser(null,true), refuse = () => { throw new Error("SecurityError"); };
+    Object.assign(made.globals.localStorage,{getItem:refuse,setItem:refuse,removeItem:refuse});
+    runInNewContext(themeScript,made.globals);
+    expect(made.dataset.theme).toBe("light");
+    const {chooseTheme} = await start(made);
+    chooseTheme("dark");
+    expect(made.dataset.theme).toBe("dark");
+});
+
+it("follows the choice, the system and another tab, and tells who draws by itself", async () => {
+    const made = browser(null,false), {chooseTheme,onTheme,themeChoice} = await start(made), told = vi.fn(() => made.dataset.theme);
+    const stop = onTheme(told);
+    chooseTheme("light");
+    expect([made.dataset.theme,made.store.get("ccc-theme"),told.mock.results.at(-1)?.value]).toEqual(["light","light","light"]);
+    chooseTheme("system");
+    expect([made.dataset.theme,made.store.size]).toEqual(["dark",0]);
+    made.media.matches = true;
+    made.media.dispatchEvent(new Event("change"));
+    expect(told.mock.results.at(-1)?.value).toBe("light");
+    made.store.set("ccc-theme","dark");
+    made.page.dispatchEvent(Object.assign(new Event("storage"),{key:"ccc-theme"}));
+    expect([made.dataset.theme,themeChoice()]).toEqual(["dark","dark"]);
+    const before = told.mock.calls.length;
+    stop();
+    chooseTheme("light");
+    expect(told).toHaveBeenCalledTimes(before);
+});

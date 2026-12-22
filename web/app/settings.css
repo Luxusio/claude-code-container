@@ -9,3 +9,4 @@
 .setting input[type=checkbox]{width:17px;height:17px;accent-color:var(--focus)}
 .general .line{margin:14px 0}.general .saved{min-height:34px}
 @media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.sections{flex-direction:row;padding:8px;border-right:0;border-bottom:1px solid var(--border)}.sections button{white-space:nowrap;flex:none}}
+.setting+h2{margin-top:28px}

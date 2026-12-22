@@ -5,6 +5,7 @@ import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
 import { h } from "../app/dom";
+import { onTheme, theme, token } from "../app/theme";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputProblem } from "./input";
 
 export interface TerminalTarget { project: string; id: string }
@@ -29,12 +30,19 @@ const problems: Record<InputProblem,string> = {
 const askEvery = 4000;
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
+/** Programs choose their colors for a dark terminal. In the light one xterm darkens what could not be read. */
+const colors = () => ({
+    minimumContrastRatio:theme() === "light" ? 4.5 : 1,
+    theme:{background:token("--terminal"),foreground:token("--terminal-text"),cursor:token("--terminal-cursor"),cursorAccent:token("--terminal"),
+        selectionBackground:token("--terminal-selected")},
+});
+
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
 export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
     const root = h("div",{class:"term-screen",hidden:true});
     const term = new Terminal({allowProposedApi:false,disableStdin:true,scrollback:5000,cursorBlink:true,convertEol:!interactive,
-        fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,
-        theme:{background:"#171719",foreground:"#dedee3",cursor:"#eeeeef",selectionBackground:"#495367"}});
+        fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,...colors()});
+    const recolor = onTheme(() => { Object.assign(term.options,colors()); });
     const fit = new FitAddon();
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
@@ -245,6 +253,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         disposed: () => disposed,
         dispose() {
             disposed = true;
+            recolor();
             clearTimeout(timer);
             cancelAnimationFrame(frame);
             abort?.abort();

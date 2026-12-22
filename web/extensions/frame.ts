@@ -1,5 +1,6 @@
 import type { App, Panel, Scope } from "../app/contract";
 import { RequestError } from "../app/contract";
+import { onTheme } from "../app/theme";
 
 interface Page { html: string; revision: string; name: string; queries: string[] }
 export type PageChoice = {
@@ -20,7 +21,10 @@ addEventListener("input",()=>send({typed:true}),{once:true,capture:true});
 window.ccc=Object.freeze({query:(name,parameters)=>new Promise((ok,no)=>{const n=++next;waiting.set(n,{ok,no});send({n,name,parameters})}),
 onRefresh:l=>{listeners.add(l);return()=>listeners.delete(l)},get scope(){return context.scope},get settings(){return context.settings}})})()`;
 
-function documentOf(html: string, root: HTMLElement) {
+/** The theme of the place where the frame is. A panel can be dark in a light page. */
+const schemeOf = (root: HTMLElement) => getComputedStyle(root).colorScheme;
+
+function documentOf(html: string) {
     // DOMParser runs nothing. The frame inherits the policy of this page, so its scripts need the same nonce.
     const page = new DOMParser().parseFromString(html,"text/html");
     const nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || Array.from(crypto.getRandomValues(new Uint8Array(16)),b => b.toString(16)).join("");
@@ -30,16 +34,16 @@ function documentOf(html: string, root: HTMLElement) {
     policy.content = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
     const first = page.createElement("script");
     first.textContent = bridge;
-    const {color} = getComputedStyle(root), light = (color.match(/[\d.]+/g) ?? []).slice(0,3).reduce((sum,v) => sum + Number(v),0) > 382;
     const style = page.createElement("style");
-    style.textContent = ":root{color-scheme:" + (light ? "dark" : "light") + ";color:" + color + "}";
+    // The browser gives a page the scheme of its frame, also when that changes later.
+    style.textContent = ":root{color-scheme:light dark;color:CanvasText}";
     page.head.prepend(policy,style,first);
     for (const script of page.querySelectorAll("script")) script.setAttribute("nonce",nonce);
     const bytes = new TextEncoder().encode("<!doctype html>" + page.documentElement.outerHTML);
     let binary = "";
     for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i,i + 32768));
     // A data address has an origin of its own and, unlike srcdoc, does not reveal the private address of this page.
-    return {url:"data:text/html;charset=utf-8;base64," + btoa(binary),scheme:light ? "dark" : "light"};
+    return "data:text/html;charset=utf-8;base64," + btoa(binary);
 }
 
 /** Shows a page of an extension. It gets answers to declared read queries and nothing else. */
@@ -90,11 +94,11 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
     function show(next: Page) {
         clear();
         current = next;
-        const frame = document.createElement("iframe"), {url,scheme} = documentOf(next.html,root);
+        const frame = document.createElement("iframe"), url = documentOf(next.html);
         frame.setAttribute("sandbox","allow-scripts");
         frame.referrerPolicy = "no-referrer";
         frame.title = next.name;
-        frame.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:" + scheme;
+        frame.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:" + schemeOf(root);
         let place: Window | null = null;
         frame.onload = () => {
             // A second load in the same place means that the page left its own document. A frame that was put in
@@ -134,6 +138,10 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
             if (again) void load();
         }
     }
+    const recolor = onTheme(() => {
+        const frame = root.querySelector("iframe");
+        if (frame) frame.style.colorScheme = schemeOf(root);
+    });
     return {
         setVisible(next) {
             if (next === visible || disposed) return;
@@ -150,6 +158,7 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
         setScope(next) { scope = next; if (visible) port?.postMessage({context:context()}); },
         dispose() {
             disposed = true;
+            recolor();
             stopEvents?.();
             clear();
             root.replaceChildren();

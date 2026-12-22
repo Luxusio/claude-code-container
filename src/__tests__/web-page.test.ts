@@ -45,8 +45,8 @@ it("serves one private address: known files, own origin, strict policy", async (
         for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
         expect(policy).not.toMatch(/script-src[^;]*unsafe/);
         const nonce = /'nonce-(\w+)'/.exec(policy)![1], text = await html.text();
-        expect(text.match(/<script/g)).toHaveLength(2);
-        expect(text.match(new RegExp(`<script [^>]*nonce="${nonce}"`,"g"))).toHaveLength(2);
+        expect(text.match(/<script/g)).toHaveLength(3);
+        expect(text.match(new RegExp(`<script [^>]*nonce="${nonce}"`,"g"))).toHaveLength(3);
         // The browser compares every program file with these, also those that are loaded later.
         const digest = (name: string) => "sha256-" + createHash("sha256").update("/*" + name + "*/").digest("base64");
         expect(JSON.parse(/<script type="importmap"[^>]*>(.*?)<\/script>/.exec(text)![1])).toEqual({integrity:{"/assets/app.js":digest("app.js"),"/assets/panel-ABC.js":digest("panel-ABC.js")}});

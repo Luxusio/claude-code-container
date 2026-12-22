@@ -13,7 +13,7 @@ small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .warn{color:var(--yellow)!important}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .primary{color:var(--on-main);background:var(--main);font-weight:550}.primary:hover{background:var(--main-hover)}
 .danger{color:var(--on-danger);background:var(--danger);font-weight:550}.danger:hover{background:var(--danger-hover)}
-.plain{border:1px solid var(--border-strong)}
+.plain{border:1px solid var(--border-control)}
 .icon{padding:6px}:is(.dialog,.start,.tools) button{min-height:var(--target)}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(input:not([type=checkbox]),select){border:1px solid var(--border-field);background:var(--bg-field);border-radius:var(--radius);padding:6px 8px}

@@ -9,3 +9,7 @@
 .dock-panel[data-panel=session] .panel-body,.dock-panel[data-panel=terminal] .panel-body{overflow:hidden}
 .dock-aside{inset:0;pointer-events:none;position:fixed;visibility:hidden}
 .dock-aside>.dock-panel{inset:0;position:absolute}
+#docks .dockview-theme-dark{--dv-activegroup-visiblepanel-tab-color:var(--text-strong);--dv-inactivegroup-visiblepanel-tab-color:var(--text);
+    --dv-activegroup-hiddenpanel-tab-color:var(--muted);--dv-inactivegroup-hiddenpanel-tab-color:var(--muted);
+    --dv-inactivegroup-visiblepanel-tab-background-color:var(--tab-shown);--dv-inactivegroup-hiddenpanel-tab-background-color:var(--tab);
+    --dv-tab-divider-color:var(--divider);--dv-icon-hover-background-color:var(--active)}
