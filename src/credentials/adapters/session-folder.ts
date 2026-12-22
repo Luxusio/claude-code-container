@@ -47,8 +47,9 @@ const functions = [
     wipe,
     // One rename, so nobody finds half of it at its old place and takes that for work.
     'discard() { wipe "$over"; /bin/mv -fT "$1" "$over"; wipe "$over"; }',
+    'copy() { /bin/cp -RPp "$1" "$2"; }',
     // $1 what to move, $2 its folder in the profile or nothing if it has none, $3 the folder for a second name,
-    // $4 not empty: only the newest version stays there, $5 another name.
+    // $4 not empty: only the newest version stays there, $5 another name, $6 what copies it, $7 what takes the source away at the end.
     // The profile is another file system, so the copy gets its name only when it is complete.
     "save() { " + [
         'n="${5:-${1##*/}}"; place="${2:-$3}"; p="$place/.ccc-keep-$id"; second="${1%/*}/.ccc-second/$n"',
@@ -60,7 +61,7 @@ const functions = [
         // A folder without write permission cannot move, and on Docker Desktop its copy in the profile cannot be filled.
         `/usr/bin/find "$1" -type d ! -perm -700 -exec /bin/chmod u+rwx '{}' ';'`,
         'wipe "$p"',
-        'if [ -e "$p" ] || ! /bin/mkdir -p "${p%/*}" || ! /bin/cp -RPp "$1" "$p"; then wipe "$p"; unsaved=1; return; fi',
+        'if [ -e "$p" ] || ! /bin/mkdir -p "${p%/*}" || ! "${6:-copy}" "$1" "$p"; then wipe "$p"; unsaved=1; return; fi',
         "while :; do " + [
             '/bin/mkdir -p "$place"; /bin/mv -nT "$p" "$place/$n"',
             'if [ ! -e "$p" ]; then break; fi',
@@ -73,7 +74,7 @@ const functions = [
             'if [ -e "$p" ]; then wipe "$p"; unsaved=1; return; fi',
             "break",
         ].join("; ") + "; done",
-        'discard "$1"',
+        '"${7:-discard}" "$1"',
         'if [ "$place" != "$2" ]; then echo "$place/$n"; fi',
     ].join("; ") + "; }",
 ].join("; ") + "; ";
@@ -116,7 +117,10 @@ const settleFile = "settle_file() { " + [
         // The profile is another file system, so the copy gets its name only when it is complete.
         + 'if new="$(/usr/bin/mktemp "${shared%/*}/.ccc-keep-XXXXXX")"; then '
         + 'if /bin/cp -p "$own" "$new" && /bin/mv -fT "$new" "$shared"; then /bin/rm -f -- "$own"; else /bin/rm -f -- "$new"; fi; fi; fi; fi',
-    'if [ ! -e "$own" ] && [ ! -L "$own" ]; then /bin/ln -s "$shared" "$own" || return 0; fi',
+    'if [ ! -e "$own" ] && [ ! -L "$own" ]; then '
+        // A link of the user to a place that the container does not have. Through it, the CLI could not write the file.
+        + 'if [ ! -e "$shared" ] && { [ -L "$shared" ] || [ ! -d "${shared%/*}" ]; }; then return 0; fi; '
+        + '/bin/ln -s "$shared" "$own" || return 0; fi',
     'if [ ! -L "$own" ]; then return 0; fi',
     'if [ -e "$shared" ]; then /bin/cp "$shared" "$2" || :; else : > "$2"; fi',
 ].join("; ") + "; }; ";
@@ -150,23 +154,43 @@ const unlinkHome = `unlink_home() { for l in "$h/.local" "$h/.agents" "$h"/.gemi
     + `case "$(/usr/bin/readlink "$l")" in "\${h%/*}"/*|${gemini}/*|${home}/.local|${home}/.agents|/dev/shm/*) ;; *) continue;; esac; `
     + 'if [ -z "$1" ] || [ ! -e "$l" ]; then /bin/rm -f -- "$l"; fi; done; }; ';
 
-/** Moves the hidden files of the home $h into a folder of the container that nobody copies. Fails if one is still there.
- *  Any of them can hold a login, and every container can read the place of the copy on this computer. */
-const leaveHidden = `leave_hidden() { hidden=; for l in "$h"/.* "$h"/.gemini/.* "$h/${cli}"/.*; do `
-    + 'case "${l##*/}" in .|..) continue;; esac; if [ "$l" = "$h/.gemini" ]; then continue; fi; '
-    + 'if [ ! -e "$l" ] && [ ! -L "$l" ]; then continue; fi; '
-    + `if [ -z "$hidden" ]; then hidden="$(/usr/bin/mktemp -d ${home}/.ccc-hidden-XXXXXX)" || return 1; /bin/mkdir -p "$hidden/${cli}"; fi; `
-    + `/bin/mv -nT "$l" "$hidden/\${l#"$h"/}"; if [ -e "$l" ] || [ -L "$l" ]; then return 1; fi; echo "${leftOut}$hidden/\${l#"$h"/}"; done; }; `;
+/** Names in the folder $f of an account and in its home $h that can hold a login. Every container can read the place of the copy
+ *  on this computer, so they stay in this one. */
+const hidden = `'(' -path "$f/.*" -o -path "$h/.*" ! -path "$h/.gemini" ! -path "$h/.gemini/*" `
+    + `-o -path "$h/.gemini/.*" -o -path "$h/${cli}/.*" ')'`;
 
-/** For a container that is about to be removed: also what it keeps per account. $1 names the folder for it. */
-export const emptyContainer = unlinkHome + settleFile + leaveHidden + retryEarlier + `; id="$1"; over="${home}/.ccc-over-$id"; for f in ${home}/.ccc-mac-*; do `
+const accountFunctions = [
+    // Copies the folder $1 to the new name $2 without the hidden names. A pattern with * does not match them.
+    'copy_shown() { /bin/mkdir "$2" || return 1; for c in "$1"/* "$h/.gemini"; do ' + [
+        'if [ "${c%/*}" != "$1" ]; then continue; fi',
+        'if [ ! -e "$c" ] && [ ! -L "$c" ]; then continue; fi',
+        `case "$c" in "$h"|"$h/.gemini"|"$h/${cli}") if [ -d "$c" ] && [ ! -L "$c" ]; then `
+            + 'copy_shown "$c" "$2/${c##*/}" || return 1; continue; fi;; esac',
+        '/bin/cp -RPp "$c" "$2/" || return 1',
+    ].join("; ") + "; done; }",
+    // Only for a folder whose copy is complete. One rename, so a home either has all its files or is not there.
+    "set_aside() { " + [
+        `if [ -z "$(/usr/bin/find "$1" ${hidden} -prune -print)" ]; then discard "$1"; return; fi`,
+        `aside="${home}/.ccc-hidden-\${1##*.ccc-mac-}"`,
+        'while [ -e "$aside" ]; do aside="$aside-more"; done',
+        '/bin/mv -nT "$1" "$aside"',
+        'if [ -e "$1" ]; then return; fi',
+        'f="$aside"; h="$f/' + accountHome + '"',
+        `/usr/bin/find "$f" ${hidden} -prune -print | /usr/bin/sed 's|^|${leftOut}|'`,
+    ].join("; ") + "; }",
+].join("; ") + "; ";
+
+/** For a container that is about to be removed: also what it keeps per account. $1 names the folder for it.
+ *  If the copy fails, the container stays, so the files of the user stay where they are until it is complete. */
+export const emptyContainer = unlinkHome + settleFile + accountFunctions + retryEarlier + `; id="$1"; over="${home}/.ccc-over-$id"; `
+    + `for f in ${home}/.ccc-mac-*; do `
     // Its programs ended when it stopped, so nobody uses a socket any more, and not every file system can take one.
     + 'if [ ! -d "$f" ]; then continue; fi; /usr/bin/find "$f" \'(\' -type s -o -type p \')\' -exec /bin/rm -f \'{}\' +; '
-    + `h="$f/${accountHome}"; others=; at="${home}/.ccc-agy-$(printf %.16s "\${f##*.ccc-mac-}")"; ${settle("$at")}; unlink_home; `
-    + "forget_logins; if ! leave_hidden; then continue; fi; "
-    + 'if [ -z "$(/usr/bin/find "$f" -type f)" ]; then discard "$f"; continue; fi; '
+    + `h="$f/${accountHome}"; others=; at="${home}/.ccc-agy-$(printf %.16s "\${f##*.ccc-mac-}")"; ${settle("$at")}; unlink_home; forget_logins; `
+    + `if [ -z "$(/usr/bin/find "$f" ${hidden} -prune -o -type f -print)" ]; then set_aside "$f"; continue; fi; `
     + 'to=; if [ -d "$f/projects" ]; then to=.claude; elif [ -d "$f/sessions" ]; then to=.codex; elif [ -d "$f/conversations" ]; then to=.gemini; fi; '
-    + `if [ -z "$to" ]; then continue; fi; to="${home}/$to/ccc-kept/$id"; save "$f" "" "$to" "" "account-\${f##*.ccc-mac-}"; done`;
+    + `if [ -z "$to" ]; then continue; fi; to="${home}/$to/ccc-kept/$id"; `
+    + 'save "$f" "" "$to" "" "account-${f##*.ccc-mac-}" copy_shown set_aside; done';
 
 /** Creates the folder with links, so a credential write cannot reach the shared profile.
  *  $1 the folder in shared memory with the login, $2 the folder of the session, $3 where the shared folders are. */

@@ -109,7 +109,8 @@ token anyway. The home was put together from links and taken apart at the end, w
 - `settings.json` and `keybindings.json` of `~/.gemini/antigravity-cli` belong to the profile, also if a session creates them. So
   every account and every new container has them. If the CLI replaces the link with a file, CCC gives that file to the profile when the
   last session of the account ends. If the one of the profile changed since the session started, both stay: the account then uses its
-  own in this container, and a new container uses the one of the profile.
+  own in this container, and a new container uses the one of the profile. If the file or its folder in the profile is a link to a
+  place that the container does not have, the account has a file of its own.
 - `~/.gemini` and `~/.gemini/antigravity-cli` have links to the other settings of the profile (`~/.gemini` on this computer), except
   logins, caches and process state. If the CLI replaces such a link with a file, or creates a new one, it belongs to
   this account from then on. The profile and other accounts do not get it, and the account no longer follows the file of the
@@ -123,8 +124,9 @@ Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean
 container for work of sessions. If there is any, it starts the container once and moves it. The conversations and the home of an
 Antigravity account go to `~/.gemini/ccc-kept/<day>-<container ID>/account-<login hash>/`, without logins and caches of `.gemini`,
 sockets and the links of CCC. Every container can read that place, so files and folders with a leading dot in `~`, `~/.gemini` and
-`~/.gemini/antigravity-cli`, such as `.netrc` and `.config`, are not copied either: any of them can hold a login. CCC names them. They are
-in `/home/ccc/.ccc-hidden-*` until the container is removed. A login under another name, for example in a project folder in `~`, is not recognized.
+`~/.gemini/antigravity-cli`, such as `.netrc` and `.config`, are not copied either: any of them can hold a login. CCC names them. When the
+copy is complete, the folder of the account gets the name `/home/ccc/.ccc-hidden-<login hash>` and has them until the container is
+removed. If the copy fails, `~` keeps all its files except logins and caches of `.gemini`, and the container stays. A login under another name, for example in a project folder in `~`, is not recognized.
 The copied files are not lost then, but CCC cannot continue the conversations, and sessions in a new container do not see the files. CCC cannot
 tell a cache from work, so this copy also has caches such as `~/go`. If something is left or CCC cannot tell, the container stays and
 the message names the folders and the command that removes exactly this container. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed

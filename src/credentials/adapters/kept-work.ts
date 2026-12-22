@@ -60,7 +60,7 @@ const short = (names: string[]) => names.slice(0, 5).join(", ") + (names.length 
 /** Tells which files of an Antigravity home were not copied to this computer. */
 function reportLeftOut(paths: string[]) {
     for (const [folder, names] of byFolder(paths)) console.error(`[ccc] ${short(names)} of an earlier session can hold logins, so CCC did not `
-        + `copy them to this computer. They are in ${folder} of the container and are removed with it.`);
+        + `copy them to this computer. They are in ${folder} of the container until it is removed.`);
 }
 
 /** Tells where work is that has no name of its own in the profile.

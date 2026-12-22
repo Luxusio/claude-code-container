@@ -215,6 +215,21 @@ it("keeps both settings of Antigravity if the profile got other ones during a se
     expect([own,shared].map(file => readFileSync(file,"utf8"))).toEqual(["mine","theirs"]);
 });
 
+it.each(["antigravity-cli/settings.json","antigravity-cli"])("lets Antigravity write its settings if %s of the profile is a link to a place outside the container", async linked => {
+    const {start,store,gemini} = antigravity(), shared = join(gemini,linked);
+    rmSync(shared,{recursive:true,force:true});
+    mkdirSync(join(shared,".."),{recursive:true});
+    symlinkSync("/nonexistent/dotfiles",shared);
+    const first = await start();
+    writeFileSync(join(folder(first),".gemini/antigravity-cli/settings.json"),"mine");
+    first.dispose();
+    const next = await start();
+    expect(readFileSync(join(folder(next),".gemini/antigravity-cli/settings.json"),"utf8")).toBe("mine");
+    next.dispose();
+    expect(readFileSync(join(store,"home/.gemini/antigravity-cli/settings.json"),"utf8")).toBe("mine");
+    expect(lstatSync(shared).isSymbolicLink()).toBe(true);
+});
+
 it("removes every login of an Antigravity home when the last session ends, and only then", async () => {
     const {start} = antigravity(), first = await start(), second = await start(), at = join(folder(first),".gemini");
     const written = ["oauth_creds.json","google_accounts.json",".credentials.json","antigravity-cli/.token"];

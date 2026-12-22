@@ -166,7 +166,8 @@ if (child) {
         await eventually(() => inside(first,"ls /dev/shm/ccc-login-*") .split("\n").length === 2);
         assert.match(inside(first,`cat ${at}/${token}`),/access-agy/);
         inside(first,`cd ${at}; sed -i s/v/v2/ notes.md; rm a.md; mv app app2; echo turn > .gemini/antigravity-cli/conversations/2; `
-            + `cd .gemini/antigravity-cli; echo own > t; mv t settings.json; echo secret > ../oauth_creds.json; echo secret > ${at}/.netrc`);
+            + `cd .gemini/antigravity-cli; echo own > t; mv t settings.json; echo secret > ../oauth_creds.json; `
+            + `echo secret > ${at}/.netrc; mkdir -m 500 ${at}/.zro`);
         python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('" + at + "/.gemini/antigravity-cli/a-long-name-of-a-server.sock')");
         python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('s.sock')");
         two.process.kill("SIGKILL");
@@ -189,8 +190,16 @@ if (child) {
             // More changed paths than Node reads by default.
             + `mkdir /home/ccc/many; cd /home/ccc/many; seq -f 'file-with-a-long-name-as-in-a-cache-of-packages-%06g' 20000 | xargs touch`);
         docker("stop","-t","0",first);
-        rmSync(join(home,"gone"),{recursive:true});
         const said = [], {error} = console;
+        // The copy fails once. The container stays, and with it the whole home.
+        writeFileSync(join(gemini,"ccc-kept"),"");
+        assert.throws(() => rescueWork(runner().spawnSync,first,"docker"),/It was not removed/);
+        rmSync(join(gemini,"ccc-kept"));
+        docker("start",first);
+        assert.equal(inside(first,`cd /home/ccc/.ccc-mac-${identity}/home; LC_ALL=C ls -A; ls -d /home/ccc/.ccc-hidden-* 2>/dev/null || true`),
+            ".gemini\n.netrc\n.zro\napp2\nnotes.md");
+        docker("stop","-t","0",first);
+        rmSync(join(home,"gone"),{recursive:true});
         console.error = line => { said.push(line); };
         try { rescueWork(runner().spawnSync,first,"docker"); } finally { console.error = error; }
         assert.equal(existsSync(join(home,"gone")),false);
@@ -200,7 +209,7 @@ if (child) {
         assert.deepEqual(readdirSync(join(account_,"home")).sort(),[".gemini","app2","notes.md"]);
         assert.deepEqual(readdirSync(join(account_,"home/.gemini/antigravity-cli")),[]);
         assert.equal(said.length,2);
-        assert.match(said[1],/^\[ccc\] \.netrc of .* are in \/home\/ccc\/\.ccc-hidden-\w+ of the container/);
+        assert.match(said[1],/^\[ccc\] \.netrc, \.zro of .* are in \/home\/ccc\/\.ccc-hidden-\w+\/home of the container/);
         for (const line of said.slice(0,1)) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
         assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
         assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
