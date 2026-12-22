@@ -23,7 +23,7 @@ export interface Surroundings {
     copies: WorkingCopies;
     connect(path: string): {checkout?: string; note?: string};
     /** Reason why something else of CCC still needs this folder, for example its running container. */
-    needed(repo: Repository, path: string): Promise<string | undefined>;
+    needed(path: string): Promise<string | undefined>;
     /** Call it while the folder is still there. The answer takes the folder from its project, or says what the project keeps. */
     disconnecting(repo: Repository, path: string): Promise<() => string | undefined>;
 }

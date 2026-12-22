@@ -2,28 +2,38 @@ export interface RemovalFacts {
     unfinished: boolean;
     /** The folder at this path is not the one CCC made. */
     replaced: boolean;
+    /** An earlier removal deleted the Git links but not all files, so nobody can tell any more what the rest is. */
+    remains: boolean;
     broken: boolean;
     locked: boolean;
     operation?: string;
     changes: number;
     unpushed: number;
     submoduleWork: string[];
+    /** Folders that stay and use a repository in this one. */
+    users: string[];
     /** Repositories in the folder that Git cannot read. */
     unreadable: string[];
     nested: string[];
     sessions: number;
     lastFolder: boolean;
 }
+/** Also for a session that starts after the look. */
+export const inUse = "End the sessions and the container that use this folder first.";
 const checks: [code: string, message: string, applies: (f: RemovalFacts) => boolean][] = [
     ["unfinished","This working copy is still being prepared. Wait until that has ended.",f => f.unfinished],
     ["not-ours","A different folder is at this path now. CCC removes only copies it made.",f => f.replaced],
+    // No panel has words of its own for this one, so it is in the language of the page.
+    ["remains","정리가 중간에 끊겨 Git 연결은 지워지고 일부 파일만 남았습니다. "
+        + "남은 파일을 확인하고 이 폴더를 직접 지운 뒤 다시 정리하세요. 나머지는 CCC가 마칩니다.",f => f.remains],
     ["links-broken","The Git links of this folder do not match its path. Repair them with Git first.",f => f.broken],
-    ["in-use","End the sessions and the container that use this folder first.",f => f.sessions > 0],
+    ["in-use",inUse,f => f.sessions > 0],
     ["locked","This worktree is locked. Unlock it with Git first.",f => f.locked],
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
     ["unpushed","This branch has commits that exist nowhere else. Push or merge them first.",f => f.unpushed > 0],
-    ["submodule-work","A submodule has changes that are not committed, or another folder uses it.",f => f.submoduleWork.length > 0],
+    ["submodule-work","A submodule has changes that are not committed.",f => f.submoduleWork.length > 0],
+    ["used-elsewhere","Other folders use a repository in this one and would break without it.",f => f.users.length > 0],
     ["not-readable","Git cannot read a repository in this folder, so CCC does not know what would be lost.",f => f.unreadable.length > 0],
     ["nested","Other working folders are inside this one. Remove or move them first.",f => f.nested.length > 0],
     ["last-folder","This is the last folder of the project. Connect another folder first, or archive the project.",f => f.lastFolder],

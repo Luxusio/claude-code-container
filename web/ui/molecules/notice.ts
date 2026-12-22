@@ -1,4 +1,4 @@
-import { button } from "../atoms";
+import { button } from "../atoms/button";
 import { h, type Child } from "../element";
 
 /** What a failure means for the user, and `info` for what is no failure. */

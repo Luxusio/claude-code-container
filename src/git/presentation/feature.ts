@@ -64,11 +64,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         }
         return map;
     }
-    /** The connections that lead to this folder or have its path. Every worktree is a place where a folder may have been moved to. */
-    async function connectionsOf(repo: Repository, path: string) {
-        const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
-        return all.filter(c => c.path === path || c.recorded === path);
-    }
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
@@ -93,16 +88,19 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     return {checkout:projects.find(path)?.checkout.id};
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
-            async needed(repo,path) {
-                // Containers go by the path, whatever folder is there now.
-                try { for (const c of await connectionsOf(repo,path)) await context.beforeDisconnect?.(c.project,c.id); }
+            async needed(path) {
+                try { await copies.checkNeeded(path); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
+                    if (error.code === "environment-running") return "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요.";
+                    if (error.code === "environment-unknown") return "이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.";
+                    return error.message;
                 }
             },
             async disconnecting(repo,path) {
-                const here = (await connectionsOf(repo,path)).filter(c => c.path === path);
+                // Every worktree is a place where a connected folder may have been moved to.
+                const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+                const here = all.filter(c => c.path === path);
                 const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {
                     if (own) {

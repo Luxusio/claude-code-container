@@ -72,6 +72,8 @@ export interface SessionPorts {
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
     names?: SessionNames;
+    /** Folders that Git still deletes, also for a server that has ended. */
+    foldersBeingRemoved?(): string[];
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
     report?(error: unknown): void;
@@ -92,7 +94,7 @@ export function createSessions(ports: SessionPorts) {
     const {projects,owner,names} = ports;
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
-    const folders = folderHolds(projects), talks = conversations(ports);
+    const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
     const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names});
 
     async function checkListed(project: string, session: string) {

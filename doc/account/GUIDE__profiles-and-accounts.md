@@ -35,10 +35,22 @@ not exclude the account while another model group is open.
 The server passes the choice to the session process in `CCC_SESSION_ACCOUNT`. It names
 the CLI, the login hash and the places to look. A session never moves to another account.
 
-A start is refused with `account-login` if nobody is signed in, and with `account-renewal`
-if the login is there but could not be renewed now, for example without a network. The
-folder of a profile that holds the login can also be missing for a while. Then nobody knows
-about that login, so CCC does not ask for a new sign-in.
+Why an account cannot be used is one fact, `blocked`, with the same reasons everywhere: in
+`accountList`, in the usage, as code `account-<reason>` of a refused start, and where a run or an
+issue waits. The page words it in `web/accounts/parts/blocked.ts` only.
+
+| Reason | Meaning | Does a sign-in help? |
+|---|---|---|
+| `login` | Every place answered, and nobody is signed in. | Yes |
+| `changed` | Another account is signed in at that place. | Yes, with the first account |
+| `unread` | The Keychain gave no answer. Nobody knows. | No, unlock it |
+| `missing` | The folder of the profile with the login is not there, for example on a disk that is not connected. `profiles` names them. | No, bring it back or remove the profile |
+| `renewal` | The login is there but could not be renewed now, for example without a network. | Only if it keeps failing |
+| `limit` | The limit is used up, until `retryAt` if known. | No |
+
+For `unread`, `missing` and `renewal`, whoever waits looks again by itself.
+`renewal` and `limit` are notes of an earlier attempt or lookup, and the list tries nothing again. So the
+form for a new session still lets the user choose such an account, and the start decides.
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
 
@@ -147,7 +159,9 @@ is connected.
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
 server if CCC ended in between. A login that is being renewed at that start does not hold up the
-others, and the server tries it again every 30 seconds. If the folder of a profile is missing, CCC
+others, and the server tries it again every 30 seconds. The same holds after a disconnect if the
+folder of the profile cannot take the login, for example because it is not writable: the account
+leaves the list, and CCC holds the login until it can go back. If the folder of a profile is missing, CCC
 keeps the login it holds for it, because the folder can come back. `ccc profile rm` deletes that
 login, also after the folder was deleted by hand. `ccc codex logout` also puts it back first, so Codex signs out
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the

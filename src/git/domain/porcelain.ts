@@ -77,6 +77,11 @@ export function parseWorktrees(raw: string): WorktreeRecord[] {
         return path ? [{path,head:map.get("HEAD") ?? "",branch:map.get("branch"),bare:map.has("bare"),locked:map.get("locked"),prunable:map.has("prunable")}] : [];
     });
 }
+/** `.git/sequencer/todo` of a cherry-pick or revert. Undefined if nothing is left in it. */
+export function parseTodo(raw: string): {kind: "cherry-pick" | "revert"; todo: string[]} | undefined {
+    const steps = [...raw.matchAll(/^(pick|revert) ([0-9a-f]+)/gm)];
+    return steps.length ? {kind:steps[0][1] === "pick" ? "cherry-pick" : "revert",todo:steps.map(step => step[2])} : undefined;
+}
 /** `diff --raw -z`: mode and object ID of both sides. */
 export function parseRaw(raw: string): {path: string; from?: string; code: string; modes: string[]; hashes: string[]}[] {
     const parts = raw.split("\0"), rows = [];

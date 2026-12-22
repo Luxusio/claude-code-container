@@ -350,11 +350,11 @@ it("finds the connected folders inside of a worktree that was moved", async () =
 });
 
 it("asks for what uses a moved worktree under its old path", async () => {
-    const {path,checkout} = copyOf("one"), moved = join(box.home,"moved");
+    const {path} = copyOf("one"), moved = join(box.home,"moved");
     move(path,moved);
-    const asked: string[] = [], needed: string[][] = [];
+    const asked: string[] = [], needed: string[] = [];
     const {actions} = gitFeature(async folder => { asked.push(folder); return folder === path ? 1 : 0; })({...context(),
-        beforeDisconnect:async (...place: string[]) => { needed.push(place); }} as FeatureContext);
+        beforeRemove:async (folder: string) => { needed.push(folder); }} as FeatureContext);
     const call = async <T>(name: string, params: object = {}) => {
         const {input,run} = actions![name];
         return await run(input.parse({project,checkout:main,...params}) as never) as T;
@@ -363,7 +363,7 @@ it("asks for what uses a moved worktree under its old path", async () => {
     const {blocked} = await call<Preview>("gitPreview",{request:{kind:"worktree-remove",worktree:worktrees.find(w => w.path === moved)!.id}});
     expect(blocked?.code).toBe("in-use");
     expect(asked).toEqual([moved,path]);
-    expect(needed).toEqual([[project,checkout]]);
+    expect(needed).toEqual([moved,path]);
 });
 
 it("says once that a project with several folders has all of them inside a copy", async () => {
@@ -492,8 +492,8 @@ it("keeps the connection of an earlier folder at the same path, says so, and sti
     // The new folder must differ from the removed one for this case.
     expect(projects.list()[0].checkouts.find(c => c.id === checkout)?.state).toBe("replaced");
     let running = true;
-    const {actions} = gitFeature(async () => 0)({...context(),async beforeDisconnect(_: string, id: string) {
-        if (running && id === checkout) throw new ServerError("environment-running","Stop it.");
+    const {actions} = gitFeature(async () => 0)({...context(),async beforeRemove(folder: string) {
+        if (running && folder === path) throw new ServerError("environment-running","Stop it.");
     }} as FeatureContext);
     const call = async <T>(name: string, params: object) => {
         const {input,run} = actions![name];

@@ -5,7 +5,7 @@ import { RequestError, type App, type Panel, type PanelModule, type Scope, type 
 import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
-import { containerActions, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
+import { containerActions, containerStates, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
 import { explainCode } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
@@ -116,7 +116,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         details("제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
             "이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
             "CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."].map(text => h("li",{},text))),
-        h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]))]);
+        h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더와 SSH 키, 지원하는 도구의 로그인 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]))]);
     const view = h("div",{class:"environments"},
         section("Docker 컨테이너",[h("div",{class:"env-body"},pickers,status.root,wrong,problem,facts,actions,notes)],
             {actions:[iconButton("refresh","새로 고침",load,{data:{key:"refresh"}})]}),
@@ -233,11 +233,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function told({container:now,sessions,newSocket}: State): [text: string, tone: Tone][] {
         const found: [string,Tone][] = [];
-        if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],
-            [now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.","off"]);
+        const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
+            : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
+        if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
         if (now.outdated) found.push([now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다."
             : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
-        if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다.","wait"]);
+        if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
+            + (newSocket ? "" : " 새 세션을 시작하려면 교체하세요."),"wait"]);
         else if (now.id) found.push(["Docker 소켓은 연결돼 있지 않습니다.","off"]);
         if (newSocket) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","wait"]);
         return found;
@@ -256,7 +258,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(remains,left,() => {
             const held = remains.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
             remains.replaceChildren(...left.length ? [section("연결이 끊긴 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
-            {hint:"폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중입니다."})] : []);
+            {hint:"폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
             if (held) (remains.querySelector<HTMLElement>(`[data-key="${CSS.escape(held)}"]`) ?? status.text).focus({preventScroll:true});
         });
     }
@@ -266,12 +268,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             run:request => request("environmentStopLeft",{name:item.name,...consent})});
         const look = async () => {
             await remaining.refresh();
-            return remaining.value()?.find(l => l.name === item.name);
+            return remaining.value()?.find(l => l.name === item.name && l.container.state === "running");
         };
+        const {state} = item.container, isKnown = state === "running";
+        const stop = () => button("중지",() => void confirmEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,remaining),
+            {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
+        const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-" + item.name}});
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
-            button("중지",() => void confirmEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,remaining),
-                {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
+            !isKnown && !stopping && h("span",{class:"ui-quiet"},containerStates[state][0] + " · 아직 실행 중일 수 있습니다"),
+            isKnown || stopping ? stop() : again());
     }
     const own = (event: ServerEvent) => !event.project || event.project === project;
     const lists: Reader<{projects: Project[]; project?: string; list: List}> = reading.reader({of:() => project ?? "",place:wrong,waiting:"",

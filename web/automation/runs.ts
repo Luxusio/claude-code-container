@@ -1,4 +1,5 @@
 import { kindOf } from "../../src/failure/domain/index.js";
+import { accountsNext } from "../accounts/parts/blocked";
 import { RequestError, type App } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { badge, button, details, empty, h, input, notice, section, setButton, timeText, type ButtonOptions, type Child, type Tone } from "../ui";
@@ -95,6 +96,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
                 ...failure(a,lost),
                 a.note && h("p",{class:"ui-quiet"},a.note),
                 wait?.question && h("p",{class:"auto-question"},wait.question),
+                wait?.account && h("div",{class:"ui-actions"},button(accountsNext.label,() => app.open(accountsNext.panel))),
                 !!wait?.until && h("p",{class:"ui-quiet"},"다시 확인: " + timeText(wait.until)),
                 ...(wait && ["answer","approval","unconfirmed"].includes(wait.reason) ? answers(wait) : []),
                 untrusted === true && typeof answer === "string" && raw("에이전트의 답변 · CCC가 확인하지 않은 글입니다",answer),

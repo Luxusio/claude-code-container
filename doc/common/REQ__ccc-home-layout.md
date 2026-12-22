@@ -81,7 +81,9 @@ Paths inside the container do not change.
 
 ## Migration of an existing ~/.ccc
 
-On the first host-side ccc start after the update, ccc moves the old entries:
+Ccc moves the old entries on a host-side start, but only when it can prove that no container uses the old paths. For
+a home older than ccc's record of containers it cannot, so that home normally stays at its old paths and keeps
+working ([retained bind users](../changes/2026-10-19-global-bind-user-authority.md)). What moves:
 
 | old | new |
 |---|---|

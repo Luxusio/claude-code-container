@@ -3,9 +3,10 @@ import { explain } from "./errors";
 import { notice } from "../ui/molecules/notice";
 
 /** A failure where it happened, inside a panel or a dialog. Nothing for what the user cancelled.
- *  `scope`: what the next step is about, for example the project whose container is missing. */
-export function failure(app: Pick<App,"open">, error: unknown, {scope,...actions}: {again?(): unknown; check?(): unknown; scope?: Scope} = {}) {
-    const shown = explain(error);
+ *  `scope`: what the next step is about, for example the project whose container is missing. `why` replaces the text, like in `App.failed`. */
+export function failure(app: Pick<App,"open">, error: unknown,
+    {scope,why,...actions}: {again?(): unknown; check?(): unknown; scope?: Scope; why?: string} = {}) {
+    const shown = explain(error,"",why);
     if (!shown) return undefined;
     const {next} = shown;
     const made: HTMLElement = notice(shown,{...actions,next:next && {label:next.label,run() {

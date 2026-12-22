@@ -1,8 +1,11 @@
+import { foldersBeingRemoved } from "../../git/adapters/lock.js";
 import { sessionsIn } from "../../server/adapters/session-folders.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
+import { nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
+import type { Removals } from "../ports/index.js";
 import { createWorkingCopies, type WorkingCopies } from "../application/working-copies.js";
 
 type Sources = Pick<FeatureContext,"projects" | "sessions">;
@@ -13,6 +16,18 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
     return (await sessions.list(project)).sessions.filter(s => s.state !== "exited" && s.state !== "lost").flatMap(s =>
         [...new Set("checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first])].filter(id => id !== undefined));
 };
-export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers): WorkingCopies =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,projects,outsideUsers:users,holdFolder,
+/** One list for the Git panel and the repositories, which each have a service of their own. */
+const running = new Set<{path: string}>();
+const removals: Removals = {
+    async during(path, work) {
+        const entry = {path};
+        running.add(entry);
+        try { return await work(); }
+        finally { running.delete(entry); }
+    },
+    isRunning:path => [...running].some(entry => entry.path === path) || foldersBeingRemoved().includes(path),
+};
+type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove">;
+export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove}: Sources & Guards, users = outsideUsers): WorkingCopies =>
+    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,beforeRemove,removals,
         sessionsIn:(path,known,connection) => sessionsIn(projects,sessions,path,{known,connection})});

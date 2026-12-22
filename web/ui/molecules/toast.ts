@@ -1,4 +1,4 @@
-import { iconButton } from "../atoms";
+import { iconButton } from "../atoms/button";
 import { h } from "../element";
 
 export interface ToastOptions {

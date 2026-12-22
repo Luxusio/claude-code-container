@@ -15,10 +15,13 @@ interface Other { copy: string; path: string; branch: string; state: string; mis
 interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
 interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
+/** `unknown`: Git could not answer, so CCC leaves the branch as it is. */
+type BranchEnd = "deleted" | "kept" | "unknown";
 interface Facts {
-    path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number; submoduleWork: string[]; nested: string[];
+    path: string; branch: string; head?: string; branchEnd?: BranchEnd; missing: boolean; unpushed: number;
+    submoduleWork: string[]; users: string[]; unreadable: string[]; nested: string[];
     files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
-    /** Sessions that may work in the folder: CCC cannot find where they were started. */
+    /** Sessions that may work in the folder: CCC cannot find a folder that they were started with. */
     unlocated: {title: string; project: string}[];
     objections: {code: string}[];
 }
@@ -62,6 +65,8 @@ register("repository",{...taken,...withTraces({
     dirty:"커밋하지 않은 변경이 있습니다.",
     unpushed:"다른 곳에 없는 커밋이 있습니다. 먼저 Push하거나 로컬에서 합치세요.",
     "submodule-work":"서브모듈에 다른 곳에 없는 작업이 있습니다.",
+    "used-elsewhere":"다른 폴더가 이 사본 안의 저장소를 사용합니다. 정리하면 그 폴더를 Git으로 쓸 수 없습니다.",
+    "not-readable":"Git이 읽지 못하는 저장소가 안에 있어 무엇이 사라지는지 알 수 없습니다. 정리하지 않습니다.",
     locked:"Git에서 잠근 작업 사본입니다. 그 폴더에서 git worktree unlock을 실행한 뒤 다시 시도하세요.",
     operation:"진행 중인 Git 작업을 먼저 끝내거나 중단하세요.",
     unfinished:"아직 준비 중인 작업 사본입니다. 끝난 뒤 다시 시도하세요. 계속 이 상태면 이어서 준비를 누르세요.",
@@ -385,21 +390,28 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
 
     /** All reasons at once, each with what it is about. */
-    function refused({objections,commits,unpushed,files,submoduleWork,nested,release}: Facts, project?: string, folder?: Folder): Refusal {
+    function refused({objections,commits,unpushed,files,submoduleWork,users,unreadable,nested,release}: Facts, project?: string, folder?: Folder): Refusal {
         const lines = objections.map(({code}) => explain(new RequestError(code,"",undefined,{action:"repositoryClean"}))!.text);
         const subjects = commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ");
         if (commits.length) lines.push("커밋: " + subjects + (unpushed > 5 ? " 외 " + (unpushed - 5) + "개" : ""));
         if (files.length) lines.push("파일: " + some(files));
         if (submoduleWork.length) lines.push("서브모듈: " + submoduleWork.join(", "));
+        if (users.length) lines.push("사용하는 폴더: " + some(users));
+        if (unreadable.length) lines.push("읽지 못하는 저장소: " + some(unreadable));
         if (nested.length) lines.push("안에 있는 폴더: " + some(nested));
         if (release) lines.push(release);
         const inGit = folder && objections.some(({code}) => ["dirty","unpushed","operation"].includes(code));
         return {content:{kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},
             next:inGit ? {label:"Git 열기",run:() => openGit(project,folder.checkout)} : undefined};
     }
-    function losses({path,branch,missing,newBranch,ignored,ignoredCount,tags,unlocated}: Facts) {
-        const items: {text: string; tone: Tone}[] = missing ? [{text:"폴더는 이미 없습니다. 목록에서만 지웁니다.",tone:"off"}] : [{text:path + " 폴더를 지웁니다.",tone:"bad"},
-            newBranch ? {text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다.",tone:"wait"} : {text:"브랜치는 남습니다.",tone:"good"}];
+    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags,unlocated}: Facts) {
+        const ends: Record<BranchEnd,{text: string; tone: Tone}> = {
+            deleted:{text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치나 태그에 남아 있습니다.",tone:"wait"},
+            kept:{text:branch + " 브랜치는 남습니다.",tone:"good"},
+            unknown:{text:"Git에서 " + branch + " 브랜치의 상태를 확인할 수 없습니다. CCC는 이 브랜치를 지우지 않습니다.",tone:"wait"},
+        };
+        const items: {text: string; tone: Tone}[] = [missing ? {text:"폴더는 이미 없습니다. 목록에서 지웁니다.",tone:"off"} : {text:path + " 폴더를 지웁니다.",tone:"bad"}];
+        if (branchEnd) items.push(ends[branchEnd]);
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
         if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
@@ -417,8 +429,31 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (left(project)) return "정리하지 않았습니다. 정리하려면 저장소 화면에서 다시 누르고 지워지는 내용을 확인하세요.";
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
-            await write.clean(send,"repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {}),contents:facts.contents});
-            return "작업 사본을 정리했습니다.";
+            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,deletesBranch:facts.branchEnd === "deleted"};
+            const {branch} = await write.clean<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
+            const ends: Record<BranchEnd,string> = {
+                deleted:" 로컬 브랜치도 지웠습니다.",
+                kept:" 브랜치는 남겼습니다.",
+                unknown:" 브랜치가 남았는지는 확인하지 못했습니다. Git 패널에서 확인하세요.",
+            };
+            return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "");
+        });
+    }
+    /** For a copy that cannot be cleaned up, or whose folder the user wants to keep. Asks nothing outside, so it always works. */
+    function forget({copy,path,branch,state,missing}: Other) {
+        const {project} = scope;
+        return change(path + " 작업 사본","",async send => {
+            const whole = path + " 폴더와 그 안의 파일은 그대로 남습니다.";
+            const rest = path + " 폴더에 남은 파일은 지우지 않습니다. 정리가 중단되어 일부 파일은 이미 지워졌을 수 있습니다.";
+            const present = state === "removing" ? rest : whole;
+            const effects = [missing ? "폴더는 이미 없습니다." : present,
+                "Git에 있는 " + branch + " 브랜치와 작업 폴더 등록은 지우지 않습니다. 필요 없으면 Git에서 직접 지우세요."];
+            if (!await app.confirm({title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"})) return undefined;
+            if (!left(project)) show("목록에서 빼는 중입니다.");
+            const {left:remaining} = await send<{left?: "folder" | "rest" | "nothing"}>("repositoryForget",{project,copy});
+            if (!remaining) return "이미 목록에 없는 작업 사본입니다.";
+            const ends = {folder:"폴더는 그대로 있습니다.",rest:"남은 파일은 그대로 두었습니다.",nothing:"Git에 남은 것은 그대로 두었습니다."};
+            return "목록에서 뺐습니다. " + ends[remaining];
         });
     }
     function disconnect({checkout,path}: Folder) {
@@ -491,7 +526,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return h("div",{class:"repos-folder"},folderPlace({path,state:"ready"},{title:branch,marks:[stopped ? badge(stopped,"wait") : badge("연결 해제됨")]}),
             h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
                 state === "ready" && !missing && make("다시 연결",() => connectFolder(path)),
-                h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"))));
+                h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"),
+                    make("목록에서 빼기",() => forget(other),"quiet"))));
     }
     function draw(overview: Overview) {
         const {folders,repositories,others} = overview, alone = folders.length === 1;
