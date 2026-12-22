@@ -53,9 +53,9 @@ function repository(name: string) {
     return path;
 }
 /** The real environment, repository and Git features together, connected as in the server. The container is a stand-in. */
-function server() {
+function server(open: object[] = []) {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), made: Feature[] = [];
-    const sessions = {list:async () => ({sessions:[]})};
+    const sessions = {list:async () => ({sessions:open})};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
         beforeRemove:(folder: KnownFolder) => askBeforeDisconnect(made,folder)} as unknown as FeatureContext;
     made.push(...[createRepositoryFeature,gitFeature(async () => 0),environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})].map(create => create(context)));
@@ -123,8 +123,8 @@ it.each([
 });
 
 /** A copy whose container was prepared in the page and runs on, and both ways to remove whatever folder it is in later. */
-async function prepared() {
-    const {ask,projects} = server(), root = repository("app"), project = projects.open(root).project.id;
+async function prepared(open: object[] = []) {
+    const {ask,projects} = server(open), root = repository("app"), project = projects.open(root).project.id;
     const {repositories:[{id:source}]} = await ask("repositoryList",{project});
     const {checkout,path} = await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch:"one",offline:true});
     expect((await ask("environmentPrepare",{project,checkout,requestId:randomUUID()})).refused).toBeUndefined();
@@ -197,6 +197,98 @@ it("knows the container and the copy of a folder that was moved while no project
     projects.connect(project,moved);
     expect((await ask("repositoryList",{project})).folders.at(-1)).toMatchObject({path:moved,copy:expect.any(String)});
     expect((await clean()).refused).toBe("environment-running");
+});
+
+/** What the terminal owner lists of a shell of the page in this container. */
+const shellIn = (checkout: string, cwd: string) => ({id:randomUUID(),title:"Shell",source:"ccc",state:"running",pid:5,cwd,
+    refs:{checkouts:[checkout],cwdRef:checkout,environment:"docker",profile:"default",runtime:"shell"}});
+const ways = ["moved","copied to another disk"];
+
+/** The copy with a connected folder inside, whose container is stopped. The folder inside has nothing yet. */
+async function around(open: object[] = []) {
+    const made = await prepared(open), {ask,projects,project,checkout,path,move} = made, inner = join(path,"part");
+    mkdirSync(inner);
+    const part = projects.connect(project,inner).checkouts.find(c => c.path === inner)!.id;
+    operationStore().update(all => { all.splice(0); });
+    /** Only the copy itself is connected again. */
+    async function leave(way: string) {
+        const moved = way === "moved" ? move("moved") : join(home,"moved");
+        if (way !== "moved") {
+            cpSync(path,moved,{recursive:true});
+            rmSync(path,{recursive:true});
+            git(moved,"worktree","repair");
+        }
+        expect((await ask("repositoryRelink",{project,checkout,path:moved})).refused).toBeUndefined();
+        return moved;
+    }
+    return {...made,part,inner,leave};
+}
+
+it.each(ways)("deletes no copy that was %s while the container of a connected folder inside runs on", async way => {
+    const {ask,project,part,inner,leave,clean,preview} = await around();
+    keep(project,part,inner);
+    expect((await clean()).refused).toBe("environment-running");
+    const moved = await leave(way);
+    expect((await clean()).refused).toBe("environment-running");
+    expect(await preview(moved)).toMatchObject(inUse);
+    expect(existsSync(moved)).toBe(true);
+    // Without its container it is still a folder of the project.
+    container({state:"stopped",id,claims:[]});
+    expect(await clean()).toMatchObject({refused:"nested",details:{nested:[join(moved,"part")]}});
+    expect((await ask("checkoutDisconnect",{project,checkout:part})).refused).toBeUndefined();
+    expect((await clean()).removed).toBe(moved);
+});
+
+it.each(ways)("deletes no copy that was %s while a session works in a connected folder inside", async way => {
+    const open: object[] = [], {part,inner,leave,clean,preview} = await around(open);
+    container({state:"none",claims:[]});
+    open.push(shellIn(part,inner));
+    expect((await clean()).refused).toBe("in-use");
+    const moved = await leave(way);
+    expect(await clean()).toMatchObject({refused:"in-use",details:{sessions:1,nested:[join(moved,"part")]}});
+    expect((await preview(moved)).code).toBe("sessions");
+    expect(existsSync(moved)).toBe(true);
+});
+
+it("knows a connected folder inside of a worktree of the user that was moved and that no project has", async () => {
+    const open: object[] = [], {ask,projects} = server(open), root = repository("app"), project = projects.open(root).project.id;
+    const path = join(home,"own"), moved = join(home,"moved");
+    git(root,"worktree","add","-q","-b","own",path);
+    mkdirSync(join(path,"part"));
+    const [main,part] = projects.connect(project,join(path,"part")).checkouts;
+    git(root,"worktree","move",path,moved);
+    const {worktrees} = await ask("gitReferences",{project,checkout:main.id});
+    const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === moved).id};
+    const blocked = async () => (await ask("gitPreview",{project,checkout:main.id,request})).blocked;
+    open.push(shellIn(part.id,part.path));
+    expect((await blocked()).code).toBe("sessions");
+    open.splice(0);
+    keep(project,part.id,part.path);
+    expect(await blocked()).toMatchObject(inUse);
+});
+
+it("deletes a moved copy although a connected folder at the earlier place of one inside is in use", async () => {
+    const open: object[] = [], {ask,projects,project,part,inner,leave,clean} = await around(open), moved = await leave("moved");
+    expect((await ask("checkoutDisconnect",{project,checkout:part})).refused).toBeUndefined();
+    mkdirSync(inner,{recursive:true});
+    const other = projects.connect(project,inner).checkouts.find(c => c.path === inner)!.id;
+    keep(project,other,inner);
+    open.push(shellIn(other,inner));
+    expect((await clean()).removed).toBe(moved);
+    expect(existsSync(inner)).toBe(true);
+});
+
+it("counts a session with the container that it was opened in, and not with the one of the new place", async () => {
+    const open: object[] = [], {ask,project,checkout,path,move} = await prepared(open);
+    const {id:session} = open[open.push(shellIn(checkout,path)) - 1] as {id: string};
+    const listed = async () => (await ask("environmentReview",{project,checkout,purpose:"stop"})).sessions.map((s: {session: string}) => s.session);
+    expect(await listed()).toEqual([session]);
+    await ask("repositoryRelink",{project,checkout,path:move("moved")});
+    expect(await listed()).toEqual([]);
+    // The old container ends it, and is still listed with it.
+    const {containers} = await ask("environmentLeft");
+    expect(containers).toEqual([expect.objectContaining({path,sessions:[expect.objectContaining({session})]})]);
+    expect((await ask("environmentStop",{project,checkout,requestId:randomUUID(),container:id,accepted:[]})).operation).toBeDefined();
 });
 
 it("deletes a moved copy although the container of another folder runs at its earlier place", async () => {

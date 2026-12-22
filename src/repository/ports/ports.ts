@@ -93,6 +93,8 @@ export interface CheckoutView { id: string; path: string; state: "ready" | "miss
 export interface ProjectView { id: string; name: string; archived: boolean; checkouts: CheckoutView[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
+    /** Where in `folder` the directory of this connection is now, although its path says something else. */
+    placeIn(project: string, checkout: string, folder: string): string | undefined;
     connect(project: string, path: string): ProjectView;
     relink(project: string, checkout: string, path: string): ProjectView;
     disconnect(project: string, checkout: string): ProjectView;
@@ -115,8 +117,8 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
-    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
-    sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
+    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name one of these connections. */
+    sessionsIn(path: string, connections: {project: string; id: string}[]): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that began at this path, whatever is there now. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */

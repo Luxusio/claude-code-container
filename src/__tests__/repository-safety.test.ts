@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
@@ -616,6 +616,17 @@ it("keeps a moved copy in which a ccc session of a terminal still works", async 
     expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
     rmSync(join(home,".ccc/run/locks"),{recursive:true});
     expect(await codes(repositories,p,copy)).toEqual([]);
+
+    // The same for one in a connected folder inside, which nobody connected again.
+    git(work,"worktree","move",at("moved"),job.path);
+    projects.connect(p,job.path);
+    mkdirSync(join(job.path,"part"));
+    projects.connect(p,join(job.path,"part"));
+    await claimContainer(join(job.path,"part"),undefined,process.pid,session);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use","nested"]);
+    git(work,"worktree","move",job.path,at("moved"));
+    projects.connect(p,at("moved"));
+    expect(await codes(repositories,p,copy)).toEqual(["in-use","nested"]);
 });
 
 it("takes no folder for a copy because it is where the copy once was", async () => {
@@ -740,3 +751,26 @@ it("does not call a removal failed whose time ran out, and goes on with it later
     slow.mockRestore();
     expect(existsSync(job.path)).toBe(false);
 },120000);
+
+it("keeps a copy whose folder was restored at the same path, but takes no other folder there for one", async () => {
+    const {projects,repositories} = client(), p = projects.open(repository("app")).project.id;
+    const [{id:source}] = repositories.list(p), restored = at("restored");
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:source,mode:"fork",branch:"job"});
+    const {checkouts:[lost]} = await prepare(repositories,p,{repository:source,mode:"fork",branch:"lost"});
+    const copy = await copyAt(repositories,p,job.checkout), gone = await copyAt(repositories,p,lost.checkout);
+    cpSync(job.path,restored,{recursive:true});
+    rmSync(job.path,{recursive:true});
+    renameSync(restored,job.path);
+    expect(await codes(repositories,p,copy)).toEqual(["not-ours"]);
+    await repositories.relink(p,job.checkout,job.path);
+    expect(await codes(repositories,p,copy)).toEqual([]);
+    expect(await remove(repositories,p,copy)).toEqual({removed:job.path,branch:"deleted"});
+
+    // A clone of the user has no registration in the repository, so it stays theirs.
+    rmSync(lost.path,{recursive:true});
+    git(home,"clone","-q",at("app"),lost.path);
+    projects.relink(p,lost.checkout,lost.path);
+    expect((await repositories.overview(p)).folders.find(f => f.checkout === lost.checkout)!.copy).toBeUndefined();
+    expect(await codes(repositories,p,gone)).toContain("not-ours");
+    expect(existsSync(lost.path)).toBe(true);
+});

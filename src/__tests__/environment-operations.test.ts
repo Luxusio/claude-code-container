@@ -81,7 +81,7 @@ it("promises after a replacement only conversations that outlive the container",
 });
 
 it("asks the accounts where an Antigravity session of the page keeps its conversation", async () => {
-    const page = (session: string) => ({id:session,title:session,source:"ccc",state:"running",pid:1,
+    const page = (session: string) => ({id:session,title:session,source:"ccc",state:"running",pid:1,cwd:nativeProjects().list()[0].checkouts[0].path,
         refs:{environment:"docker",runtime:"antigravity",cwdRef:nativeProjects().list()[0].checkouts[0].id,profile:"default"}});
     pageSessions = [page("connected"),page("own")];
     container({state:"running",id,claims:[]});
@@ -218,10 +218,10 @@ it("reports a process that died as unknown instead of repeating its work", async
 });
 
 it("stops and replaces only what the user has seen", async () => {
-    const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
+    const {ask,published} = server(), {id:checkout,path:cwd} = nativeProjects().list()[0].checkouts[0], session = randomUUID();
     const refs = {environment:"docker",cwdRef:checkout,profile:"default",runtime:"shell"};
-    pageSessions = [{id:session,source:"ccc",state:"running",title:"Shell",pid:5,refs},{id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:6,refs:{...refs,environment:"local"}},
-        {id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:7,refs:{...refs,profile:"work"}}];
+    pageSessions = [{id:session,source:"ccc",state:"running",title:"Shell",pid:5,cwd,refs},{id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:6,cwd,refs:{...refs,environment:"local"}},
+        {id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:7,cwd,refs:{...refs,profile:"work"}}];
     container({state:"running",id,kept:true,claims:[{key:"web",session}]});
     const stop = await ask("environmentReview",{project,purpose:"stop"});
     expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});

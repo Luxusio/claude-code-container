@@ -66,6 +66,16 @@ it("remembers every earlier place of a folder that was moved", () => {
     expect(former()).toEqual(["app","two","three"].map(name => join(home,name)));
 });
 
+it("finds a folder that moved with one around it by the directory and not by its name", () => {
+    const projects = nativeProjects(), {project,checkout} = projects.open(folder("app/deep/part"));
+    const placeIn = (name: string) => projects.placeIn(project.id,checkout.id,join(home,name));
+    renameSync(join(home,"app"),join(home,"moved"));
+    expect(placeIn("moved")).toBe(join(home,"moved/deep/part"));
+    expect(placeIn("moved/deep/part")).toBe(join(home,"moved/deep/part"));
+    folder("other/deep/part");
+    expect(placeIn("other")).toBeUndefined();
+});
+
 it("keeps two projects apart when their folders are exchanged", () => {
     const projects = nativeProjects();
     const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;

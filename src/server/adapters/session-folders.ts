@@ -22,12 +22,12 @@ export function foldersOf(connected: readonly {id: string; path: string}[], {che
 export interface WorkingSession { id: string; title: string; project: string; checkouts: readonly string[]; folders: string[] }
 interface Connection { project: string; id: string }
 /** Sessions of all projects that may still run and could work in one of these folders. `folders` says where they do.
- *  The project `also` is asked in any case. */
+ *  The projects in `also` are asked in any case. */
 export async function sessionsAround(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, paths: string[],
-    also?: string): Promise<WorkingSession[]> {
+    also: string[] = []): Promise<WorkingSession[]> {
     // A session never leaves the connected folders of its project, so other projects need not be asked.
     const isNear = (folder: string) => paths.some(path => inside(path,folder) || inside(folder,path));
-    const near = projects.list(true).filter(p => p.id === also || p.checkouts.some(c => isNear(c.path)));
+    const near = projects.list(true).filter(p => also.includes(p.id) || p.checkouts.some(c => isNear(c.path)));
     const found = await Promise.all(near.map(async ({id:project,checkouts}) => {
         const open = (await sessions.list(project)).sessions.filter(s => s.state === "running" || s.state === "unknown");
         return open.map(({id,title,refs}) => {
@@ -38,9 +38,11 @@ export async function sessionsAround(projects: Pick<Projects,"list">, sessions: 
     }));
     return found.flat();
 }
-/** Those that work in this folder or below it, wherever they were started from, and those that name its connection, wherever that leads now. */
-export async function sessionsIn(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, path: string, connection?: Connection) {
+/** Those that work in this folder or below it, wherever they were started from, and those that name one of these connections,
+ *  wherever that leads now. */
+export async function sessionsIn(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, path: string,
+    connections: Connection[] = []) {
     const isUsing = ({project,checkouts,folders}: WorkingSession) => folders.some(folder => inside(path,folder))
-        || (project === connection?.project && checkouts.includes(connection.id));
-    return (await sessionsAround(projects,sessions,[path],connection?.project)).filter(isUsing);
+        || connections.some(c => c.project === project && checkouts.includes(c.id));
+    return (await sessionsAround(projects,sessions,[path],connections.map(c => c.project))).filter(isUsing);
 }

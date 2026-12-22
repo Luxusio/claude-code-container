@@ -1,4 +1,4 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, open, projectOf, ProjectError, relink, type Project } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, open, placeIn, projectOf, ProjectError, relink, type Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
@@ -8,6 +8,11 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** Project of an exact, already canonical folder. Registers nothing. */
         find: (path: string) => locate(store.read(),path,folders.observe),
+        /** Where in `folder` the directory of this connection is now, although its saved path says something else. */
+        placeIn(project: string, checkout: string, folder: string) {
+            const found = store.read().projects.find(p => p.id === project)?.checkouts.find(c => c.id === checkout);
+            return found && placeIn(found,folder,folders.observe);
+        },
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
         keep: () => store.update(() => undefined),
         open(path: string) {

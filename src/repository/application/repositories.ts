@@ -44,7 +44,10 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                     ?? records.copies.find(c => !known.has(c.checkout ?? "") && isHere(c,checkout,links[i]));
                 // The user connected a copy again that was disconnected earlier.
                 if (copy && copy.checkout !== checkout.id) Object.assign(copy,{checkout:checkout.id,project});
-                if (copy && checkout.state === "ready" && copy.path !== checkout.path) {
+                // Also at the same path another directory can be connected now, for example one that was restored from a backup.
+                const isElsewhere = copy && (copy.path !== checkout.path
+                    || (copy.state !== "planned" && !isSame(copy.identity,places.identity(checkout.path))));
+                if (copy && checkout.state === "ready" && isElsewhere) {
                     Object.assign(copy,followed(copy,checkout.path,links[i]));
                     if (!copy.checkout) copy = undefined;
                 }

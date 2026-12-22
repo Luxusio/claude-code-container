@@ -6,7 +6,8 @@ export interface Checkout { id: string; path: string; identity: FolderIdentity;
     /** Where it was before it was moved. Containers and `ccc` sessions that began there are still named after that path. */
     former?: string[];
 }
-/** A folder with everything that was ever called by another name: its connections, also those that ended, and its earlier paths. */
+/** A folder with everything that was ever called by another name: the connections of it and of the folders below it, also those that
+ *  ended, and the paths where they were before. */
 export interface KnownFolder { path: string; checkouts: {project: string; id: string}[]; former: string[] }
 export interface Project { id: string; name: string; createdAt: number; archived: boolean; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
@@ -37,6 +38,14 @@ export function checkoutState(checkout: Checkout, observe: Observe): CheckoutSta
     const current = observe(checkout.path);
     // The device number of an external volume changes when it is mounted again.
     return !current ? "missing" : current.inode === checkout.identity.inode && current.born === checkout.identity.born ? "ready" : "replaced";
+}
+
+/** Where in `folder` the directory of this connection is now, if it went there together with a folder around it. The end of its path
+ *  only says where to look. The directory itself decides. */
+export function placeIn(checkout: Checkout, folder: string, observe: Observe) {
+    const starts = [...checkout.path.matchAll(/[\\/]/g)].map(separator => separator.index);
+    const places = [folder,...starts.reverse().map(start => folder + checkout.path.slice(start))];
+    return places.find(path => checkoutState({...checkout,path},observe) === "ready");
 }
 
 export function projectOf(registry: Registry, id: string) {
