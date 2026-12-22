@@ -3,9 +3,15 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
+import { sessionState } from "./parts/state";
 import { startSession, undecided } from "./start";
 import { stopLabel, stopSession } from "./stop";
 
+/** Only a shell that no longer runs needs words. */
+function ending(s: Session) {
+    const {life,label} = sessionState(s);
+    return life === "running" ? "" : " · " + label;
+}
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, chosen = "", drawn = "", wanted: (() => Promise<Session>) | undefined;
@@ -26,7 +32,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const state = JSON.stringify([list.map(s => [s.id,s.title,s.state]),chosen]);
         if (state !== drawn) {
             drawn = state;
-            tabs.replaceChildren(...list.map(s => button(s.title + (s.state === "running" ? "" : " · 끝남"),() => { chosen = s.id; draw(true); },
+            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { chosen = s.id; draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === chosen})));
         }
         setButton(add,{blocked:scope.session ? "" : "세션을 먼저 선택하세요."});

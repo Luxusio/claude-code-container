@@ -10,7 +10,6 @@ import { relations } from "../app/tree";
 import { badge, button, empty, h } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { stateDot } from "./parts/session";
-import { withoutTerminal } from "./parts/state";
 import { pathBack } from "./parts/work";
 import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
@@ -145,7 +144,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
-            if (changed) body.replaceChildren(empty(withoutTerminal(s.state),{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
+            if (changed) body.replaceChildren(empty(sessionState(s).text,{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else surface.show(s,chosen);
     }

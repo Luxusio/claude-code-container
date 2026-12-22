@@ -262,7 +262,7 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     await until(() => stored(requestId).length,"registered child");
     await replace("SIGKILL");
     await asked;
-    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && s.mode === "terminal"),"lost child");
+    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && !s.job),"lost child");
     await until(async () => (await view(dead.id)).session.phase === "unknown","honest phase");
     assert.equal(await code("delegateStart",lost),"uncertain");
     assert(!runs().some(r => r.last.endsWith("도중에 끊김")));

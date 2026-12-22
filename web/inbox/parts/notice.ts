@@ -7,7 +7,7 @@ export type NoticeKind = "question" | "approval" | "conflict" | "limit" | "compl
 /** How far the answer to a question got. */
 export type NoticeState = "open" | "answered" | "delivering" | "delivered" | "unconfirmed" | "undelivered" | "closed";
 
-export const noticeKinds: Record<NoticeKind,string> = {question:"질문",approval:"승인",conflict:"충돌",limit:"한도",completed:"완료",failed:"실패",unknown:"상태 미확인"};
+export const noticeKinds: Record<NoticeKind,string> = {question:"질문",approval:"승인",conflict:"충돌",limit:"한도",completed:"완료",failed:"실패",unknown:"알 수 없음"};
 const kindTones: Record<NoticeKind,Tone> = {question:"wait",approval:"wait",conflict:"bad",limit:"wait",completed:"good",failed:"bad",unknown:"wait"};
 const progress: Record<Exclude<NoticeState,"open">,[text: string, tone: Tone]> = {
     answered:["답변을 저장했습니다. 받을 기능을 기다립니다.","off"],delivering:["답변을 전달하는 중입니다. 에이전트가 다음에 확인할 때 받습니다.","off"],delivered:["답변을 전달했습니다.","good"],

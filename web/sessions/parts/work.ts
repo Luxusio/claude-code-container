@@ -1,3 +1,4 @@
+import { helperWords } from "../../../src/agent/domain/index.js";
 import { badge, button, h, time } from "../../ui";
 import { stateDot, toolMark, workWords } from "./session";
 import { nameOf, sessionState, toolName, type Helper, type ShownSession, type Work } from "./state";
@@ -14,9 +15,9 @@ export interface CardOptions {
 const key = (action: string, id: string) => ({data:{key:action + ":" + id}});
 /** One session that another one started. */
 export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOptions) {
-    const {tone,mark,label} = sessionState(s), {name,tool} = nameOf(s);
+    const {life,mark,label} = sessionState(s), {name,tool} = nameOf(s);
     // Only an activity says when the present state began. Of any other state only the start of the session is known.
-    const since = tone === "running" ? s.activity?.since : undefined;
+    const since = life === "running" ? s.activity?.since : undefined;
     const when = since !== undefined ? [time(since),"부터"] : s.createdAt !== undefined ? ["시작 ",time(s.createdAt)] : undefined;
     const what = h("span",{class:"work-state " + mark},label), below = work.running || work.waiting;
     const facts = h("div",{class:"work-facts"},what,when && h("span",{class:"work-since"},...when),
@@ -29,11 +30,11 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
         result !== undefined && h("div",{class:"work-result",tabIndex:0,attrs:{role:"region","aria-label":name + " 결과"}},result));
 }
 /** An agent inside the program of the session. CCC has no terminal for it. */
-export function helperCard({type,state}: Helper) {
-    const runs = state === "running";
-    return h("li",{class:"work-card helper"},h("i",{class:"dot " + (runs ? "running" : "ended"),attrs:{"aria-hidden":"true"}}),
-        h("div",{class:"work-about"},h("b",{class:"ui-clip"},type || "이름 없음"),
-            h("div",{class:"work-facts"},h("span",{},runs ? "실행 중" : "종료됨"),badge("CLI 안의 보조 에이전트"))));
+export function helperCard(helper: Helper) {
+    const {mark,label} = helperWords(helper);
+    return h("li",{class:"work-card helper"},h("i",{class:"dot " + mark,attrs:{"aria-hidden":"true"}}),
+        h("div",{class:"work-about"},h("b",{class:"ui-clip"},helper.type || "이름 없음"),
+            h("div",{class:"work-facts"},h("span",{},label),badge("CLI 안의 보조 에이전트"))));
 }
 /** The line that opens and closes the list. It says that somebody waits also while it is closed. */
 export function workToggle(work: Work, open: boolean, toggle: () => void) {

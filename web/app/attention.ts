@@ -1,7 +1,7 @@
 import { everySession, noticesOn, reporting, supported, wish } from "./attend";
 import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
-import { activities, nameOf } from "./labels";
+import { nameOf, sessionState } from "./labels";
 import { page } from "./page";
 import { waits } from "./tree";
 import type { Session, Store } from "./store";
@@ -72,13 +72,13 @@ export function createAttention(app: App, store: Store) {
             look();
         },retry));
     }
-    async function raise(s: Session, state: "waiting" | "ready") {
+    async function raise(s: Session) {
         // Another tab of CCC is in front of the user.
         const {held = []} = await navigator.locks.query();
         if (!document.hidden || held.some(l => l.name === "ccc-visible")) return;
         const {project,id} = s;
         // One notice per session. A newer one takes its place.
-        const notice = new Notification(nameOf(s).name,{tag:"ccc-" + id,body:(store.project(project)?.name ?? "") + " · " + activities[state]});
+        const notice = new Notification(nameOf(s).name,{tag:"ccc-" + id,body:(store.project(project)?.name ?? "") + " · " + sessionState(s).label});
         notice.onclick = () => { window.focus(); store.show({project,session:id}); notice.close(); };
     }
     function compare() {
@@ -90,7 +90,7 @@ export function createAttention(app: App, store: Store) {
             const {since} = s.activity!;
             if (!leading || handled.get(s.id) === since) continue;
             others.postMessage({session:s.id,since});
-            if (noticesOn()) void raise(s,state).catch(() => undefined);
+            if (noticesOn()) void raise(s).catch(() => undefined);
         }
     }
     /** The page asks for nothing while it is hidden. Only if an agent could want the user, one hidden tab of the browser goes on listening. */

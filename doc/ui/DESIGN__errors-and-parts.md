@@ -94,7 +94,8 @@ Parts of domains worth having. Each exists several times today.
 
 | Part | Owner | Drawn today in | Differences |
 | --- | --- | --- | --- |
-| session state and row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | the same phase is "실행 중", "열려 있음" or "상태 미확인", "결과 미확인"; four sets of tones |
+| session state | agent: `sessionWords` in `src/agent/domain/shown.ts` | everywhere, checked by `src/__tests__/session-words.test.ts` | none: one function gives words, tone and sentence |
+| session row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | each draws its own row |
 | tool name and mark | sessions | `runtimes` in `app/labels.ts`, `graph/draw.ts`, `messages`, `automation`, `integrations/mapping.ts`, `accounts`, `tools` in `environments` | Shell or 셸; `agy` known only in two places; the mark only in the sidebar |
 | remaining usage | accounts: `web/accounts/parts/usage.ts` | `app/usage.ts`, `dashboard/widgets.ts` | the limit for the warning is a setting, fixed at 20, or missing; three sets of words for "조회 실패" |
 | notice | inbox | `inbox/panel.ts` (uses `web/inbox/parts/notice.ts`), `dashboard/widgets.ts` | the widget prints only a dot by the raw name of the kind |
@@ -145,7 +146,7 @@ What a panel has to know:
 - **Events** are gathered for 200 ms. An event during a reading leads to another reading. Hidden panels do nothing, and read when they are shown. After a lost connection every panel is told that it may have missed something (`gap`), also when the same server is back, so a notice about it goes by itself.
 - **`refresh()`** for "새로고침" and 상태 확인. It drops an answer that is on its way and tells whether the present state is drawn.
 - **Own writes** go through `list.during(() => app.request("exampleSave", ...))`. What is known about the thing it was started for is not read again meanwhile, and it ends when the effect was read too. If the user turns to another project, that one is read as always. So nothing jumps back to the state before the write. What only has to wait for the write (a lock, a busy button) ends inside: `during(() => run().finally(free))`.
-- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
+- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. `scripts/real-tests/panel-connection.cjs` proves that for every panel: it breaks the connection while the panel is open, and before it was opened. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
 - **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
 
 Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
@@ -161,3 +162,18 @@ Moved: inbox, dashboard with its widgets, graph, accounts, environments, reposit
 | files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
 | messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
 | sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |
+
+### What the user chose, and what is shown
+
+A value that CCC worked out is never stored where a choice of the user is stored. It is derived again each time it is shown. Otherwise a check, a notice or a save beside it turns it into a choice, and the panel no longer follows when the settings change. A choice ends when its thing is gone; what is shown instead is no new choice. A way to another panel (`app.open(panel, scope)`) names only what the user chose, or what a notice is about.
+
+| Place | The user's choice | Only shown |
+| --- | --- | --- |
+| environments: profile | `profile` | `shownProfile()`, the usual one of new sessions |
+| environments: 새 세션의 실행 위치 | the place; a profile only after it was picked there, kept while 이 컴퓨터 is chosen | the profile of all projects, or `default`. For one project it is an entry of its own, "모든 프로젝트와 같게 (work)", so that `work` can still be picked |
+| environments: 상태 확인 after a lost answer | the project of an own setting; the container that a preparation or question was about | everything else on screen: the check turns nothing |
+| new session: place, profile | `wanted` | this computer when Docker cannot be used (`replaced`); `usual`, whose profile is the one for Docker, also when the usual place is this computer. If the usual place cannot be read, the dialog says so and does not take a default |
+| new session: way to the environments | a profile other than the usual one | `usual.profile` is left out. The panel then shows the usual one, also if the user had looked at another there |
+| general settings in `config.json` | what differs from what the page showed | defaults: they are not written with the change |
+| accounts, repositories, extensions, automation, messages, integrations | drafts of the form, sent only if touched or as one form | placeholders and "기본값", which are empty values |
+| dashboard, arrangement, filters | the selected ID; what the user moved or ticked | the first dashboard if the selected one is gone; sizes that follow the window |

@@ -52,8 +52,8 @@ it("removes an entry without a terminal, and says when nobody knows whether it e
     expect(terminal.stop).not.toHaveBeenCalled();
     expect(app.request).toHaveBeenCalledTimes(2);
     const [unknown,ended] = app.confirm.mock.calls.map(([question]) => question.text);
-    expect(unknown).toContain("끝났는지 모르며");
-    expect(ended).not.toContain("모르며");
+    expect(unknown).toMatch(/끝났는지 모릅니다.*아무것도 종료하지 않습니다/);
+    expect(ended).not.toContain("모릅니다");
 });
 
 it("explains a failure of the removal that follows an end nobody could confirm", async () => {

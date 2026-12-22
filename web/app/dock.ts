@@ -2,6 +2,7 @@ import { createDockview, themeDark, type AddPanelPositionOptions } from "dockvie
 import "dockview-core/dist/styles/dockview.css";
 import "./dock.css";
 import { chosenSizes, fromDock, frontPanel, groupOf, movePanel, panelsOf, removePanel, sameStructure, toDock, type DockState, type LayoutNode, type Side } from "../../src/dashboard/domain/index.js";
+import { releaseMeasured } from "./dock-memory";
 import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
@@ -73,6 +74,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             return {element,init() {}};
         },
     });
+    releaseMeasured(dock);
     /** Brings each panel to its place, once Dockview has put that into the document. */
     function settlePlaces() {
         for (const [id,place] of places) {

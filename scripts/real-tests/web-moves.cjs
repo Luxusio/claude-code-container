@@ -9,8 +9,9 @@ const { sandbox, center } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), kit = t.folder("kit");
-    const html = name => `<!doctype html><p id=name>${name}</p><p id=out>-</p><textarea id=note></textarea><a id=away href="data:text/html,away">away</a>
-        <script>const mark = Math.random(); document.getElementById("name").textContent += " " + mark; ccc.onRefresh(() => { out.textContent = "project " + (ccc.scope.project || "none"); });</script>`;
+    const html = name => `<!doctype html><p id=name>${name}</p><p id=out>-</p><textarea id=note></textarea><div id=part></div><a id=away href="data:text/html,away">away</a>
+        <script>part.attachShadow({mode:"open"}).innerHTML = "<input id=inside>";
+        const mark = Math.random(); document.getElementById("name").textContent += " " + mark; ccc.onRefresh(() => { out.textContent = "project " + (ccc.scope.project || "none"); });</script>`;
     /** Each version keeps the panel and the widget, and may name another file and title. */
     function version(number, page, title = "Kit 화면") {
         writeFileSync(join(kit,page),html(page + " v" + number));
@@ -128,16 +129,54 @@ sandbox(async t => {
     await goesOn("A","A","before");
     await share(.3);
     await goesOn("B","AB","typing goes on in the page");
+    await note.evaluate(e => e.addEventListener("compositionend",() => { e.dataset.completed = "true"; }));
     await t.compose(page,["ㅎ","하","한"]);
     await share(.6);
-    // Nothing completes it here, so the input method goes on with it.
-    await t.commit(page,"한");
+    await t.delay(500);
+    // The input method goes on with it, unless the field lost the focus for a moment. That has completed it already.
+    if (!await note.evaluate(e => e.dataset.completed)) await t.commit(page,"한");
     await goesOn("C","AB한C","a syllable in the page");
     for (const width of [600,1360]) {
         await page.setViewportSize({width,height:860});
         await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
         await goesOn("D","AB한C" + (width === 600 ? "D" : "DD"),"typing in the page in a window of " + width);
     }
+    // Some moves take so long that the browser sees the frame without a place and takes the focus from the field in it.
+    const drawn = value => t.until(async () => await note.evaluate(e => e.ownerDocument.documentElement.checkVisibility()) === value,"drawn: " + value);
+    const undrawn = async (meanwhile, field = note) => {
+        await panel.evaluate(element => { element.style.display = "none"; });
+        await drawn(false);
+        await t.until(() => field.evaluate(e => e.getRootNode().activeElement !== e),"the field without the focus");
+        await meanwhile?.();
+        await panel.evaluate(element => { element.style.display = ""; });
+        await drawn(true);
+    };
+    await note.fill("AB");
+    await note.evaluate(e => e.setSelectionRange(1,1));
+    await undrawn();
+    await goesOn("C","ACB","typing goes on at its place after the frame was not drawn");
+    // A web component keeps its field in a shadow root. The document only knows the component.
+    const inside = frame.locator("#inside");
+    await inside.click();
+    await page.keyboard.press("1");
+    await undrawn(undefined,inside);
+    await t.delay(500);
+    await page.keyboard.press("2");
+    await t.delay(100);
+    assert.equal(await inside.inputValue(),"12","typing goes on in a web component after the frame was not drawn");
+    await note.click();
+    // Who leaves the field, or the page, does not get it back.
+    await note.evaluate(e => e.blur());
+    await panel.evaluate(async element => {
+        element.style.display = "none";
+        await new Promise(done => setTimeout(done,300));
+        element.style.display = "";
+    });
+    await goesOn("D","ACB","a field that the page left itself");
+    await note.click();
+    await undrawn(() => l(center + " .term-screen:not([hidden])").evaluate(e => e.closest(".stage").querySelector("textarea").focus()));
+    await t.delay(300);
+    assert.equal(await page.evaluate(() => document.activeElement.tagName),"TEXTAREA","the focus stays where the user went meanwhile");
     await note.fill("typed");
     console.log("PASS a page of an extension stays while the page moves its panel");
 

@@ -29,7 +29,7 @@ import { buildMcpConfig } from "../../mcp-forward.js";
 import { setupLocalhostProxy } from "../../localhost-proxy-setup.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 import { ensureCodexHarness } from "../../codex-harness.js";
-import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError } from "../../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
 import { DEVICE_BROKER_DEFAULT_HOST, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
@@ -199,7 +199,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         ensureCodexHarness,
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
         ensureSocketAccess: ensureContainerManagerSocketAccess,
-        isRestartRequired: error => error instanceof ContainerRestartRequiredError,
+        isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
         attachClipboardImage: maybeAttachCodexClipboardImage,
         installProjectTools(target, workdir) {
             // Keep download progress visible and retain the existing nonfatal shell.
