@@ -56,7 +56,7 @@ await sandbox(async t => {
         await server.api("extensionSettings",{extension,values:{},secrets:{a:"first",b:"second"}});
         const page = await t.page(await browser.newContext({viewport:{width:1280,height:1000}}),server.url + "#v/extensions");
         const card = page.locator(".ext article").filter({hasText:"탐침"}), button = name => card.getByRole("button",{name,exact:true});
-        const dialog = page.locator("dialog"), toast = text => page.locator(".ui-toast",{hasText:text});
+        const dialog = page.locator("dialog");
         /** The label of the button with the focus, and the row it stands in. */
         const focused = () => page.evaluate(() => {
             const row = document.activeElement.closest(".ext-secret,.ui-row,.ext-card");
@@ -133,42 +133,49 @@ await sandbox(async t => {
             await dialog.locator("[name=url]").fill(url);
             await dialog.getByRole("button",{name:"추가",exact:true}).click();
         };
-        await part("a failure stands at the place that was asked, also if another one is open",async () => {
+        const tab = name => dialog.getByRole("tab",{name}), chosen = () => dialog.getByRole("tab",{selected:true}).textContent();
+        const reason = dialog.getByText("Git이 작업을 끝내지 못했습니다");
+        await part("a failure stays at the place that was asked",async () => {
             await ask();
-            await dialog.getByRole("tab",{name:"폴더"}).click();
             await cut();
-            await dialog.locator(".ui-notice").waitFor();
-            assert.equal(await dialog.getByRole("tab",{selected:true}).textContent(),"Git 저장소");
+            await reason.waitFor();
+            await tab("폴더").click();
+            assert.equal(await dialog.locator(".ui-notice").count(),0,"the folder form does not show it");
+            await tab("Git 저장소").click();
+            await reason.waitFor();
             assert.equal(await dialog.locator("[name=url]").inputValue(),url);
-            assert.equal(await dialog.locator("[name=path]").count(),0);
+            await dialog.getByRole("button",{name:"추가",exact:true}).click();
+            await reason.waitFor({state:"detached"});
+            await cut();
+            await reason.waitFor();
         });
         if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
-        await part("a failure after the dialog was closed is still said",async () => {
+        await part("a late failure leaves the field alone in which the user types",async () => {
             await ask();
-            await dialog.getByRole("button",{name:"취소"}).click();
-            await dialog.waitFor({state:"detached"});
+            await tab("폴더").click();
+            const path = dialog.locator("[name=path]");
+            await path.pressSequentially("/Users/a");
             await cut();
-            await toast("Git이 작업을 끝내지 못했습니다").waitFor();
+            await dialog.getByText("'Git 저장소' 추가에 실패했습니다.").waitFor();
+            await page.keyboard.type("bcd");
+            assert.equal(await path.inputValue(),"/Users/abcd");
+            assert.equal(await chosen(),"폴더");
+            assert.equal(await reason.count(),0);
+            await tab("Git 저장소").click();
+            await reason.waitFor();
+            await tab("폴더").click();
+            assert.equal(await dialog.locator(".ui-notice").count(),0);
         });
-        await part("an extension that was added after the dialog was closed is said",async () => {
-            const late = t.folder("late");
-            writeFileSync(join(late,"main.mjs"),"export function activate() {}");
-            writeFileSync(join(late,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.late",name:"늦은 확장",version:"1.0.0",sdk:"1.0",main:"main.mjs",
-                capabilities:[],permissions:[]}));
-            let release;
-            const held = new Promise(done => { release = done; });
-            await page.route("**/api",async route => {
-                if (route.request().postDataJSON()?.action === "extensionConnect") await held;
-                await route.continue();
-            });
-            await add.click();
-            await dialog.locator("[name=path]").fill(late);
-            await dialog.getByRole("button",{name:"추가",exact:true}).click();
+        if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
+        await part("the dialog stays open until the request has ended",async () => {
+            await ask();
+            await dialog.getByRole("button",{name:"취소"}).click({force:true});
+            for (let n = 0; n < 2; n++) await page.keyboard.press("Escape");
+            assert(await dialog.isVisible());
+            await cut();
+            await reason.waitFor();
             await dialog.getByRole("button",{name:"취소"}).click();
             await dialog.waitFor({state:"detached"});
-            release();
-            await page.locator("#status,.ui-toast").getByText("취소하기 전에 시작한 추가가 끝났습니다.").first().waitFor();
-            await page.locator(".ext article",{hasText:"늦은 확장"}).waitFor();
         });
         assert.deepEqual(failures,[]);
     } finally {
