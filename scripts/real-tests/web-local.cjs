@@ -130,7 +130,8 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         const began = Date.now();
         before = server.url;
         await server.end(signal);
-        await page.locator(center + " .note").getByText(/서버 연결이 끊겼습니다/).waitFor();
+        const lost = page.locator(center + " .note .ui-notice",{has:page.getByText("서버 연결이 끊겼습니다",{exact:true})});
+        await lost.getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다.",{exact:true}).waitFor();
         await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
         await page.keyboard.insertText("\x03echo late > \"$HOME/late\"\n");
         await page.locator(center + " .note").getByText(/입력을 보내지 않았습니다/).waitFor();

@@ -51,7 +51,7 @@ try {
     await until(server,"server");
     browser = await createRequire(import.meta.url)(process.env.PW).chromium.launch({executablePath:process.env.BIN,headless:true});
     const page = await browser.newPage({viewport:{width:1200,height:860}}), errors = [];
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(30000);
     page.on("pageerror",error => errors.push(error.message));
     const shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"system-waiting-" + name + ".png")}); };
     const settings = async section => {

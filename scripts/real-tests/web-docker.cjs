@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, staysOpen } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), two = t.folder("two");
@@ -104,7 +104,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     }
     // The container of the chosen profile, first in a panel that shows another one, then in a new page.
     for (const fresh of [false,true]) {
-        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l(".dot.running").first().waitFor(); }
+        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l("footer .dot.running").waitFor(); }
         await dialog();
         await l("dialog .further summary").click();
         await l("dialog select[name=profile]").selectOption("work");
@@ -153,6 +153,9 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await prepare();
     await box.getByText(/컨테이너를 준비하는 중입니다\. 이미지 준비 중/).waitFor();
     if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"dialog-preparing.png")});
+    // It says that the dialog can be closed, and that is true for its button and for Escape.
+    await box.getByText(/이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다/).waitFor();
+    assert.equal(await l("dialog").getByRole("button",{name:"취소"}).getAttribute("aria-disabled"),null);
     await page.keyboard.press("Escape");
     await l("dialog").waitFor({state:"detached"});
     await dialog();
@@ -189,6 +192,57 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await page.unroute("**/api");
     await page.keyboard.press("Escape");
     console.log("PASS the dialog prepares the container or leads to the execution environments of its project and profile");
+
+    // A refusal is seen, whichever request is refused. The dialog may be left while the container is prepared, and the page tells it then.
+    let held, answer, ready = false;
+    const refuse = code => { answer({status:409,json:{code,message:"refused"}}); };
+    await page.route("**/api",async route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action === held) return route.fulfill(await new Promise(done => { answer = done; }));
+        if (action === "environmentOperation") return route.fulfill({json:{operation:null}});
+        if (action === "environmentReady") return route.fulfill({json:{environment:"docker",profile:"default",...(ready ? {ready} : {ready,reason:"none"})}});
+        return route.continue();
+    });
+    held = "environmentPrepare";
+    await dialog();
+    await prepare();
+    await t.until(() => answer,"the preparation is asked for");
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+    refuse("engine-unavailable");
+    const told = l(".ui-toast").filter({hasText:/컨테이너 준비/});
+    await told.waitFor();
+    await told.getByRole("button",{name:"메시지 닫기"}).click();
+    await told.waitFor({state:"detached"});
+    // The dialog stays open, but the part that would show the refusal is hidden once this computer is chosen.
+    answer = undefined;
+    await dialog();
+    await prepare();
+    await t.until(() => answer,"the preparation is asked for again");
+    await box.locator('[data-action="local"]').click();
+    await box.waitFor({state:"hidden"});
+    refuse("engine-unavailable");
+    await told.waitFor();
+    assert.equal(await l("dialog").evaluate(d => d.open),true);
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+
+    held = "sessionStart";
+    ready = true;
+    await dialog();
+    await l("dialog button[type=submit]:not([aria-disabled=true])").click();
+    await staysOpen(page);
+    await l("dialog .further summary").click();
+    await l('dialog .further [data-action="environments"]').click();
+    await l(".ui-tip:popover-open").getByText("처리가 끝날 때까지 닫을 수 없습니다.",{exact:true}).waitFor();
+    assert.equal(await l("dialog").evaluate(d => d.open),true);
+    refuse("account-limit");
+    await l("dialog .ui-notice").waitFor();
+    // Now that the answer is there the same button leads on.
+    await l('dialog .further [data-action="environments"]').click();
+    await l("dialog").waitFor({state:"detached"});
+    await page.unroute("**/api");
+    console.log("PASS a refused preparation and a refused start are shown, also after the dialog was left");
 
     const {captureBindMountSourceIdentity,bindMountSourceIdentityDigest} = await import(join(process.cwd(),"dist/container/adapters/container-mount-observations.js"));
     const names = t.content("docker.log").match(/ccc-two-[a-z0-9]+/);

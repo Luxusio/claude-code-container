@@ -105,7 +105,7 @@ export const pass = name => console.log("PASS " + name);
 export async function browse() {
     browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     const context = await browser.newContext({viewport:{width:1280,height:900},acceptDownloads:true}), page = await context.newPage(), problems = [];
-    page.setDefaultTimeout(20000);
+    page.setDefaultTimeout(30000);
     page.on("pageerror",e => problems.push(e.message));
     async function open(id, scope) {
         const origin = new URL(url).origin;

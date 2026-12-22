@@ -227,20 +227,39 @@ async function page({connection,project,close}) {
         p.setDefaultTimeout(30000);
         p.on("pageerror",e => errors.push(e.message));
         // Refusals that this check asks for: a mistake of the user, a state, an outside service that says no, and an answer that was lost. 500 is a defect.
-        p.on("console",m => { if (m.type() === "error" && !/status of (400|409|502|504)/.test(m.text())) errors.push(m.text()); });
+        p.on("console",m => { if (m.type() === "error" && !/409|status of/.test(m.text())) errors.push(m.text()); });
+        // The console names only the status of a refused request. This says which one it was.
+        p.on("response",async r => {
+            if (r.status() < 400 || [400,409,502,504].includes(r.status())) return;
+            const {action} = r.request().postDataJSON() ?? {}, answer = await r.text().catch(() => "");
+            errors.push([r.status(),action ?? new URL(r.url()).pathname.split("/").pop(),answer.slice(0,300)].join(" "));
+        });
         const shot = name => process.env.SHOTS ? p.screenshot({path:join(process.env.SHOTS,"integration-" + name + ".png")}) : undefined;
         const panel = p.locator(".ccc-integrations"), item = text => panel.locator("section:not([hidden]) .ig-item").filter({hasText:text}).first();
         const tab = name => panel.getByRole("tab",{name,exact:true}).click(), press = name => panel.getByRole("button",{name,exact:true}).click();
         const open = async () => { await p.locator("#settings").click(); await p.locator('[data-section="integrations"]').click(); await panel.waitFor(); };
         /** A started issue shows its session. Back to the issues for the next one. */
-        const session = async () => { await panel.waitFor({state:"hidden"}); await p.locator('[data-panel="session"] .stage').first().waitFor(); await open(); };
+        const session = async key => {
+            // On a busy computer the start may stay unconfirmed at first. The issue then says so, and gets its session later.
+            const unsure = item(key).getByText("시작 확인 필요");
+            await until(async () => !await panel.isVisible() || await unsure.isVisible(),"the session of " + key + ", or that its start is unclear");
+            if (await panel.isVisible()) await item(key).getByRole("button",{name:"세션 열기"}).click({timeout:120000});
+            await panel.waitFor({state:"hidden"});
+            await p.locator('[data-panel="session"] .stage').first().waitFor();
+            await open();
+        };
         const said = text => p.getByText(text).first().waitFor();
         tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto(server.url);
         await p.locator(".project").first().waitFor();
-        for (const id of ["inbox","dashboard","automation","graph"]) { await p.locator(`[data-key="v:${id}"]`).click(); await p.waitForTimeout(300); }
+        /** The panel that was opened shows what it has. */
+        const loaded = () => p.waitForFunction(() => {
+            const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
+            return seen(".panel-body") && !seen(".ui-spinner");
+        });
+        for (const id of ["inbox","dashboard","automation","graph"]) { await p.locator(`[data-key="v:${id}"]`).click(); await loaded(); }
         await p.locator("#settings").click();
-        for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await p.waitForTimeout(300); }
+        for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
         await open();
         // Before the first search a queued issue shows only its key.
         await item("AB-21").getByText("굵게").waitFor();
@@ -270,7 +289,7 @@ async function page({connection,project,close}) {
         await said(/매핑을 저장했습니다/);
         await tab("이슈");
         await item("AB-22").getByRole("button",{name:/세션 열기|시작/}).first().click();
-        await session();
+        await session("AB-22");
         await item("AB-23").getByRole("button",{name:/시작|다시 확인/}).or(item("AB-23").getByRole("button",{name:"origin/develop 사용"})).first().click();
         await item("AB-23").getByText(/develop.*서로 다른 커밋/).waitFor();
         await shot("base");
@@ -290,7 +309,7 @@ async function page({connection,project,close}) {
         assert.equal(await notice.count(),0);
         await shot("copy");
         await item("AB-31").getByRole("button",{name:"새 사본 만들기"}).click();
-        await session();
+        await session("AB-31");
         await item("AB-31").getByText("app--feature-AB-31-2 · feature/AB-31-2 → hotfix").waitFor();
         await item("AB-1 ").getByRole("button",{name:"병합 요청"}).click();
         await panel.getByRole("link",{name:"MR !1"}).waitFor();
@@ -392,7 +411,7 @@ async function page({connection,project,close}) {
         await item("team/app#7").getByText("Forge 이슈 B").waitFor();
         await shot("extension-issues");
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
-        await session();
+        await session("team/app#7");
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
         await p.locator(".tree").getByText("team/app#7 Forge 이슈 B",{exact:true}).waitFor();
 
@@ -413,14 +432,21 @@ async function page({connection,project,close}) {
         const lower = panel.locator("section:not([hidden]) > div").last().locator(".ig-item").filter({hasText:"team/app#7"});
         await close((await server.api("integrationState")).records.find(r => r.key === "team/app#7").session);
         await lower.getByRole("button",{name:"새 세션 시작"}).click();
-        await session();
+        await session("team/app#7");
         assert.deepEqual(await running(),[["started","running"]]);
 
         // Sessions that the user archived are never removed by CCC, so there is no room for another one.
         const list = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.source !== "external");
         // The watch looks every 30 seconds. Its last new issue would otherwise start a session between the shells.
         await until(async () => (await server.api("integrationState")).records.some(r => r.key === "AB-21" && r.state === "started"),"start by the watch");
-        for (const s of await list()) await close(s.id);
+        // Without its watches CCC starts no further issue in between.
+        for (const {id,connection,query,everySeconds,autoStart} of (await server.api("integrationState")).watches)
+            await server.api("integrationWatchSave",{id,connection,query,everySeconds,autoStart,enabled:false});
+        await until(async () => {
+            const open = (await list()).filter(s => s.state === "running"), {records} = await server.api("integrationState");
+            for (const s of open) await close(s.id);
+            return !open.length && !records.some(r => r.state === "starting" || r.state === "waiting" && r.reason === "limit");
+        },"no session runs or is about to start");
         const client = randomUUID();
         async function fill() {
             const {id} = await server.api("sessionStart",{project,environment:"local",runtime:"shell",requestId:randomUUID(),client,cols:80,rows:24});
@@ -434,22 +460,23 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(61));
         await press("조회");
         await item("AB-61").getByRole("button",{name:/^(시작|다시 확인)$/}).first().click();
-        await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하세요.").waitFor();
+        await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하세요.").waitFor({timeout:120000});
         await item("AB-61").getByText("준비 대기").waitFor();
         await shot("history-full");
         const full = async () => (await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length;
         assert.equal(await full(),1);
         await close((await list())[0].id);
         await item("AB-61").getByRole("button",{name:"다시 확인"}).click();
-        await session();
+        await session("AB-61");
         assert.equal((await server.api("integrationState")).records.find(r => r.key === "AB-61").state,"started");
-        assert.equal(await full(),0);
+        await until(async () => !await full(),"the notice about the full history ends");
 
         // The repository panel names the entry that uses the connection.
         await item("AB-61").getByRole("button",{name:"세션 열기"}).click();
         await panel.waitFor({state:"hidden"});
-        await p.locator(".tools > button").last().click();
-        await p.locator('.tools [data-tool="repositories"]').click();
+        const tools = p.getByRole("navigation",{name:"세션 도구"});
+        await tools.getByRole("button",{name:"더보기"}).click();
+        await tools.getByRole("button",{name:"저장소",exact:true}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
@@ -481,8 +508,18 @@ async function page({connection,project,close}) {
         await tab("이슈");
         await shot("narrow");
         assert(!(await p.evaluate(() => document.body.innerHTML)).includes(token));
-        assert.deepEqual(errors,[]);
+        // These were refused on purpose above.
+        const wanted = /^(504 integrationMergeCreate \{"code":"unconfirmed"|400 integrationConnectionSave \{"code":"invalid")/;
+        assert.deepEqual(errors.filter(e => !wanted.test(e)),[]);
         assert.equal((await server.api("integrationState")).connections.find(c => c.id === connection).token,true);
         pass("the panel connects, shows, maps, starts and links issues in the real page, also those of an extension");
+    } catch (error) {
+        // What CCC knew and what the page showed when it failed.
+        const p = browser.contexts()[0]?.pages()[0], {records} = await server.api("integrationState"), {sessions} = await server.api("sessionList",{project});
+        await p?.screenshot({path:join(process.env.SHOTS ?? home,"integration-failed.png")});
+        console.error("records",records.map(r => [r.key,r.state,r.reason,r.main,r.text].join(" ")));
+        console.error("sessions",sessions.map(s => [s.title,s.state,s.completed ? "archived" : ""].join(" ")));
+        console.error("shown",await p?.locator(".ccc-integrations").innerText({timeout:1000}).catch(() => "no panel"));
+        throw error;
     } finally { await browser.close(); }
 }

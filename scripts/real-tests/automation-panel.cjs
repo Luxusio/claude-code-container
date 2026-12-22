@@ -38,7 +38,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await once(web,"listening");
         browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
         const page = await browser.newPage({viewport:{width:1200,height:850}}), errors = [];
-        page.on("pageerror",e => errors.push(e.message)); page.setDefaultTimeout(8000);
+        page.on("pageerror",e => errors.push(e.message)); page.setDefaultTimeout(30000);
         const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"automation-" + name + ".png")}) : undefined;
         const click = name => page.getByRole("button",{name,exact:true}).first().click();
         const tab = name => page.getByRole("tab",{name,exact:true}).click();

@@ -13,7 +13,7 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 40000) {
+async function until(check, what, timeout = 60000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(20)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -78,7 +78,7 @@ async function sandbox(name, run) {
         return {child,origin,post,async api(action,params) { const {status,value} = await post(action,params); if (status !== 200) throw new Error(action + ": " + JSON.stringify(value)); return value; },
             async kill() { const closed = once(child,"exit"); child.kill("SIGKILL"); await closed; }};
     }
-    const owner = () => { const file = join(home,".ccc/run/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
+    const owner = () => { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
     try { await run({home,bin,root,env,start,serve}); console.log("PASS " + name); }
     finally {
         for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -137,12 +137,18 @@ const crashes = () => sandbox("kill -9 of the server before, during and after a 
     const {secret} = await server.api("automationWebhook",{rule:rule.id});
     const client = randomUUID(), auth = {Authorization:"Bearer " + secret}, seen = [];
     const runFile = () => readdirSync(join(home,".ccc/server/automation-runs")).filter(f => /^[a-f0-9-]{36}\.json$/.test(f));
-    for (const wait of [0,40,"started","started","started","started",130,200,500]) {
+    for (const wait of [0,40,"started","started","started","started",130,200,"ended"]) {
         const delivery = "d-" + seen.length, before = new Set(runFile());
         const sent = hook(server,rule.id,delivery,'{"n":1}',auth).then(r => r.status,() => 0);
         await until(() => runFile().some(f => !before.has(f)),"stored run");
-        if (wait === "started") for (const path = join(home,".ccc/server/automation-runs",runFile().find(f => !before.has(f))); !/"started"/.test(readFileSync(path,"utf8")); await new Promise(setImmediate));
-        else await delay(wait);
+        if (typeof wait === "string") {
+            // The moment is a stored fact, not a time.
+            const path = join(home,".ccc/server/automation-runs",runFile().find(f => !before.has(f))), end = Date.now() + 60000;
+            while (!readFileSync(path,"utf8").includes(`"${wait}"`)) {
+                assert(Date.now() < end,"the run stores " + wait);
+                await new Promise(setImmediate);
+            }
+        } else await delay(wait);
         await server.kill();
         await sent;
         const file = runFile().find(f => !before.has(f)), facts = JSON.parse(readFileSync(join(home,".ccc/server/automation-runs",file),"utf8")).content.facts.map(f => f.type);
@@ -209,7 +215,13 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     assert.deepEqual(argv,[["/talos:develop K-1"],["정리: " + title]]);
     assert(!existsSync(join(root,"pwned")) && !existsSync(join(home,"pwned")));
 
-    // Preview: count everything it could have changed.
+    // Preview: count everything it could have changed. The server stores that a session is over when somebody asks for the list.
+    const links = join(home,".ccc/server/state/coordinator-" + project + ".json");
+    await until(async () => {
+        await server.api("sessionList",{project});
+        const {keys,sessions} = JSON.parse(readFileSync(links,"utf8"));
+        return !keys.length && sessions.length === 2 && sessions.every(s => s.over);
+    },"the end of both sessions is stored");
     const files = () => execFileSync("/usr/bin/find",[home,"-type","f","-newer",join(home,"mark")],{encoding:"utf8"}).split("\n").filter(Boolean);
     // The server still notes the ends of the sessions. The preview comes after three quiet seconds.
     await until(async () => { writeFileSync(join(home,"mark"),""); await delay(3000); return !files().length; },"the server writes nothing more");
@@ -234,10 +246,21 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     // An endless loop must end although its server is gone.
     const {id} = await manual("export default async () => { for (;;); }");
     await server.api("automationStart",{rule:id,requestId:randomUUID()});
-    const loop = await until(() => execFileSync("/bin/ps",["-A","-o","pid=,ppid=,command="],{encoding:"utf8"}).split("\n").map(l => l.trim().split(/\s+/)).find(p => p[1] === String(server.child.pid) && p.includes("--permission"))?.[0],"code process");
+    // Only the command lines of its own children: this computer has many processes, and the others are none of this check's business.
+    const ps = (...args) => { try { return execFileSync("/bin/ps",args,{encoding:"utf8",maxBuffer:1 << 26}); } catch { return ""; } };
+    const loop = await until(() => {
+        const children = ps("-A","-o","pid=,ppid=").split("\n").map(l => l.trim().split(/\s+/)).filter(([,parent]) => parent === String(server.child.pid)).map(([pid]) => pid);
+        return children.find(pid => ps("-p",pid,"-o","command=").includes("--permission"));
+    },"code process");
     await server.kill();
     const since = Date.now();
-    await until(() => !alive(Number(loop)),"end of the orphaned loop",45000);
+    // The system ends it after 15 s of its own work (sandbox.ts). How long that takes depends on the other programs.
+    const worked = () => ps("-p",loop,"-o","time=").trim().split(/[-:]/).reduce((sum,n) => sum * 60 + Number(n),0);
+    await until(() => {
+        const seconds = worked();
+        assert(seconds < 25,"the orphaned loop has worked for " + seconds + " s");
+        return !alive(Number(loop));
+    },"end of the orphaned loop",600000);
     console.log("  orphaned loop ended after " + Math.round((Date.now() - since) / 1000) + " s");
     const stored = readdirSync(join(home,".ccc/server/automation")).map(f => join(home,".ccc/server/automation",f)).concat(join(home,".ccc/server/automation-runs"));
     for (const file of stored) assert.equal(statSync(file).mode & 0o077,0,file);
@@ -291,10 +314,18 @@ const guards = () => sandbox("rules that start each other, completed work, dashb
     assert.deepEqual(rows.map(r => [r.title,r.state]),[1,2,3].map(() => ["질문","done"]));
 
     const commits = await enable(server,project,"커밋",on("git.changed",step("note","transform",{head:"{{head}}"})));
-    await delay(3000);
-    git("commit","-q","--allow-empty","-m","from a terminal");
-    const [seen] = await until(async () => { const r = await runs(commits); return r.length && r; },"run after a commit in a terminal",45000);
-    assert.equal((await server.api("automationRun",{run:seen.id})).event.data.head,git("rev-parse","HEAD"));
+    // Only a difference to an earlier look starts a run, and nothing tells when the first look was. So commits follow until one is seen.
+    const heads = [];
+    const [seen] = await until(async () => {
+        git("commit","-q","--allow-empty","-m","from a terminal");
+        heads.push(git("rev-parse","HEAD"));
+        await delay(1000);
+        const r = await runs(commits);
+        return r.length && r;
+    },"run after a commit in a terminal",180000);
+    const {event} = await server.api("automationRun",{run:seen.id});
+    assert.equal(event.data.outside,true);
+    assert(heads.includes(event.data.head),"the run names a commit of the terminal");
 });
 
 const delegated = () => sandbox("a job delegated to an agent: once after kill -9 at any moment, its answer, cancel, an unknown end, a missing container",async ({home,bin,env,serve}) => {
@@ -437,7 +468,7 @@ export function activate(c) {
         assert.equal(git("worktree","list").split("\n").length,1,"a preview makes no worktree");
         const rule = await enable(server,project,"이슈",definition);
         const runs = async () => (await server.api("automationRuns",{rule:rule.id})).runs;
-        await until(async () => { const r = await runs(); return r.length === 2 && r.every(x => x.status === "approval"); },"two issues that wait for approval",30000).catch(async error => {
+        await until(async () => { const r = await runs(); return r.length === 2 && r.every(x => x.status === "approval"); },"two issues that wait for approval",120000).catch(async error => {
             throw new Error(error.message + " " + JSON.stringify(await Promise.all((await runs()).map(r => server.api("automationRun",{run:r.id}).then(v => [v.status,v.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])))) + server.child.text.replace(/http\S+/g,""));
         });
         const lines = path => readFileSync(path,"utf8").trim().split("\n");

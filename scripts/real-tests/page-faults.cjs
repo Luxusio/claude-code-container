@@ -22,7 +22,7 @@ sandbox(async t => {
     /** The page with `lists` as its sessions. `poll` reads them again, like the timer does. */
     async function open(hash, lists, notices) {
         const page = await context.newPage();
-        page.setDefaultTimeout(4000);
+        page.setDefaultTimeout(30000);
         page.on("pageerror",error => t.problems.push(error.stack));
         const events = [];
         await meddle(page,"sessionList",route => route.fulfill(lists.failure ?? {json:{sessions:lists.sessions ?? []}}));

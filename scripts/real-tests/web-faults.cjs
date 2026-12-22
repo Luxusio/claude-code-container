@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center, below } = require("./web-support.cjs");
+const { sandbox, center, below, staysOpen } = require("./web-support.cjs");
 
 /** Another program that took the port. It answers everything and wants its script to run. */
 async function stranger(origin) {
@@ -305,21 +305,21 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     assert.deepEqual([requests.length,new Set(requests).size,(await sessions("two")).length],[2,1,before + 1]);
-    // The user wants to cancel while the answer is on its way.
+    // The user wants to close it while the answer is on its way. It stays until the result is known, and then shows the session.
     let release;
-    const held = new Promise(done => { release = done; });
+    const held = new Promise(done => { release = done; }), earlier = new Set((await sessions("two")).map(s => s.id));
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
     await open("two");
     await l("dialog select[name=runtime]").selectOption("shell");
     await l("dialog select[name=environment]").selectOption("local");
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
-    // The start may already have happened, so the dialog waits for its answer.
-    assert.equal(await l("dialog").getByRole("button",{name:"취소"}).getAttribute("aria-disabled"),"true");
-    await page.keyboard.press("Escape");
-    assert.equal(await l("dialog").count(),1);
+    await staysOpen(page);
     release();
     await l("dialog").waitFor({state:"detached"});
+    const made = (await sessions("two")).filter(s => !earlier.has(s.id));
+    assert.equal(made.length,1,"one session, however often the user wanted to leave");
+    await t.until(() => page.url().endsWith("/" + made[0].id),"the page shows the session that was started");
     // Messages that wait for an agent mark its session in the tree, and the mark goes when they are delivered.
     let queued = 2;
     answers.sessionList = async route => {
@@ -358,7 +358,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
-    await l("[data-panel=files] [role=status]").getByText(/서버 연결이 끊겼습니다/).first().waitFor();
+    const away = l("[data-panel=files] .ui-notice[role=status]");
+    await away.getByText("서버 연결이 끊겼습니다",{exact:true}).waitFor();
+    await away.getByText("다시 연결되면 이어서 할 수 있습니다.",{exact:true}).waitFor();
     await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);

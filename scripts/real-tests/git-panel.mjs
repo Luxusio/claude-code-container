@@ -304,7 +304,7 @@ try {
 } catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }
 finally {
     await browser?.close(); front.close(); front.closeAllConnections();
-    try { process.kill(JSON.parse(readFileSync(join(home,".ccc/run/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
+    try { process.kill(JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
     rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:200});
 }

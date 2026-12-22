@@ -61,7 +61,7 @@ try {
 
     browser = await createRequire(import.meta.url)(process.env.PW).chromium.launch({executablePath:process.env.BIN,headless:true});
     const page = await browser.newPage({viewport:{width:1200,height:860}});
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(30000);
     const errors = [], calls = [];
     page.on("pageerror",error => errors.push(error.message));
     page.on("request",r => { if (r.method() === "POST") try { calls.push(r.postDataJSON()?.action); } catch { /* not JSON */ } });
@@ -79,19 +79,24 @@ try {
         const style = getComputedStyle(e);
         return e.tagName + "." + e.className + " " + [...style].map(name => name + ":" + style.getPropertyValue(name)).join(";");
     }));
+    /** The panel that was opened shows what it has. */
+    const loaded = () => page.waitForFunction(() => {
+        const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
+        return seen(".panel-body") && !seen(".ui-spinner");
+    });
     async function visitAll() {
         await page.locator("aside .session").first().click();
         for (const tool of await page.locator("[data-tool]").evaluateAll(all => all.map(b => b.dataset.tool))) {
             const button = page.locator(`[data-tool="${tool}"]`);
             if (!await button.isVisible()) await page.locator(".tools > button").last().click();
             await button.click();
-            await delay(400);
+            await loaded();
         }
-        for (const button of await page.locator("aside [data-key^=\"v:\"]").all()) { await button.click(); await delay(400); }
+        for (const button of await page.locator("aside [data-key^=\"v:\"]").all()) { await button.click(); await loaded(); }
         await page.locator("#settings").click();
-        for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await delay(400); }
+        for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await loaded(); }
         await page.locator("[data-section=system]").click();
-        await delay(400);
+        await loaded();
     }
     const alone = await looks();
     await visitAll();

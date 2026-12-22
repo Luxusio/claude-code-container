@@ -1,4 +1,5 @@
 import { button, setButton } from "../atoms/button";
+import { showTip } from "../atoms/tip";
 import { h, mark, newId, type Child } from "../element";
 import "./dialog.css";
 
@@ -15,6 +16,18 @@ function focusKeeper(before = document.activeElement): () => void {
     };
 }
 
+const sendingNow = "처리가 끝날 때까지 닫을 수 없습니다.", held = (box: Element) => box.getAttribute("closedby") === "none";
+/** Closes the dialog around `pressed`, for an action that leads to something behind it. While a change is being sent it stays
+ *  open like for Escape, says why, and the answer is false. True also without a dialog. */
+export function leaveDialog(pressed: Element): boolean {
+    const box = pressed.closest("dialog");
+    if (box && held(box)) {
+        showTip(pressed,sendingNow);
+        return false;
+    }
+    box?.close();
+    return true;
+}
 interface DialogOptions {
     wide?: boolean;
     /** Closes it like Escape, for example when the user leaves the page that asked. Not while a change is being sent. */
@@ -36,7 +49,7 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
         box.addEventListener("keydown",event => { if (event.isComposing && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
-        signal?.addEventListener("abort",() => { if (box.getAttribute("closedby") !== "none") box.close(); },{once:true});
+        signal?.addEventListener("abort",() => { if (!held(box)) box.close(); },{once:true});
         document.body.append(box);
         box.showModal();
         box.querySelector<HTMLElement>("[autofocus],input,select,textarea")?.focus();
@@ -63,7 +76,7 @@ export function form({title,action,danger = false,wide = false,body,submit,faile
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
         const sending = (on: boolean) => {
-            setButton(cancel,{blocked:on ? "처리가 끝날 때까지 닫을 수 없습니다." : ""});
+            setButton(cancel,{blocked:on ? sendingNow : ""});
             // Also keeps Escape from closing it. Refusing the `cancel` event does not stop a second Escape.
             mark(accept.closest("dialog")!,"closedby",on ? "none" : undefined);
         };
