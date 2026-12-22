@@ -19,6 +19,8 @@ it("ends a running session without removing its output or its place", async () =
     expect(app.request).not.toHaveBeenCalled();
     expect(terminal.forget).not.toHaveBeenCalled();
     expect(app.confirm.mock.calls[0][0]).toMatchObject({action:"종료",text:expect.stringMatching(/목록에 남아.*이어갈 수/)});
+    // Staying in the list has a limit, and the question names it.
+    expect(app.confirm.mock.calls[0][0].text).toMatch(/16개.*끝난 지 가장 오래된 것이 제거/);
     // A shell has no conversation.
     await act(session("running","shell"));
     expect(app.confirm.mock.calls[1][0].text).not.toContain("이어갈");

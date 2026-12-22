@@ -43,7 +43,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - Output is kept up to 256 Ki characters per session, only in the memory of the owner. Archiving does not store it. After the owner has ended, a read answers `gap` without data.
 - On macOS node-pty 1.1.0 leaves two terminal devices open for each start, and a computer has 511. The owner closes them itself. One kernel queue per start remains open until the owner ends; it is no terminal device. node-pty fixes both in 1.2.0, which is not released yet. A reader that is behind gets `gap` and the exact `missing` range.
 - Every request names a project. A session of another project answers `not-found`.
-- Limits: 8 running and 16 listed sessions per project and kind, 64 running in total.
+- Limits: 8 running and 16 listed sessions per project and kind, 64 running in total. A start in a full list removes the session that ended longest ago and is not archived.
 - Stored: IDs, folders, sizes, PIDs, relations and hashes of agent keys. Not stored: environment, commands, input, output, messages, tasks, results, usable agent keys. Messages still queued when the server ends are lost and counted as `lost`.
 - Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds, also if only the socket is gone. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.

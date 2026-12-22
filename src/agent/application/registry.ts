@@ -306,6 +306,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** The user removed its session. A session that no agent runs in is not known here. */
+        remove(id: string) {
+            const session = find(id);
+            if (!session) return;
+            session.removed = true;
+            changed(id);
+        },
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
             if (a === b) throw new AgentError("invalid","Select two different sessions.");
@@ -345,6 +352,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(s.environment ? {environment: s.environment} : {}),
                 ...(s.unlinked ? {unlinked: true} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
+                ...(!caller && s.removed ? {removed: true} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));
         },

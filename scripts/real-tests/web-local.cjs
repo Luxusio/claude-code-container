@@ -198,6 +198,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
     await page.locator("dialog button[type=submit]").click();
+    // It stays listed until it is removed. Then its child keeps the place.
+    const remove = page.locator(center + " [data-action=stop]").getByText("제거",{exact:true});
+    await remove.waitFor();
+    await remove.click();
+    await page.locator("dialog button[type=submit]").click();
     await page.locator(".tree .gone").waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);

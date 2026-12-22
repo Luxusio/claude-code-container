@@ -6,8 +6,9 @@ import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { listSessions, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import { listSessions, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
+import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { alreadyEnded } from "../../terminal/application/sessions.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
@@ -131,7 +132,11 @@ export function createSessions(ports: SessionPorts) {
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
-        const agents = ports.hosted(project)?.coordinator.registry.list() ?? [];
+        const registry = ports.hosted(project)?.coordinator.registry;
+        const agents = registry?.list() ?? [];
+        /** A terminal that CCC opened is over once the owner no longer lists it. Those of the user have no folder here. */
+        const over = (a: typeof agents[number]) => a.mode === "terminal" && a.phase === "completed" && registry?.place(a.id)?.checkout !== undefined;
+        const elsewhere = agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !over(a));
         const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
         const known = ended.length ? conversationsOf(ended) : undefined;
@@ -140,10 +145,18 @@ export function createSessions(ports: SessionPorts) {
         return {sessions:[
             ...hosted.map(s => ({...s,...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
-            ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
+            ...elsewhere.map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
                 refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
                 agent:links.get(a.id)})),
         ]};
+    }
+    /** An agent whose session was removed can still be named as the parent of others. */
+    const knows = async (project: string, id: string) => (await list(project)).sessions.some(s => s.id === id)
+        || ports.hosted(project)?.coordinator.registry.list().some(a => a.id === id) === true;
+    /** Removes an ended session for good. Its agent stays known only to the agents that belong to it. */
+    async function remove(request: OwnerRequests["forget"]) {
+        await removeSession(owner,request);
+        ports.hosted(request.project)?.coordinator.registry.remove(request.id);
     }
     /** Keeps other ccc commands from stopping the container under a web shell. An agent is a ccc command: it claims the
      *  container itself and replaces none. A second claim would look like another session to it when it ends. */
@@ -191,7 +204,7 @@ export function createSessions(ports: SessionPorts) {
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
         if (signIn && (environment !== "docker" || request.account))
             throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
-        if (parent && !(await list(project.id)).sessions.some(s => s.id === parent))
+        if (parent && !await knows(project.id,parent))
             throw new ServerError("invalid","The parent session is not in this project.");
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
@@ -258,6 +271,7 @@ export function createSessions(ports: SessionPorts) {
     }
     return {
         list,
+        remove,
         reserve,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,

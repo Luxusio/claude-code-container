@@ -2,9 +2,11 @@
 // Real server, page, terminal owner and shells of a built checkout. The Codex CLI is a stand-in.
 // PW=/path/to/playwright-core BIN=/path/to/chromium node scripts/real-tests/web-ending.cjs
 const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
 const { sandbox, center } = require("./web-support.cjs");
 
 sandbox(async t => {
+    t.program("codex","console.log('agent-ready');setInterval(() => {},1000);");
     const server = await t.serve(t.folder("app"));
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
     const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = page.locator(center + " [data-action=stop]");
@@ -45,4 +47,33 @@ sandbox(async t => {
     await dialog.getByRole("button",{name:"제거",exact:true}).click();
     await t.until(async () => !(await list()).length,"the session is removed");
     console.log("PASS only a second, confirmed action removes it");
+
+    // The session that was started first ends last, in a full list.
+    await t.start(page,"app","codex");
+    await t.sees(page,"agent-ready");
+    const client = randomUUID(), shells = [], [agent] = await list();
+    for (let i = 0; i < 15; i++) {
+        const {id} = await server.api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+        await server.api("sessionStop",{project:project.id,id,client});
+        shells.push(id);
+    }
+    await stop.click();
+    await dialog.getByText(/16개까지.*끝난 지 가장 오래된 것이 제거됩니다/).waitFor();
+    if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/end.png"});
+    await dialog.getByRole("button",{name:"종료",exact:true}).click();
+    await t.until(async () => await stop.textContent() === "제거","the agent has ended");
+    await t.start(page,"app");
+    const ids = (await list()).map(s => s.id);
+    assert.deepEqual(ids.slice(0,-1),[agent.id,...shells.slice(1)]);
+    console.log("PASS a full list gives up the session that ended longest ago");
+
+    await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
+    await t.sees(page,"agent-ready");
+    await stop.click();
+    await dialog.getByRole("button",{name:"제거",exact:true}).click();
+    await t.until(async () => !(await list()).some(s => s.id === agent.id),"the agent is no longer listed");
+    await t.delay(1500);
+    assert(!(await list()).some(s => s.source === "external"));
+    assert.equal(await page.locator(".tree .archive").count(),0);
+    console.log("PASS a removed agent does not come back as an archived session");
 });

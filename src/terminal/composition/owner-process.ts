@@ -21,7 +21,8 @@ const watchMs = 1000;
 
 function earlier(directory: string): SessionRecord[] {
     try {
-        return readJournal(directory).map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
+        const now = Date.now();
+        return readJournal(directory).map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone",now));
     } catch (error) {
         // Never overwrite evidence of sessions that may still run.
         console.error("Session journal set aside: " + (error as Error).message);

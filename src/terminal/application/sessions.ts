@@ -44,6 +44,8 @@ function writable(s: Session, client: string, lease?: number) {
 }
 /** A repeated start whose session is gone. Opening another one would do the same work twice. */
 export const alreadyEnded = () => new TerminalError("exited","This request already opened a session, which has ended or was removed. Start a new one instead.");
+/** When it ended. A record of an earlier version does not tell, so its start stands in. */
+const endOf = ({record}: Session) => record.endedAt ?? record.createdAt;
 function active(s: Session) {
     if (!s.shell || s.ending) throw new TerminalError("exited","The shell has exited.");
     return s.shell;
@@ -60,6 +62,10 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     for (const record of earlier) sessions.set(record.id,{record, owner:"", lease:0, sequence:0,
         replay:new TerminalReplay(), outputLost:true, readers:new Set()});
 
+    function markEnded(record: SessionRecord, state: "exited" | "lost") {
+        record.state = state;
+        record.endedAt = host.now();
+    }
     function remove({record}: Session) {
         sessions.delete(record.id);
         if (!record.requestId) return;
@@ -84,7 +90,8 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             closing.delete(ending);
             s.ending = undefined;
             s.shell = undefined;
-            s.record.state = confirmed ? "exited" : "unknown";
+            if (confirmed) markEnded(s.record,"exited");
+            else s.record.state = "unknown";
             wake(s);
             host.changed();
             if (!confirmed) throw new TerminalError("unconfirmed","CCC could not confirm that this session ended. It stays in the list.");
@@ -98,7 +105,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     /** A process without a terminal can end by itself. Containers cannot be judged from here. */
     function recheck(project: string) {
         for (const s of sessions.values()) if (s.record.project === project && s.record.state === "unknown" && !s.record.cleanup) {
-            const now = recovered(s.record,host.survivor(s.record));
+            const now = recovered(s.record,host.survivor(s.record),host.now());
             if (now.state === "unknown") continue;
             s.record = now;
             host.changed();
@@ -140,7 +147,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
                 throw new TerminalError("limit","Stop an open terminal first.");
             // A process that may still run stays listed until the user ends it, and an archived session until the user removes it.
-            const evicted = own.length >= maxRetained ? own.find(s => !s.shell && s.record.state !== "unknown" && !s.record.completed) : undefined;
+            const removable = own.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed);
+            const longestEnded = removable.sort((a,b) => endOf(a) - endOf(b))[0];
+            const evicted = own.length >= maxRetained ? longestEnded : undefined;
             if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
             const s: Session = {owner:client, lease:1, sequence:0, replay:new TerminalReplay(), readers:new Set(),
@@ -156,7 +165,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (code !== undefined) s.record.exitCode = code;
                 s.shell = undefined;
                 // Ending the owner is not the user ending the session.
-                s.record.state = disposed ? "lost" : "exited";
+                markEnded(s.record,disposed ? "lost" : "exited");
                 wake(s);
                 if (sessions.get(s.record.id) === s) host.changed();
             });
@@ -244,7 +253,10 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             disposed = true;
             // Keep the records: they show later that these sessions did not survive.
             for (const s of sessions.values()) {
-                if (s.shell && !s.ending) closing.add(s.shell.kill().catch(() => false).then(confirmed => { s.record.state = confirmed ? "lost" : "unknown"; }));
+                if (s.shell && !s.ending) closing.add(s.shell.kill().catch(() => false).then(confirmed => {
+                    if (confirmed) markEnded(s.record,"lost");
+                    else s.record.state = "unknown";
+                }));
             }
             await Promise.allSettled(closing);
         },

@@ -43,6 +43,8 @@ export interface Session {
     request?: {id: string; meaning: string};
     /** Messages whose text was missing after a server change. */
     lost?: number;
+    /** The user removed its session from the list for good. Relations and results stay for the sessions that belong to it. */
+    removed?: boolean;
 }
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;

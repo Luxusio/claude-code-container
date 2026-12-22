@@ -7,12 +7,13 @@ const open = ({state}: Session) => state === "running" || state === "unknown";
 /** 종료 keeps the session in the list. Only 제거 deletes something for good. */
 export const stopLabel = (session: Session) => open(session) ? "종료" : "제거";
 
+const limit = "세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 새 세션을 열 때 보관하지 않은 세션 중 끝난 지 가장 오래된 것이 제거됩니다.";
 function question(session: Session) {
     const {refs:{runtime},state} = session;
     const agent = ["claude","codex","antigravity"].includes(runtime);
-    const kept = "끝난 세션으로 목록에 남아 출력을 다시 볼 수 있" + (agent ? "고, CLI가 대화를 알려 준 경우 이어갈 수 있습니다." : "습니다.") + " 없애려면 끝난 뒤 제거를 누르세요.";
+    const kept = "끝난 세션으로 목록에 남아 출력을 다시 볼 수 있" + (agent ? "고, CLI가 대화를 알려 준 경우 이어갈 수 있습니다." : "습니다.") + " 없애려면 끝난 뒤 제거를 누르세요. " + limit;
     if (state === "running") return {title:"세션을 종료할까요?",text:"이 세션의 프로그램과 그 안에서 실행 중인 작업이 끝납니다. 이 세션이 만든 다른 세션과 작업 파일은 그대로 둡니다. " + kept,action:"종료",danger:true};
-    if (state === "unknown") return {title:"확인되지 않은 프로세스를 종료할까요?",text:"아직 실행 중이면 종료합니다. 하위 세션과 작업 파일은 그대로 두고, 이 세션은 끝난 세션으로 목록에 남습니다.",action:"종료",danger:true};
+    if (state === "unknown") return {title:"확인되지 않은 프로세스를 종료할까요?",text:"아직 실행 중이면 종료합니다. 하위 세션과 작업 파일은 그대로 두고, 이 세션은 끝난 세션으로 목록에 남습니다. " + limit,action:"종료",danger:true};
     return {title:"세션을 완전히 제거할까요?",text:"이 세션의 출력" + (agent ? "과 여기서 대화를 이어가는 버튼이" : "이") + " 사라지며 되돌릴 수 없습니다. 하위 세션과 작업 파일은 그대로 둡니다.",action:"제거",danger:true};
 }
 /** Ends the program, or removes an ended session for good. True if the session is no longer listed. */

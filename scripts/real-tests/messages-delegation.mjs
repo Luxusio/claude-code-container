@@ -164,13 +164,13 @@ const orphans = scenario("children outlive their parent and the server, keep the
     assert.equal((await view(child)).others.find(s => s.id === parent.id).relation,"parent");
     assert.equal(await code("messageSend",{session:parent.id,requestId:randomUUID(),text:"x"}),"ended");
 
-    // Another folder than the first one of the project. The owner forgets the parent, and a server later the place still counts.
+    // Another folder than the first one of the project. The parent has ended, and a server later its place still counts.
     const lib = join(home,"work/lib");
     mkdirSync(lib);
     const {checkouts} = await api("checkoutConnect",{path:lib}), there = await open("codex",undefined,{checkout:checkouts.find(c => c.path === lib).id});
     await there.stop();
     for (const mode of ["job","terminal"]) {
-        await until(async () => (await api("sessionList")).sessions.find(s => s.id === there.id)?.source === "external","forgotten parent");
+        await until(async () => (await api("sessionList")).sessions.find(s => s.id === there.id)?.agent?.phase === "completed","ended parent");
         await api("delegateStart",{session:there.id,requestId:randomUUID(),runtime:"claude",mode,task:"폴더 " + mode});
         assert.equal((await until(() => runs().find(r => r.last.endsWith("폴더 " + mode)),"child of an ended parent")).cwd,lib);
         await replace("SIGTERM");

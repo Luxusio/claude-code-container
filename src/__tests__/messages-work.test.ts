@@ -225,13 +225,42 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
     writeFileSync(join(home,"go"),"");
 });
 
+it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", {timeout:40000}, async () => {
+    let s = await server();
+    const listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.source,x.state]);
+    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"}} as never);
+    const phase = (id: string) => s.coordinator.registry.list().find(a => a.id === id)?.phase;
+    const stop = async (id: string) => {
+        await s.owner.call("claim",{project,id,client:s.client});
+        await s.owner.call("stop",{project,id,client:s.client});
+        await vi.waitFor(() => expect(phase(id)).toBe("completed"));
+    };
+    // Opened with `ccc agent open` in the user's own terminal: CCC never lists it any other way.
+    const own = s.coordinator.registry.open("codex",undefined,"docker",undefined,{});
+    s.coordinator.close(own);
+    const removed = await open(), dropped = await open();
+    await stop(removed.id);
+    await stop(dropped.id);
+    const job = (await s.service.start(work())).session, kept = (await s.service.start(work())).session;
+    for (const id of [job,kept]) await s.service.wait(project,id);
+    for (const id of [removed.id,job]) await s.sessions.remove({project,id});
+    // As if the owner had made room for other sessions.
+    for (const id of [dropped.id,kept]) await s.owner.call("forget",{project,id});
+    const rest = [[own,"external","exited"],[kept,"external","exited"]];
+    expect(await listed()).toEqual(rest);
+    expect(await s.service.outcome(project,job)).toMatchObject({state:"completed"});
+    s.stop();
+    s = await server();
+    expect(await listed()).toEqual(rest);
+});
+
 it.skipIf(process.platform === "win32")("starts a child where its parent worked, also after the terminal owner forgot that one", {timeout:60000}, async () => {
     let s = await server();
     const open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"},...extra} as never);
     const end = async (id: string) => {
         await s.owner.call("claim",{project,id,client:s.client}); await s.owner.call("stop",{project,id,client:s.client});
         await s.owner.call("forget",{project,id});
-        await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.find(x => x.id === id)).toMatchObject({source:"external",state:"exited"}));
+        await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.some(x => x.id === id)).toBe(false));
     };
     const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; },{timeout:10000});
     const adopt = (parent: string, task: string, mode: "job" | "terminal" = "job") => s.coordinator.registry.adopt(parent,{provider:"codex",task,mode});
