@@ -79,6 +79,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
   Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
   missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
+- Commits in a submodule or an ignored clone that only tags hold do not refuse the removal. The sheet names every such tag
+  and asks. Those that the submodule of the repository itself also has are not lost and not named.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
@@ -107,6 +109,9 @@ is no exception. The same command in the user's own global settings needs no que
 - Settings can count for one folder or branch only (`includeIf`). So a new working copy is made without files first, and
   its own settings are checked. If they name a command that is not allowed, the files are written without it and without
   hooks, the answer names it, and the new copy asks when it is opened. Files then lack the work of such a filter.
+  Otherwise the empty copy is replaced by a plain `git worktree add`, so `post-checkout` runs exactly as in a terminal. In
+  particular it gets no `GIT_DIR`, with which its Git commands for another repository would change the new copy. If the hook
+  moved the copy to another branch or commit, the answer says where it is.
 - Reading uses a copy of the settings from the moment of the check, so a command that is added later has no effect. The
   copy lies in the temporary folder. The next start of CCC removes those of a process that was killed. Fetch
   and push do not enter submodules.

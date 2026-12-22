@@ -633,7 +633,11 @@ describe("work below a copy", () => {
         const module = join(work,".git/worktrees/work--job/modules/l2");
         git(home,"--git-dir=" + module,"push","-q",two,lost + ":refs/heads/kept");git(home,"--git-dir=" + module,"fetch","-q");
         git(home,"--git-dir=" + module,"tag","keep",git(home,"--git-dir=" + module,"commit-tree","-p",lost,"-m","tagged",lost + "^{tree}"));
-        expect(await repositories.inspect(p,copy)).toMatchObject({objections:[{code:"submodule-work"}],submoduleWork:["l2 (tag: keep)"]});
+        const tagged = await repositories.inspect(p,copy);
+        expect(tagged).toMatchObject({objections:[],submoduleWork:[],tags:[expect.stringMatching(/^l2: keep \([0-9a-f]{8}\)$/)]});
+        const clean = (contents?: string) => repositories.clean({requestId:id(),project:p,copy,head:tagged.head,contents});
+        expect((await refusal(clean())).code).toBe("changed");
+        expect(existsSync(job.path)).toBe(true);
         git(home,"--git-dir=" + module,"tag","-d","keep");
         writeFileSync(join(job.path,"l1/.env"),"secret");
         expect(await repositories.inspect(p,copy)).toMatchObject({objections:[],ignored:["l1/.env"]});
