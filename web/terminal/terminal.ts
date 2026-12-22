@@ -12,7 +12,8 @@ import { onTheme, terminalTheme } from "./theme";
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
 interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
-export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; /** Why nothing is known now. */ trouble?: NoticeContent;
+export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
+    /** Why nothing is known now. */ trouble?: NoticeContent;
     /** What happened to the last input or to the output. */ note?: NoticeContent }
 export interface TerminalPorts {
     request: App["request"];

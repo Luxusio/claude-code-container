@@ -90,7 +90,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (d.editor.text() !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,refused:undefined,unread:undefined,message});
+        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
+            outside:undefined,refused:undefined,unread:undefined,message});
         draw();
     }
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
