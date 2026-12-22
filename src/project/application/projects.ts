@@ -6,12 +6,12 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
-         *  is now at, below or around one of `places`. `recorded` is the path that the project still has. */
+         *  is now at or below one of `places`. `recorded` is the path that the project still has. */
         located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
             const moved = movedTo(c,places,folders.observe);
             return {id:c.id,path:moved ?? c.path,recorded:c.path,state:moved === undefined ? checkoutState(c,folders.observe) : "ready" as const};
         })})),
-        /** Path where this folder is now: where it was, or at, below or around one of `places`. Undefined if it is at none of them. */
+        /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them. */
         whereIs: (folder: KnownFolder, places: readonly string[]) =>
             checkoutState(folder,folders.observe) === "ready" ? folder.path : movedTo(folder,places,folders.observe),
         /** Project of an exact, already canonical folder. Registers nothing. */

@@ -8,7 +8,8 @@ import { at, git, repository, useRepositoryHome } from "./helpers/repository-hom
 
 useRepositoryHome();
 
-const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,projects:{located:() => []} as never,sessionsIn:async () => [],outsideUsers:async () => 0});
+const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,projects:{located:() => []} as never,
+    sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0});
 const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
 /** A repository with one more folder on the new branch `x`. */
 function second() {

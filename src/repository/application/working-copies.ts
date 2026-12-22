@@ -42,9 +42,10 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
         const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
         const registered = gone && !rest ? await git.registeredWork(gone,path) : undefined;
         const submoduleWork = rest?.submoduleWork ?? registered?.work ?? [];
-        const worktrees = links ? (await git.worktrees(links.common)).map(w => w.path) : [];
+        const common = links?.common ?? gone;
+        const worktrees = common === undefined ? [] : (await git.worktrees(common)).map(w => w.path);
         // A connected folder can be here although its project still has the place where it was before.
-        const known = missing ? [] : [path,...worktrees];
+        const known = [path,...worktrees];
         const all = projects.located(known).flatMap(({id,name,archived,checkouts}) =>
             checkouts.map(c => ({...c,project:id,name,archived,only:checkouts.length === 1})));
         // Other tasks may work further down, for example in .claude/worktrees.
@@ -56,7 +57,7 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
         const inner = worktrees.filter(p => places.below(path,p) && places.exists(p));
         const folders = [...new Set([...below.map(c => c.path),...inner])];
         const named = new Set(folders.map(folder => folder.slice(path.length + 1)));
-        const sessions = await sessionsIn(path,known,checkout);
+        const {here:sessions,unlocated} = await sessionsIn(path,known,checkout);
         let outside = 0;
         // The ccc command and its containers go by the path that a folder had when they started.
         const used = new Set([path,...[...affected].flatMap(c => [c.path,c.recorded])]);
@@ -67,8 +68,8 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
             /** Edited files that Git was told not to look at. */
             hidden:rest?.hidden ?? [],
             /** Files that Git ignores, and commits that are lost with their submodule or clone. The user has to see all of
-             *  them, and `contents` changes with any. */
-            ignored,tags,contents:places.digest(JSON.stringify([ignored,tags])),
+             *  them, and the sessions that may work here although CCC cannot find their start folder. `contents` changes with any. */
+            ignored,tags,unlocated,contents:places.digest(JSON.stringify([ignored,tags,unlocated.map(s => s.id).sort()])),
             /** Sessions of CCC. `facts` counts those of others too. */
             sessions,
             /** How the connected folders below can be released, and the project that has no other folder than this one. */
@@ -104,8 +105,9 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
             const otherwise = agreed.missing !== undefined && facts.missing !== agreed.missing;
             // Without a status nobody has looked into the folder.
             const moved = !facts.missing && (!status || (!begun && status.head !== agreed.head));
-            // Ignored files and some commits are deleted with the folder, so the user must have agreed to exactly these.
-            const unseen = seen.ignored.length + seen.tags.length > 0 && seen.contents !== agreed.contents;
+            // Ignored files and some commits are deleted with the folder, and only the user can know whether an unlocated session
+            // works in it. The user must have agreed to exactly these.
+            const unseen = seen.ignored.length + seen.tags.length + seen.unlocated.length > 0 && seen.contents !== agreed.contents;
             if (otherwise || moved || unseen)
                 return {refused:{code:"changed",message:"This working copy changed since you looked at it. Check it again."}};
             // Git itself refuses changed and untracked files, unless forced. It cannot do that for submodules, which `look` checked.

@@ -177,6 +177,26 @@ await sandbox(async ({home,root,env,serve}) => {
         await until(() => !existsSync(moved),"the moved copy is removed");
         await until(async () => !(await checkouts()).some(c => c.id === made.checkout),"its connection is gone");
         await stop(second);
+
+        // The subfolder that a session was started in is made again, and its worktree is moved and connected at the new place.
+        const roamingFolder = ".claude/worktrees/roaming", roaming = join(root,roamingFolder), roamed = join(home,"roamed");
+        git("worktree","add","-q","-b","roaming",roaming);
+        await server.api("checkoutConnect",{project,path:roaming});
+        const sixth = await start({checkout:main,folder:roamingFolder + "/packages/app"});
+        rmSync(join(roaming,"packages"),{recursive:true});
+        execFileSync("git",["checkout","--","."],{cwd:roaming,env});
+        git("worktree","move",roaming,roamed);
+        await server.api("checkoutConnect",{project,path:roamed});
+        await page.locator('[data-tool="git"]').click();
+        await panel.getByRole("tab",{name:"브랜치"}).click();
+        await ask(roamed);
+        await sheet.getByText("시작한 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: " + sixth.title).waitFor();
+        assert(await remove.isDisabled());
+        await shot("folders-roamed");
+        await sheet.getByRole("checkbox").check();
+        await remove.click();
+        await until(() => !existsSync(roamed),"the worktree is removed after the answer");
+        await stop(sixth);
         assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
     console.log("PASS the page keeps a working copy while a folder below it is used or connected, around another worktree, and after a move");

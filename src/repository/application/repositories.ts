@@ -168,7 +168,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!did.filled) { const {added,changed} = await git.foreign(copy.path,copy.start); return !added.length && !changed.length; }
         const seen = await inspect({...copy,state:"ready",identity:places.identity(copy.path)});
         // Its first commit is not work of this copy, wherever else it exists.
-        return seen.head === copy.start && !seen.ignored.length && !seen.tags.length && seen.objections.every(o => o.code === "unpushed");
+        return seen.head === copy.start && !seen.ignored.length && !seen.tags.length && !seen.unlocated.length
+            && seen.objections.every(o => o.code === "unpushed");
     }
     /** Takes back only what this very call created and nobody has used. */
     const undo = (item: Work) => item.did.maker.madeFolder() ? folders.vacate(item.copy.path,() => takeBack(item)) : takeBack(item);
@@ -372,6 +373,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
             ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,contents:seen.contents,
+            unlocated:seen.unlocated.map(({title,projectName}) => ({title,project:projectName})),
             submodules:seen.submodules,release:seen.release,objections:objections(facts)};
     }
     function ownCopy(project: string, id: string) {

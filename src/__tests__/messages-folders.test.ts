@@ -2,7 +2,7 @@
 // Real Git, project files and features in a temporary HOME. Only the terminal owner is a stand-in.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Outcome, Preview, References } from "../git/domain/model.js";
@@ -77,6 +77,12 @@ async function look(path: string) {
     const {ids,blocked} = await call<Preview>("gitPreview",{request});
     const answer = blocked ? await code(call("gitRun",{request,seen:ids,requestId:randomUUID()})) : "possible";
     return {sessions:found.sessions.length,blocked:blocked?.code,answer};
+}
+/** What the Git panel asks before it removes a working copy. */
+async function question(path: string) {
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id};
+    return (await call<Preview>("gitPreview",{request})).confirm;
 }
 /** Removes a working copy in the Git panel. `meanwhile` runs once, after CCC has looked at the sessions. */
 async function removal(path: string, meanwhile: () => Promise<unknown>) {
@@ -401,11 +407,12 @@ it.each(["the same project","another project"])("keeps a moved worktree whose se
     mkdirSync(join(path,"sub"));
     expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
     expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
-    // Of a session of an earlier version only the path is known. It may have begun before or after that, so it counts for both.
+    // Of a session of an earlier version only the path is known. It may have begun before or after that.
     delete running[0].refs.startFolder;
     expect(await look(path)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
-    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    expect((await question(moved))?.message).toContain("Shell (프로젝트 ");
     running = [];
+    expect(await question(moved)).toBeUndefined();
     await (await removal(moved,async () => undefined))();
     expect(existsSync(moved)).toBe(false);
 });
@@ -500,4 +507,65 @@ it("keeps the connection of an earlier folder at the same path, says so, and sti
     const outcome = await call<Outcome>("gitRun",{request,seen:ids,requestId:randomUUID()});
     expect(outcome).toMatchObject({state:"done",note:expect.stringContaining("다른 폴더의 연결이 남아 있습니다")});
     expect([existsSync(path),connected()]).toEqual([false,[main,checkout]]);
+});
+
+it.each(["added again","deleted","renamed"])("asks about a session in every worktree if the subfolder it was started in was %s", async change => {
+    box.put("packages/app/index.js","1\n");
+    box.git("add","-A");
+    box.git("commit","-qm","app");
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const folder = ".claude/worktrees/one", path = worktree("one",join(box.root,folder)), app = join(path,"packages/app");
+    const moved = join(box.home,"moved"), other = worktree("other");
+    projects.connect(project,path);
+    await start(main,folder + "/packages/app");
+    // While its start folder is known, no other folder asks about it.
+    expect([(await look(path)).blocked,await question(other)]).toEqual(["sessions",undefined]);
+    renameSync(app,join(path,"packages/old"));
+    if (change !== "renamed") rmSync(join(path,"packages/old"),{recursive:true});
+    if (change === "added again") execFileSync("git",["checkout","--","."],{cwd:path});
+    else execFileSync("git",["add","-A"],{cwd:path});
+    if (change !== "added again") execFileSync("git",["commit","-qm","change"],{cwd:path});
+    move(path,moved);
+    projects.connect(project,moved);
+    for (const place of [moved,other]) expect(await question(place)).toMatchObject({field:"ignored",message:expect.stringContaining("Shell (프로젝트 ")});
+
+    // Nothing is removed without the answer, or if another such session came after it.
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === moved)!.id};
+    const {ids} = await call<Preview>("gitPreview",{request});
+    expect(await code(call("gitRun",{request,seen:ids,requestId:randomUUID()}))).toBe("confirm");
+    const late = await removal(moved,async () => { running.push({...running[0],id:randomUUID()}); });
+    expect(await code(late())).toBe("changed");
+    expect(existsSync(moved)).toBe(true);
+    await (await removal(moved,async () => undefined))();
+    expect(existsSync(moved)).toBe(false);
+});
+
+it("asks about such a session also before it forgets a worktree whose folder is gone", async () => {
+    const path = worktree("one");
+    mkdirSync(join(path,"sub"));
+    const around = projects.open(box.home);
+    await start(around.checkout.id,"one/sub",around.project.id);
+    // Moved without Git, to a place that CCC does not know.
+    mkdirSync(join(box.home,"far"));
+    renameSync(path,join(box.home,"far/one"));
+    projects.relink(around.project.id,around.checkout.id,join(box.home,"far"));
+    const asked = await question(path);
+    expect(asked).toMatchObject({field:"missing",message:expect.stringContaining("시작한 폴더를 찾을 수 없는 세션")});
+});
+
+it("asks about such a session in the repositories panel, and removes nothing before the answer", async () => {
+    const {path,repositories,copy} = await made(), info = () => repositories.inspect(project,copy);
+    expect((await info()).unlocated).toEqual([]);
+    mkdirSync(join(box.home,"gone"));
+    const around = projects.open(box.home);
+    await start(around.checkout.id,"gone",around.project.id);
+    rmSync(join(box.home,"gone"),{recursive:true});
+    const {head,contents,unlocated,objections} = await info();
+    expect([unlocated,objections]).toEqual([[{title:"Shell",project:around.project.name}],[]]);
+    const clean = (agreed: object) => repositories.clean({requestId:randomUUID(),project,copy,head,...agreed});
+    expect(await code(clean({}))).toBe("changed");
+    expect(existsSync(path)).toBe(true);
+    expect(await code(clean({contents}))).toBe("done");
+    expect(existsSync(path)).toBe(false);
 });

@@ -54,7 +54,7 @@ function moved(registry: Registry, folder: Folder) {
     for (const project of registry.projects) for (const checkout of project.checkouts)
         if (sameFolder(checkout.identity,folder.identity)) return {project,checkout};
 }
-/** Path where this folder is now, if it was moved to one of these paths, lies at the same place below one, or is around one.
+/** Path where this folder is now, if it was moved to one of these paths or lies at the same place below one.
  *  Only the identity of the folder decides. */
 export function movedTo(folder: KnownFolder, places: readonly string[], observe: Observe) {
     if (checkoutState(folder,observe) === "ready") return undefined;
@@ -63,11 +63,6 @@ export function movedTo(folder: KnownFolder, places: readonly string[], observe:
     for (const place of places) for (const end of ["",...ends]) {
         const found = observe(place + end);
         if (found && sameFolder(found,folder.identity)) return place + end;
-    }
-    const around = new Set(places.flatMap(place => [...place.matchAll(/[\\/]/g)].map(({index}) => place.slice(0,index))));
-    for (const path of around) {
-        const found = observe(path);
-        if (found && sameFolder(found,folder.identity)) return path;
     }
 }
 

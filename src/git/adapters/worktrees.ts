@@ -172,7 +172,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         if (objection) return refusal(ids,facts,wording(objection,seen,0));
         return plan(ids,{...facts,tags:seen.tags},removing(options),{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."
-                + (seen.tags.length ? " " + tagText(seen) : "")}});
+                + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)].map(text => " " + text).join("")}});
     }
     const target = await openRepository(path), links = readLink(path);
     if (target.untrusted) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
@@ -182,7 +182,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     Object.assign(ids,{sessions:sessionIds(seen.sessions),stamp:digest(state.index,...state.changes.map(c => c.id + c.seen)),ignored:seen.contents});
     const files = state.changes.map(({path,from,code}) => ({path,from,code})), [objection] = objections(seen.facts);
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
-        ...(seen.tags.length ? [tagText(seen)] : [])];
+        ...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)];
     return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},removing(options),{
         warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
         ...(objection ? wording(objection,seen,state.all.length) : {}),
@@ -190,6 +190,8 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
 }
 const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: ";
 const tagText = ({tags}: Seen) => `다른 곳에 없는 커밋이 함께 지워지고 되찾을 수 없습니다(${tags.length}건).`;
+const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["시작한 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
+    + names(unlocated.map(({title,projectName}) => `${title} (프로젝트 ${projectName})`)) + ". 그렇다면 제거하지 말고 먼저 그 세션을 끝내세요."] : [];
 /** The words of this panel for what the shared check found. */
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
