@@ -70,6 +70,12 @@ export class GraphView {
     clear() { this.generation++; this.graph = undefined; this.total = 0; this.selected = this.other = undefined; this.at = 0; this.lanes = 1; this.pages.clear(); this.loading.clear(); this.body.scrollTop = 0; this.list.reset(0); }
     setChanges(count: number) { this.changes = count; this.redraw(); }
     /** Brings the current line into view. */
+    /** Marks one commit, or none, without asking for it. */
+    mark(sha: string | undefined) {
+        this.selected = sha;
+        this.other = undefined;
+        this.redraw();
+    }
     reveal() { this.list.show(this.at); }
     redraw() { this.list.reset(this.graph === undefined ? 0 : this.total + 1); }
     private get(i: number) { return this.pages.get(Math.floor(i / page))?.[i % page]; }

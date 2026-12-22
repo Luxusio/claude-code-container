@@ -1,10 +1,13 @@
 import type { Status } from "../../src/git/domain/model";
 import type { App, Scope } from "../app/contract";
 
-/** Watches how many files are changed in the folder the user works in. `undefined`: no Git repository, or not known.
+const longest = 60000, first = 3000;
+
+/** Watches how many files are changed in the folder the user works in. `undefined`: no Git repository, or not read yet.
+ *  "failed": it could not be read several times, so an earlier number says nothing any more.
  *  Agents and other programs change files without telling this server, so it has to look. A slow repository is asked less often. */
-export function watchChanges(app: App, show: (count: number | undefined, more: boolean) => void) {
-    let scope: Scope = {}, visible = false, stamp: string | undefined, timer = 0, abort = new AbortController();
+export function watchChanges(app: App, show: (count: number | "failed" | undefined, more: boolean) => void) {
+    let scope: Scope = {}, visible = false, stamp: string | undefined, timer = 0, failures = 0, abort = new AbortController();
 
     async function look() {
         clearTimeout(timer);
@@ -16,17 +19,21 @@ export function watchChanges(app: App, show: (count: number | undefined, more: b
         try {
             const next = await app.request<Status | {unchanged: true}>("gitStatus",{project,checkout,...(stamp ? {known:stamp} : {})},signal);
             if (signal.aborted) return;
+            failures = 0;
             if (!("unchanged" in next)) {
                 stamp = next.stamp;
                 show(new Set(next.changes.map(c => c.path)).size,next.truncated);
             }
-        } catch {
+        } catch (error) {
             if (signal.aborted) return;
             stamp = undefined;
-            show(undefined,false);
-            pause = 60000;
+            const none = (error as {code?: string}).code === "not-a-repository";
+            // One failure passes, for example while agents keep the repository busy. The number stays for that moment.
+            pause = none ? longest : Math.min(longest,first * 2 ** failures++);
+            if (none) show(undefined,false);
+            else if (failures > 1) show("failed",false);
         }
-        timer = window.setTimeout(() => void look(),pause || Math.min(60000,Math.max(10000,(performance.now() - began) * 20)));
+        timer = window.setTimeout(() => void look(),pause || Math.min(longest,Math.max(10000,(performance.now() - began) * 20)));
     }
     app.onEvents(["git.changed","session.ended"],(events,gap) => {
         if (!gap && !events.some(e => e.project === scope.project)) return;
@@ -41,6 +48,7 @@ export function watchChanges(app: App, show: (count: number | undefined, more: b
         visible = shown;
         if (!same) {
             stamp = undefined;
+            failures = 0;
             show(undefined,false);
         }
         void look();

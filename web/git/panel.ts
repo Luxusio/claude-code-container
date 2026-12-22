@@ -36,8 +36,10 @@ class GitPanel implements Panel {
     private workAt = 0;
     private refAt = 0;
     private shown: Shown | undefined;
-    private detail: {commit?: CommitDetail; from?: string; to: string; files: FileChange[]; truncated: boolean} | undefined;
+    private detail: {picked: string; commit?: CommitDetail; from?: string; to: string; files: FileChange[]; truncated: boolean} | undefined;
     private detailAt = 0;
+    /** A chosen commit is still being read. */
+    private awaited = false;
     private whitespace = true;
     private busy = 0;
     /** The next state comes from a change made here, so nobody has to be told that something else changed a file. */
@@ -125,6 +127,7 @@ class GitPanel implements Panel {
         root.append(el("style",{},css),el("div",{class:"git-bar git-line"},this.select,this.branch,this.remoteState,el("span",{class:"git-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
             this.operation,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
+        for (const part of [this.workBody,this.commitBox]) part.addEventListener("focusin",() => this.leaveCommit());
         this.fileBody.addEventListener("keydown",e => this.fileKey(e));
         this.refBody.addEventListener("keydown",e => this.refKey(e));
         // The user may come from the editor beside it, where a file was just saved.
@@ -474,25 +477,44 @@ class GitPanel implements Panel {
     /** Moving with the keys only loads the commit where the user stops. */
     private chooseCommit(sha: string | undefined, other: string | undefined, keys: boolean) {
         clearTimeout(this.choice);
+        // Now, because the user may be somewhere else when the answer comes.
+        this.tab("graph");
+        this.awaited = sha !== undefined;
         // Moving over the first line, the working changes, does not leave the list either.
         const go = async () => { if (!sha && keys) this.closeDetail(); else await this.selectCommit(sha,other); };
         if (keys) this.choice = window.setTimeout(() => void go(),150); else void go();
     }
+    /** The user works on the changes, so a commit that is still being read must not come between. */
+    private leaveCommit() {
+        if (!this.awaited) return;
+        clearTimeout(this.choice);
+        this.awaited = false;
+        this.graph.mark(this.detail?.picked);
+    }
     private async selectCommit(sha: string | undefined, other?: string, parent?: string) {
         if (!sha) return this.graphSelectChanges();
         const mine = this.generation;
+        this.awaited = true;
         try {
             if (other) {
                 const {files,truncated} = await this.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from:sha,to:other});
                 if (mine !== this.generation || this.graph.selected !== sha) return;
-                this.detail = {from:sha,to:other,files,truncated};
+                this.detail = {picked:sha,from:sha,to:other,files,truncated};
             } else {
                 const commit = await this.read<CommitDetail>("gitCommitDetail",{commit:sha,...(parent ? {parent} : {})});
                 if (mine !== this.generation || this.graph.selected !== sha) return;
-                this.detail = {commit,from:parent ?? commit.parents[0],to:sha,files:commit.files,truncated:commit.truncated};
+                this.detail = {picked:sha,commit,from:parent ?? commit.parents[0],to:sha,files:commit.files,truncated:commit.truncated};
             }
-            this.detailAt = 0; this.closeDiff(); this.drawDetail();
-        } catch (error) { if (mine === this.generation) this.fail(error); }
+            this.awaited = false;
+            this.detailAt = 0;
+            // Beside the changes the lines of a file stay in view.
+            if (this.main.dataset.tab === "graph" || this.shown?.kind === "commit") this.closeDiff();
+            this.drawDetail();
+        } catch (error) {
+            if (mine !== this.generation) return;
+            this.awaited = false;
+            this.fail(error);
+        }
     }
     private drawDetail() {
         const d = this.detail!, c = d.commit;
@@ -506,7 +528,6 @@ class GitPanel implements Panel {
             ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),el("div",{class:"git-line"},button("여기서 새 브랜치",() => this.createBranch(c.sha)),
                 ...(c.parents.length > 1 && /^(WIP on|On) /.test(c.subject) ? [button("Stash로 적용",() => this.applyStash(c.sha))] : [])),...(c.parents.length > 1 ? [el("label",{class:"git-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
         this.fileList.reset(d.files.length);
-        this.tab("graph");
         // The list may be lower now.
         this.graph.reveal();
     }
@@ -518,8 +539,11 @@ class GitPanel implements Panel {
     private async find() {
         const words = this.search.value.trim();
         if (words.length < 2) return this.setMode("graph");
+        this.tab("graph");
         try {
             const {commits} = await this.read<{commits: {sha: string; subject: string; author: string; at: number}[]}>("gitSearch",{words});
+            // The user went on to something else.
+            if (this.main.dataset.tab !== "graph") return;
             if (commits.length === 1) return void await this.locate(commits[0].sha);
             openMenu(this.root,this.search,commits.length ? commits.slice(0,20).map(c => ({text:`${short(c.sha)}  ${c.subject.slice(0,70)}  · ${c.author}`,run:() => void this.locate(c.sha)})) : [{text:"찾은 커밋이 없습니다",run() {}}]);
         } catch (error) { this.fail(error); }
@@ -793,7 +817,8 @@ class GitPanel implements Panel {
             el("div",{class:"git-line end"},button("닫기",close),el("button",{type:"submit",class:"primary"},"기록"))));
         box.firstElementChild!.addEventListener("submit",e => {
             e.preventDefault(); close();
-            void this.app.request("gitPointAdd",{project:this.scope.project,session,requestId:id,note:note.value.trim()}).then(() => { this.say("Git 상태를 기록했습니다."); this.tab("graph"); this.setMode("points"); },error => this.fail(error));
+            this.tab("graph"); this.setMode("points");
+            void this.app.request("gitPointAdd",{project:this.scope.project,session,requestId:id,note:note.value.trim()}).then(() => { this.say("Git 상태를 기록했습니다."); if (this.mode === "points") void this.showPoints(); },error => this.fail(error));
         });
         box.addEventListener("keydown",e => { e.stopPropagation(); if (e.key === "Escape") close(); });
         this.root.append(box); note.focus();

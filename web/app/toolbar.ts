@@ -48,17 +48,21 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             terminal.disabled = !chosen;
             terminal.title = chosen ? "터미널" : "터미널: 세션을 먼저 선택하세요";
         },
+        /** Whether the tool can be opened now. The command list offers the same. */
+        offers: (id: string) => !buttons.get(id)?.disabled,
         extensions(entries: PanelEntry[]) {
             external.replaceChildren(...entries.map(p => h("button",{type:"button",data:{extension:p.id},onclick:pick(() => actions.open(p.id))},
                 icon("extension"),p.title)));
             press();
         },
-        changes(count: number | undefined, cut: boolean) {
-            const text = count === undefined ? "" : count + (cut ? "+" : "");
-            changes.hidden = !count;
-            setText(changes,count && count > 99 ? "99+" : text);
+        /** "failed": the number could not be read. It must not look like no changes. */
+        changes(count: number | "failed" | undefined, cut: boolean) {
+            const failed = count === "failed", number = failed ? undefined : count;
+            const text = number + (cut ? "+" : "");
+            changes.hidden = !number && !failed;
+            setText(changes,failed ? "?" : number && number > 99 ? "99+" : number ? text : "");
             if (!git) return;
-            git.title = count ? "Git: 변경된 파일 " + text + "개" : "Git";
+            git.title = failed ? "Git: 변경된 파일 수를 읽지 못했습니다" : number ? "Git: 변경된 파일 " + text + "개" : "Git";
             git.ariaLabel = git.title;
         },
         /** A mark on the message panel, and on the button that hides it. */
