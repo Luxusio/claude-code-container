@@ -125,7 +125,7 @@ await sandbox(async t => {
             await l(".auto-rule").filter({hasText:"이슈 개발"}).click();
             await auto.getByRole("tab",{name:"실행 기록",exact:true}).click();
             await l(".auto-runs button").filter({hasText:key + " 이슈"}).click();
-            await l(".auto-main").getByText("이벤트 내용과 ID").waitFor();
+            await l(".auto-main").getByText("이벤트 내용과 실행 ID").waitFor();
         }
         async function answer(key, text) {
             await show("inbox");
