@@ -137,6 +137,14 @@ it("goes by what an extension says about a setting, and lets the user confirm th
     const marked = {...tenant,address:true}, flag: Declared = {...marked,type:"boolean"};
     expect([other(marked,1,2),other(marked,1,"1"),other(marked,1,0),other(tenant,1,2)]).toEqual([1,0,1,0]);
     expect([other(flag,true,false),other(flag,true,true)]).toEqual([1,0]);
+    // A choice counts by its name or a scheme. Only one that looks like a host name needs a question, a board does not.
+    const choice = (key: string, values: string[], address?: boolean) => {
+        const setting: Declared = {key,title:"선택",type:"choice",choices:values,...(address === undefined ? {} : {address})};
+        return check(setting,{[key]:values[0]},values[1]);
+    };
+    const servers = ["https://eu.example","https://us.example"];
+    expect([choice("region",servers),choice("server",["eu","us"]),choice("region",servers,false),choice("board",["a","b"])]).toEqual([[1,[]],[1,[]],[0,[]],[0,[]]]);
+    expect(choice("region",["eu.example","us.example"])).toEqual([0,[["us.example","eu.example",false]]]);
     // An extension without secrets has nothing to lose.
     expect(check(site,{},"evil",[])).toEqual([0,[]]);
 });

@@ -208,10 +208,48 @@ it("connects a service of an extension like a built-in one, with its own setting
     await until(async () => (await status())?.count === 1,"watch after the extension came back");
     expect(w.report.mock.calls).toEqual([]);
 });
+it("keeps the issues of two tenants at one address apart, also of connections that an update of the extension marks later", {timeout:60000}, async () => {
+    const w = await serve([]), folder = join(home,"tenants"), id = {id:"test.tenants",name:"Tenants",capabilities:["issueTrackers"]};
+    const tenants = (mark: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"user",title:"사용자",type:"text"}];
+        const issue = s => ({key:"P-1",title:"tenant " + s.tenant,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}});
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Tenants",settings,get:async s => issue(s),search:async s => [issue(s)]});`;
+    const approve = async (mark: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,tenants(mark),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
+    };
+    const save = (name: string, tenant: number, user = "kim.lee") =>
+        w.call("integrationConnectionSave",{kind:"test.tenants/work",name,settings:{address:"https://api.example",tenant,user}}).then(c => c.id as string);
+    const start = (connection: string, more: object = {}) => w.call("integrationIssueStart",{connection,key:"P-1",...more});
+    await approve("","1.0.0");
+    const one = await save("One",1), two = await save("Two",2);
+    await map(w);
+    const first = await start(one);
+    expect((await start(two)).session,"without a mark nobody can know").toBe(first.session);
+    await approve(",address:true","1.1.0");
+    const issues = async () => (await w.call("integrationState")).records.map((r: any) => [r.connection,r.title,r.session]);
+    await until(async () => (await start(two)).title === "tenant 2","own issue of the second tenant");
+    // Both would work on the same branch, so CCC asks.
+    expect(await start(two)).toMatchObject({state:"waiting",reason:"copy"});
+    const second = await start(two,{copy:"new"});
+    expect(second).toMatchObject({state:"started",checkouts:[{branch:"feature/P-1-2"}]});
+    expect(await start(one)).toMatchObject({session:first.session,title:"tenant 1"});
+    expect(await issues()).toEqual([[one,"tenant 1",first.session],[two,"tenant 2",second.session]]);
+    // The same tenant through another connection and as another user is the same issue.
+    expect((await start(await save("Three",2,"kim.park"))).session).toBe(second.session);
+    expect(w.sessions).toHaveLength(2);
+    // The list of the page names its issues like the records.
+    const {issues:[found]} = await w.call("integrationIssues",{connection:two,query:""});
+    expect(found.id).toBe(second.id);
+    expect(w.report.mock.calls).toEqual([]);
+});
 /** Settings that are no web addresses. `site` carries a mark or not. */
 const sites = (mark: string) => `const settings = [
     {key:"site",title:"사이트",type:"text"${mark}},
     {key:"hostname",title:"호스트",type:"text"},{key:"tenant",title:"테넌트",type:"number",address:true},
+    {key:"server",title:"서버",type:"choice",choices:["https://eu.example","https://us.example"]},
+    {key:"region",title:"지역",type:"choice",choices:["eu.example","us.example"]},{key:"color",title:"색",type:"choice",choices:["red","blue"]},
     {key:"board",title:"보드",type:"text"},{key:"token",title:"토큰",type:"secret"}];
 export const activate = context => context.register("issueTrackers",{id:"work",title:"Sites",settings,get:async () => undefined,
     search:async s => { throw Object.assign(new Error(JSON.stringify({...s,token:s.token ? "sent" : "none"})),{code:"refused"}); }});`;
@@ -226,7 +264,7 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
         await until(async () => await marked() === (mark !== ""),"version " + version);
     };
     await approve("","1.0.0");
-    let settings: Record<string,string | number> = {site:"mine",hostname:"one",tenant:1}, connection: string | undefined;
+    let settings: Record<string,string | number> = {site:"mine",hostname:"one",tenant:1,server:"https://eu.example",region:"eu.example",color:"red"}, connection: string | undefined;
     const save = async (more: object) => {
         settings = {...settings,...more};
         const saved = await w.call("integrationConnectionSave",{...(connection ? {id:connection} : {}),kind:"test.sites/work",name:"Sites",settings});
@@ -240,9 +278,9 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     };
     const before = await save({});
     await enter(before);
-    await save({board:"B"});
+    await save({board:"B",color:"blue"});
     expect(await kept()).toEqual([1,"sent"]);
-    for (const change of [{hostname:"two"},{tenant:2},{hostname:"gone.example"},{hostname:""}]) {
+    for (const change of [{server:"https://us.example"},{region:"us.example"},{hostname:"two"},{tenant:2},{hostname:"gone.example"},{hostname:""}]) {
         await save(change);
         expect(await kept(),JSON.stringify(change)).toEqual([0,"none"]);
         await enter(await save({}));
@@ -259,6 +297,11 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     await approve("","1.2.0");
     await enter(await save({tenant:3}));
     await approve(",address:true","1.3.0");
+    // A refused save changes nothing, so the secret stays as well.
+    await w.call("integrationConnectionSave",{kind:"test.sites/work",name:"Taken",settings:{site:"mine"}});
+    for (const site of ["third",""])
+        await expect(w.call("integrationConnectionSave",{id:connection,kind:"test.sites/work",name:"Taken",settings:{...settings,site}})).rejects.toMatchObject({code:"invalid",message:expect.stringContaining("같은 이름")});
+    expect(await kept()).toEqual([1,"sent"]);
     await save({site:"third"});
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);

@@ -9,6 +9,8 @@ export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind
 export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean>;
     /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
     place?: string;
+    /** The part of `place` that certainly names the service, such as a marked tenant. Tells apart the issues of two services at one address. */
+    service?: string;
     /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
@@ -51,10 +53,12 @@ export function issueUrl(connection: Connection, key: string) {
     const [project,number] = key.split("#");
     return connection.baseUrl + "/" + project + (connection.kind === "gitlab" ? "/-/issues/" : "/issues/") + number;
 }
-/** The same issue seen through two connections of one address stays one issue, also after its connection was removed and added again.
- *  An extension without an address tells nothing, so there each connection counts for itself. */
-export const issueId = ({id,kind,baseUrl}: Pick<Connection,"id" | "kind" | "baseUrl">, key: string) =>
-    isExtension(kind) ? kind + " " + (baseUrl || id) + " " + key : baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
+/** The same issue seen through two connections of one service stays one issue, also after its connection was removed and added again.
+ *  An extension whose settings name no service tells nothing, so there each connection counts for itself. */
+export function issueId({id,kind,baseUrl,service}: Pick<Connection,"id" | "kind" | "baseUrl" | "service">, key: string) {
+    if (!isExtension(kind)) return baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
+    return [kind,[baseUrl,service].filter(Boolean).join(" ") || id,key].join(" ");
+}
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {

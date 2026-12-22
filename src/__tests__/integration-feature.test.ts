@@ -93,6 +93,23 @@ it("does nothing without a configuration, and keeps tokens out of every answer a
     expect((await w.call("State")).connections[0].token).toBe(false);
     await expect(w.call("ConnectionTest",{id})).rejects.toMatchObject({code:"not-configured"});
 });
+it("tells what the user typed wrongly in the mapping, and marks the requests that change nothing", () => {
+    const {feature} = world(), {integrationMappingSave:save} = feature.actions!;
+    const wrong = (change: (m: any) => void) => {
+        const value = structuredClone(mapping());
+        change(value);
+        const {error} = save.input.safeParse({mapping:value,revision:0});
+        return error?.issues.map(i => [i.message,(i as {params?: object}).params]);
+    };
+    const typed = {typed:true};
+    expect(wrong(() => undefined)).toBeUndefined();
+    expect(wrong(m => { m.solutions[0].repositories[0].bases[0].branch = "a b"; })).toEqual([[expect.stringContaining("브랜치 이름"),typed]]);
+    expect(wrong(m => { m.profile = "Kim"; })).toEqual([[expect.stringContaining("프로필 이름"),typed]]);
+    expect(wrong(m => { m.solutions[0].match = ["x".repeat(201)]; })).toEqual([[expect.stringContaining("200자"),typed]]);
+    expect(wrong(m => { m.runtime = "other"; })?.[0][1]).toBeUndefined();
+    const reads = Object.entries(feature.actions!).filter(([,a]) => a.reads).map(([name]) => name.slice("integration".length));
+    expect(reads.sort()).toEqual(["ConnectionTest","Issues","MergeRequests","Preview","Repositories","State"]);
+});
 it("starts one main session per issue and lets the fourth wait for a place", async () => {
     const w = world(), s = await tracker([1,2,3,4,5].map(n => tmf(n)));
     const connection = await connected(w,s.url);

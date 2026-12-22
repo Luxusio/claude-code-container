@@ -7,9 +7,10 @@ export interface Setting {
     default?: string | number | boolean;
     description?: string;
     /** Whether this value decides which service is asked, for example an address or the name of a site. Saved secrets
-     *  are never used with another value than the saved one. `false` for a filter or a name. Without it CCC goes by the
-     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation.
-     *  A connection also goes by a text that looks like a host name, such as `a.example`. */
+     *  are never used with another value than the saved one, and issues with the same key are different ones there.
+     *  `false` for a filter or a name. Without it CCC goes by the name of a text or choice and by a scheme such as
+     *  `https:`, and asks the user about other texts of an automation. For secrets, a connection also goes by a value that
+     *  looks like a host name, such as `a.example`. A number or a switch counts only with the mark. */
     address?: boolean;
 }
 
@@ -74,7 +75,8 @@ export interface IssueTracker {
     title: string;
     settings: Setting[];
     /** All matches, at most 200 are used. A waiting issue that is missing here is not started any more. Keys may contain letters, digits and . _ - / #
-     *  The same key at the same address (settings that start with http) is the same issue, whatever connection it comes from. */
+     *  The same key at the same address (settings that start with http, and others that name the service, see `address` of
+     *  `Setting`) is the same issue, whatever connection it comes from. */
     search(settings: Readonly<Record<string, unknown>>, query: string, signal: AbortSignal): Promise<Issue[]>;
     get(settings: Readonly<Record<string, unknown>>, key: string, signal: AbortSignal): Promise<Issue>;
 }

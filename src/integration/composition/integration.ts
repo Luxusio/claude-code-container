@@ -6,7 +6,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, placeOf, placeValues, readSettings } from "../adapters/extension.js";
+import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
@@ -265,6 +265,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
+        void refreshLeads().catch(report);
         // They are back, or work with other values of the extension now.
         const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);
         usable = saved;
@@ -276,6 +277,31 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         for (const id of back) renew(id);
         if (back.length) look(true);
         changed();
+    }
+
+    /** An update of an extension may mark further settings. Its connections, their secrets and their issues follow, although no value changed.
+     *  While an issue is being started this waits for the next look. */
+    async function refreshLeads() {
+        const kinds = addedKinds(services.extensions);
+        let some = false;
+        for (const before of settings.read().connections) {
+            const kind = kinds.find(k => k.kind === before.kind);
+            if (!kind || ending.signal.aborted) continue;
+            const lead = leadOf(kind,before.settings);
+            if (sameLead(before,lead)) continue;
+            const next = {...before,...lead};
+            try {
+                await starter.move(before,next,() => settings.update(s => {
+                    const at = s.connections.findIndex(c => JSON.stringify(c) === JSON.stringify(before));
+                    if (at < 0) throw new IntegrationError("changed","연결이 그 사이 바뀌었습니다.");
+                    const token = secrets.read(before);
+                    if (token !== undefined) secrets.set(next,token);
+                    s.connections[at] = next;
+                }));
+                some = true;
+            } catch (error) { if (!(error instanceof IntegrationError)) report(error); }
+        }
+        if (some) changed();
     }
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
@@ -353,19 +379,16 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()};
             const before = settings.read().connections.find(c => c.id === next.id);
-            let kept: string | undefined;
+            let kept: string | undefined, elsewhere = false;
             if (isExtension(next.kind)) {
                 const kind = added(next);
                 if (!kind) throw new IntegrationError("not-configured","이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켠 뒤 저장하세요.");
-                const values = readSettings(kind,entered ?? {});
-                next.settings = values.settings;
-                next.baseUrl = values.address;
-                next.place = values.place;
+                next.settings = readSettings(kind,entered ?? {});
+                Object.assign(next,leadOf(kind,next.settings));
                 // The extension may have marked further settings since the secrets were saved, so their binding does not tell
                 // whether something changed. They stay only while all values stay.
-                const unmoved = before?.kind === next.kind && before.baseUrl === next.baseUrl && placeOf(kind,before.settings ?? {}) === next.place;
-                if (unmoved) kept = secrets.read(before);
-                else if (secrets.has(next)) secrets.remove(next.id);
+                elsewhere = before?.kind !== next.kind || !sameLead(leadOf(kind,before.settings),next);
+                if (before && !elsewhere) kept = secrets.read(before);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
@@ -373,6 +396,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
+                // Nothing refuses the change any more, and nobody may use them with the new values.
+                if (elsewhere && secrets.has(next)) secrets.remove(next.id);
                 const at = s.connections.findIndex(c => c.id === next.id);
                 if (at < 0) s.connections.push(next); else s.connections[at] = next;
             });
@@ -505,7 +530,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             // An earlier server may have ended in the middle of a change of an address.
             for (const c of settings.read().connections) starter.align(c);
             watchAll();
-            tick = setInterval(() => look(),options.tickMs ?? 30000);
+            tick = setInterval(() => {
+                look();
+                void refreshLeads().catch(report);
+            },options.tickMs ?? 30000);
             tick.unref();
             starter.recover();
         },
