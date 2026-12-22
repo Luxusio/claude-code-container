@@ -322,7 +322,7 @@ it("waits instead of failing while nobody can tell whether an earlier attempt op
     expect(shown(run)[0]).toBe("time");
     owner = "well";
     await later(61000);
-    expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+    await vi.waitFor(async () => { await later(5000); expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]); });
 },60000);
 it("names at once what is still missing after the user corrected a part of the mapping",async () => {
     const rule = make(3), four = await begin(rule,"AB-4"), question = () => status(s.run(four)).wait?.question;

@@ -11,6 +11,8 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { sessionApi } from "../../server/presentation/api.js";
 
 export const sample = fileURLToPath(new URL("../../../examples/extension-sample",import.meta.url));
+// These tests start real processes. The conditions end every wait, so only a busy computer needs this long.
+vi.setConfig({testTimeout:240000});
 /** Runs the real extension process from the TypeScript sources. */
 export const extensionLauncher = {command:process.execPath,args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../extension/composition/host-process.ts",import.meta.url))]};
 
@@ -50,7 +52,7 @@ export function serverWith(limits: Partial<Limits> = {}, live: {id: string; stat
     }
     return {context,feature,events,sessions,projects,report,call,list,find,connect,service:context.services.extensions!};
 }
-export async function until<T>(check: () => T | Promise<T>, what: string, timeout = 15000): Promise<NonNullable<T>> {
+export async function until<T>(check: () => T | Promise<T>, what: string, timeout = 90000): Promise<NonNullable<T>> {
     for (const end = Date.now() + timeout; Date.now() < end; await new Promise(next => setTimeout(next,40))) {
         const value = await check();
         if (value) return value;

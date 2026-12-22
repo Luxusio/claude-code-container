@@ -76,7 +76,7 @@ it("an extension that ended asks for the restart instead of starting again and a
         guarded.refused = [];
         expect((await ask()).value).toMatchObject({pid:expect.any(Number)});
     } finally { await s.feature.stop?.(); }
-},30000);
+});
 
 const versioned = (version: string) => `export function activate(context) { context.register("queries",{id:"version",run:async () => ${JSON.stringify(version)}}); }`;
 it("a version confirmed before the restart runs after it",async () => {
@@ -131,7 +131,7 @@ it("a version confirmed before the restart runs after it",async () => {
         s = await restart(s);
         await answers(s,"2.0.0");
     } finally { await s.feature.stop?.(); }
-},60000);
+});
 
 it("a return to an earlier version that waits for the restart is not undone by the folder",async () => {
     const folder = writeExtension(join(home,"one"),versioned("1.0.0"));
@@ -157,7 +157,7 @@ it("a return to an earlier version that waits for the restart is not undone by t
         await s.call("extensionReload",{extension:"test.one"});
         expect(await answers(s)).toBe("2.0.0");
     } finally { await s.feature.stop?.(); }
-},30000);
+});
 
 it("the container process is not asked and nothing is recorded",async () => {
     mkdirSync(join(home,"app"));
