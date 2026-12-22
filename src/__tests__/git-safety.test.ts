@@ -288,12 +288,12 @@ exec ${real} "$@"
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + ":" + path;
 }
-it.each([["commit --file=-","log"],["commit --file=-","rev-parse"]])("does not call a commit failed because Git gave no answer after it (%s, %s)", async (command, question) => {
+it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");
     box.put("a","2\n");
     box.git("add","a");
     const request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
-    deaf(command,question);
+    deaf("commit --file=-",question);
     expect(await code(f.run(request,ids,id))).toBe("unconfirmed");
     const head = box.git("rev-parse","HEAD");
     expect(box.git("rev-parse","HEAD^")).toBe(start);
