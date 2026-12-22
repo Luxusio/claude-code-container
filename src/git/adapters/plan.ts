@@ -7,11 +7,10 @@ import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from 
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write, type WriteOptions, type Written } from "./run.js";
 
-/** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`. */
-export interface Plan {
-    preview: Preview;
-    run(): Promise<Outcome>;
-}
+/** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
+ *  What is refused has nothing to run. */
+export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined}
+    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>};
 export interface Surroundings {
     /** Working copies with the sessions that use them. */
     worktrees(repo: Repository): Promise<Worktree[]>;
@@ -31,8 +30,8 @@ export interface Surroundings {
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
 export interface Context { repo: Repository; now: Snapshot; around: Surroundings; signal?: AbortSignal }
 
-export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, more: Partial<Preview> = {}): Plan =>
-    ({preview:{ids,facts,warnings:[],...more},run});
+export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
+    blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;

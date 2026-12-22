@@ -144,12 +144,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
-        const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}},run() { throw new ServerError(code,message); }});
+        const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
         if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
-        const {preview,run} = await inKorean(() => planFor({...now,signal},request));
-        return {preview,run:() => inKorean(run)};
+        const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
+        return run ? {preview:plan.preview,run:() => inKorean(run)} : plan;
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
@@ -162,15 +162,17 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const stop = new AbortController();
         if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
-            const {preview,run} = await planned(input,await openRepository(repo.cwd),id,request,stop.signal);
-            if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) await run();
+            const plan = await planned(input,await openRepository(repo.cwd),id,request,stop.signal), {preview} = plan;
+            const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
+            // Without an answer to these two the repository was not looked at, so there is nothing to compare.
+            if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
             const differs = differences(preview.ids,seen);
             if (differs.length) throw new ServerError("changed","확인한 뒤 저장소가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.",{differs,now:preview});
-            if (preview.blocked) throw new ServerError(preview.blocked.code,preview.blocked.message);
+            if (!plan.run) throw refuse(plan.preview.blocked);
             if (preview.confirm && !(request as unknown as Record<string,unknown>)[preview.confirm.field])
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
             // A refused change may still have moved something, so everybody looks again in both cases.
-            try { return await run(); } finally { await changed(project,id,repo,{action:request.kind}); }
+            try { return await plan.run(); } finally { await changed(project,id,repo,{action:request.kind}); }
         }),() => outcomeOf(repo,around(project,id),request,seen)).finally(() => { if (stops.get(requestId) === stop) stops.delete(requestId); });
     }
 

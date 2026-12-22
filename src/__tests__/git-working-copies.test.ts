@@ -100,3 +100,14 @@ it("removes a copy with a filter that the user has allowed, and one with submodu
     await f.go(remove);
     expect([existsSync(path),box.git("branch","--list","job")]).toEqual([false,"  job"]);
 },60000);
+
+it("does not remove a copy that it only refuses because of its own commands", async () => {
+    const head = (save("a","1\n"),save(".gitignore",".env\n")), path = await copy("side",head);
+    box.git("config","extensions.worktreeConfig","true");
+    at(path)("config","--worktree","filter.evil.clean","cat");
+    writeFileSync(join(path,".env"),"KEY");
+    const remove = {...await removal(path),ignored:false}, look = await f.preview(remove);
+    expect(look.blocked?.code).toBe("untrusted");
+    expect(await code(f.run(remove,look.ids))).toBe("untrusted");
+    expect(readFileSync(join(path,".env"),"utf8")).toBe("KEY");
+});
