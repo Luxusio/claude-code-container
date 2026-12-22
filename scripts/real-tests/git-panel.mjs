@@ -136,11 +136,12 @@ const steps = {
         console.log("  rebase conflict aborted and, separately, continued, each after a server change");
 
         // The answer of a commit is lost because the server dies while a hook runs. Git goes on, nobody commits again.
-        put("late.txt","x"); git("add","late.txt"); writeFileSync(join(root,".git/hooks/pre-commit"),"#!/bin/sh\necho start; sleep 2; echo end\n"); chmodSync(join(root,".git/hooks/pre-commit"),0o755);
+        put("late.txt","x"); git("add","late.txt"); writeFileSync(join(root,".git/hooks/pre-commit"),`#!/bin/sh\n: > '${join(home,"held")}'\nwhile [ -e '${join(home,"held")}' ]; do sleep .1; done\n`); chmodSync(join(root,".git/hooks/pre-commit"),0o755);
         const count = Number(git("rev-list","--count","HEAD")), requestId = randomUUID(), request = {kind:"commit",message:"늦은 커밋"};
         const {ids} = await api("gitPreview",{project,request}), sent = api("gitRun",{project,request,requestId,seen:ids}).catch(() => "lost");
-        await delay(900); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root);
+        await until(() => existsSync(join(home,"held")),"hook"); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root);
         assert.equal((await api("gitRun",{project,request,requestId,seen:ids}).catch(e => e)).code,"unconfirmed","still running: nobody can tell");
+        rmSync(join(home,"held"));
         await until(() => Number(git("rev-list","--count","HEAD")) === count + 1,"commit of the surviving Git");
         assert.equal((await api("gitRun",{project,request,requestId,seen:ids})).head,git("rev-parse","HEAD")); assert.equal(Number(git("rev-list","--count","HEAD")),count + 1);
         rmSync(join(root,".git/hooks/pre-commit"));

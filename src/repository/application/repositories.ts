@@ -351,7 +351,7 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
             unpushed:planned && status?.head === copy.start ? 0 : seen.facts.unpushed};
         return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
-            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,contents:seen.contents,
+            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,contents:seen.contents,
             submodules:seen.submodules,objections:objections(facts)};
     }
     function ownCopy(project: string, id: string) {
@@ -373,8 +373,8 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
             const seen = await inspect(current);
             if (seen.objections.length) throw new RepositoryError(seen.objections[0].code,seen.objections[0].message,seen);
             const moved = !seen.missing && current.state !== "removing" && seen.head !== head;
-            // Ignored files are deleted with the folder, so the user must have seen the names of all of them.
-            const unseen = seen.ignoredCount > 0 && seen.contents !== contents;
+            // Ignored files and some tags are deleted with the folder, so the user must have seen the names of all of them.
+            const unseen = (seen.ignoredCount > 0 || seen.tags.length > 0) && seen.contents !== contents;
             if (moved || unseen) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
             if (!seen.missing) {
                 // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.

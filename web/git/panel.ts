@@ -678,7 +678,7 @@ class GitPanel implements Panel {
     private addWorktree(from: string, branch = "") {
         const input = el("input",{value:branch,placeholder:"비우면 브랜치 없이 커밋만 엽니다","aria-label":"브랜치 이름"});
         this.sheet({title:"새 작업 사본",action:"만들기",request:() => ({kind:"worktree-add",from,...(input.value.trim() ? {branch:input.value.trim()} : {detach:true})}),fields:refresh => { input.oninput = refresh; return [el("label",{},"브랜치",input)]; },
-            done:outcome => { this.say("작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다."); if (outcome.checkout) void this.loadRepositories(); void this.loadReferences(); }});
+            done:outcome => { if (!outcome.note) this.say("작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다."); if (outcome.checkout) void this.loadRepositories(); void this.loadReferences(); }});
     }
     private merge(source: string, name: string, pull = false) {
         const how = el("select",{"aria-label":"방식"},...(pull ? [["ff-only","빨리 감기만"],["ff","병합"],["rebase","내 커밋을 위로 옮기기 (rebase)"]] : [["ff","가능하면 빨리 감기"],["no-ff","항상 병합 커밋 생성"],["ff-only","빨리 감기만"]]).map(([value,text]) => el("option",{value},text)));

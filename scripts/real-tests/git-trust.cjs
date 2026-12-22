@@ -83,18 +83,21 @@ sandbox(async t => {
     const start = sub("rev-parse","HEAD");
     sub("switch","-q","--detach"); sub("commit","-q","--allow-empty","-m","only here"); sub("tag","keep"); sub("checkout","-q",start);
     await repos.locator(".repos-folder",{hasText:"app--tagged"}).getByRole("button",{name:"정리"}).click();
-    await repos.locator(".repos-status",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag-repositories");
+    await dialog.getByText(/태그에만 있는 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
+    await dialog.press("Escape"); await dialog.waitFor({state:"detached"});
+    assert(existsSync(second.path));
     await page.locator('[data-tool="git"]').click();
     await menu("app--tagged","제거");
-    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag");
+    await sheet.getByText(/^lib: keep \(/).waitFor(); await shot("tag");
     assert(await sheet.getByRole("button",{name:"제거",exact:true}).isDisabled());
     await sheet.getByRole("button",{name:"닫기"}).click();
     renameSync(second.path,second.path + "-moved");
     await menu("app--tagged",/제거|정리/);
-    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("missing");
+    await sheet.getByText(/^lib: keep \(/).waitFor(); await shot("missing");
+    assert(await sheet.getByRole("button",{name:/제거|정리/}).isDisabled());
     await sheet.getByRole("button",{name:"닫기"}).click();
     assert(existsSync(join(root,".git/worktrees/app--tagged/modules/lib")));
-    console.log("PASS a commit that only a tag in a submodule holds is kept in both panels, also when the folder is gone");
+    console.log("PASS a commit that only a tag in a submodule holds is named in both panels before it is lost, also when the folder is gone");
 
     const late = trap("late");
     put(join(root,".gitattributes"),"*.md filter=late\n"); git("add",".gitattributes"); git("commit","-qm","attributes");

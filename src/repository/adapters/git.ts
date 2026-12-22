@@ -76,23 +76,39 @@ const listed = (raw: string) => raw.split(/\n\n/).filter(Boolean).map(block => {
     return {path:real(path) ?? path,branch:/^branch refs\/heads\/(.+)$/m.exec(block)?.[1]};
 });
 /**
- * Why a repository that would disappear as a whole has to stay, as an addition to its name. Its remotes are the only
- * other place for commits. `--all` also covers the stash, the tags and the HEAD of every further worktree.
+ * What a repository that would disappear as a whole holds alone. `reasons` keep it, each as an addition to its name. The
+ * commits of `tags` are only held by these tags. Releases are often tagged like that, so the user can agree to lose them.
+ * `kept` excludes commits that another copy of this repository holds. Other than that, only its remotes count.
  */
-async function onlyHere(git: View): Promise<string[]> {
+async function onlyHere(git: View, kept: string): Promise<{reasons: string[]; tags: string[]}> {
     // Another folder works with this repository and would be left without it. Asked with the private settings, because
     // the real ones of a submodule name its folder, and Git stops if that is gone.
     const used = listed(await git.read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path));
-    if (used.length) return used.map(w => " (worktree: " + w.path + ")");
+    if (used.length) return {reasons:used.map(w => " (worktree: " + w.path + ")"),tags:[]};
     // Fetched in the background by `git maintenance`.
     const places = ["--remotes","--glob=refs/prefetch"];
-    if ((await lonely(git,["--exclude=refs/tags/*","--all"],places,0)).unpushed) return [""];
-    // The user may not know that a tag is all that holds a commit, for example one of a release.
-    const lost = new Set((await git.read(["rev-list","--tags","--not",...places,"--"])).split("\n").filter(Boolean));
-    if (!lost.size) return [];
+    const missing = async (tips: string[], elsewhere: string[]) =>
+        (await git.read(["rev-list","--ignore-missing","--stdin",...tips,"--not",...elsewhere,"--"],kept)).split("\n").filter(Boolean);
+    const others = "--exclude=refs/tags/*";
+    // Branches and the stash. A tag beside them does not make them less of a work of the user.
+    if ((await missing(["--max-count=1",others,"--glob=refs/*"],places)).length) return {reasons:[""],tags:[]};
+    // `--all` also covers the HEAD of every worktree. That of an untouched submodule is often the commit of a tag.
+    if ((await missing(["--max-count=1",others,"--all"],[...places,"--tags"])).length) return {reasons:[""],tags:[]};
+    const lost = new Set(await missing(["--tags"],places));
+    if (!lost.size) return {reasons:[],tags:[]};
     const rows = (await git.read(["for-each-ref","--format=%(refname:lstrip=2) %(objectname) %(*objectname)","refs/tags"])).split("\n");
-    const tags = rows.map(row => row.split(" ")).filter(([,...shas]) => shas.some(sha => lost.has(sha))).map(([name]) => name);
-    return [tags.length ? " (tag: " + tags.slice(0,5).join(", ") + (tags.length > 5 ? ", …" : "") + ")" : ""];
+    const tags = rows.map(row => row.split(" ")).flatMap(([name,...shas]) => {
+        const sha = shas.find(sha => lost.has(sha));
+        return sha ? [name + " (" + sha.slice(0,8) + ")"] : [];
+    });
+    return {reasons:tags.length ? [] : [""],tags};
+}
+/** Commits of a repository that stays, as input of `onlyHere`. Only refs count: they keep a commit for good. */
+async function keptIn(place: string | undefined) {
+    if (!place || !existsSync(join(place,"HEAD"))) return "";
+    // The type is asked for so that Git looks at the objects themselves and fails if one is missing.
+    const refs = await view({directory:place,common:place},undefined,({read}) => read(["for-each-ref","--format=%(objecttype) %(objectname)"])).catch(() => "");
+    return refs.split("\n").filter(row => /^(commit|tag) /.test(row)).map(row => "^" + row.slice(row.indexOf(" ") + 1) + "\n").join("");
 }
 /** Edits of files that Git was told not to look at. */
 async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
@@ -119,40 +135,54 @@ function modules(root: string): string[] {
         return existsSync(join(place,"HEAD")) && existsSync(join(place,"objects")) ? [place,...modules(join(place,"modules"))] : modules(place);
     });
 }
-/** Submodules of a worktree keep their commits in a directory that disappears with it, also after `git submodule deinit`. */
-async function submoduleWork(path: string, directory: string, rows: Entry[], prefix = ""): Promise<{present: boolean; work: string[]; ignored: string[]}> {
-    const work: string[] = [], ignored: string[] = [], seen = new Set<string>();
+/** `work` exists nowhere else, and neither do the commits of `tags`. */
+interface Holdings { work: string[]; ignored: string[]; tags: string[] }
+/** The Git directory of a submodule below `directory` lies at the same place below the one that stays. */
+function counterpart(stays: string | undefined, directory: string, place: string) {
+    const name = relative(directory,place);
+    return stays && !name.startsWith("..") && !isAbsolute(name) ? join(stays,name) : undefined;
+}
+/**
+ * Submodules of a worktree keep their commits in a directory that disappears with it, also after `git submodule deinit`.
+ * `stays`: Git directory that has submodules of the same names and is not removed.
+ */
+async function submoduleWork(path: string, directory: string, rows: Entry[], stays?: string, prefix = ""): Promise<Holdings & {present: boolean}> {
+    const found: Holdings = {work:[],ignored:[],tags:[]}, seen = new Set<string>();
     for (const name of submodules(path,rows)) {
         const folder = join(path,name), link = readLink(folder);
-        if (link.kind === "none") { work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file)); continue; }
+        if (link.kind === "none") { found.work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file)); continue; }
         seen.add(link.kind === "broken" ? folder : link.directory);
-        const found = await workIn(folder,prefix + name);
-        work.push(...found.work);
-        ignored.push(...found.ignored);
+        const inner = await workIn(folder,prefix + name,link.kind === "broken" ? undefined : counterpart(stays,directory,link.directory));
+        found.work.push(...inner.work);
+        found.ignored.push(...inner.ignored);
+        found.tags.push(...inner.tags);
     }
     const root = join(directory,"modules");
     for (const place of modules(root)) {
         // Those inside a submodule that is present were checked with it.
         if ([...seen].some(s => place === s || place.startsWith(join(s,"modules")))) continue;
         seen.add(place);
-        const reasons = await view({directory:place,common:place},undefined,onlyHere).catch(() => [""]);
-        work.push(...reasons.map(reason => prefix + relative(root,place) + reason));
+        const name = prefix + relative(root,place), kept = await keptIn(counterpart(stays,directory,place));
+        const {reasons,tags} = await view({directory:place,common:place},undefined,git => onlyHere(git,kept)).catch(() => ({reasons:[""],tags:[]}));
+        found.work.push(...reasons.map(reason => name + reason));
+        found.tags.push(...tags.map(tag => name + ": " + tag));
     }
-    return {present:seen.size > 0,work,ignored};
+    return {present:seen.size > 0,...found};
 }
-/** Names of everything in this folder that exists nowhere else: itself and its submodules. */
-async function workIn(folder: string, name: string): Promise<{work: string[]; ignored: string[]}> {
+/** Everything in this folder that exists nowhere else: in itself and in its submodules. */
+async function workIn(folder: string, name: string, stays?: string): Promise<Holdings> {
     try {
         const link = linked(folder), state = await status(folder);
         return await view(link,folder,async git => {
             const rows = await entries(git), own = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git,folder,rows)).length > 0
                 || (link.kind === "worktree" && state.head !== undefined && (await lonely(git,["HEAD"],["--branches","--remotes"],0)).unpushed > 0);
-            const reasons = own ? [""] : link.kind === "worktree" ? [] : await onlyHere(git);
-            const deeper = await submoduleWork(folder,link.directory,rows,name + "/");
+            const {reasons,tags} = own ? {reasons:[""],tags:[]} : link.kind === "worktree" ? {reasons:[],tags:[]} : await onlyHere(git,await keptIn(stays));
+            const deeper = await submoduleWork(folder,link.directory,rows,stays,name + "/");
             return {work:[...reasons.map(reason => name + reason),...deeper.work],
-                ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored]};
+                ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored],
+                tags:[...tags.map(tag => name + ": " + tag),...deeper.tags]};
         });
-    } catch { return {work:[name],ignored:[]}; }
+    } catch { return {work:[name],ignored:[],tags:[]}; }
 }
 /** The folder that a registration names, also if it is gone. */
 function folderOf(registration: string) {
@@ -163,9 +193,8 @@ async function registeredWork(common: string, path: string) {
     const root = join(common,"worktrees");
     const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
     if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
-    const work: string[] = [];
-    for (const registration of registrations) work.push(...(await submoduleWork(path,registration,[])).work);
-    return work;
+    const all = await Promise.all(registrations.map(registration => submoduleWork(path,registration,[],common)));
+    return {work:all.flatMap(found => found.work),tags:all.flatMap(found => found.tags)};
 }
 /** Folders with a Git marker of their own. Git does not look for them in directories it ignores. */
 async function repositoriesBelow(folder: string): Promise<string[]> {
@@ -269,11 +298,14 @@ export const nativeGit: Git = {
             // A branch without a commit has no HEAD, but its folder can still hold files.
             const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
-            const rows = await entries(git), below = await submoduleWork(path,link.directory,rows);
-            const ignored = [...await ignoredIn(git),...below.ignored], nested: string[] = [];
-            for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name)))
-                nested.push(...(await workIn(folder,relative(path,folder))).work);
-            return {unpushed,commits,ignored,submodules:below.present,submoduleWork:below.work,hidden:await hiddenEdits(git,path,rows),nested};
+            const rows = await entries(git), below = await submoduleWork(path,link.directory,rows,link.kind === "worktree" ? link.common : undefined);
+            const ignored = [...await ignoredIn(git),...below.ignored], nested: string[] = [], tags = [...below.tags];
+            for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
+                const found = await workIn(folder,relative(path,folder));
+                nested.push(...found.work);
+                tags.push(...found.tags);
+            }
+            return {unpushed,commits,ignored,submodules:below.present,submoduleWork:below.work,tags,hidden:await hiddenEdits(git,path,rows),nested};
         });
     },
     registeredWork,
