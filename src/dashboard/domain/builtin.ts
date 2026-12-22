@@ -4,7 +4,8 @@ import type { LayoutDocument } from "./layout.js";
 /** Reads of this area. The widgets for notices and issues use the read requests of Inbox and Integration. */
 export const queries = ["recentSessions","graph","usage","changedRepositories","automationRuns"] as const;
 export type Query = typeof queries[number];
-type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string};
+/** Never a secret: the layout can be exported. */
+type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice"; choices?: string[]; default?: string | number | boolean; description?: string};
 export interface WidgetInfo { id: string; title: string; minimum: [number, number]; settings: Setting[]; source: {query: string} | {page: string} | {automation: true} }
 
 export const builtinWidgets: WidgetInfo[] = [

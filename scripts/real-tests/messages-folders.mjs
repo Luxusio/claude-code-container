@@ -60,7 +60,14 @@ await sandbox(async ({home,root,env,serve}) => {
     const folder = ".claude/worktrees/inner", inner = join(root,folder), outside = join(home,"copy"), app = join(outside,"packages/app");
     git("worktree","add","-q","-b","outside",outside);
     git("worktree","add","-q","-b","inner",inner);
+    // One holds a worktree with work that CCC does not know, one the only folder of an archived project.
+    const outer = join(home,"outer"), deep = join(outer,".claude/worktrees/deep"), held = join(home,"held");
+    git("worktree","add","-q","-b","outer",outer);
+    git("worktree","add","-q","-b","deep",deep);
+    writeFileSync(join(deep,"work.txt"),"mine");
+    git("worktree","add","-q","-b","held",held);
     const server = await serve(), {id:project,checkouts:[{id:main}]} = (await server.api("projectList")).projects[0], client = randomUUID();
+    const checkouts = async () => (await server.api("projectList")).projects.find(p => p.id === project).checkouts;
     const {id:below} = (await server.api("checkoutConnect",{project,path:app})).checkouts.find(c => c.path === app);
     const start = place => server.api("sessionStart",{project,...place,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
     const stop = async ({id}) => {
@@ -68,6 +75,14 @@ await sandbox(async ({home,root,env,serve}) => {
         await server.api("sessionStop",{project,id,client});
         await until(async () => (await server.api("sessionList",{project})).sessions.find(s => s.id === id)?.state !== "running","the session ended");
     };
+    const only = await server.api("projectOpen",{path:join(held,"packages/app")});
+    await server.api("projectArchive",{project:only.id,archived:true});
+    // The user moves a copy that CCC made, and connects its new place.
+    const {repositories:[{id:own}]} = await server.api("repositoryList",{project});
+    const made = await server.api("repositoryFork",{project,repository:own,requestId:randomUUID()}), moved = join(home,"moved");
+    git("worktree","move",made.path,moved);
+    await server.api("checkoutConnect",{project,path:moved});
+    const third = await start({checkout:made.checkout});
     const first = await start({checkout:below}), second = await start({checkout:main,folder});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
@@ -80,7 +95,7 @@ await sandbox(async ({home,root,env,serve}) => {
         await page.locator('[data-tool="git"]').click();
         const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet"), remove = sheet.getByRole("button",{name:"제거"});
         await panel.getByRole("tab",{name:"브랜치"}).click();
-        const row = path => panel.locator(`.git-refs .git-row[title^="${path}"]`);
+        const row = path => panel.locator(`.git-refs .git-row[title^="${path}"]`).first();
         const ask = async path => {
             await row(path).hover();
             await row(path).getByRole("button",{name:"메뉴"}).click();
@@ -104,10 +119,28 @@ await sandbox(async ({home,root,env,serve}) => {
         await remove.click();
         await until(() => !existsSync(outside),"the copy is removed");
         assert(existsSync(inner));
+        await refused(outer,"다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + deep);
+        assert(existsSync(join(deep,"work.txt")));
+        await refused(held,"보관한 이 프로젝트를 복원하고 다른 폴더를 먼저 연결한 뒤 해제하세요.");
+
+        await page.getByTitle("더보기").click();
+        await page.locator('[data-tool="repositories"]').click();
+        const folders = page.locator(".repos"), copy = folders.locator(".repos-folder").filter({hasText:moved});
+        await copy.getByRole("button",{name:"정리"}).click();
+        await folders.getByText("이 폴더를 쓰는 세션이나 컨테이너를 먼저 종료하세요.").waitFor();
+        await shot("folders-moved");
+        assert(existsSync(moved));
+        await stop(third);
+        await copy.getByRole("button",{name:"정리"}).click();
+        const question = page.getByRole("dialog");
+        await question.getByText(moved + " 폴더를 지웁니다.").waitFor();
+        await question.getByRole("button",{name:"정리"}).click();
+        await until(() => !existsSync(moved),"the moved copy is removed");
+        await until(async () => !(await checkouts()).some(c => c.id === made.checkout),"its connection is gone");
         await stop(second);
         assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
-    console.log("PASS the page keeps a working copy while a folder below it is used or connected");
+    console.log("PASS the page keeps a working copy while a folder below it is used or connected, around another worktree, and after a move");
 });
 
 await sandbox(async ({home,serve}) => {

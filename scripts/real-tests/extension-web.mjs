@@ -2,7 +2,7 @@
 // The panel is bundled here and shown over the page, so it does not depend on the page shell.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/extension-web.mjs
 import { strict as assert } from "node:assert";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -38,13 +38,18 @@ async function serve() {
     };
     return {url,call,text:() => text,async end(signal = "SIGTERM") { const closed = once(child,"exit"); child.kill(signal); await closed; running.delete(child); }};
 }
-const processes = () => execFileSync("/bin/ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(l => l.includes(join(process.cwd(),"dist/extension/composition/host-process.js"))).map(l => Number(l.trim().split(" ")[0]));
+/** By number only: the command lines of other processes can be large and may hold private values. */
+function processes() {
+    const found = spawnSync("/usr/bin/pgrep",["-f",join(process.cwd(),"dist/extension/composition/host-process.js")],{encoding:"utf8"});
+    assert(found.status === 0 || found.status === 1,"pgrep works");
+    return found.stdout.split("\n").filter(Boolean).map(Number);
+}
 let browser;
 try {
     assert.deepEqual(processes(),[],"no other extension process of this checkout");
     let server = await serve();
     const sample = join(home,"sample"), hostile = join(home,"hostile"), tools = join(home,"tools");
-    cpSync(join(process.cwd(),"examples/extension-sample"),sample,{recursive:true});
+    cpSync(join(process.cwd(),"packages/extension-sdk/example"),sample,{recursive:true});
     const project = (await server.call("projectList")).projects[0], checkout = project.checkouts[0].id;
 
     const {outputFiles:[bundle]} = await build({stdin:{contents:'export {mount} from "./web/extensions/panel"; export {mountExtensionPage} from "./web/extensions/frame";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",globalName:"ext"});
@@ -251,6 +256,7 @@ try {
     const download = page.waitForEvent("download");
     await one.getByText(/^버전 \d+개$/).click();
     await one.getByRole("button",{name:"파일로 저장"}).first().click();
+    await one.getByRole("button",{name:"이 내용으로 저장"}).click();
     const file = join(home,"sample.cccext");
     await (await download).saveAs(file);
     await one.getByRole("button",{name:"끄기"}).click();

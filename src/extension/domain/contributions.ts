@@ -40,6 +40,8 @@ export function admit(manifest: Manifest, files: readonly string[], items: Descr
         const source = data.source as {page?: string; query?: string} | undefined;
         const page = kind === "panels" ? data.page as string : kind === "widgets" ? source?.page : undefined;
         if (page !== undefined && (!page.endsWith(".html") || !files.includes(page))) refuse(item,"화면 파일이 없습니다: " + page);
+        const secret = kind === "widgets" && (data.settings as {key: string; type: string}[]).find(s => s.type === "secret");
+        if (secret) refuse(item,"비밀 값은 위젯 설정이 될 수 없습니다. settings 기능으로 등록하세요: " + secret.key);
         if (kind === "widgets" && source?.query !== undefined && !queries.includes(source.query)) refuse(item,"등록하지 않은 조회입니다: " + source.query);
         if (kind === "sessionListeners") for (const event of data.events as string[]) {
             const area = event.split(".")[0];

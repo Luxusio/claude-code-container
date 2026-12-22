@@ -1,4 +1,4 @@
-import type { AutomationStep, AutomationTrigger, Contributed } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, Contributed, StepContext } from "@ccc/extension-sdk";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext, HookRequest } from "../../server/presentation/feature.js";
 import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platform.js";
@@ -61,7 +61,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const names = Object.hasOwn((s.input as Schema).properties ?? {},"checkout");
         return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
             ...(s.preview ? {preview:s.preview.bind(s)} : {}),
-            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
+            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
             ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
             async target(input,{project}) {
                 const {checkout} = input as {checkout?: unknown};
