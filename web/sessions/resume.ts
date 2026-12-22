@@ -1,4 +1,5 @@
 import type { App } from "../app/contract";
+import { explain } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
@@ -45,9 +46,12 @@ export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
     try {
-        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
-        app.select({project,session:id});
+        const start = startSession({...samePlace(session),resumeOf:session.id});
+        const {value:{project,id},told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
+            of:{project:session.project,session:session.id},done:() => "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",run:start});
+        // Who went on to something else stays there.
+        if (!told) app.select({project,session:id});
     } catch (error) {
-        app.say(whyNot(session,error),"error");
+        if (explain(error)) app.say(whyNot(session,error),"error");
     } finally { busy = false; }
 }
