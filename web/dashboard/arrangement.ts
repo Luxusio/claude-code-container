@@ -1,5 +1,5 @@
 import { adopt, panelsOf, sameDocument, type LayoutDocument, type LayoutNode } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
 
 /** The part of the dock this module needs. */
 export interface DockPort {
@@ -49,8 +49,10 @@ export function connectArrangement(app: App, dock: DockPort) {
             // A panel that is back but not on the screen yet was not closed by the user.
             const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id) && !absent.has(id))};
             if (sameDocument(doc,base.doc)) continue;
-            try { current = {id:base.id,doc,revision:(await app.request<{revision: number}>("dashboardSave",{kind:"layout",id:base.id,base:base.revision,doc})).revision}; }
-            catch (error) {
+            try {
+                const {revision} = await app.request<{revision: number}>("dashboardSave",{kind:"layout",id:base.id,base:base.revision,doc});
+                current = {id:base.id,doc,revision};
+            } catch (error) {
                 if ((error as {code?: string}).code !== "changed") throw error;
                 // Until the new state is known the old one stays, so the next change asks again instead of being lost.
                 const next = await latest();
@@ -66,7 +68,14 @@ export function connectArrangement(app: App, dock: DockPort) {
             }
         } while (again);
     }
-    const failed = () => app.say("화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다.","error");
+    /** The user did not ask for a save, so the text names what could not be saved. */
+    function failed(error: unknown) {
+        if (!(error instanceof RequestError)) return app.failed(error,{check:load});
+        const {code,message,details,kind,incident,uncertain,action} = error;
+        const what = kind === "unsure" ? "화면 배치가 저장됐는지 확인하지 못했습니다." : "화면 배치를 저장하지 못했습니다.";
+        app.failed(new RequestError(code,message,details,{kind,incident,uncertain,action,original:what + " 다음에 배치를 바꿀 때 다시 저장합니다."}),
+            {again:save,check:load});
+    }
     function save() {
         clearTimeout(timer);
         timer = 0;

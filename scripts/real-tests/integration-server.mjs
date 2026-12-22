@@ -229,7 +229,7 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto(server.url);
         await p.locator(".project").first().waitFor();
-        for (const name of ["Inbox","대시보드","자동화","Graph"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
+        for (const name of ["Inbox","대시보드","자동화","세션 관계"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await p.waitForTimeout(300); }
         await open();

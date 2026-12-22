@@ -81,12 +81,10 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | accounts | 18 | 1 | 6 | 4 | 6 | 1 | `codes`, 10 entries |
 | app | 41 | 4 | 5 | 9 | 67 | 8 | no; `dialogs.ts` and `explain` in `messages.ts` go last |
 | automation | 36 | 6 | 8 | 4 | 29 | 2 | no |
-| dashboard | 36 | 2 | 18 | 17 | 64 | 12 | no; `dom.ts` is also used by graph |
 | environments | 12 | 0 | 1 | 2 | 11 | 3 | `problems` and `engines` in `words.ts`, also used by sessions |
 | extensions | 13 | 4 | 8 | 13 | 15 | 14 | no |
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
-| graph | 9 | 0 | 3 | 1 | 5 | 0 | no |
 | integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
 | messages | 12 | 2 | 9 | 3 | 13 | 0 | no |
 | repositories | 25 | 3 | 9 | 2 | 10 | 2 | `messages`, 47 entries |

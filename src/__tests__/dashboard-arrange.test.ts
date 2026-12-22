@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RequestError } from "../../web/app/contract.js";
+import { explain } from "../../web/app/errors.js";
 import { connectArrangement } from "../../web/dashboard/arrangement.js";
 import { chosenSizes, sameStructure, adopt, buildGraph, checkLayout, fromDock, frontPanel, groupOf, layoutGraph, movePanel, node, panelsOf, parseCode, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
 
@@ -112,7 +114,7 @@ function arranged() {
     let screen = toDock(item.doc.root,titles,1000,800)!, listing = 0, down = false, notify: (events: object[], gap: boolean) => void = () => {};
     const app = {
         async request(action: string, p: any) {
-            if (action === "dashboardList") { if (listing) await new Promise(next => setTimeout(next,listing)); if (down) throw new Error("offline"); return {items:[structuredClone(item)],selected:"default"}; }
+            if (action === "dashboardList") { if (listing) await new Promise(next => setTimeout(next,listing)); if (down) throw new RequestError("offline","x",undefined,{kind:"outside"}); return {items:[structuredClone(item)],selected:"default"}; }
             const refused = p.base !== item.revision;
             asked.push(refused ? "refused" : "saved");
             if (refused) throw Object.assign(new Error("x"),{code:"changed"});
@@ -121,6 +123,7 @@ function arranged() {
         },
         onEvents(_types: string[], handle: typeof notify) { notify = handle; return () => {}; },
         say(text: string) { said.push(text); },
+        failed(error: unknown) { const {title,text} = explain(error)!; said.push(title + ": " + text); },
     };
     const link = connectArrangement(app as never,{titles:() => new Map([...titles].filter(([id]) => !off.has(id))),state:() => fromDock(screen),apply(root) { screen = toDock(root,new Map([...titles].filter(([id]) => !off.has(id))),1000,800)!; }});
     return {link,item,asked,said,layout,off,panels:() => panelsOf(fromDock(screen)!),saved:() => panelsOf(item.doc.root),
@@ -165,7 +168,7 @@ it("a server that is away during a conflict or at the start does not end the sav
     // Nobody had seen the saved arrangement, so it is shown instead of being replaced.
     expect([a.asked,a.shown(),a.said.length]).toEqual([[],.2,1]);
     a.other(.3); a.offline(true); a.drag(.7); await vi.advanceTimersByTimeAsync(700);
-    expect(a.said.at(-1)).toContain("다음에 배치를 바꿀 때");
+    expect(a.said.at(-1)).toBe("CCC 서버에 연결되어 있지 않습니다: 화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다.");
     a.offline(false); a.drag(.8); await vi.advanceTimersByTimeAsync(700);
     a.drag(.9); await vi.advanceTimersByTimeAsync(700);
     expect([a.asked,a.first()]).toEqual([["refused","refused","saved"],.9]);
