@@ -24,7 +24,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
-let invocation: PreparedDocker["invocation"];
+let invocation: PreparedDocker["invocation"], container: string;
 let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never";
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
@@ -38,7 +38,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: any) => {
 const hour = 3600_000;
 
 beforeEach(async () => {
-    home = temporaryHome(); open = []; confirm = "yes"; invocation = {} as never;
+    home = temporaryHome(); open = []; confirm = "yes"; invocation = {} as never; container = "a".repeat(64);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     logins = await standinLogins(home,0);
@@ -53,7 +53,7 @@ beforeEach(async () => {
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,claim:async () => undefined,
         names:sessionNames({enabled:() => true,report:error => { throw error; }}),
         // Docker agents join a container that the user prepared before.
-        container:(_root,cwd) => ({invocation,containerId:"a".repeat(64),cwd})});
+        container:(_root,cwd) => ({invocation,containerId:container,cwd})});
 });
 afterEach(() => { void feature.stop?.(); agents.shutdown(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -159,6 +159,24 @@ it("continues exactly the reported conversation, with the account it had, and re
     }
     signOut();
     await expect(start({resumeOf:first.id})).rejects.toMatchObject({code:"account-login"});
+});
+
+it("does not offer or open an Antigravity conversation whose container was replaced", async () => {
+    const offered = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id && "resumable" in s) !== undefined;
+    const first = await start({runtime:"antigravity"});
+    end(first.id);
+    expect(await offered(first.id)).toBe(true);
+    const again = await start({runtime:"antigravity",resumeOf:first.id});
+    expect(open.at(-1)!.args).toContain("--continue");
+    end(again.id);
+    container = "b".repeat(64);
+    const count = open.length;
+    await expect(start({runtime:"antigravity",resumeOf:first.id})).rejects.toMatchObject({code:"conversation-gone"});
+    expect(open).toHaveLength(count);
+    expect([await offered(first.id),await offered(again.id)]).toEqual([false,false]);
+    const fresh = await start({runtime:"antigravity"});
+    end(fresh.id);
+    expect(await offered(fresh.id)).toBe(true);
 });
 
 it("does not open the conversation of an unknown account with an account that the request names", async () => {

@@ -23,12 +23,16 @@ import { TerminalError, type SessionReferences } from "../terminal/domain/sessio
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 type Start = OwnerRequests["start"];
-interface Listed { id: string; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
+interface Listed { id: string; title: string; state: string; resumable?: true; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
 let home: string, project: string, earlier: boolean, open: {id: string; state: string; refs: SessionReferences; args: string[]}[], asked: Start[];
 const talks = new Map<string,string>(), servers: (() => void)[] = [];
 const owner = {leftovers:() => [],call:async (method: string, params: Start) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open};
+    if (method === "forget") {
+        open = open.filter(o => o.id !== params.id);
+        return {};
+    }
     if (method !== "start") throw new Error("Unexpected " + method);
     asked.push(params);
     // What the schema of an owner of the version before origins answers, before it starts anything.
@@ -163,6 +167,28 @@ it("keeps origin, copy and pin over a server change", async () => {
     await second.page("sessionPin",{session:child.id,pinned:false});
     expect(await second.listed(child.id)).not.toHaveProperty("pinned");
     expect(await second.page("sessionPin",{session:randomUUID(),pinned:true})).toMatchObject({code:"not-found"});
+});
+
+it("keeps copies, children and their names when the session that they came from ended and was removed", async () => {
+    const first = await serve(), parent = await first.start("claude");
+    talks.set(parent.id,randomUUID());
+    await first.page("sessionRename",{session:parent.id,title:"결제 오류"});
+    const child = await first.tool(keyOf(parent.id),"spawn_agent",{provider:"codex",task:"review",mode:"terminal"});
+    await first.page("sessionRename",{session:child.id,title:"검토"});
+    open.find(o => o.id === parent.id)!.state = "exited";
+    // An ended session can be continued and copied until it is removed.
+    expect(await first.listed(parent.id)).toMatchObject({state:"exited",title:"결제 오류",resumable:true,fork:"ready"});
+    const copy = await first.start("claude",{forkOf:parent.id});
+    const count = open.length;
+    await first.page("sessionForget",{id:parent.id});
+    expect(await first.start("claude",{forkOf:parent.id})).toMatchObject({code:"conversation-unknown"});
+    expect(open).toHaveLength(count - 1);
+    first.end();
+    for (const s of [first,await serve()]) {
+        expect(await s.listed(parent.id)).toBeUndefined();
+        expect(await s.listed(copy.id)).toMatchObject({state:"running",origin:"user",forkOf:parent.id});
+        expect(await s.listed(child.id)).toMatchObject({state:"running",title:"검토",origin:"agent",parent:parent.id});
+    }
 });
 
 it("keeps what a terminal owner of an earlier version refuses, also for a shell and over a server change", async () => {

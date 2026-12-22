@@ -64,8 +64,8 @@ describe("getDefaultTool", () => {
 // 3. getAllTools
 // ===========================================================================
 describe("getAllTools", () => {
-    it("returns exactly 4 tools", () => {
-        expect(getAllTools()).toHaveLength(4);
+    it("returns exactly 5 tools", () => {
+        expect(getAllTools()).toHaveLength(5);
     });
 
     it("includes claude, agy, codex, opencode", () => {
@@ -83,12 +83,8 @@ describe("getAllTools", () => {
 describe("getAllCredentialMounts", () => {
     it("returns all credential mounts from all tools", () => {
         const mounts = getAllCredentialMounts();
-        // Each tool has at least 1 mount; total should be sum across all tools
-        const expectedTotal = getAllTools().reduce(
-            (sum, t) => sum + t.credentialMounts.length,
-            0,
-        );
-        expect(mounts).toHaveLength(expectedTotal);
+        const targets = getAllTools().flatMap((t) => t.credentialMounts).map((m) => m.containerDir);
+        expect(new Set(mounts.map((m) => m.containerDir))).toEqual(new Set(targets));
     });
 
     it("includes claude credential mounts", () => {
@@ -101,6 +97,11 @@ describe("getAllCredentialMounts", () => {
         const mounts = getAllCredentialMounts();
         const containerDirs = mounts.map((m) => m.containerDir);
         expect(containerDirs).toContain("/home/ccc/.gemini");
+    });
+
+    it("mounts the folder that Gemini and Antigravity share only once, because Docker refuses a second one", () => {
+        const containerDirs = getAllCredentialMounts().map((m) => m.containerDir);
+        expect(containerDirs).toHaveLength(new Set(containerDirs).size);
     });
 
     it("includes codex credential mount", () => {

@@ -92,10 +92,10 @@ await sandbox(async t => {
     // The first reading fails: it is said in the panel itself, where the list would be.
     answers.set("inboxList",kinds.defect);
     await page.reload();
-    await page.locator(".inbox-list .ui-notice.defect").waitFor();
+    await page.locator(".inbox .ui-notice.defect").waitFor();
     await shot("inbox-failed-390");
     answers.set("inboxList",{status:200,body:{notices:[],attention:0}});
-    await page.locator(".inbox-list").getByRole("button",{name:"상태 확인"}).click();
+    await page.locator(".inbox").getByRole("button",{name:"상태 확인"}).click();
     await page.getByText("확인할 알림이 없습니다.").waitFor();
     console.log("PASS everything fits a phone, and a list that cannot be read says so in its place");
     // Wanted here. Anywhere else an answer with 500 is a problem.

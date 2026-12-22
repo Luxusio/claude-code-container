@@ -3,7 +3,10 @@ import type { App, ServerEvent } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Session } from "../../web/app/store.js";
 import { workShown } from "../../web/app/tree.js";
-import { subtaskCard } from "../../web/sessions/parts/session.js";
+import { stateOf } from "../../web/graph/draw.js";
+import { forkBlocked } from "../../web/sessions/fork.js";
+import { sessionRow, subtaskCard } from "../../web/sessions/parts/session.js";
+import { sessionState, withoutTerminal } from "../../web/sessions/parts/state.js";
 import { createWork } from "../../web/sessions/work.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -84,4 +87,27 @@ it("shows the result of a task whoever asked for it, also when the terminal owne
     }
     // A terminal of the user has no result.
     expect(strip(session("open",{...ended,origin:"agent",source:"external",mode:undefined,agent:{...ended.agent,job:false}})).asked).toHaveLength(0);
+});
+
+it("calls a session ended only if that is known, everywhere in the same words", () => {
+    const outside = (state: Session["state"], phase: string) =>
+        session("a",{state,source:"external",mode:undefined,title:"Codex",label:"Codex",agent:{phase,job:false,queued:0,lost:0}});
+    const nothing = () => undefined, options = {depth:0,work:{running:0,waiting:0},project:"p",open:nothing,rename:nothing,openWork:nothing};
+    const beside = (s: Session) => inPage(sessionRow(s,options)[0]).all.find(e => e.tag === "small")?.textContent;
+    const inGraph = ({state,agent}: Session) => stateOf({state,phase:agent?.phase,completed:false,runtime:"codex"}).label;
+    const words = (s: Session) => [beside(s),sessionState(s).label,inGraph(s),withoutTerminal(s.state)];
+    const unknown = words(outside("unknown","unknown"));
+    expect(unknown).toEqual(["상태 미확인","상태 미확인","상태 미확인",expect.stringContaining("끝났는지 모릅니다")]);
+    // Its process is gone, but nobody knows what it did.
+    const over = words(outside("exited","unknown"));
+    expect(over).toEqual(["끝난 세션","종료됨 · 결과 미확인","종료됨 · 결과 미확인",expect.stringMatching(/^끝난 세션입니다/)]);
+    expect(beside(outside("running","open"))).toBe("외부 터미널");
+});
+
+it("asks for a first message before a copy only while the session runs", () => {
+    expect(forkBlocked(session("a",{fork:"unknown"}))).toContain("첫 메시지를 보낸 뒤");
+    for (const state of ["exited","lost","unknown"] as const) {
+        expect(forkBlocked(session("a",{fork:"unknown",state}))).toMatch(/알 수 없습니다/);
+        expect(forkBlocked(session("a",{fork:"ready",state}))).toBe("");
+    }
 });

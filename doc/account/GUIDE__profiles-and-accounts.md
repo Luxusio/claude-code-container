@@ -68,8 +68,22 @@ ends, unless the table leaves it out or the profile already has something of tha
 also happens after CCC was killed, and at the next start with an account after the container was
 stopped. It cannot happen if the container is removed first.
 
+A shared folder of the profile that is a link to a place the container does not have is left out
+of the session, and the session starts without it. Only a conversation folder like this refuses the start.
+
+If a file cannot be copied, for example because the disk is full or the profile folder is read-only, it
+stays in the session folder in the container. CCC says so, and the next start with an account in this
+container tries again. The session does not wait for that. If the profile has a file of that name by then,
+CCC names it before it removes the one of the earlier session. The login is removed from that folder in any case.
+
+While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
+broken off, the next cleanup of the same session removes it and copies again. If the container was
+removed before that, the incomplete copy stays, because CCC cannot know from another container that this
+session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
+
 A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
-folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
+folder if the profile has one too, and is lost with it. CCC names such files when the session ends,
+or at the next start with an account in this container if CCC was killed before.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
 own sign-in are not signed in there. Change settings in a session that uses the profile's own login.
 
@@ -81,6 +95,11 @@ names the servers that stay. A damaged `claude.json` stops the start and is not 
 because it is the only copy of that list.
 
 `ccc profile rm` also removes the connections and the login that CCC holds for the profile.
+
+`~/.ccc/server/account/connections.json` says which profiles are separate. If it is damaged or was
+written by a newer CCC, no container starts and `ccc profile add` and `rm` change nothing, because
+a guess could give one company the settings of another. The message names the file. Repair it, or
+move it away: then no profile is separate and the accounts have to be connected again.
 
 ## Who renews
 
