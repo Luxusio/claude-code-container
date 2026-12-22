@@ -47,6 +47,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
+    /** The note that the last input is being checked. */
+    let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     let asked = 0, asking = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -67,7 +69,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:() => wait(400),
-        problem:(kind,error) => tell({note:inputProblem(kind,error)}),
+        problem(kind,error) {
+            tell({note:inputProblem(kind,error)});
+            if (kind === "unknown") checking = status.note;
+        },
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
@@ -167,7 +172,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (doubt) {
                 const {lease,sequence} = doubt;
                 const answer = await ports.request<{lease?: number; arrived?: boolean}>("sessionFence",{...holder,lease,sequence},own.signal);
-                if (!disposed && input.settle(doubt,answer)) tell({note:undefined});
+                if (disposed) return;
+                // Any other note is about something else, and stays.
+                if (input.settle(doubt,answer) && status.note === checking) tell({note:undefined});
                 return;
             }
             const focused = document.hasFocus();
@@ -209,9 +216,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
-                input.revoke(input.mark());
                 const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
                 tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
+                // What became of the last input says more than the missing output.
+                input.revoke(input.mark());
                 ports.ended();
                 return;
             }

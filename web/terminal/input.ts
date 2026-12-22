@@ -91,7 +91,10 @@ export function createInput(ports: InputPorts) {
     }
     return {
         push(item: string | Blob) {
-            if (!ready) return ports.problem("offline");
+            if (!ready) {
+                if (doubt) doubt.dropped = true;
+                return ports.problem("offline");
+            }
             const size = items.reduce((n,i) => n + (typeof i === "string" ? i.length : 0),0);
             if (typeof item === "string" && size + item.length > maxPending) return ports.problem("too-large");
             items.push(item);
@@ -112,7 +115,8 @@ export function createInput(ports: InputPorts) {
         /** Another window took the input right, or the program ended. */
         revoke(mark: number) {
             if (mark < since) return;
-            if (items.length) ports.problem("undelivered");
+            if (doubt) ports.problem("undecided"); // nobody will answer it any more
+            else if (items.length) ports.problem("undelivered");
             lease = undefined;
             items = [];
             doubt = undefined;

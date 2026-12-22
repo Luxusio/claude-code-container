@@ -2,7 +2,7 @@
 // another order, and the page says what happened. A real server, terminal owner, shell and Chromium.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/terminal-input.cjs
 const assert = require("node:assert/strict");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, alive } = require("./web-support.cjs");
 
 void sandbox(async t => {
     const server = await t.serve(t.folder("app")), {browser} = await t.browser();
@@ -16,10 +16,15 @@ void sandbox(async t => {
 
     /** What happens to the next key: its answer is lost, or it does not even arrive. */
     let fault, lost;
+    /** Holds up the question of the page about the last key. */
+    let held = Promise.resolve();
     const fences = [];
+    let asked = 0;
     await page.route("**/api",async route => {
         const body = route.request().postDataJSON();
         if (body.action === "sessionFence") {
+            asked++;
+            await held;
             const response = await route.fetch();
             fences.push(await response.json());
             return route.fulfill({response});
@@ -49,14 +54,49 @@ void sandbox(async t => {
     console.log("PASS a key whose answer was lost is typed once, and the next one follows it");
 
     assert.equal((await lose("request","c")).arrived,false);
-    const held = lost;
+    const late = lost;
     await note.getByText("마지막 입력이 전달되지 않았습니다.").waitFor();
-    await assert.rejects(server.api("sessionInput",held),error => error.code === "stale-lease");
+    await assert.rejects(server.api("sessionInput",late),error => error.code === "stale-lease");
     await page.keyboard.press("d");
     await page.keyboard.press("Enter");
-    await assert.rejects(server.api("sessionInput",held),error => error.code === "stale-lease");
+    await assert.rejects(server.api("sessionInput",late),error => error.code === "stale-lease");
     await page.keyboard.press("Control+d");
     await t.sees(page,"all-42");
     assert.equal(t.content("app/typed"),"ab\nd\n");
     console.log("PASS a key that was called undelivered is never typed, however late it arrives");
+
+    const holdUp = async key => {
+        let release;
+        held = new Promise(done => { release = done; });
+        const before = asked;
+        fault = "answer";
+        await page.keyboard.press(key);
+        await t.until(() => asked > before,"the page asks what became of the key");
+        await note.getByText("마지막 입력이 전달되었는지 확인하는 중입니다.").waitFor();
+        return release;
+    };
+    await t.line(page,"cat > more; echo more-$((40+2))");
+    await t.until(() => t.content("app/more") === "","cat waits for the keys");
+    const answer = await holdUp("e"), before = fences.length;
+    await page.keyboard.press("f");
+    await note.getByText("연결이 끊겨 입력을 보내지 않았습니다.").waitFor();
+    answer();
+    await t.until(() => fences.length > before,"the answer about the key");
+    assert.equal(fences.at(-1).arrived,true);
+    await note.getByText("마지막 입력이 전달되지 않았습니다.").waitFor();
+    await t.delay(300);
+    assert.match(await note.textContent(),/마지막 입력이 전달되지 않았습니다/);
+    await page.keyboard.press("g");
+    await page.keyboard.press("Enter");
+    await t.until(() => t.content("app/more") === "eg\n","the line without the dropped key");
+    console.log("PASS a key that was dropped during the check is reported, although the key before it arrived");
+
+    const absent = await holdUp("h");
+    const owner = t.ownerPid();
+    process.kill(owner,"SIGKILL");
+    await t.until(() => !alive(owner),"the terminal owner is gone");
+    absent();
+    await note.getByText("마지막 입력이 전달되었는지 알 수 없습니다.").waitFor();
+    assert.doesNotMatch(await note.textContent(),/확인하는 중/);
+    console.log("PASS nobody claims to check a key any more after the terminal is lost");
 });

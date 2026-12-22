@@ -78,3 +78,29 @@ it("tells that a text was not written, also after a claim that a read reported f
     await settled();
     expect(written).toEqual(["one","three"]);
 });
+
+/** An input whose last request has no answer. */
+async function doubted() {
+    const problem = vi.fn(), ask = vi.fn();
+    const send = async () => { throw Object.assign(new Error(),{code:"unconfirmed"}); };
+    const input = createInput({problem,ask,send,settle:async () => {},image:async () => ""});
+    input.claimed(1);
+    input.push("a");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    return {input,doubt:input.doubt()!,problems:() => problem.mock.calls.map(([kind]) => kind)};
+}
+it("does not call everything arrived if a text was dropped while the last one was checked", async () => {
+    const {input,doubt,problems} = await doubted();
+    input.push("b");
+    expect(input.settle(doubt,{lease:2,arrived:true})).toBe(false);
+    expect(problems()).toEqual(["unknown","offline","undelivered"]);
+    const quiet = await doubted();
+    expect(quiet.input.settle(quiet.doubt,{lease:2,arrived:true})).toBe(true);
+    expect(quiet.problems()).toEqual(["unknown"]);
+});
+it("says that nobody can tell what became of the last text if the terminal ends before it answered", async () => {
+    const {input,problems} = await doubted();
+    input.revoke(input.mark());
+    expect(input.doubt()).toBeUndefined();
+    expect(problems()).toEqual(["unknown","undecided"]);
+});
