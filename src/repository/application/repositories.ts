@@ -360,7 +360,8 @@ export function createRepositories(ports: Ports) {
             // A removal that was interrupted has already deleted some files.
             changes:(files ? files.length : (copy.state === "removing" ? status?.edits : status?.changes) ?? 0) + (rest?.hidden ?? 0),
             // The first commit of a copy that was never complete is not work of it.
-            unpushed:planned && status?.head === copy.start ? 0 : rest?.unpushed ?? 0,submoduleWork:rest?.submoduleWork ?? [],nested:[...new Set([...below,...worktrees,...(rest?.nested ?? [])])],
+            unpushed:planned && status?.head === copy.start ? 0 : rest?.unpushed ?? 0,submoduleWork:rest?.submoduleWork ?? [],
+            nested:[...new Set([...below,...worktrees,...(rest?.nested ?? [])])],
             sessions,lastFolder};
         return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
             ...facts,files:files?.slice(0,20) ?? [],commits:rest?.commits ?? [],ignored:rest?.ignored ?? [],submodules:rest?.submodules ?? false,objections:objections(facts)};

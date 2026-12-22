@@ -62,7 +62,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const connected = projects.list(true).flatMap(p => p.checkouts).filter(c => c.state !== "missing").map(c => c.path);
         const below = connected.filter(c => c !== path && inside(path,c));
         if (below.length)
-            return blocked("nested","이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + names(below) + ". 프로젝트에서 그 폴더를 먼저 제거하세요.");
+            return blocked("nested","이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + names(below) + ". 먼저 그 폴더의 연결을 해제하세요.");
     }
     function around(project: string, checkout: string): Surroundings {
         return {
