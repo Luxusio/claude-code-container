@@ -3,7 +3,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
-import { digest, isAncestor, type Repository } from "./repository.js";
+import { commitOf, digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write } from "./run.js";
 
 const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
@@ -37,7 +37,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
-    const present = there !== "" && await maybe(repo,["cat-file","-e",there + "^{commit}"]) !== undefined;
+    const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
