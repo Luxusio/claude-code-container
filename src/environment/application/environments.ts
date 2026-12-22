@@ -105,13 +105,15 @@ export function createEnvironments(ports: EnvironmentPorts) {
             // The same refusals as for saving and starting. An answer that every start contradicts would be worthless.
             if (!list().some(e => e.id === environment) && !ports.extended(environment)) throw ports.refuse("invalid","Select a listed environment.");
             if (environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
-            const not = (reason: "busy" | "profile-missing" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
+            const not = (reason: "busy" | "profile-missing" | "replace-needed" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
             // It may have been deleted after it was saved as the default.
             if (!ports.profiles().includes(choice.profile)) return not("profile-missing");
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state,reason} = await observe(at);
+            const {state,reason,socket} = await observe(at);
+            // Every start and every preparation refuses such a container.
+            if (socket && !ports.socketAllowed()) return not("replace-needed");
             if (state === "running") return {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },

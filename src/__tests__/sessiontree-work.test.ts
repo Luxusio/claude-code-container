@@ -5,7 +5,8 @@ import type { Session } from "../../web/app/store.js";
 import { workShown } from "../../web/app/tree.js";
 import { stateOf } from "../../web/graph/draw.js";
 import { forkBlocked } from "../../web/sessions/fork.js";
-import { sessionRow, subtaskCard } from "../../web/sessions/parts/session.js";
+import { sessionRow } from "../../web/sessions/parts/session.js";
+import { subtaskCard } from "../../web/sessions/parts/work.js";
 import { createWork } from "../../web/sessions/work.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 

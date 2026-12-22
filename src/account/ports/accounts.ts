@@ -1,5 +1,5 @@
 import type { Quota } from "../../credentials/domain/index.js";
-import type { Account, Candidate, Connections, Renewal, Runtime } from "../domain/index.js";
+import type { Account, BlockedReason, Candidate, Connections, Renewal, Runtime } from "../domain/index.js";
 
 /** A login found on this computer. `stable` is false until its CLI recorded which account it is. */
 export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal; expiresAt: number;
@@ -33,7 +33,8 @@ export interface AccountPorts {
         /** Reads only. Causes no renewal and no request. Undefined: there is none. `unread`: the place gave no answer, so nobody knows. */
         find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread">;
         /** Checks that a session can start now, and renews the login if it is about to expire. */
-        usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
+        usable(account: Account, profile: string): Promise<{usable: "host" | "cli"}
+            | {usable?: undefined; reason: Exclude<BlockedReason, "limit" | "missing">}>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
         hold(runtime: Runtime, source: string, identity: string): void;
         /** Puts such a login back into the profile, unless that has a sign-in to another account now. */
@@ -60,7 +61,7 @@ export interface AccountPorts {
         ended(runtime: Runtime, session: string): void;
         /** Chooses under a lock shared with every other CCC process and counts the choice at once. */
         reserve(runtime: Runtime, session: string, choose: (active: string[]) => string): {started(pid: number): void; release(): void};
-        variables(profile: string, candidate: Candidate): Record<string, string>;
+        variables(profile: string, candidate: Pick<Candidate, "account" | "usable">): Record<string, string>;
         /** For a session that signs in to the profile itself. */
         ownVariables(profile: string): Record<string, string>;
     };

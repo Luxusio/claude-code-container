@@ -1,3 +1,4 @@
+import type { BlockedReason } from "../../account/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
@@ -154,6 +155,8 @@ export interface IssueRecord {
     at: number;
     reason?: WaitReason;
     text?: string;
+    /** With reason `account`: why the account cannot be used. */
+    account?: BlockedReason;
     until?: number;
     /** With reason `service`: the queue goes on only after the user repaired the connection. */
     repair?: Repair;

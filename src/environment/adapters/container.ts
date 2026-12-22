@@ -27,6 +27,10 @@ export const containerPrefix = (root: string, profile: string) => sessionClaimPr
 
 const inspected = z.object({Id:z.string(),State:z.object({Running:z.boolean()}),Config:z.object({Labels:z.record(z.string(),z.string()).nullish()}),
     Mounts:z.array(z.object({Destination:z.string()})).nullish()});
+type Inspected = z.infer<typeof inspected>;
+const holdsSocket = ({Mounts}: Inspected) => (Mounts ?? []).some(m => m.Destination === "/var/run/docker.sock" || m.Destination === "/run/docker.sock");
+/** The user's own setting for trusted work. Without it no new work starts in a container that can control the Docker of this computer. */
+export const socketAllowed = () => process.env.CCC_DOCKER_SOCKET === "1";
 /** Whether the engine knows a container with this full ID or name. Undefined: it did not answer. */
 function listed(id: string): boolean | undefined {
     const result = runtimeSpawnSync(["container","ls","--all","--no-trunc","--format","{{.ID}} {{.Names}}"],
@@ -45,6 +49,12 @@ function inspect(id: string) {
 export function containerRunning(id: string): boolean | undefined {
     const details = inspect(id);
     return details === null ? false : details?.State.Running;
+}
+
+/** Whether processes in this container can control the Docker of this computer. Null and undefined: see `inspect`. */
+export function controlsDocker(id: string): boolean | null | undefined {
+    const details = inspect(id);
+    return details && holdsSocket(details);
 }
 
 /** Who holds this container, from the claims every ccc command writes. Changes none of them. */
@@ -104,7 +114,7 @@ export function observeContainer(root: string, profile: string, left = false): O
     return {state:found.running ? "running" : "stopped",id:found.containerId,claims,
         // Without the current image nobody can tell. The next preparation fetches it.
         ...(current ? {outdated:base !== current} : {}),
-        socket:(details.Mounts ?? []).some(m => m.Destination === "/var/run/docker.sock" || m.Destination === "/run/docker.sock"),
+        socket:holdsSocket(details),
         kept};
 }
 

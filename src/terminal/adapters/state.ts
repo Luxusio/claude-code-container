@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -74,10 +74,20 @@ export function removeStaleSockets(directory: string) {
 }
 
 const journalLimit = 8 * 1024 * 1024;
-/** The owner that wrote the journal last. Undefined if nobody can tell. */
-export function journalOwner(directory: string): string | undefined {
-    const found = readPrivateJson(journalFile(directory),journalLimit);
-    return found.kind === "value" ? (found.value as {owner?: string} | null)?.owner : undefined;
+/** The owner that wrote the journal last. `unreadable`: there is one, but nobody can tell whose it is. */
+export function journalOwner(directory: string): {state: "missing" | "unreadable"} | {state: "owner"; id: string} {
+    try {
+        const found = readPrivateJson(journalFile(directory),journalLimit);
+        if (found.kind === "missing") return {state:"missing"};
+        const known = found.kind === "value" ? journal.safeParse(found.value) : undefined;
+        if (known?.success) return {state:"owner",id:known.data.owner};
+    } catch { /* The disk gave no answer. */ }
+    return {state:"unreadable"};
+}
+/** Keeps a journal that nobody could read under another name. It can be the only trace of sessions that still run. */
+export function setJournalAside(directory: string) {
+    const file = journalFile(directory);
+    renameSync(file,file + "." + Date.now() + ".unreadable");
 }
 /** Refuses with `state-unreadable`. The next owner sets such a file aside, see owner-process.ts. */
 export function readJournal(directory: string): SessionRecord[] {

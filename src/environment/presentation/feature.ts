@@ -6,6 +6,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
+import { socketAllowed } from "../adapters/container.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
@@ -31,6 +32,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");
             return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
         },
+        socketAllowed,
         observe:at => processes.observe(at.root,at.profile,at.left),
         files:(_at,container) => processes.files(container),
         launch:job => processes.launch(job,error => {
@@ -62,7 +64,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // The user's own CCC setting for trusted work. The page shows it and never sets it.
-                newSocket:process.env.CCC_DOCKER_SOCKET === "1"})),
+                newSocket:socketAllowed()})),
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),

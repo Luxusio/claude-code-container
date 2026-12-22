@@ -77,6 +77,9 @@ ccc labs smoke             # Non-starting lab-runner VM smoke check
 ccc labs shell             # Open bash in the built-in lab-runner profile
 ccc clean                  # Clean stopped containers/images
 ccc runtime                # Print detected container runtime + flavor
+ccc profile list           # List accounts, see Profiles
+ccc remote <host>          # Run on another computer, `ccc remote setup` explains it
+ccc devices                # Test devices, see Real Device Lab Tests
 ccc agent serve            # Start CCC Web, add this folder and print the private link
 ```
 
@@ -413,7 +416,7 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
   enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
-- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. A legacy container with the socket is preserved and requires explicit opt-in or manual recreation after saving its files. Containers of versions before this setting all have the socket: CCC then names the command that removes the container.
+- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. Containers made by older versions already have it, see [After updating from an older version](#after-updating-from-an-older-version).
 - **Podman socket** (opt-in only): `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
   `/run/podman/podman.sock` (rootful) is substituted for `/var/run/docker.sock`
   on the host side; containers still see `/var/run/docker.sock`. Start it
@@ -462,37 +465,93 @@ CCC installs Google's native CLI on first use and retains the existing
 
 ## CCC Web
 
-`ccc agent serve` prints a private loopback URL. Open it in Chrome. **Anyone with this
-link can run commands with your OS account.** Keep it private. There is one server per
-user: running the command in another folder adds that folder as a project and prints the
-same page. The link changes when the server restarts; open pages reconnect by themselves,
-and running the command again prints the present link. Jira, Talos or a remote repository
-are not needed. [Getting started (Korean)](doc/system/GUIDE__getting-started.md)
+One page in the browser for all your projects: sessions of Claude, Codex, Antigravity and shells,
+their changes in Git, and what waits for you. It is used and checked on macOS. The page is in Korean,
+and so is the guide to [getting started](doc/system/GUIDE__getting-started.md).
 
-- **Projects and sessions.** A session runs a shell, Claude, Codex or Antigravity on this
-  computer or in a container that you prepared. A session on this computer has all rights
-  of your account, and the page says so. Sessions keep running when the browser closes,
-  the server restarts or CCC is updated. They end when you log out.
-- **Input.** One window types, others watch. **입력권 가져오기** takes over.
-- **Containers.** The page never creates, replaces or stops a container by itself. Replacing
-  one shows the affected sessions and the files that get lost first.
-  [Details](doc/environment/GUIDE__execution-environments.md)
-- **Git and repositories.** History, partial staging, commit, branches, merge, rebase,
-  conflicts, worktrees, and separate working copies per task.
-  [Git](doc/git/GUIDE__git-panel.md) · [Working copies](doc/repository/GUIDE__working-copies.md)
-- **Profiles, accounts and usage.** [Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
-- **Dashboard, graph, Inbox and layout.** Edited on screen or as code.
-  [Details](doc/dashboard/GUIDE__screens-and-inbox.md)
-- **Automation, extensions, Jira, GitHub and GitLab** are optional.
-  [Automation](doc/automation/GUIDE__automation-engine.md) ·
-  [Extensions](doc/extension/GUIDE__extensions.md) ·
-  [Integrations](doc/integration/GUIDE__integrations.md)
-- **Server.** Updates, restart and starting at login (macOS, off by default).
-  [Details](doc/system/GUIDE__server-lifecycle.md)
+```bash
+cd ~/my-project
+ccc agent serve            # prints a private link, open it in Chrome
+```
 
-**Remaining allowance** appears in the bottom bar when the account of the session is known.
+**Anyone with this link can run commands with your OS account.** Keep it private. There is one server
+per user. Running the command in another folder adds that folder as a project. The link changes when the
+server restarts: open pages reconnect by themselves, and running the command again prints the present link.
+
+| On the page | |
+| --- | --- |
+| Projects and sessions | Start, watch, type, continue a conversation, fork it. One window types, others watch; **입력권 가져오기** takes over. [Details](doc/ui/REQ__session-tools.md) |
+| Git and repositories | History, partial staging, branches, merge, rebase, conflicts, worktrees, and a separate working copy per task. [Git](doc/git/GUIDE__git-panel.md), [working copies](doc/repository/GUIDE__working-copies.md) |
+| 알림, 대시보드, 세션 관계 | What waits for your answer, an overview you can edit, and who delegated to whom. [Details](doc/dashboard/GUIDE__screens-and-inbox.md) |
+| 자동화 | Optional rules that start work on a schedule or an event. [Details](doc/automation/GUIDE__automation-engine.md) |
+| 연동 | Optional: Jira, GitHub and GitLab. [Details](doc/integration/GUIDE__integrations.md) |
+| 계정 및 설정 | Profiles, accounts and usage, containers, extensions, the server |
+
+### What runs where
+
+| Runs | With |
+| --- | --- |
+| The server with its Git panel, and extensions | All rights of your account, on this computer |
+| A session on **이 컴퓨터** | All rights of your account. CCC cannot limit it, and the page says so |
+| A session in **Docker** | The container of that folder and profile. It has the project folder, the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
+
+The page never creates, replaces or stops a container by itself. You prepare it, and replacing one first
+shows the affected sessions and the files that get lost. [Execution environments](doc/environment/GUIDE__execution-environments.md)
+
+### Accounts
+
+A profile is a folder with settings and logins, see [Profiles](#profiles). On the page several accounts can be
+connected to one profile, and each session gets one of them. [Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
+
+The bottom bar shows the **remaining allowance** when the account of the session is known.
 Claude and Codex are asked with existing access tokens at internal endpoints that may
 change. Antigravity uses its native `agy usage --json` command. No prompts are sent.
+
+### What happens to sessions
+
+| | Running sessions |
+| --- | --- |
+| The tab or browser closes | Continue |
+| The server stops, crashes, restarts or is updated | Continue. Start it again to see them |
+| You log out or restart the computer | End. The conversations of the CLIs stay, and an ended session offers to continue its own if the CLI named it |
+
+Settings, projects and the list of sessions stay in every case. The server can start at login (macOS, off by default).
+[Server and updates](doc/system/GUIDE__server-lifecycle.md)
+
+### Extensions
+
+An extension adds panels, widgets, runtimes, environments or automation steps. It is a folder with
+`ccc-extension.json` and an ES module. The kit in every installation has the guide, types and an example. The page
+shows its path under **계정 및 설정 → 확장 → 확장 추가 → 직접 만들려면**. Extensions run with all rights of your
+account, so add only ones you trust. [Writing an extension](doc/extension/GUIDE__extensions.md)
+
+### Undo and remove
+
+| | |
+| --- | --- |
+| Session | **종료** ends it, **제거** deletes its record |
+| Project folder | **연결 해제** forgets the folder and deletes nothing in it |
+| Container | If the page keeps it running, first **계정 및 설정 → 실행 환경 → 중지**. Then `ccc rm` in the project folder, with `CCC_PROFILE=<name>` for another profile. Files outside of the project and the mounted settings are lost |
+| Profile | `ccc profile rm <name>`, with its logins |
+| Server | **계정 및 설정 → 서버 → 서버 끄기**. Turn off **로그인할 때 시작** first |
+| CCC | `npm run uninstall:global` in the source folder, or `npm uninstall -g claude-code-container`. `~/.ccc` stays, with logins and settings |
+
+### After updating from an older version
+
+Containers made by older versions can control Docker on your computer. CCC no longer gives this access, so the
+first start in each of them is refused and nothing is changed. This also holds for one that still runs: sessions in
+it go on, but new ones do not start there. Then choose, for each container:
+
+- **Replace it** (recommended). Copy what you need from it, because files outside of the project and the mounted
+  settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
+  **계정 및 설정 → 실행 환경 → 교체**.
+- **Keep the access**, for trusted work only. Copy what you need here too: the variable keeps the access, not the
+  container. `ccc` recreates a container of an older version without asking, at the latest at the first start after it
+  stopped. On the page a stopped one needs **교체**. Set `CCC_DOCKER_SOCKET=1` for `ccc`, or for
+  `ccc agent serve` if you use the page. The server reads it only when it starts, so switch off one that already runs, as described under
+  [Undo and remove](#undo-and-remove). A server that starts at login does not have this variable.
+
+An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).
 
 ### Agents that work together
 
@@ -555,7 +614,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 └── device-broker-private/ # host-only device broker state (keys, VM images)
 ```
 
-An older `~/.ccc` (with `claude/`, `codex/`, `locks/`, `remote/` at the top) is moved into this layout on the first start while no ccc session is running; each existing container is recreated once. Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
+An older `~/.ccc` (with `claude/`, `codex/`, `locks/`, `remote/` at the top) keeps working at its old paths, so a login stays for example in `~/.ccc/claude`. ccc moves it into this layout only when no session runs and it can prove that no container uses the old paths. It cannot prove that for a folder that is older than its record of containers. For old containers see [After updating from an older version](#after-updating-from-an-older-version). Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
 
 Profiles are for **credential directory isolation** only. For environment variables (API keys, backend URLs), use [mise environments](doc/mise-environments.md):
 

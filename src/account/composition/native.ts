@@ -83,8 +83,13 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 if (login?.state === "ready") return {usable:"host"};
                 // Its own container renews this one. Another profile must not mount it.
                 if (account.sources.includes(profile) && !shared.includes(profile) && profileLogin(tool,profile)?.identity === account.identity) return {usable:"cli"};
-                const passing = login?.state === "unreadable" || (login?.state === "expired" && login.renewal);
-                return passing ? {notRenewed:true} : {};
+                if (login?.state === "unreadable") return {reason:"unread"};
+                if (login?.state === "expired" && login.renewal) return {reason:"renewal"};
+                const other = (source: string) => {
+                    const found = shared.includes(source) ? undefined : profileLogin(tool,source);
+                    return found !== undefined && found.identity !== account.identity;
+                };
+                return {reason:login?.state === "changed" || account.sources.some(other) ? "changed" : "login"};
             },
             hold(runtime,source,identity) {
                 if (runtime !== "codex" || source === "mac" || !renewsOnHost("codex",source,host)) return;
