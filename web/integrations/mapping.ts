@@ -150,12 +150,12 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const wrong = unfinished(draft!);
         if (wrong) return host.wrong(problem,wrong);
         const text = JSON.stringify(draft);
-        const request = () => host.request<{revision: number}>("integrationMappingSave",{mapping:JSON.parse(text) as Mapping,revision});
+        const request = () => host.carryOut("솔루션 매핑","매핑을 저장했습니다. 대기 중인 이슈를 다시 확인합니다.",
+            send => send<{revision: number}>("integrationMappingSave",{mapping:JSON.parse(text) as Mapping,revision}));
         const answer = await host.act(request,{place:problem});
         if (!answer || !host.alive()) return;
         saved = text;
         revision = answer.revision;
-        host.say("매핑을 저장했습니다. 대기 중인 이슈를 다시 확인합니다.");
         await host.reload();
     }
     function draw() {
@@ -164,7 +164,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         problem.replaceChildren();
         previewProblem.replaceChildren();
         drawSamples();
-        const scroller = element.closest(".ccc-integrations"), top = scroller?.scrollTop ?? 0;
+        const scroller = element.closest(".section-panel"), top = scroller?.scrollTop ?? 0;
         element.replaceChildren(h("p",{class:"ui-quiet"},"이슈의 값으로 프로젝트, 저장소, 기준 브랜치를 정합니다. 직접 시작과 자동 시작이 같은 매핑을 씁니다. 하나로 정할 수 없으면 시작하지 않고 기다립니다."),
             h("div",{class:"ig-grid"},field("솔루션을 정하는 필드",input({value:m.solutionField,max:200,oninput(v) { m.solutionField = v; }}),
                 {hint:"Jira 수정 버전은 fixVersions, GitHub와 GitLab은 milestone, labels, repository"}).root,

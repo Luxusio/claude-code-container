@@ -7,7 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hold, type Fate } from "../application/hold.js";
 import {
-    earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest, type SessionRecord, type TerminalErrorCode, type TerminalState,
+    earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest,
+    type LaterReferences, type SessionRecord, type TerminalErrorCode, type TerminalState,
 } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
@@ -25,6 +26,7 @@ export interface OwnerReplies {
         cols:number; rows:number; lease?:number; sequence?:number};
     settled: {state:TerminalState; exitCode?:number};
     claim: {lease:number};
+    fence: {lease?:number; arrived?:boolean};
     input: {duplicate?:boolean};
     resize: object;
     stop: object;
@@ -109,7 +111,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     let launching: Promise<OwnerDescriptor> | undefined;
     let known: OwnerDescriptor | undefined;
     let replaced: string | undefined;
-    /** Owners of earlier versions that do not know `opened`. They log every such question as a defect, so each is asked once. */
+    /** Owners of earlier versions with a request that they do not know. They log it as a defect every time, so each is asked once. */
     const without = new Set<string>();
 
     /** An update replaces the files of a running server. An owner started from them may speak another protocol. */
@@ -172,8 +174,9 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             let owner = await current();
             if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
             if (!owner) throw new TerminalError("owner-absent","No terminal is open.");
-            const unknown = () => new TerminalError("bad-request","This terminal owner cannot tell what became of a start.");
-            if (method === "opened" && without.has(owner.id)) throw unknown();
+            const unknown = () => new TerminalError("bad-request","This terminal owner cannot tell what became of a request.");
+            const newer = method === "opened" || method === "fence", question = method + " " + owner.id;
+            if (newer && without.has(question)) throw unknown();
             const wait = (params as {wait?:number}).wait ?? 0;
             try { return await exchange(owner,method,params,wait + 15000,closed.signal) as OwnerReplies[K]; }
             catch (error) {
@@ -186,8 +189,8 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
                     await new Promise(next => setTimeout(next,100));
                     continue;
                 }
-                if (refused === "bad-request" && method === "opened") {
-                    without.add(owner.id);
+                if (refused === "bad-request" && newer) {
+                    without.add(question);
                     throw unknown();
                 }
                 if (refused !== "undelivered") throw error;
@@ -220,14 +223,15 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     }
 }
 /** Sends the start, if necessary to a new owner. An owner of an earlier version that still runs refuses what it does not know
- *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
-async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"], without?: () => void): Promise<TerminalSummary> {
+ *  before it starts anything. It then keeps the session without that. `without` hears what was left out before the session is started that way. */
+async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"],
+    without?: (left: LaterReferences) => void): Promise<TerminalSummary> {
     try { return await owner.call("start",request,true); }
     catch (error) {
         if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
-        const {refs} = request;
-        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
-        without?.();
+        const {refs} = request, {origin,forkOf,startFolder,otherFolders} = refs;
+        if (origin === undefined && forkOf === undefined && startFolder === undefined && otherFolders === undefined) throw error;
+        without?.({origin,forkOf,startFolder,otherFolders});
         return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }
@@ -240,6 +244,15 @@ export async function callAboutListed<K extends "claim" | "stop" | "forget" | "c
         // Nobody received the request, so sending it to a new owner repeats nothing.
         if (!ownerIsAbsent(error) || !owner.leftovers(project).some(s => s.id === id)) throw error;
         return owner.call(method,params,true);
+    }
+}
+
+/** What became of an input without an answer. An owner of an earlier version cannot tell, and then nobody can. */
+export async function fenceInput(owner: Pick<OwnerClient,"call">, request: OwnerRequests["fence"]): Promise<OwnerReplies["fence"]> {
+    try { return await owner.call("fence",request); }
+    catch (error) {
+        if (error instanceof TerminalError && error.code === "bad-request") return {};
+        throw error;
     }
 }
 
@@ -280,7 +293,8 @@ async function settled(owner: Listed, target: {project: string; id: string}, fai
 }
 /** The only way to open a terminal. What the start has taken is settled here, whatever happens to the answer.
  *  `without`: see `sendStart`. */
-export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold, without?: () => void): Promise<TerminalSummary> {
+export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold,
+    without?: (left: LaterReferences) => void): Promise<TerminalSummary> {
     return Hold.hand(hold,{
         id:request.id,
         open:() => sendStart(owner as Pick<Connection,"call">,request,without),

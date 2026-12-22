@@ -146,12 +146,12 @@ it("blocked buttons and Korean words look the same everywhere", () => {
 });
 
 /** The outermost class of each section of the settings that uses the shared frame. */
-const sections: Record<string,string> = {accounts:"acct",environments:"environments",extensions:"ext",system:"sys-panel",dashboard:"dash-file",app:"general"};
+const sections: Record<string,string> = {accounts:"acct",environments:"environments",extensions:"ext",system:"sys-panel",dashboard:"dash-file",integrations:"ccc-integrations",app:"general"};
 
 it("the settings give every section its frame, width and heading", () => {
     const settings = readFileSync(join(web,"app/settings.ts"),"utf8");
-    // The list may only become shorter.
-    expect(/frameless = new Set\(\[(.*?)\]\)/.exec(settings)?.[1]).toBe('"integrations"');
+    // No section is left out.
+    expect(settings).toContain('h("div",{class:"section-panel"},h("h2",{},entry.title),place)');
     for (const [area,root] of Object.entries(sections)) {
         const files = readdirSync(join(web,area),{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f)).map(f => readFileSync(join(web,area,f),"utf8"));
         expect(files.some(text => text.includes(`class:"${root}"`)),`${area} has .${root}`).toBe(true);

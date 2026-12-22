@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
-import { leadingValues, leadsElsewhere } from "../../automation/domain/index.js";
+import { leadingValues, leadsElsewhere, webAddress, withoutLogin } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
-import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
+import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue,
+    type MergeRequest, type Source } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
@@ -32,37 +34,33 @@ export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
-const isWebAddress = ({type}: Setting, value: unknown) =>
-    (type === "text" || type === "choice") && typeof value === "string" && /^\s*https?:\/\//i.test(value);
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Where these settings lead, as far as the extension tells now: its web addresses, and what else decides it, such as a host name
- *  or a marked site. The secrets are bound to both. */
+ *  or a marked site. The secrets are bound to both. A login in an address is no part of it. */
 export function leadOf({settings}: AddedKind, entered: Record<string,Value> = {}): Pick<Connection,"baseUrl" | "place" | "service"> {
-    const web = settings.filter(s => isWebAddress(s,entered[s.key])), others = settings.filter(s => !web.includes(s));
+    const web = settings.filter(s => webAddress(s,entered[s.key]) !== undefined), others = settings.filter(s => !web.includes(s));
     const text = (values: [string,string][]) => values.length ? JSON.stringify(values) : undefined;
-    return {
-        baseUrl:web.map(s => String(entered[s.key]).trim().replace(/\/+$/,"")).join(" "),
-        place:text(leadingValues(others,entered)),
-        service:text(leadingValues(others,entered,true)),
-    };
+    const baseUrl = web.map(s => webAddress(s,entered[s.key])).join(" "), certain = text(leadingValues(others,entered,true));
+    return {baseUrl,place:text(leadingValues(others,entered)),service:baseUrl || certain ? digest(JSON.stringify([baseUrl,certain])) : undefined};
 }
-export const sameLead = (a: Pick<Connection,"baseUrl" | "place" | "service">, b: typeof a) =>
-    a.baseUrl === b.baseUrl && a.place === b.place && a.service === b.service;
-/** For the entries of `Connection.past`. While the extension is off, the names and values of the settings still tell some. */
-export function tellingSettings(kind: AddedKind | undefined, {settings = {},service}: Connection): string[] {
-    const declared = kind?.settings ?? Object.keys(settings).map(key => ({key,type:"text" as const}));
-    const then = service === undefined ? [] : JSON.parse(service) as [string,string][];
-    return [...then,...leadingValues(declared,settings,true)].map(([key]) => key);
+/** What the extension declares now decides where a connection leads and which of its values are secrets.
+ *  `became`: those that were an ordinary setting until now. Only values that were declared as such are ever stored in `settings`. */
+export function declared(kind: AddedKind, c: Connection): {connection: Connection; became: Record<string,string>} {
+    const isSecret = (key: string) => kind.settings.some(s => s.key === key && s.type === "secret");
+    const open = (all: Record<string,Value>) => Object.fromEntries(Object.entries(all).filter(([key]) => !isSecret(key)));
+    const became = Object.fromEntries(Object.entries(c.settings ?? {}).flatMap(([key,value]) => isSecret(key) && value !== "" ? [[key,String(value)]] : []));
+    const settings = open(c.settings ?? {}), past = c.past?.map(p => ({...p,settings:open(p.settings)}));
+    return {connection:{...c,settings,past,...leadOf(kind,settings),repositories:kind.provider !== undefined},became};
 }
-/** Such an address would be shown and stored like any other one, with the password in it. */
-function hasLogin({address}: Setting, value: Value) {
-    if (typeof value !== "string") return false;
-    // An address may leave out how to connect.
-    return [value.trim(),...(address ? ["any://" + value.trim()] : [])].some(text => {
-        if (!URL.canParse(text)) return false;
-        const {protocol,username,password} = new URL(text);
-        // `git@` in the address of a repository is no secret.
-        return password !== "" || username !== "" && ["https:","http:"].includes(protocol);
-    });
+/** What the user made of a connection. Its assignments keep their name while it leads to the same service, and get it back with that service. */
+export function withValues(kind: AddedKind, next: Connection, before: Connection | undefined): Connection {
+    const {connection} = declared(kind,next), {id,settings = {},service} = connection;
+    const known: Source[] = before?.kind !== next.kind ? [] : [{source:before.source ?? id,settings:before.settings ?? {}},...before.past ?? []];
+    const same = known.find(k => leadOf(kind,k.settings).service === service);
+    // All values, because nobody knows whether one that is not marked names the service too.
+    const values = JSON.stringify(Object.entries(settings).sort(([a],[b]) => a < b ? -1 : 1));
+    const source = same?.source ?? (service === undefined ? id : digest(values)), past = known.filter(k => k.source !== source);
+    return {...connection,source,past:past.length ? past : undefined};
 }
 /** The values that the user entered, checked. */
 export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
@@ -72,7 +70,7 @@ export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
         if (value === undefined || setting.type === "secret") continue;
         const refused = (message: string) => new IntegrationError("invalid",message,undefined,"settings." + setting.key);
         if (!fits(setting,value)) throw refused(setting.title + " 값을 확인하세요.");
-        if (hasLogin(setting,value)) throw refused("주소에 로그인 정보를 넣지 마세요.");
+        if (withoutLogin(setting,value) !== undefined) throw refused("주소에 로그인 정보를 넣지 마세요.");
         kept[setting.key] = value;
     }
     return kept;
@@ -123,14 +121,19 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
         if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
         const secrets = ports.secrets();
         const {values:shared,withheld} = sharedWith(connection,kind,ports.shared(kind.extension));
-        const settings = given(kind.settings,{...connection.settings,...secrets},shared);
+        const own = Object.fromEntries(kind.settings.map(({key,type}) => [key,type === "secret" ? secrets[key] : connection.settings?.[key]]));
+        const settings = given(kind.settings,own,shared);
         const missing = kind.settings.filter(s => withheld.includes(s.key) && !secrets[s.key]).map(s => s.title);
         const hint = !missing.length ? "" : " 연결의 주소가 확장 설정과 달라 확장에 저장한 비밀 값을 쓰지 않았습니다. 이 연결에 저장하세요: " + missing.join(", ");
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
         catch (error) {
             if (error instanceof IntegrationError) throw error;
             const {code = "",message = "",retryAt} = error as {code?: string; message?: string; retryAt?: unknown};
-            const text = plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
+            // The extension may write a login in any form, for example encoded, so nothing of its text is passed on.
+            // Those of the whole extension are not checked for a login.
+            const text = kind.settings.some(s => withoutLogin(s,settings[s.key]) !== undefined)
+                ? "주소에 로그인 정보가 들어 있어 확장이 알린 오류 내용은 표시하지 않습니다. 주소에서 로그인 정보를 빼고 저장하세요."
+                : plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
             if (code === "unconfirmed") throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (life?.aborted) throw new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.");
             // Without a code nobody knows what the extension found.

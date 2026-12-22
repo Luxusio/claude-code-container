@@ -84,7 +84,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 
 A failure inside a panel or dialog: `failure(app, error, {again, check, scope})` of `web/app/failure.ts`. Its next step closes the dialog and opens the place that `scope` is about. `form` and `dialog` take `back` for what gets the focus at the end. A `form` cannot be closed while `submit` runs. What may take long before the change is sent goes into `prepare`: closing the dialog then gives up the change.
 
-The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/main.ts`, what it imports, the notices and `web/app/questions.ts` take the parts of `web/ui` one by one, because the list `web/ui/index.ts` brings all of them; `web-parts.test.ts` checks it. The build puts everything that `main.ts` starts with into one file (`scripts/lib/first-view.mjs`). What the notices and the questions need besides that goes into one more file, because the page loads both as soon as it opens. Each file costs a request and its hash in the page. `web/app/attend.ts` loads the watch over agents (`attention.ts`) with the first agent, or if the user wants notices. `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `web/app/questions.ts` (`confirm`, `rename`) follows right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
+The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/main.ts`, what it imports, the notices and `web/app/questions.ts` take the parts of `web/ui` one by one, because the list `web/ui/index.ts` brings all of them; `web-parts.test.ts` checks it. The build puts everything that `main.ts` starts with into one file (`scripts/lib/first-view.mjs`). What the notices need comes in the same file, because the page opens with them. Each file costs a request, its hash in the page, and the names it shares with the others. `web/app/attend.ts` loads the watch over agents (`attention.ts`) with the first agent, or if the user wants notices. `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `web/app/questions.ts` (`confirm`, `rename`) is part of the first file, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used. `atoms.css` and `molecules.css` hold only the styles that the first view can show.
 
 On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
@@ -154,9 +154,11 @@ What a panel has to know:
 - **A failed reading** is said in `place`, above what was known, and goes with the next one that works. `scripts/real-tests/panel-connection.cjs` proves that for every panel: it breaks the connection while the panel is open, and before it was opened. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
 - **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
 
+A panel of the session screen takes the names and states of sessions from the store of the page (`page().store`), not from its own answer, so that it says the same as the list. `web/messages/panel.ts` is the example.
+
 Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
 
-Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system. The others, with what they have today:
+Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system, messages. The others, with what they have today:
 
 | Area | Goes | Readers |
 | --- | --- | --- |
@@ -165,7 +167,6 @@ Moved: inbox, dashboard with its widgets, graph, accounts, environments, reposit
 | automation | `turn`, `stale`, `timer` | rules; runs; the open run (`of: () => run id`); accounts for the pickers |
 | integrations | `stale`, `loading`, the loop in `load` | the state with the projects; list of the open connection |
 | files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
-| messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
 | sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |
 
 ### What the user chose, and what is shown

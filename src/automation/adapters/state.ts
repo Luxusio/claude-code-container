@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
-import { jsonStore, persistentDirectory } from "../../server/adapters/json-store.js";
+import { jsonStore } from "../../server/adapters/json-store.js";
 import type { Json } from "../domain/json.js";
 import type { Definition, Rule } from "../domain/rule.js";
 import { comparisons } from "../domain/template.js";
@@ -24,13 +23,13 @@ const rule: z.ZodType<Rule> = z.strictObject({
     versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),deleted:z.boolean().optional(),
 });
 export function ruleStore() {
-    const file = "automation/rules.json", store = jsonStore<Rule[]>({file,version:1,schema:z.array(rule),initial:() => []});
+    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:1,schema:z.array(rule),initial:() => []});
     let known: {stamp: string; rules: Rule[]} | undefined;
     return {
         /** Read for every event, so an unchanged file is not parsed again. Do not change what it returns. */
         read() {
             let stamp = "";
-            try { const s = statSync(join(persistentDirectory(),file),{bigint:true}); stamp = [s.ino,s.mtimeNs,s.size,s.mode].join(":"); }
+            try { const s = statSync(store.path(),{bigint:true}); stamp = [s.ino,s.mtimeNs,s.size,s.mode].join(":"); }
             catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
             if (known?.stamp !== stamp) known = {stamp,rules:store.read()};
             return known.rules;

@@ -1,20 +1,25 @@
 import type { App, Panel, PanelModule, Scope, Send } from "../app/contract";
 import { setText } from "../app/dom";
-import { failure } from "../app/failure";
-import { badge, button, checkbox, empty, h, input, loading, select, setButton, setOptions, textarea, timeText,
+import { page } from "../app/page";
+import { createReading } from "../app/reading";
+import type { Session } from "../app/store";
+import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone } from "../ui";
-import { helperWords, sessionWords, type SessionFacts } from "../../src/agent/domain/index.js";
-import { runtimes, toolName as nameOf } from "../sessions/parts/state";
+import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
+import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
+import "../ui/molecules/layout.css";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
 interface Create { enabled: boolean; depth: number; children: number; runtimes: string[]; environments: string[] }
-interface Known extends SessionFacts { id: string; title: string; runtime: string; receives: boolean }
-interface Other extends Known { linked: boolean; relation?: "parent" | "child" }
+interface Known { id: string; receives: boolean }
+interface Relation extends Known { linked: boolean; relation?: "parent" | "child" }
+/** What messages need to know of a session, and the session as the list of the page has it. */
+type Other = Relation & {listed: Session};
 interface Message { id: string; from: string; to: string; state: State; reason?: string; at: number; text?: string }
 interface View {
     session: Known & {queued: number; delegates: boolean; create?: Create; environment?: string; parentMissing: boolean; subagents?: {id: string; type: string; state: "running" | "ended"}[]};
-    others: Other[];
+    others: Relation[];
     messages: Message[];
 }
 const agents = ["claude","codex","antigravity"];
@@ -25,17 +30,18 @@ const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝�
 
 const tones: Partial<Record<State,Tone>> = {queued:"wait",unconfirmed:"wait",processed:"good",failed:"bad",undeliverable:"bad"};
 
-/** Finds a button again after its list was drawn anew. */
 const lessSaved = "부모 세션에 없는 권한은 줄여서 저장했습니다. 더 허용하려면 부모 세션의 권한을 먼저 늘리세요.";
+/** Finds a button again after its list was drawn anew. */
 const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = id; return target; };
 /** Written by CCC for the agent. IDs of other messages cannot start like this. */
 const ended = (m: Message) => m.id.startsWith("ended:");
-const stateBadge = (s: Known) => { const {label,tone} = sessionWords(s); return badge(label,tone); };
+const stateBadge = (s: Session) => { const {label,tone} = sessionState(s); return badge(label,tone); };
 const quiet = (text: string) => h("p",{class:"ui-quiet"},text);
 const options = (names: Record<string,string>) => Object.entries(names).map(([value,label]) => ({value,label}));
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false, view: View | undefined, abort: AbortController | undefined, edited = false;
+    let scope = first, visible = false, edited = false;
+    const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
     const drafts = new Map<string,{message: string; task: string}>();
     /** A repeated attempt with the same content is the same request. */
@@ -78,15 +84,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) =>
         h("details",{class:"ui-details"},h("summary",{},name,note),h("section",{},...inside));
     const childNote = h("small",{class:"ui-quiet"}), linkNote = h("small",{class:"ui-quiet"}), createNote = h("small",{class:"ui-quiet"});
-    /** Why the last reading failed, above what was known. It goes with the next one that works. */
-    const unread = h("div",{hidden:true});
-    const content = h("div",{class:"msgs"},unread,
+    const content = h("div",{class:"msgs"},
         h("section",{},channel,compose,messages,quiet("본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
         part("자식 세션",childNote,children,helpers,task,h("div",{class:"msgs-row"},runtime,mode,place,start),startNote),
         part("메시지 연결",linkNote,links,linkForm),
         part("만들기 권한",createNote,permitNote,permitForm));
-    root.replaceChildren(loading());
+    const problem = h("div",{class:"msgs-problem"}), body = h("div");
+    problem.hidden = true;
+    root.replaceChildren(problem,body);
 
+    /** What is below `problem`: nothing while the first answer is on its way. */
+    let below: HTMLElement | undefined;
+    const noSession = empty("세션을 선택하세요.");
+    function showBelow(next: HTMLElement | undefined) {
+        if (next === below) return;
+        below = next;
+        body.replaceChildren(...(next ? [next] : []));
+    }
     const drawn = new Map<HTMLElement,string>();
     /** Equal content stays in place, with its focus and selection. */
     function fill(target: HTMLElement, data: unknown, build: () => Child[]) {
@@ -112,49 +126,63 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(save,{busy,blocked:!edited ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
     }
     function draw() {
-        if (!view) return;
-        const {session:s,others} = view;
-        if (!content.isConnected) root.replaceChildren(content);
-        setText(channel,!["claude","codex"].includes(s.runtime) ? nameOf(s.runtime) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
-            : !s.receives ? sessionWords(s).label + ". 메시지를 받을 수 없습니다."
+        const view = conversation.value(), self = view && store.session(scope.project,key());
+        // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
+        if (!view || !self) return showBelow(!scope.session || view !== undefined ? noSession : undefined);
+        // Each of the two answers may be the newer one. Nothing reaches a program that has ended.
+        const receives = (known: Known, listed: Session) => known.receives && sessionState(listed).life === "running";
+        const s = {...view.session,receives:receives(view.session,self)}, tool = self.refs.runtime;
+        const others = view.others.flatMap((o): Other[] => {
+            const listed = store.session(scope.project,o.id);
+            return listed ? [{...o,listed,receives:receives(o,listed)}] : [];
+        });
+        showBelow(content);
+        setText(channel,!["claude","codex"].includes(tool) ? nameOf(tool) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
+            : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
-        const name = (id: string) => id === "operator" ? "나" : id === s.id ? "이 세션" : others.find(o => o.id === id)?.title ?? "제거된 세션";
-        const body = (m: Message) => !ended(m) ? m.text : others.find(o => o.id === m.from)?.phase === "unknown"
+        const name = (id: string) => id === "operator" ? "나" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? "제거된 세션";
+        const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
         const why = ({state,reason = ""}: Message) => state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[reason] ?? "")
             : reasons[reason] ?? "";
-        fill(messages,[view.messages,others.map(o => [o.id,o.title,o.phase])],() => view!.messages.length ? view!.messages.map(m => h("div",{class:"msgs-item"},
+        const told = view.messages.map(m => [m,name(m.from),name(m.to),bodyOf(m)]);
+        fill(messages,told,() => view.messages.length ? view.messages.map(m => h("div",{class:"msgs-item"},
             h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},name(m.from) + " → " + name(m.to)),badge(states[m.state],tones[m.state]),
                 h("span",{class:"ui-quiet"},timeText(m.at))),
             m.reason && h("p",{class:"ui-problem"},why(m)),
-            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},body(m)))) : [quiet("주고받은 메시지가 없습니다.")]);
+            m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},bodyOf(m)))) : [quiet("주고받은 메시지가 없습니다.")]);
 
-        const own = others.filter(o => o.relation === "child"), job = (c: Other, running: boolean) => c.job
-            && (running ? c.phase === "running" : c.phase !== "running" && c.phase !== "cancelling");
-        fill(children,[own,[...results]],() => own.length ? own.map(c => h("div",{class:"msgs-item"},
-            h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.title + " · " + nameOf(c.runtime)),
-                stateBadge(c),
+        const own = others.filter(o => o.relation === "child");
+        const job = ({listed}: Other, running: boolean) => {
+            const phase = listed.agent?.phase, active = phase === "running" || phase === "cancelling";
+            return isJob(listed) && (running ? phase === "running" && sessionState(listed).life === "running" : !active);
+        };
+        const rows = own.map(c => [c.id,c.listed.title,c.listed.refs.runtime,sessionState(c.listed),job(c,true),job(c,false)]);
+        fill(children,[rows,[...results]],() => own.length ? own.map(c => h("div",{class:"msgs-item"},
+            h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.listed.title + " · " + nameOf(c.listed.refs.runtime)),
+                stateBadge(c.listed),
                 keyed(button("열기",() => app.select({project:scope.project,session:c.id})),c.id),
                 job(c,false) && keyed(button("결과",() => result(c.id)),c.id),
                 job(c,true) && keyed(button("취소",() => { void cancel(c); }),c.id)),
             results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!))) : [quiet("만든 세션이 없습니다.")]);
-        const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionWords(o).life === "running").length;
+        const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionState(o.listed).life === "running").length;
         setText(childNote,[own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 " + runs : ""].filter(Boolean).join(" · "));
         fill(helpers,s.subagents ?? [],() => s.subagents?.length ? [quiet("도구가 알린 내부 에이전트"),
             ...s.subagents.map(a => h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},a.type || "이름 없음"),
                 h("span",{class:"ui-quiet"},helperWords(a).label)))] : []);
 
         const connected = others.filter(o => o.linked), family = {parent:"부모",child:"자식"};
+        const titled = ({listed,relation}: Other) => listed.title + (relation ? " · " + family[relation] : "");
         setText(linkNote,connected.length ? connected.length + "개" : "");
         const none = s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다." : "이 세션은 연결할 수 없습니다.";
-        fill(links,[connected,s.receives],() => connected.length ? connected.map(o => h("div",{class:"msgs-row"},
-            h("span",{class:"msgs-name"},o.title + (o.relation ? " · " + family[o.relation] : "")),
+        fill(links,[connected.map(o => [o.id,titled(o)]),s.receives],() => connected.length ? connected.map(o => h("div",{class:"msgs-row"},
+            h("span",{class:"msgs-name"},titled(o)),
             keyed(button("해제",() => { void link(o.id,false); }),o.id))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
         linkForm.hidden = !s.receives;
         // An open list is left alone.
-        const offered = [nobody,...candidates.map(o => ({value:o.id,label:o.title + (o.relation ? " · " + family[o.relation] : "")}))];
+        const offered = [nobody,...candidates.map(o => ({value:o.id,label:titled(o)}))];
         if (document.activeElement !== peer && drawn.get(peer) !== JSON.stringify(offered)) {
             drawn.set(peer,JSON.stringify(offered));
             setOptions(peer,offered);
@@ -172,27 +200,32 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         enable();
     }
-    async function read() {
-        if (!visible) return;
-        abort?.abort();
-        const mine = abort = new AbortController(), {project,session} = scope;
-        if (!project || !session) { view = undefined; root.replaceChildren(empty("세션을 선택하세요.")); return; }
-        try {
-            const found = await app.request<View>("messageList",{project,session},mine.signal);
-            if (mine.signal.aborted) return;
-            view = found;
-            unread.hidden = true;
-            draw();
-        } catch (error) {
-            if (mine.signal.aborted) return;
-            if (view) {
-                unread.replaceChildren(failure(app,error,{again:read,check:read}) ?? "");
-                unread.hidden = false;
-                return;
+    const reading = createReading(app);
+    /** Null: the session was removed. */
+    const conversation = reading.reader<{project: string; session: string},View | null>({
+        place:problem,
+        of:() => scope.project && scope.session ? {project:scope.project,session:scope.session} : undefined,
+        async read(of,signal) {
+            try { return await app.request<View>("messageList",of,signal); }
+            catch (error) {
+                // The list of the page tells the user, so this view only ends.
+                if ((error as {code?: string}).code === "not-found") return null;
+                throw error;
             }
-            root.replaceChildren(h("div",{class:"msgs"},failure(app,error),h("div",{class:"ui-actions"},button("다시 읽기",read))));
-        }
-    }
+        },
+        events:["message.changed","delegate.changed","session.started","session.ended","agent.activity"],
+        about:e => e.project === scope.project,
+        draw(value) {
+            if (value === undefined) {
+                edited = false;
+                results.clear();
+                asked.clear();
+                message.value = drafts.get(key())?.message ?? "";
+                task.value = drafts.get(key())?.task ?? "";
+            }
+            draw();
+        },
+    });
     /** Runs one change of the current session. True if the server confirmed it. */
     async function act<T>(what: string, done: string | ((value: T) => string),
         run: (send: Send, target: {project?: string; session?: string}) => Promise<T>): Promise<{value: T; told: boolean} | undefined> {
@@ -201,17 +234,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (working.has(id)) return;
         working.add(id);
         draw();
-        try {
-            return await app.change({about:(title ? "‘" + title + "’ 세션의 " : "") + what,of:{project,session},
-                done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})});
-        }
+        const once = () => app.change({about:(title ? "‘" + title + "’ 세션의 " : "") + what,of:{project,session},
+            done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})}).finally(() => working.delete(id));
+        try { return await conversation.during(once); }
         catch (error) {
             // The user has been told that the first attempt is unclear. Pressing again is a new one.
             if ((error as {code?: string}).code === "uncertain") requests.delete("task" + id);
-            app.failed(error,{check:read});
+            app.failed(error,{check:conversation.refresh});
             return undefined;
         }
-        finally { working.delete(id); draw(); void read(); }
+        finally { draw(); }
     }
     function requestId(kind: string, meaning: string) {
         const slot = kind + key(), earlier = requests.get(slot);
@@ -231,13 +263,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function sendMessage() {
         const text = message.value, id = key();
-        if (await act("메시지","보냈습니다.",(send,target) => send("messageSend",{...target,text,requestId:requestId("message",text)}))) sent(id,"message",text);
+        await act("메시지","보냈습니다.",async (send,target) => {
+            await send("messageSend",{...target,text,requestId:requestId("message",text)});
+            sent(id,"message",text);
+        });
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
-        const started = await act("작업 위임","시작했습니다.",(send,target) => send("delegateStart",
-            {...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))}));
-        if (started) sent(id,"task",text);
+        await act("작업 위임","시작했습니다.",async (send,target) => {
+            await send("delegateStart",{...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))});
+            sent(id,"task",text);
+        });
     }
     const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
     async function result(id: string) {
@@ -251,13 +287,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } catch (error) { if (asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
     }
     async function cancel(child: Other) {
-        if (await app.confirm({title:"작업을 취소할까요?",text:child.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true}))
-            await act("작업 " + child.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
+        if (await app.confirm({title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true}))
+            await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
         const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
+        const view = conversation.value();
         const local = (list?: string[]) => !!list?.includes("local"), id = key();
         const outside = create.enabled && local(create.environments) && !local(view?.session.create?.environments);
         const escapes = !!view && view.session.environment !== "local" && outside;
@@ -269,31 +306,28 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
         if (id !== key()) return;
         edited = false;
-        void read();
+        draw();
     }
-    const unwatch = app.onEvents(["message.changed","delegate.changed","session.started","session.ended","agent.activity"],(events,gap) => {
-        if (gap || events.some(e => e.project === scope.project)) void read();
-        // The server says so when the text that was still being read is there.
-        for (const id of [...asked.keys()]) if (gap || events.some(e => e.type === "delegate.changed" && e.session === id)) void result(id);
-    });
+    const unwatch = [
+        store.on(() => { if (visible) draw(); }),
+        app.onEvents(["delegate.changed"],(events,gap) => {
+            // The server says so when the text that was still being read is there.
+            for (const id of [...asked.keys()]) if (gap || events.some(e => e.session === id)) void result(id);
+        }),
+    ];
     enable();
-    return {
-        setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else abort?.abort(); },
-        setScope(next) {
-            if (next.project === scope.project && next.session === scope.session) return;
-            scope = next;
-            view = undefined;
-            unread.hidden = true;
-            edited = false;
-            results.clear();
-            asked.clear();
-            const d = drafts.get(key());
-            message.value = d?.message ?? "";
-            task.value = d?.task ?? "";
-            root.replaceChildren(loading());
-            void read();
+    return reading.panel({
+        setVisible(next) {
+            visible = next;
+            // The list may have changed meanwhile, also if the next answer is the same.
+            if (next) draw();
         },
-        dirty: () => edited || [...drafts.values()].some(d => d.message.trim() || d.task.trim()),
-        dispose() { visible = false; abort?.abort(); unwatch(); root.replaceChildren(); },
-    };
+        setScope(next) { scope = next; },
+        dirty:() => edited || [...drafts.values()].some(d => d.message.trim() || d.task.trim()),
+        dispose() {
+            visible = false;
+            for (const stop of unwatch) stop();
+            root.replaceChildren();
+        },
+    });
 };

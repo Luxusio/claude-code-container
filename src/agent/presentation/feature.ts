@@ -3,7 +3,6 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
-import type { SessionFacts } from "../domain/index.js";
 import type { Registry } from "../application/registry.js";
 
 const project = {project:z.uuid()};
@@ -47,11 +46,10 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
             const own = all.find(s => s.id === id);
             if (!own) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
             const agent = new Map(agents.list().map(a => [a.id,a])), self = agent.get(id);
+            // Names and states come from the list of sessions, so that the page has one source for them.
             const describe = (s: typeof all[number]) => {
                 const known = agent.get(s.id);
-                const facts: SessionFacts = {state:s.state,runtime:s.refs.runtime,outside:s.source === "external",...(known ? {phase:known.phase,job:known.mode === "job"} : {}),
-                    ...("exitCode" in s ? {exitCode:s.exitCode} : {}),...("completed" in s ? {completed:s.completed} : {}),...(s.activity ? {activity:s.activity.state} : {})};
-                return {id:s.id,title:s.title,...facts,receives:!!known && known.receives && working(known)};
+                return {id:s.id,receives:!!known && known.receives && working(known)};
             };
             const others = all.filter(s => s.id !== id).map(s => ({...describe(s),linked:agents.connected(id,s.id),
                 ...(own.parent === s.id ? {relation:"parent"} : s.parent === id ? {relation:"child"} : {})}));

@@ -26,14 +26,16 @@ function reach<T>(use: () => T): T {
         throw error;
     }
 }
-/** The same for a step that writes into a folder. */
-const inFolder = <T>(use: () => T): T => reach(() => {
+/** The same for a step that needs the right to write. `refusal` says what is protected. */
+const writing = <T>(use: () => T, refusal: () => ServerError): T => reach(() => {
     try { return use(); }
     catch (error) {
         if (!isOneOf(error,["EACCES","EPERM","EROFS"])) throw error;
-        throw new ServerError("folder-readonly","The folder of this file is write-protected. Nothing was saved.");
+        throw refusal();
     }
 });
+const inFolder = <T>(use: () => T): T => writing(use,() =>
+    new ServerError("folder-readonly","The folder of this file is write-protected. Nothing was saved."));
 
 function partsOf(path: string) {
     const parts = path === "" ? [] : path.split("/");
@@ -53,6 +55,12 @@ function locate(root: string, path: string) {
     return target;
 }
 const identity = (path: string) => { const {dev,ino} = statSync(path,{bigint:true}); return dev + ":" + ino; };
+/** Whether the path still leads to the folder that was opened there. */
+function leads(target: string, fd: number) {
+    const {dev,ino} = fstatSync(fd,{bigint:true});
+    try { return identity(target) === dev + ":" + ino; }
+    catch (error) { return !isOneOf(error,["ENOENT","ENOTDIR"]); }
+}
 /** Calls `use` with a name of the folder that does not depend on the way to it. A program that swaps a folder for a
  *  link after the check, such as an agent in a container that shares this folder, then redirects nothing.
  *  Systems without such names get the checked path, and `verify` compares it once more. */
@@ -71,6 +79,10 @@ function within<T>(root: string, folder: string, use: (at: string, verify: () =>
         } catch { return checked(); } // for example a network volume
         if (above !== reach(() => identity(realpathSync.native(root)))) throw linked();
         return use(at,() => { /* cannot change */ });
+    } catch (error) {
+        // macOS answers a call with EINVAL too if the folder is deleted meanwhile. That code says nothing, so look for the folder.
+        if (error instanceof ServerError || leads(target,fd)) throw error;
+        throw missing();
     } finally { closeSync(fd); }
 }
 function parted(path: string) {
@@ -78,16 +90,27 @@ function parted(path: string) {
     const cut = path.lastIndexOf("/");
     return {folder:path.slice(0,Math.max(0,cut)),name:path.slice(cut + 1)};
 }
+/** How often a file is opened again that another program replaces at that moment. Editors and agents save by replacing. */
+const attempts = 100;
 /** `at`: a folder from `within`. */
 function read(at: string, name: string, verify: () => void) {
+    for (let n = 0; n < attempts; n++) {
+        const found = readOnce(at,name,verify);
+        if (found) return found;
+    }
+    throw new ServerError("changing","Another program keeps replacing this file. Try again.");
+}
+/** Undefined if another file took the name after it was opened. */
+function readOnce(at: string, name: string, verify: () => void) {
     const target = join(at,name);
     const fd = reach(() => openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)));
     try {
         const stat = fstatSync(fd), now = reach(() => lstatSync(target));
         if (!stat.isFile()) throw refused();
-        // The path was checked before it was opened. Make sure both saw the same file.
-        if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
+        if (now.isSymbolicLink()) throw linked();
         verify();
+        // The path was checked before it was opened. Only a file that still has the name is surely the one of this folder.
+        if (now.ino !== stat.ino || now.dev !== stat.dev) return undefined;
         if (stat.size > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be opened.");
         return {mode:stat.mode & 0o7777,names:stat.nlink,bytes:readFileSync(fd)};
     } finally { closeSync(fd); }
@@ -150,7 +173,7 @@ function create(root: string, path: string, wanted: Buffer) {
             try { writeFileSync(fd,wanted); fsyncSync(fd); }
             finally { closeSync(fd); }
         } catch (error) {
-            unlinkSync(target);
+            try { unlinkSync(target); } catch { /* already deleted */ }
             throw error;
         }
     });
@@ -174,8 +197,7 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         if (current !== expected) throw changed(current);
         // Replacing needs only the folder, so it would pass over the protection of the file and leave its other names behind.
         // Writing through a second name could reach a file of another project.
-        try { accessSync(join(at,name),constants.W_OK); }
-        catch { throw new ServerError("file-readonly","This file is write-protected. Nothing was saved."); }
+        writing(() => accessSync(join(at,name),constants.W_OK),() => new ServerError("file-readonly","This file is write-protected. Nothing was saved."));
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
         const temporary = join(at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
         const fd = inFolder(() => openSync(temporary,"wx",0o600));

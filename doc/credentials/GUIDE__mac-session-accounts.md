@@ -44,9 +44,8 @@ renewal under the provider lock. It polls every minute, starting renewal attempt
 6½ minutes before expiry. Tokens with five minutes or less remaining are
 ineligible because the embedded CLI already attempts refresh at that point.
 
-The guest receives a private temporary HOME. Its conversations, brain and media
-directories link to account-specific storage in that container. The temporary
-access token is removed at exit. Save work before replacing the container.
+All sessions of an account share one HOME in the container:
+[The home of an Antigravity account](../account/GUIDE__profiles-and-accounts.md#the-home-of-an-antigravity-account).
 
 A live Linux test shortened only the guest expiry to 315 seconds. The first
 turn succeeded. After atomic token-file replacement the same stream-json

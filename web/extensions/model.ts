@@ -6,7 +6,7 @@ export interface Version {
 export interface FileChange { path: string; change: "added" | "changed" | "removed"; doubtful: boolean }
 /** `from` and `base` are the version and the revision that the files are compared with. Without `files` nothing could be compared. */
 export interface Waiting extends Version { from?: string; base?: string; files?: FileChange[] }
-export interface PackageContent { files: {path: string; size: number; doubtful: boolean}[]; omitted: string[] }
+export interface PackageContent { files: {path: string; size: number; doubtful: boolean}[] }
 export interface Setting {
     key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; description?: string;
     value?: string | number | boolean; saved?: boolean;

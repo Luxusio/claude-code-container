@@ -430,12 +430,12 @@ for (const row of trace.filter(row => row.phase === 'core-rejected-compensation'
 assert.deepEqual(trace.filter(row => row.phase === 'destructive-stop-and-remove').map(row => row.args[0]), ['stop', 'diff', 'rm']);
 for (const [phase, commands] of [
   ['workspace-default-inventory', ['ps']],
-  ['workspace-default-running', ['inspect', 'stop', 'rm']],
-  ['workspace-default-stopped', ['inspect', 'rm']],
-  ['workspace-default-managed', ['inspect', 'stop', 'rm']],
+  ['workspace-default-running', ['inspect', 'stop', 'diff', 'rm']],
+  ['workspace-default-stopped', ['inspect', 'diff', 'rm']],
+  ['workspace-default-managed', ['inspect', 'stop', 'diff', 'rm']],
   ['workspace-default-prepare', ['ps', 'inspect']],
-  ['workspace-default-prepared-remove', ['stop', 'rm']],
-  ['workspace-retained-adapter', ['ps', 'stop', 'rm']],
+  ['workspace-default-prepared-remove', ['stop', 'diff', 'rm']],
+  ['workspace-retained-adapter', ['ps', 'stop', 'diff', 'rm']],
   ['workspace-inventory-refused', ['ps']],
   ['workspace-stop-refused', ['inspect', 'stop']],
 ]) assert.deepEqual(trace.filter(row => row.phase === phase).map(row => row.args[0]), commands, phase);

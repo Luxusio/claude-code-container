@@ -144,9 +144,12 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         console.log("  " + signal + ": the open page continued after",Date.now() - began,"ms");
     }
     await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
-    await page.keyboard.press("Control+c");
-    await t.line(page,"echo again > \"$HOME/again\"");
-    await t.until(() => t.content("again"),"input after the change");
+    // The shell drops what is typed while it still ends the earlier command.
+    await t.until(async () => {
+        await page.keyboard.press("Control+c");
+        await t.line(page,"echo again > \"$HOME/again\"");
+        for (const end = Date.now() + 2000; Date.now() < end; await new Promise(next => setTimeout(next,100))) if (t.content("again")) return true;
+    },"input after the change");
     assert.equal(t.content("late"),undefined);
     const text = await page.evaluate(c => { const v = document.querySelector(c + " .term-screen:not([hidden])"); return v.dataset.missing; },center);
     assert.equal(text,undefined,"no output was missing");

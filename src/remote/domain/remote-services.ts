@@ -34,7 +34,7 @@ export interface RemoteContainer {
 }
 export type RemoteReservationResult<Evidence = unknown> =
     | { kind: "reserved"; container: RemoteContainer }
-    | { kind: "failed"; reason: "start-failed" | "missing-container-id"; evidence: Evidence };
+    | { kind: "failed"; reason: "start-failed" | "socket-access" | "missing-container-id"; evidence: Evidence };
 export type RemoteOperationResult<Evidence = unknown> =
     | { ok: true }
     | { ok: false; evidence: Evidence };
@@ -75,7 +75,7 @@ export type RemoteSyncObservation<Evidence = unknown> =
     | RemoteObservedSync<Evidence>;
 
 export type RemoteFailureKind =
-    | "image-missing" | "config-unresolved" | "config-invalid" | "runtime-unavailable" | "start-failed" | "missing-container-id"
+    | "image-missing" | "config-unresolved" | "config-invalid" | "runtime-unavailable" | "start-failed" | "socket-access" | "missing-container-id"
     | "project-prepare-failed" | "sync-terminate-failed" | "sync-resume-failed"
     | "sync-create-failed" | "sync-missing" | "sync-unknown" | "sync-conflict" | "sync-pause-failed"
     | "sync-failed" | "sync-timeout" | "stop-failed";

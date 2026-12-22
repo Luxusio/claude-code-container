@@ -3,14 +3,15 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remoteContainerStartScript } from "../remote.js";
+import { remoteContainerStartScript, remoteSessionReservationShell } from "../remote.js";
+import { remoteSocketAccess } from "../remote/adapters/remote-shell.js";
 import { MISE_VOLUME_NAME } from "../utils.js";
 import { IDENTITY_CONTRACT_VERSION } from "../container-identity.js";
 
 const roots: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function execute(overrides: NodeJS.ProcessEnv = {}) {
+function execute(overrides: NodeJS.ProcessEnv = {}, script = remoteContainerStartScript("/project/example", "work")) {
     const root = mkdtempSync(join(tmpdir(), "ccc-remote-cache-"));
     roots.push(root);
     const log = join(root, "calls");
@@ -26,7 +27,7 @@ case "$1 $2" in
   *) exit 90;;
 esac
 `, { mode: 0o700 });
-    const result = spawnSync("/bin/sh", ["-ec", remoteContainerStartScript("/project/example", "work")], {
+    const result = spawnSync("/bin/sh", ["-ec", script], {
         encoding: "utf-8", env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}`, CALL_LOG: log,
             IMAGE_ID: `sha256:${"a".repeat(64)}`, REMOTE_IDS: "2123-2456", ...overrides },
     });
@@ -49,6 +50,17 @@ describe.runIf(process.platform !== "win32")("remote image identity cache", () =
             expect(result.calls.some(line => /^(start|run|rm) /.test(line))).toBe(false);
         },
     );
+    it("tells this computer why a container that can control Docker is refused, also from inside the reservation", () => {
+        vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
+        const existing = { EXISTING: "abcdef0123456789", MOUNTS: "/var/run/docker.sock" };
+        const start = remoteContainerStartScript("/project/example", "work", true);
+        const reserved = remoteSessionReservationShell("ccc-example", "a".repeat(32), 60, start, true);
+        for (const result of [execute(existing), execute(existing, reserved)]) {
+            expect(result.status).not.toBe(0);
+            expect(result.stderr.split("\n")).toContain(remoteSocketAccess);
+            expect(result.calls.some(line => /^(start|run|rm) /.test(line))).toBe(false);
+        }
+    });
     it("uses the pinned remote image's identity and preserves remote profile paths", () => {
         const result = execute();
         expect(result.status, result.stderr).toBe(0);

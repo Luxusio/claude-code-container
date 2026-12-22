@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
@@ -137,10 +137,10 @@ const nothing = (): Holdings => ({work:[],users:[],ignored:[],lost:[],unreadable
 function include(all: Holdings, more: Holdings) {
     for (const key of Object.keys(all) as (keyof Holdings)[]) all[key].push(...more[key]);
 }
-/** The way from a folder to one inside of it. */
+/** The way from a folder to one inside of it, whose name may begin with two dots as well. */
 function below(folder: string, path: string) {
-    const name = relative(folder,path);
-    return name.startsWith("..") || isAbsolute(name) ? undefined : name;
+    const name = relative(folder,path), isOutside = name === ".." || name.startsWith(".." + sep) || isAbsolute(name);
+    return isOutside ? undefined : name;
 }
 /** The Git directory of a submodule below `directory` lies at the same place below those that stay. */
 function counterparts(stays: string[], directory: string, place: string) {
@@ -339,15 +339,22 @@ export const nativeGit: Git = {
             const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
             include(held,work);
             const ignored = [...await ignoredIn(git),...held.ignored];
-            const nested: string[] = [], users = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
+            const nested: string[] = [], using = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
                 const found = await workIn(folder,relative(path,folder),[],true);
                 nested.push(...found.work);
-                users.push(...found.users);
+                using.push(...found.users);
                 lost.push(...found.lost);
                 unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git.read,path,rows),nested};
+            // Git names real paths. One inside this folder does not stay.
+            const place = real(path) ?? path, users: string[] = [];
+            for (const user of using) {
+                const name = below(place,user);
+                if (name === undefined) users.push(user); else nested.push(name);
+            }
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,
+                hidden:await hiddenEdits(git.read,path,rows),nested:[...new Set(nested)]};
         });
     },
     registeredWork,

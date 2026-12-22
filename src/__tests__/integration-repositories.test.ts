@@ -290,6 +290,18 @@ it("continues a connected folder that already has the branch, and offers only a 
     expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"copy",onlyNew:true,text:expect.stringContaining(foreign)});
     expect(await w.start("AB-2",{copy:"new"})).toMatchObject({state:"started",checkouts:[{branch:"feature/AB-2-2"}]});
 });
+it("continues in a healthy folder although another one is damaged, and names the damaged one if nobody knows", async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"},{key:"AB-2"}]), own = join(home,"mine"), foreign = join(home,"foreign");
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    git("app","worktree","add","-q","-b","feature/AB-1",own,"develop");
+    git("app","worktree","add","-q","-b","feature/AB-2",foreign,"develop");
+    w.projects.connect(w.project,foreign);
+    const checkout = w.projects.connect(w.project,own).checkouts.find(c => c.path === own)!.id;
+    for (const key of ["AB-1","AB-2"]) expect(await w.start(key)).toMatchObject({state:"waiting",reason:"copy"});
+    rmSync(join(home,"app/.git/worktrees/foreign"),{recursive:true});
+    expect(await w.start("AB-1",{copy:"keep"})).toMatchObject({state:"started",checkouts:[{checkout,branch:"feature/AB-1",base:"develop"}]});
+    await expect(w.start("AB-2",{copy:"keep"})).rejects.toMatchObject({code:"failed",message:expect.stringContaining(foreign)});
+});
 it("waits when the repository service needs the user first", async () => {
     const app = repository("app",["develop"]);
     writeFileSync(join(app,".gitattributes"),"*.bin filter=local\n");

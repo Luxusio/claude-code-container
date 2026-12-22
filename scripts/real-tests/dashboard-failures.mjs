@@ -128,7 +128,19 @@ try {
     await more("복제"); await name.fill("지울 것"); await by("변경 검토").click(); await by("저장").click(); await page.waitForFunction(() => document.querySelector(".dash-grid:not(.dash-edit)")); 
     const rest = await hold(); await more("삭제"); await until(async () => (await api("dashboardList",{kind:"dashboard"})).items.length === 1,"removed"); await delay(200); assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after a removal");
     await rest(); assert.equal(await name.inputValue(),"가져온 것"); await by("편집 끝내기").click(); await page.unroute("**/api");
-    pass("typing, the first click and edits during a save are kept, and an import or a removal leaves nothing old to edit");
+    // Between the dashboard and the arrangement: until the other list is there, nobody can edit the one before as if it were the other kind.
+    const arrange = await hold();
+    await by("화면 배치").click();
+    await delay(200);
+    for (const action of ["편집","코드"]) assert.equal(await by(action).isEnabled(),false,action + " of the dashboard while the arrangement is read");
+    await arrange();
+    await page.waitForSelector(".dash-scheme");
+    await by("편집 끝내기").click();
+    await page.unroute("**/api");
+    await by("대시보드").click();
+    // It has no widgets, so its grid has no height.
+    await page.waitForSelector(".dash-grid",{state:"attached"});
+    pass("typing, the first click and edits during a save are kept, and an import, a removal or a change to the arrangement leaves nothing old to edit");
 
     // --- the real automation feature behind a button and a list
     const rule = await api("automationCreate",{requestId:randomUUID(),name:"검토 시작",draft:{trigger:{type:"manual",settings:{}},steps:[{id:"note",type:"transform",input:{a:1}}],limit:1}});

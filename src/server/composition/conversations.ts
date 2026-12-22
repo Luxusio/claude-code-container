@@ -21,7 +21,7 @@ export interface Resumed { id: string; about?: string }
 /** Its CLI tells which conversation it shows. */
 export const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
 export const forks = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].forks;
-/** Its conversations are deleted with the container. */
+/** Its conversations cannot be continued without the container. */
 export const livesInContainer = ({runtime,environment}: Pick<SessionReferences,"runtime" | "environment">) =>
     environment === "docker" && isProvider(runtime) && !runtimeFacts[runtime].survivesContainer;
 const mayRun = ({state}: Pick<Listed,"state">) => state === "running" || state === "unknown";
@@ -90,7 +90,7 @@ export function conversations({accounts,report}: Ports) {
             const before = containerOf(resumeOf);
             const known = before !== undefined && container !== undefined;
             if (known && before !== container)
-                throw new ServerError("conversation-gone","The container with this conversation was replaced. The conversation was deleted with it.");
+                throw new ServerError("conversation-gone","The container with this conversation was replaced. It cannot be continued.");
             if (!known && !evenIfGone)
                 throw new ServerError("conversation-unverified","CCC does not know whether the container of this conversation was replaced since.");
         },

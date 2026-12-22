@@ -15,8 +15,9 @@ import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
 import { runtimes, sessionState } from "./labels";
-import { ask, load, loadQuestions, setPage } from "./page";
+import { load, setPage } from "./page";
 import { panels } from "./panels";
+import { confirm } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
@@ -95,10 +96,7 @@ const app: App = {
         };
         quiet = window.setTimeout(fade,time);
     },
-    confirm(question) {
-        const back = document.activeElement;
-        return ask(m => m.confirm({...question,back}));
-    },
+    confirm:question => confirm({...question,back:document.activeElement}),
     sessionName:(project,session) => store.session(project,session)?.title,
 };
 const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
@@ -132,7 +130,7 @@ let toolbar: Toolbar | undefined, usage: Usage | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 async function loadExternal() {
-    external = await load(() => import("./extensions")).then(m => m.extensionPanels(app));
+    external = await load(() => import("./screen")).then(m => m.extensionPanels(app));
     toolbar?.extensions(external);
     dock?.setEntries([...tools,...external]);
 }
@@ -169,6 +167,7 @@ function loadDock() {
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
         dock = made;
+        screen.followMarked(document.querySelector(".tree")!);
         void loadFinder().catch(() => undefined);
         showChanges = screen.watchChanges(app,bar.changes);
         draw();
@@ -275,7 +274,6 @@ connection.onChange(({online,replaced,outdated,missing}) => {
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;
-    void loadQuestions().catch(() => undefined); // the first question tries again
     if (!dock) draw(); // it could not be loaded without the server
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");

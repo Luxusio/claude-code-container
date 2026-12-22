@@ -146,23 +146,53 @@ it("never repeats input whose answer was lost, and finds out whether it arrived"
     input.accept(old,1,0); // answer of a read that began before the failure
     expect(input.lease()).toBeUndefined();
     problem.mockClear();
-    input.accept(input.mark(),1,1); // it did arrive
-    expect(problem).not.toHaveBeenCalled();
+    input.accept(input.mark(),1,1); // it may still arrive after this read
+    expect(input.lease()).toBeUndefined();
+    // The first one arrived, but the second one never will.
+    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(false);
+    expect(problem.mock.calls).toEqual([["undelivered"]]);
     input.push("a");
     await idle();
-    expect(send).toHaveBeenLastCalledWith("a",1,2);
+    expect(send).toHaveBeenLastCalledWith("a",2,1);
 
     send.mockRejectedValueOnce(lost);
     input.push("b");
     await idle();
-    input.accept(input.mark(),1,2); // it did not
+    const doubt = input.doubt()!;
+    expect(input.settle(doubt,{lease:3,arrived:false})).toBe(false);
     expect(problem).toHaveBeenLastCalledWith("undelivered");
-    // The lost request arrives late after all and takes the next number.
+    problem.mockClear();
+    expect(input.settle(doubt,{lease:4,arrived:false})).toBe(false); // a late answer about the same
+    expect([problem.mock.calls,input.lease()]).toEqual([[],3]);
+    expect(send.mock.calls.map(([d]) => d)).toEqual(["rm x\r","a","b"]);
+});
+
+it("says so when nobody can tell what arrived, and types on only with the present input right", async () => {
+    const send = vi.fn<InputPorts["send"]>(async () => ({})), {input,problem} = terminal(send);
+    input.accept(0,1,0);
+    // The server closed while the request was on its way.
+    send.mockRejectedValueOnce(Object.assign(new Error(),{code:"closing"}));
+    input.push("a");
+    await idle();
+    input.settle(input.doubt()!,{});
+    expect(problem.mock.calls).toEqual([["unknown"],["undecided"]]);
+    expect(input.lease()).toBeUndefined();
+    // An owner of an earlier version goes on counting. The lost request arrives late and takes the next number.
+    input.accept(input.mark(),1,0);
     send.mockResolvedValueOnce({duplicate:true});
-    input.push("c");
+    input.push("b");
     await idle();
     expect(problem).toHaveBeenLastCalledWith("undelivered");
-    expect(send.mock.calls.map(([d]) => d)).toEqual(["rm x\r","a","b","c"]);
+});
+
+it("does not call input delivered if something behind it was dropped", async () => {
+    const lost = Object.assign(new Error(),{code:"unconfirmed"}), {input,problem} = terminal(async () => { throw lost; });
+    input.accept(0,1,0);
+    input.push("first");
+    input.push("second");
+    await idle();
+    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(false);
+    expect(problem).toHaveBeenLastCalledWith("undelivered");
 });
 
 it("drops input when another window takes over, and starts anew after a claim", async () => {
@@ -203,6 +233,9 @@ it("tells the user about every input that was dropped because another window too
 it("tells keys of the user from what the terminal sends by itself", () => {
     const own = ["[I","[O","[?1;2c","[>0;276;0c","[0n","[?2026;2$y","[4;2$y","[8;24;80t","]11;rgb:1717/1717/1919\x1b\\","]4;1;rgb:0/0/0\x1b\\","P1$r0m\x1b\\","P0$r\x1b\\"];
     for (const data of own) expect(automaticAnswer("\x1b" + data),data).toBe(true);
+    // A mouse that only moves, also with a modifier key. Clicks, drags and the wheel are input.
+    for (const code of [35,39,51]) expect(automaticAnswer("\x1b[<" + code + ";12;3M")).toBe(true);
+    for (const mouse of ["0;1;1M","0;1;1m","32;1;1M","34;1;1M","64;1;1M","65;1;1M"]) expect(automaticAnswer("\x1b[<" + mouse)).toBe(false);
     // Shift+F3 looks like an answer about the cursor. It is a key.
     const keys = ["\x03","a","한","\r","\x1b","\x1b[A","\x1bOP","\x1b[1;2R","\x1b[15~","\x1b[1;5C","\x1b[200~x\x1b[201~","\x1b[<0;1;1M","\x1bc","\x1b[Z"];
     for (const data of keys) expect(automaticAnswer(data),data).toBe(false);

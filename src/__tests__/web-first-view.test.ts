@@ -29,8 +29,9 @@ it("what the page loads as soon as it opens shares one file, whatever other pane
     const holding = (name: string) => outputs.filter(o => Object.entries(o.inputs).some(([path,{bytesInOutput}]) => basename(path) === name + ".ts" && bytesInOutput));
     expect(["list","entry","choice"].map(name => holding(name).length)).toEqual([1,1,1]);
     expect(new Set(["list","entry","choice"].flatMap(holding)).size).toBe(1);
-    // The page itself does not wait for them.
+    // They come with the page itself, so opening the first panel asks for one file only.
     const main = outputs.find(o => o.entryPoint && basename(o.entryPoint) === "main.ts")!;
     const atOnce = main.imports.filter(i => i.kind === "import-statement").map(i => metafile.outputs[i.path]);
-    expect(atOnce).not.toContain(holding("list")[0]);
+    expect(atOnce).toEqual(holding("list"));
+    expect(holding("shell")).toEqual(holding("list"));
 });

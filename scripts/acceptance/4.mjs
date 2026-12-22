@@ -122,6 +122,7 @@ await sandbox(async t => {
             await l(".project").filter({hasText:"shop"}).getByLabel("shop에 새 세션").click();
             await l("dialog select[name=runtime]").selectOption("shell");
             await l("dialog select[name=environment]").selectOption(environment);
+            await t.advanced(page);
             await l("dialog select[name=checkout]").selectOption({label:folder});
             await l("dialog button[type=submit]").click();
             await l("dialog").waitFor({state:"detached"});
@@ -153,7 +154,7 @@ await sandbox(async t => {
         // Two repositories, one branch ---------------------------------------------------------------------------------
         const forked = await clause("Two repositories are connected to the work and only one is branched, from develop","real",async () => {
             await l('.tree [data-key^="p:"]').click();
-            await l('[data-tool="repositories"]').click();
+            await t.tool(page,"repositories");
             const repos = l(".repos"), status = text => repos.locator(".repos-status").getByText(text).waitFor();
             await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
             await repos.getByLabel("저장소 주소").fill("file://" + origin);

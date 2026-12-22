@@ -1,0 +1,1 @@
+.ui-check{display:inline-flex;align-items:center;gap:7px;min-height:var(--target);cursor:pointer}.ui-check input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--main);cursor:pointer}
