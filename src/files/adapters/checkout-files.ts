@@ -10,13 +10,13 @@ export interface Entry { name: string; kind: "folder" | "file" | "link" }
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const missing = () => new ServerError("file-missing","The file no longer exists. Refresh the list.");
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
 /** Another program may delete what was found a moment ago. */
+const vanished = (error: unknown) => ["ENOENT","ENOTDIR"].includes(codeOf(error));
+const forbidden = (error: unknown) => ["EACCES","EPERM","EROFS"].includes(codeOf(error));
 function present<T>(look: () => T): T {
     try { return look(); }
-    catch (error) {
-        const {code} = error as NodeJS.ErrnoException;
-        throw code === "ENOENT" || code === "ENOTDIR" ? missing() : error;
-    }
+    catch (error) { throw vanished(error) ? missing() : error; }
 }
 const linked = () => new ServerError("file-link","CCC does not follow links here. Open the target through its own project.");
 
@@ -124,7 +124,7 @@ function create(root: string, path: string, wanted: Buffer) {
     // Its folder may have gone with it. Each one is made inside of a folder that was checked.
     for (let depth = 0; depth < parts.length - 1; depth++) within(root,parts.slice(0,depth).join("/"),at => {
         try { mkdirSync(join(at,parts[depth])); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+        catch (error) { if (codeOf(error) !== "EEXIST") throw error; }
     });
     within(root,folder,(at,verify) => {
         const target = join(at,name);
@@ -132,7 +132,7 @@ function create(root: string, path: string, wanted: Buffer) {
         verify();
         try { fd = openSync(target,"wx",0o666); }
         catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            if (codeOf(error) !== "EEXIST") throw error;
             const now = digest(read(at,name,verify).bytes);
             // The same save again, after its answer was lost.
             if (now === digest(wanted)) return;
@@ -142,7 +142,7 @@ function create(root: string, path: string, wanted: Buffer) {
             try { writeFileSync(fd,wanted); fsyncSync(fd); }
             finally { closeSync(fd); }
         } catch (error) {
-            unlinkSync(target);
+            try { unlinkSync(target); } catch { /* already deleted */ }
             throw error;
         }
     });
@@ -157,9 +157,9 @@ export function writeText(root: string, path: string, text: string, expected: st
         if (expected === null) create(root,path,wanted);
         else replace(root,path,wanted,expected);
     } catch (error) {
-        const {code} = error as NodeJS.ErrnoException;
-        if (code !== "EACCES" && code !== "EPERM") throw error;
-        throw new ServerError("file-readonly","This folder is write-protected. Nothing was saved.");
+        if (vanished(error)) throw missing();
+        if (forbidden(error)) throw new ServerError("file-readonly","This folder is write-protected. Nothing was saved.");
+        throw error;
     }
     if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
@@ -174,7 +174,7 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         // Replacing needs only the folder, so it would pass over the protection of the file and leave its other names behind.
         // Writing through a second name could reach a file of another project.
         try { accessSync(join(at,name),constants.W_OK); }
-        catch { throw new ServerError("file-readonly","This file is write-protected. Nothing was saved."); }
+        catch (error) { throw forbidden(error) ? new ServerError("file-readonly","This file is write-protected. Nothing was saved.") : error; }
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
         const temporary = join(at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
         const fd = openSync(temporary,"wx",0o600);

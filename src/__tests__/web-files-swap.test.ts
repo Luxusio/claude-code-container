@@ -5,11 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listFolder, readText, writeText } from "../files/adapters/checkout-files.js";
 
 // Another program that shares the folder acts exactly between two steps of CCC.
-const between = vi.hoisted(() => ({create:undefined as (() => void) | undefined,list:undefined as (() => void) | undefined,
-    opened:undefined as (() => void) | undefined}));
+const steps = ["create","list","opened","access","rename"] as const;
+const between = vi.hoisted(() => ({} as Partial<Record<"create" | "list" | "opened" | "access" | "rename",() => void>>));
 vi.mock("node:fs",async original => {
     const fs = await original<typeof import("node:fs")>();
-    const once = (name: keyof typeof between) => { const act = between[name]; between[name] = undefined; act?.(); };
+    const once = (name: (typeof steps)[number]) => { const act = between[name]; between[name] = undefined; act?.(); };
     return {...fs,
         openSync:(...args: Parameters<typeof fs.openSync>) => { if (args[1] === "wx") once("create"); return fs.openSync(...args); },
         fstatSync:(...args: Parameters<typeof fs.fstatSync>) => {
@@ -17,6 +17,8 @@ vi.mock("node:fs",async original => {
             if (found.isFile()) once("opened");
             return found;
         },
+        accessSync:(...args: Parameters<typeof fs.accessSync>) => { once("access"); fs.accessSync(...args); },
+        renameSync:(...args: Parameters<typeof fs.renameSync>) => { once("rename"); fs.renameSync(...args); },
         readdirSync:(...args: Parameters<typeof fs.readdirSync>) => { once("list"); return fs.readdirSync(...args); }};
 });
 
@@ -27,7 +29,7 @@ beforeEach(() => {
     mkdirSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(outside,"deep"),{recursive:true});
     for (const at of [root + "/conf",outside]) writeFileSync(join(at,"deep/rc"),"same");
 });
-afterEach(() => { between.create = between.list = between.opened = undefined; rmSync(home,{recursive:true,force:true}); });
+afterEach(() => { for (const step of steps) between[step] = undefined; rmSync(home,{recursive:true,force:true}); });
 const swap = () => { renameSync(join(root,"conf"),join(root,"moved")); symlinkSync(outside,join(root,"conf")); };
 
 it.skipIf(process.platform === "win32")("never writes through a folder that became a link after it was checked", () => {
@@ -52,4 +54,18 @@ it("calls a file or folder missing that another program deletes while it is read
     expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"file-missing"}));
     between.list = () => rmSync(join(root,"conf/deep"),{recursive:true});
     expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+
+it.each(["create","access","rename"] as const)("calls the file missing if its folder is deleted while it is saved: %s", step => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between[step] = () => rmSync(join(root,"conf/deep"),{recursive:true});
+    expect(() => writeText(root,"conf/deep/rc","mine",revision)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it("calls the file missing if the folder of a new one is deleted before it is created", () => {
+    between.create = () => rmSync(join(root,"conf/deep"),{recursive:true});
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it("calls a volume that can only be read write-protected, also for a new file", () => {
+    between.create = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
+    expect(() => writeText(root,"conf/new","mine",null)).toThrow(expect.objectContaining({code:"file-readonly"}));
 });
