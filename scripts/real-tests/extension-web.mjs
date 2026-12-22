@@ -119,6 +119,20 @@ try {
     await server.call("extensionReload",{extension:"example.session-notes"});
     await delay(300);
     assert.equal(await one.locator('[name="example.session-notes/token"]').inputValue(),"browser-secret");
+    // A new card keeps the place of the cursor, and waits for the end of a syllable that is being composed.
+    const prefix = one.locator('[name="example.session-notes/prefix"]'), source = join(sample,"ccc-extension.json"), first = readFileSync(source,"utf8");
+    const describe = text => writeFileSync(source,first.replace(/"description": *"[^"]*"/,`"description": "${text}"`));
+    await prefix.evaluate(e => { e.focus(); e.setSelectionRange(1,1); });
+    describe("새 설명 하나");
+    await one.getByText("새 설명 하나").waitFor();
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.name,document.activeElement.selectionStart]),["example.session-notes/prefix",1]);
+    await prefix.evaluate(e => { window.composed = e; e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})); });
+    describe("새 설명 둘");
+    await until(async () => (await server.call("extensionList")).extensions[0].description === "새 설명 둘","the next version");
+    await delay(1000);
+    assert.equal(await page.evaluate(() => window.composed.isConnected),true,"the field that is being typed in stays");
+    await prefix.evaluate(e => e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+    await one.getByText("새 설명 둘").waitFor();
     await one.getByRole("button",{name:"설정 저장"}).click();
     await one.getByPlaceholder("저장됨. 바꾸려면 새 값을 입력하세요").waitFor();
     assert.equal(await page.evaluate(() => window.panel.dirty()),false);

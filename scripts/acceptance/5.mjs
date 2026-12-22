@@ -147,10 +147,9 @@ await sandbox(async t => {
     let tool;
     const used = await clause("Its panel, its command in the Git panel and its tool for a new session work next to a running shell",async () => {
         await show(shell);
-        await page.getByRole("button",{name:"Extension 화면"}).click();
-        await l(`#extra [data-extension="${board}"]`).click();
+        await t.tool(page,board);
         await boardFrame.getByText("메모 1.0.0").waitFor();
-        await l('[data-tool="git"]').click();
+        await t.tool(page,"git");
         await l('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
         await (await gitMenu()).click();
         await page.getByRole("button",{name:"실행",exact:true}).click();
@@ -486,7 +485,7 @@ await sandbox(async t => {
         assert.deepEqual([processes(),await contributed()],[[],[]]);
         await show(shell);
         await tab(board).waitFor({state:"detached"});
-        assert.equal(await page.getByRole("button",{name:"Extension 화면"}).isVisible(),false);
+        assert.equal(await l(`.tools [data-extension="${board}"]`).count(),0);
         await l('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
         // The Git panel was hidden. It reads the commands again when it is shown, which takes a moment.
         let offered = 1;
