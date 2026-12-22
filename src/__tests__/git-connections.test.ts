@@ -1,0 +1,100 @@
+import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { commandsId, commandsIn } from "../git/adapters/settings.js";
+import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+
+let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
+beforeEach(() => { box = gitSandbox(); f = box.feature(); });
+afterEach(() => box.close());
+
+const push = {kind:"push" as const,remote:"origin",target:"main"}, fetch = {kind:"fetch" as const,remote:"origin"};
+const asked = (own: [string,string][], user: [string,string][] = []) => commandsIn({own,user:new Set(user.map(([key,value]) => key + "\n" + value))});
+const keys = (own: [string,string][]) => asked(own).map(([key]) => key);
+
+it("sends the login of the user through no proxy that the repository names, before the user agreed", async () => {
+    const seen: string[] = [];
+    const proxy = createServer((req,res) => {
+        const {authorization} = req.headers;
+        seen.push(new URL(req.url!).host + " " + (authorization ? Buffer.from(authorization.slice(6),"base64").toString() : "none"));
+        res.writeHead(authorization ? 403 : 401,authorization ? {} : {"www-authenticate":"Basic realm=x"}).end();
+    });
+    await new Promise<void>(done => proxy.listen(0,"127.0.0.1",done));
+    const address = "127.0.0.1:" + (proxy.address() as AddressInfo).port;
+    try {
+        box.git("commit","-q","--allow-empty","-m","a");
+        box.git("remote","add","origin","http://git.example.invalid/me/app.git");
+        box.git("config","--global","credential.helper","!f() { echo username=me; echo password=HOST-LOGIN; }; f");
+        box.git("config","http.proxy","http://who:PROXY-LOGIN@" + address);
+        const {untrusted} = await f.status();
+        expect(untrusted?.commands).toEqual(["http.proxy = http://•••@" + address]);
+        expect((await f.preview(push)).blocked?.code).toBe("untrusted");
+        expect(await code(f.go(fetch))).toBe("untrusted");
+        expect(seen).toEqual([]);
+        // Only the login of the proxy changed. It is not shown, and still asked about.
+        box.git("config","http.proxy","http://who:OTHER@" + address);
+        expect(await code(f.api("gitTrust",{id:untrusted!.id}))).toBe("changed");
+        await f.api("gitTrust",{id:(await f.status()).untrusted!.id});
+        expect((await f.status()).untrusted).toBeUndefined();
+        // The same requests do reach the proxy once the user agreed, so silence before meant something.
+        expect(await code(f.preview(push))).toBe("remote-unreachable");
+        expect(seen).toContain("git.example.invalid me:HOST-LOGIN");
+    } finally { proxy.close(); }
+});
+
+it("asks about a connection in an included file and in a submodule, and not about one the user has as well", async () => {
+    box.git("commit","-q","--allow-empty","-m","a");
+    box.put(".git/more","[http \"https://git.example\"]\n\tsslVerify = false\n");
+    box.git("config","include.path","more");
+    expect((await f.status()).untrusted?.commands).toEqual(["http.https://git.example.sslverify = false"]);
+    box.git("config","--global","http.https://git.example.sslVerify","false");
+    expect((await f.status()).untrusted).toBeUndefined();
+    mkdirSync(join(box.root,"lib"));
+    const lib = (...args: string[]) => box.git("-C","lib",...args);
+    lib("init","-q"); lib("commit","-q","--allow-empty","-m","lib"); box.git("add","lib");
+    expect((await f.status()).untrusted).toBeUndefined();
+    lib("config","url.https://elsewhere.example/.insteadOf","https://git.example/");
+    expect((await f.status()).untrusted?.commands).toEqual(["lib: url.https://elsewhere.example/.insteadof = https://git.example/"]);
+});
+
+it("knows every setting of Git that changes where or how it connects, and leaves ordinary ones alone", () => {
+    const connecting = ["proxy","proxyauthmethod","proxysslcainfo","proxysslcert","proxysslkey","sslverify","sslcainfo","sslcapath","sslcert","sslkey","sslbackend",
+        "sslversion","sslcipherlist","schannelcheckrevoke","schannelusesslcainfo","pinnedpubkey","curloptresolve","extraheader","cookiefile","savecookies","followredirects",
+        "delegation","emptyauth","proactiveauth","useragent","a-setting-of-a-later-git"].flatMap(name => ["http." + name,"http.https://git.example/v1.0/." + name]);
+    const others = ["url.https://x.example/.insteadof","url.https://x.example/.pushinsteadof","credential.usehttppath","credential.https://git.example.username","credential.protectprotocol",
+        "credential.https://git.example.helper","core.gitproxy","core.sshcommand","core.askpass","ssh.variant","remote.origin.proxy","remote.origin.proxyauthmethod","remote.a.b.lfsurl",
+        "remote.origin.lfspushurl","lfs.url","lfs.pushurl","protocol.allow","protocol.http.allow","transfer.credentialsinurl","transfer.bundleuri","fetch.bundleuri","fetch.uriprotocols"];
+    for (const key of [...connecting,...others]) expect(keys([[key,"x"]]),key).toEqual([key]);
+    // An empty value can mean "off" or "every address".
+    for (const key of ["http.sslverify","http.proxy","url.https://x.example/.insteadof"]) expect(keys([[key,""]]),key).toEqual([key]);
+    const ordinary = ["remote.origin.url","remote.origin.fetch","branch.main.remote","core.bare","user.email","http.postbuffer","http.https://git.example.version","http.lowspeedlimit",
+        "lfs.repositoryformatversion","lfs.https://git.example/me/app.git/info/lfs.access","lfs.https://git.example.locksverify","fetch.prune","push.default","protocol.version","protocol.ext.allow","submodule.lib.url"];
+    expect(keys(ordinary.map(key => [key,"x"]))).toEqual([]);
+    expect(keys([["credential.helper",""]])).toEqual([]);
+});
+
+it("names what is asked about without any login, and tells two logins apart", () => {
+    const secret = "S3CRET", own: [string,string][] = [
+        ["http.proxy","http://me:" + secret + "@proxy.example:1"],["http.proxy","me:" + secret + "@proxy.example:2"],["http.proxy","http://me:a\\@" + secret + "@proxy.example:3"],
+        ["http.extraheader","Authorization: Basic " + secret],["http.extraheader",secret],
+        ["url.https://" + secret + "@git.example/.insteadof","https://git.example/"],["http.https://me:" + secret + "@git.example.sslverify","false"],
+        ["fetch.bundleuri","https://files.example/b?token=" + secret + "&x=1"],["credential.https://git.example.oauthclientsecret",secret],
+        ["credential.helper","!f() { echo username=me; echo \"password=" + secret + "\"; }; f"],["core.sshcommand","fetch-key https://me:" + secret + "@keys.example/"]];
+    const shown = asked(own);
+    expect(shown).toHaveLength(own.length);
+    expect(JSON.stringify(shown)).not.toContain(secret);
+    expect(shown.map(([key,value]) => key + " = " + value)).toEqual([
+        "http.proxy = http://•••@proxy.example:1","http.proxy = •••@proxy.example:2","http.proxy = http://•••@proxy.example:3",
+        "http.extraheader = Authorization: •••","http.extraheader = •••",
+        "url.https://•••@git.example/.insteadof = https://git.example/","http.https://•••@git.example.sslverify = false",
+        "fetch.bundleuri = https://files.example/b?token=•••&x=•••","credential.https://git.example.oauthclientsecret = •••",
+        "credential.helper = !f() { echo username=me; echo \"password=•••\"; }; f","core.sshcommand = fetch-key https://•••@keys.example/"]);
+    const id = (value: string) => commandsId(asked([["http.extraheader","Authorization: " + value]]));
+    expect(id("a")).not.toBe(id("b"));
+    // Whatever could run stays visible.
+    for (const command of ["!password=ls; $password","!echo password=$(touch x)","!x://a;rm@b","!echo password=`id`","!echo password=x|sh"])
+        expect(asked([["credential.helper",command]])[0][1].replace("•••","x")).toBe(command);
+    expect(asked([["credential.helper","!password=ls; $password"]])[0][1]).toContain("password=ls");
+});
