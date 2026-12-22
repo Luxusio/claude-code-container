@@ -63,7 +63,8 @@ function gitPanel({projects,events}: ReturnType<typeof client>, sessions: object
 const breaking = (script: string) => writeFileSync(at("bin/git"),`#!/bin/sh\nfor last; do :; done\ncase " $* " in *" worktree remove "*) ${script};; esac\nexec "${realGit}" "$@"\n`);
 /** Lets Git begin a removal and go on only when the returned function is called, however long the checks between take. */
 function heldRemoval() {
-    breaking(`: > "${at("reached")}"; while [ ! -f "${at("go")}" ]; do sleep 0.1; done`);
+    // It also ends with the home of a test that failed.
+    breaking(`: > "${at("reached")}"; while [ -f "${at("reached")}" ] && [ ! -f "${at("go")}" ]; do sleep 0.1; done`);
     return () => writeFileSync(at("go"),"");
 }
 
