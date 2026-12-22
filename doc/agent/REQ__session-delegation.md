@@ -238,7 +238,7 @@ that do not know an event skip it; very old ones ignored all settings then.
 
 ## Tests
 
-`agent-walk.test.ts` and `terminal-walk.test.ts` let random steps, failed saves
+`agent-walk.test.ts`, `terminal-walk.test.ts` and `operations-walk.test.ts` let random steps, failed saves
 and crashes happen in any order and check after each one that every promise
 still holds. A failure names the few steps that lead to it. The normal run
 always uses the same steps. `SEED=7 WALKS=5000 npx vitest run src/__tests__/agent-walk.test.ts`
