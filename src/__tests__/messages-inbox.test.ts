@@ -56,7 +56,7 @@ it("says that it does not know, instead of `not read`, when a fetched answer was
     const here = await first.answer("main");
     await first.hook(a.key,"/inbox",{confirm:true});
     first.host.close(a.id);
-    await vi.waitFor(async () => expect(await here()).toBe("unconfirmed"),{timeout:4000});
+    await vi.waitFor(async () => expect(await here()).toBe("unconfirmed"));
 
     // The same across a server change. An answer that nobody fetched is simply undelivered.
     const other = first.host.open("claude");
@@ -70,5 +70,5 @@ it("says that it does not know, instead of `not read`, when a fetched answer was
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     host.close(b.id); host.close(other.id); host.detach();
     const second = await server();
-    await vi.waitFor(async () => expect((await second.list()).map(n => n.state).sort()).toEqual(["unconfirmed","unconfirmed","undelivered"]),{timeout:4000});
+    await vi.waitFor(async () => expect((await second.list()).map(n => n.state).sort()).toEqual(["unconfirmed","unconfirmed","undelivered"]));
 });

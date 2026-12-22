@@ -104,4 +104,4 @@ it("lets no other file start Git", async () => {
     for (const call of calls) expect(await found(call,"src/files/adapters/x.ts"),call).toEqual(["no-restricted-syntax"]);
     for (const file of ["src/git/adapters/process.ts","src/worktree.ts"]) expect(await found(calls[0],file)).toEqual([]);
     expect(await found('spawn("gitk"); z.literal("git"); /x/.exec(git);',"src/files/adapters/x.ts")).toEqual([]);
-},60000);
+});

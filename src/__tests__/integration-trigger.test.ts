@@ -56,7 +56,7 @@ async function rule(settings: object) {
 }
 const runs = async () => (await call("automationRuns")).runs as {event: {id: string}}[];
 const trouble = async (id: string) => (await call("automationList")).rules.find((r: {id: string}) => r.id === id).trouble as string | undefined;
-const eventually = (check: () => Promise<void> | void) => vi.waitFor(check,{timeout:5000,interval:15});
+const eventually = (check: () => Promise<void> | void) => vi.waitFor(check,{interval:15});
 
 it("starts a rule that was turned on before its connection existed, and says so meanwhile", async () => {
     const id = await rule({query:"x",everySeconds:86400});

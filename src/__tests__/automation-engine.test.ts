@@ -322,7 +322,7 @@ it.skipIf(!codeSupported())("runs code with the same history, permissions and wa
     };
     expect(await bad(`export default async (ccc: any) => { try { await ccc.call("fake/write",{}) } catch {} return 1 }`)).toMatchObject({code:"not-allowed"});
     expect(write).toHaveBeenCalledTimes(3);
-},30000);
+});
 
 it("previews without a single write", async () => {
     const s = await serve();
@@ -361,4 +361,4 @@ it.skipIf(process.platform === "win32")("finds a real shell again after its star
         expect(sessions).toHaveLength(1);
         expect(s.run(run)).toMatchObject({ended:{outcome:"done"},activities:{go:{how:"reconciled",output:{session:sessions[0].id}}}});
     } finally { owner.close(); await stopOwner(home); }
-},30000);
+});

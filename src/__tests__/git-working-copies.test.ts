@@ -330,7 +330,7 @@ it("lets the hook of a new copy work in another repository, as `git worktree add
     rmSync(join(box.home,"count"),{force:true});
     box.git("worktree","add","-q","-b","plain",join(box.home,"plain"));
     expect(panel).toBe(runs());
-},60000);
+});
 
 it("says where a hook moved the new copy", async () => {
     const head = save("a","1\n");
@@ -338,7 +338,7 @@ it("says where a hook moved the new copy", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"elsewhere",head:box.git("rev-parse","elsewhere"),checkout:expect.any(String)});
     expect(done.note).toContain("post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: elsewhere " + done.head!.slice(0,8));
-},60000);
+});
 
 it("keeps a new copy without files if a filter of the user fails", async () => {
     save("a","1\n");
@@ -352,7 +352,7 @@ it("keeps a new copy without files if a filter of the user fails", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"job",head,note:expect.stringContaining("git reset --hard")});
     expect((await list()).map(w => w.branch)).toEqual(["refs/heads/main","refs/heads/job"]);
-},60000);
+});
 
 it("names no hook if Git only calls the branch of a new copy by another name", async () => {
     const head = save("a","1\n"), hook = expect.not.stringContaining("훅");
@@ -372,7 +372,7 @@ it("names no hook if Git only calls the branch of a new copy by another name", a
     expect(switched).toMatchObject({state:"done",branch:(await f.status()).branch});
     box.git("switch","-q","main");
     expect((await f.go({kind:"switch",branch:(await f.api<References>("gitReferences")).branches.find(b => b.name.startsWith("새"))!.ref})).state).toBe("done");
-},60000);
+});
 
 it("recognises a copy of a branch with a second name after a lost answer", async () => {
     const head = save("a","1\n");
@@ -383,7 +383,7 @@ it("recognises a copy of a branch with a second name after a lost answer", async
     const answer = (branch: string) => addedWorktree(repo,around,{kind:"worktree-add",from:head,branch},{path,from:head});
     expect(await answer("alias")).toMatchObject({state:"done",branch:"real"});
     expect(await answer("main")).toBeUndefined();
-},60000);
+});
 
 it("asks about the recorded commit of a submodule that no branch holds, and still refuses for one made there", async () => {
     const lib = join(box.home,"lib"), inLib = at(lib);
@@ -430,4 +430,4 @@ it("asks about the recorded commit of a submodule that no branch holds, and stil
     sub("checkout","-q",pinned);
     await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false);
-},60000);
+});

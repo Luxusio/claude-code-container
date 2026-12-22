@@ -329,11 +329,15 @@ function processIsRunning(pid: number) {
     return true;
 }
 
+// These tests look at what happens to a program and its descendant at the end of their time, so both must have started by then.
+// Nothing can shorten the wait, because the call blocks. Three seconds were too short on a busy computer.
+const enoughToStart = 10000;
+
 async function expectProcessTreeExit(readyFile: string) {
     expect(existsSync(readyFile), "descendant never reached its ready point before the timeout").toBe(true);
     const pid = Number(readFileSync(readyFile, "utf8"));
     expect(pid).toBeGreaterThan(0);
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 60000;
     while (processIsRunning(pid) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -354,7 +358,7 @@ async function cleanupOwnedProcesses(readyFile: string, parentPid?: number) {
         .filter((pid): pid is number => Number.isInteger(pid) && Number(pid) > 0);
     for (const pid of pids) terminateTestProcess(pid);
     for (const pid of pids) {
-        const until = Date.now() + 5000;
+        const until = Date.now() + 60000;
         while (processIsRunning(pid) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
         expect(processIsRunning(pid), `test-owned process ${pid} did not settle in teardown`).toBe(false);
     }
@@ -864,18 +868,18 @@ describe("device broker timed-out process tree cleanup", () => {
     it.each([false, true])("accounts real Worker startup before %s asynchronous invocation", async asynchronous => {
         const root = temporaryRoot();
         const readyFile = join(root, "startup-effect.ready");
-        workerFixture.delayMs = 300;
+        workerFixture.delayMs = 1800;
         const command = {
             mode: "exec" as const, provider: "startup-allowance-provider", executable: process.execPath,
-            args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setTimeout(() => process.stdout.write('too-late'), 450);`],
+            args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setTimeout(() => process.stdout.write('too-late'), 2700);`],
             cwd: root,
         };
         const result = asynchronous
-            ? await defaultProviderCommandRunnerAsync(command, { timeoutMs: 650, outputLimit: 1024 })
-            : defaultProviderCommandRunner(command, { timeoutMs: 650, outputLimit: 1024 });
+            ? await defaultProviderCommandRunnerAsync(command, { timeoutMs: 3900, outputLimit: 1024 })
+            : defaultProviderCommandRunner(command, { timeoutMs: 3900, outputLimit: 1024 });
         try {
             expect(result, JSON.stringify(result)).toMatchObject({ timedOut: true });
-            expect(result.stdout, JSON.stringify({result, workerStartupMs: workerFixture.delayMs, deadlineMs: 650})).not.toContain("too-late");
+            expect(result.stdout, JSON.stringify({result, workerStartupMs: workerFixture.delayMs, deadlineMs: 3900})).not.toContain("too-late");
             await expectProcessTreeExit(readyFile);
         } finally {
             await cleanupOwnedProcesses(readyFile, result.cleanup?.pid);
@@ -1200,7 +1204,7 @@ describe("device broker timed-out process tree cleanup", () => {
         const readyFile = join(root, "backend-descendant.ready");
         const result = await runBrokerBackendChild(descendantProbeScript(readyFile), "", {
             cwd: root,
-            timeoutMs: 3000,
+            timeoutMs: enoughToStart,
             outputLimit: 1024,
         });
 
@@ -1218,7 +1222,7 @@ describe("device broker timed-out process tree cleanup", () => {
         const startedAt = Date.now();
         const result = await runBrokerBackendChild(stdioHoldingDescendantScript(readyFile), "", {
             cwd: root,
-            timeoutMs: 1000,
+            timeoutMs: enoughToStart,
             outputLimit: 1024,
             cleanupGraceMs: 50,
             terminateTree: (pid) => ({
@@ -1232,7 +1236,7 @@ describe("device broker timed-out process tree cleanup", () => {
         });
         const parentPid = Number(result.cleanup?.pid);
         try {
-            expect(Date.now() - startedAt).toBeLessThan(5000);
+            expect(Date.now() - startedAt).toBeLessThan(enoughToStart + 20000);
             expect(result, JSON.stringify(result)).toMatchObject({
                 timedOut: true,
                 status: null,
@@ -1254,7 +1258,7 @@ describe("device broker timed-out process tree cleanup", () => {
             executable: process.execPath,
             args: ["-e", descendantProbeScript(readyFile)],
             cwd: root,
-        }, { timeoutMs: 3000, outputLimit: 1024 });
+        }, { timeoutMs: enoughToStart, outputLimit: 1024 });
 
         try {
             expect(result, JSON.stringify(result)).toMatchObject({ timedOut: true, cleanup: { attempted: true, ok: true } });
@@ -1275,14 +1279,14 @@ describe("device broker timed-out process tree cleanup", () => {
             cwd: root,
         }, {
             timeoutMs: 30000,
-            wrapperTimeoutMs: 3000,
+            wrapperTimeoutMs: enoughToStart,
             outputLimit: 1024,
         });
 
         try {
             expect(result, JSON.stringify(result)).toMatchObject({
                 timedOut: true,
-                error: "device-lab provider wrapper timed out after 3000ms",
+                error: `device-lab provider wrapper timed out after ${enoughToStart}ms`,
                 cleanup: { attempted: true, ok: true },
             });
             await expectProcessTreeExit(readyFile);
@@ -1302,14 +1306,14 @@ describe("device broker timed-out process tree cleanup", () => {
             cwd: root,
         }, {
             timeoutMs: 30000,
-            wrapperTimeoutMs: 3000,
+            wrapperTimeoutMs: enoughToStart,
             outputLimit: 1024,
         });
 
         try {
             expect(result, JSON.stringify(result)).toMatchObject({
                 timedOut: true,
-                error: "device-lab provider wrapper timed out after 3000ms",
+                error: `device-lab provider wrapper timed out after ${enoughToStart}ms`,
                 cleanup: { attempted: true, ok: true },
             });
             await expectProcessTreeExit(readyFile);

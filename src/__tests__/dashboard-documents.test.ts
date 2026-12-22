@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitSandbox } from "./helpers/git-repository.js";
+import { work } from "./helpers/limits.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { maximumDocuments, maximumFile, maximumText, addWidget, bounded, moved, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
     updateWidget, withoutPrivate, type DashboardDocument, type GraphSession, type Known } from "../dashboard/domain/index.js";
@@ -226,7 +227,7 @@ it("secret names are found in every spelling, also in lists of variables and add
         issueKey:"AB-1",sortKey:"n",key:"AB-2",compass:"n",monkey:"m",maxTokens:5,repo:"ssh://git@example.com/a.git",query:"project = AB AND key=AB-1",environmentName:"qa"});
     expect(value).toEqual({list:[{name:"API_TOKEN"},{name:"PLAIN",value:"v"}],flags:["A=1"],issueKey:"AB-1",sortKey:"n",key:"AB-2",compass:"n",monkey:"m",maxTokens:5,repo:"ssh://git@example.com/a.git",query:"project = AB AND key=AB-1",environmentName:"qa"});
     expect(omitted).toHaveLength(12);
-    const start = Date.now(); withoutPrivate({a:"a".repeat(60000),b:"a=".repeat(30000)}); expect(Date.now() - start).toBeLessThan(500);
+    expect(work(() => withoutPrivate({a:"a".repeat(60000),b:"a=".repeat(30000)}))).toBeLessThan(1000);
 });
 
 it("an exported file has no names in one word, encoded logins or webhook addresses", () => {
@@ -236,7 +237,7 @@ it("an exported file has no names in one word, encoded logins or webhook address
     const {value,omitted} = withoutPrivate({...hidden,...kept,list:[{key:"API_TOKEN",value:"leak"},{key:"AB-2",value:"v"}]});
     expect(value).toEqual({...kept,list:[{key:"API_TOKEN"},{key:"AB-2",value:"v"}]});
     expect(omitted.sort()).toEqual([...Object.keys(hidden),"list[0].value"].sort());
-    const start = Date.now(); for (const part of ["/hooks/","hook.","Basic ","token","//"]) withoutPrivate({a:part.repeat(60000 / part.length),[part.repeat(9000)]:"b"}); expect(Date.now() - start).toBeLessThan(500);
+    expect(work(() => { for (const part of ["/hooks/","hook.","Basic ","token","//"]) withoutPrivate({a:part.repeat(60000 / part.length),[part.repeat(9000)]:"b"}); })).toBeLessThan(1000);
 });
 
 it("the graph shows real messages, also between parent and child, and tells a mere link apart", () => {

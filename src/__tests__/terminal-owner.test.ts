@@ -122,7 +122,7 @@ local("leaves no start in doubt while an owner ends", async () => {
         await new Promise(next => setTimeout(next,round * 45));
         await start(connect());
     }
-},40000);
+});
 
 it("reports the exact range that left the buffer", () => {
     const replay = new TerminalReplay();
@@ -295,7 +295,7 @@ local("replaces a stale owner whose PID was reused, but not one that is only sil
     expect(ownerPid(home)).not.toBe(process.pid);
     expect(ownerPid(home)).not.toBe(owner);
     expect(alive(process.pid)).toBe(true);
-},40000);
+});
 
 local("ends a foreground program that ignores hangup, and exits when nothing is left", async () => {
     const client = connect();
@@ -396,7 +396,7 @@ local("becomes reachable again after its state was deleted and refuses a linked 
     const {id} = await start(client);
     const owner = ownerPid(home);
     rmSync(directory,{recursive:true});
-    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
+    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{interval:50});
     expect((await connect().call("list",{project:"a"})).sessions).toMatchObject([{id}]);
 
     const elsewhere = temporaryHome();
@@ -438,7 +438,7 @@ it.runIf(process.platform === "darwin")("holds no terminal device for a session 
     expect(devices()).toBe(1);
     await client.call("stop",{project:"a",id,client:me});
     expect(devices()).toBe(0);
-},40000);
+});
 
 local("lets the client close each connection, so that the end of a long text cannot get lost", async () => {
     // macOS reports EPIPE for the rest of a request if the owner has already answered and closed.
@@ -477,5 +477,5 @@ local("saves its list of sessions later if it could not at once", async () => {
     chmodSync(directory,0o700);
     const saved = () => (JSON.parse(readFileSync(join(directory,"sessions.json"),"utf8")) as {sessions: {id: string}[]}).sessions.map(s => s.id);
     expect(saved()).toEqual([first.id]);
-    await vi.waitFor(() => expect(saved()).toEqual([first.id,second.id]),{timeout:5000});
+    await vi.waitFor(() => expect(saved()).toEqual([first.id,second.id]));
 });

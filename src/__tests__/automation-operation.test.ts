@@ -430,7 +430,7 @@ it("does not start a rule again through a commit of its own step, and shows that
     head++;
     for (let i = 0; i < 5; i++) await look();
     expect([runsOf(s,own).length,runsOf(s,other).length,execute.mock.calls.length]).toEqual([2,4,2]);
-},60000);
+});
 
 it("starts a rule for every commit of the user that was not made while its step worked",async () => {
     let head = 1, readable = true, works = () => { /* set below */ };
@@ -464,7 +464,7 @@ it("starts a rule for every commit of the user that was not made while its step 
     expect(heads()).toEqual(["2","3","4","5","6"]);
     head = 8; await look();
     expect(heads().at(-1)).toBe("8");
-},60000);
+});
 
 it("starts no session for a run that is cancelled during the check of the account",async () => {
     let check = () => { /* set below */ };
@@ -492,7 +492,7 @@ it("does not touch queued runs while no place is free",async () => {
     s.engine.answer(ids[0],"a#1",{text:"끝"});
     await s.engine.idle();
     expect(ids.map(id => state(s,id))).toEqual(["done","answer","queued","queued","queued","queued"]);
-},60000);
+});
 
 it("removes old runs while it works, and still knows their events",async () => {
     const s = await serve({kept:{runs:4,age:0,most:2000,atOnce:50,ids:100}});
@@ -513,7 +513,7 @@ it("removes old runs while it works, and still knows their events",async () => {
     expect(s.runs.read(first)).toBeUndefined();
     expect(files.includes(first + ".json")).toBe(false);
     expect(runsOf(s,rule).every(r => r.ended?.outcome === "done")).toBe(true);
-},60000);
+});
 
 it("does not repeat a scheduled run after a restart, although a start by hand came later and old runs were removed",async () => {
     const options = {kept:{runs:4,age:0,most:2000,atOnce:50,ids:100}}, s = await serve(options);
@@ -530,7 +530,7 @@ it("does not repeat a scheduled run after a restart, although a start by hand ca
     const next = await serve(options);
     next.round(); await next.engine.idle();
     expect([runsOf(next,daily).length,execute.mock.calls.length]).toEqual([2,2]);
-},60000);
+});
 
 it("keeps a run that waited for days after its end, before runs that ended earlier",async () => {
     const kept = {runs:4,age:0,most:2000,atOnce:50,ids:100}, s = await serve({kept});
@@ -553,7 +553,7 @@ it("keeps a run that waited for days after its end, before runs that ended earli
     expect(next.runs.read(waiting)).toBeDefined();
     clock += 200000; next.round();
     expect(runsOf(next,rule)).toHaveLength(4);
-},60000);
+});
 
 it("lists a run that ended just now first, however long it waited",async () => {
     const feature = createAutomationFeature(context), run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; run: string; runs: {id: string}[]}>;
@@ -566,7 +566,7 @@ it("lists a run that ended just now first, however long it waited",async () => {
     await run("automationAnswer",{run:ids[0],wait:"a#1",text:"끝"});
     await vi.waitFor(async () => expect((await run("automationRuns",{})).runs.map(r => r.id)).toEqual([ids[0],ids[2],ids[1]]));
     feature.stop!();
-},60000);
+});
 
 it("keeps the webhook address in view, and says when the server had to change it",async () => {
     let origin = "http://127.0.0.1:1000";
@@ -593,7 +593,7 @@ it("keeps the webhook address in view, and says when the server had to change it
     expect((await run("automationWebhookMoved",{rule:id})).webhook).toEqual({url:at(2000),ready:true});
     expect(notices.size).toBe(0);
     feature.stop!();
-},60000);
+});
 
 it("does not miss an event that comes while a step is still looking",async () => {
     const s = await serve(), it = open(), list = context.sessions.list;
@@ -634,7 +634,7 @@ it.skipIf(!codeSupported())("waits for requests that the code did not wait for",
     await s.engine.idle();
     expect(status(s.run(run))).toMatchObject({status:"answer",step:"b"});
     expect(execute).toHaveBeenCalledTimes(2);
-},30000);
+});
 
 it("counts only existing rules, and keeps nothing but the ID of a deleted one",async () => {
     const s = await serve(), request = randomUUID(), value = {name:"x",project,draft:manual([step("t","transform",{big:"x".repeat(1000)})])};
@@ -647,7 +647,7 @@ it("counts only existing rules, and keeps nothing but the ID of a deleted one",a
     const saved = readFileSync(join(home,".ccc/server/automation/rules.json"),"utf8");
     expect(saved.split("xxxxxxxxxx").length).toBeLessThan(150);
     expect(JSON.parse(saved).content).toHaveLength(501);
-},60000);
+});
 
 it("applies a new limit to runs that already wait",async () => {
     const s = await serve(), steps = [step("a","ask",{question:"?"})];
@@ -676,7 +676,7 @@ it("ends the oldest failed runs when a rule fails all the time",async () => {
     await later(s,5000);
     expect(runsOf(s,rule).filter(r => !r.ended)).toHaveLength(100);
     expect(notices.size).toBe(100);
-},30000);
+});
 it("does not start a rule again through its commit in a later folder while an older look at that folder is on its way",async () => {
     const heads: Record<string,number> = {[checkout]:1,[other]:1};
     let blocked: (() => void) | undefined, block = false;
@@ -712,7 +712,7 @@ it("does not start a rule again through its commit in a later folder while an ol
     await settled(s);
     for (let i = 0; i < 5; i++) await look();
     expect([runsOf(s,rule).length,execute.mock.calls.length]).toEqual([1,1]);
-},60000);
+});
 
 it("names a session after the rule that starts it, and a run after its issue",async () => {
     const s = await serve(), begun = vi.spyOn(context.sessions,"start"), rule = enable(s,manual([shell()]),"매일 정리");
@@ -737,4 +737,4 @@ it("keeps the locks of runs out of their folder, removes files of crashed writer
     expect(runsOf(s,rule)).toHaveLength(8);
     expect(await send("0")).toBe(first);
     expect(runsOf(s,rule)).toHaveLength(8);
-},60000);
+});

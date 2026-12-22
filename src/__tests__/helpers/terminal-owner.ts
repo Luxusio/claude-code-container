@@ -11,7 +11,7 @@ export const launcher: OwnerLauncher = {command:process.execPath,
 export const temporaryHome = () => realpathSync(mkdtempSync("/tmp/ccc-t-"));
 
 export const alive = (pid: number) => { try { process.kill(pid,0); return true; } catch { return false; } };
-export async function gone(pid: number, timeout = 5000) {
+export async function gone(pid: number, timeout = 60000) {
     for (const end = Date.now() + timeout; Date.now() < end;) {
         if (!alive(pid)) return true;
         await new Promise(next => setTimeout(next,30));

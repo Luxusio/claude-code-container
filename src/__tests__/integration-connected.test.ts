@@ -264,7 +264,7 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("finds the token of an extension again after an earlier CCC wrote the settings without its place", {timeout:60000}, async () => {
+it("finds the token of an extension again after an earlier CCC wrote the settings without its place", async () => {
     let w = await serve([]);
     const folder = writeExtension(join(home,"sites"),sites(""),{id:"test.sites",name:"Sites",capabilities:["issueTrackers"]});
     const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:folder});

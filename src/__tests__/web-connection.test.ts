@@ -46,7 +46,7 @@ async function visit(page: Awaited<ReturnType<typeof serve>>) {
     return {connection,changes};
 }
 const outcome = (task: Promise<unknown>) => task.then(() => "ok",(error: {code: string}) => error.code);
-const eventually = (connection: Connection) => vi.waitFor(() => expect(connection.online()).toBe(true),{timeout:3000});
+const eventually = (connection: Connection) => vi.waitFor(() => expect(connection.online()).toBe(true));
 
 it("follows the next server to its new path, without telling it to anyone in between", async () => {
     const first = await serve();
@@ -63,7 +63,7 @@ it("follows the next server to its new path, without telling it to anyone in bet
     vi.spyOn(performance,"now").mockImplementation(() => now + 5000);
     expect(await outcome(connection.request("secret"))).toBe("offline");
     expect(await outcome(connection.reachable())).toBe("offline");
-    await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({online:false,missing:true}),{timeout:3000});
+    await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({online:false,missing:true}));
     expect(new Set(seen)).toEqual(new Set(["POST /probe"]));
     await leave();
     const next = await serve(first.address);

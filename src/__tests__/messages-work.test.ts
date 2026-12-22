@@ -74,7 +74,7 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
 }
 const work = (extra: Partial<Work> = {}): Work => ({requestId:randomUUID(),project,environment:"local",runtime:"codex",prompt:"/do AB-1; $(x)",...extra});
 
-it.skipIf(process.platform === "win32")("runs work without a parent once, in its folders, and returns the final answer", {timeout:30000}, async () => {
+it.skipIf(process.platform === "win32")("runs work without a parent once, in its folders, and returns the final answer", async () => {
     const s = await server(), request = work({folder:"sub",checkouts:[more]});
     const [first,again] = await Promise.all([s.service.start(request),s.service.start(request)]);
     expect(again).toEqual(first);
@@ -96,7 +96,7 @@ it.skipIf(process.platform === "win32")("runs work without a parent once, in its
     await expect(s.service.outcome(project,randomUUID())).rejects.toMatchObject({code:"not-found"});
 });
 
-it.skipIf(process.platform === "win32")("names work after its title, which does not make another request of it", {timeout:30000}, async () => {
+it.skipIf(process.platform === "win32")("names work after its title, which does not make another request of it", async () => {
     const s = await server(), request = work({title:"규칙 AB-1\n"}), first = await s.service.start(request);
     expect(await s.service.start({...request,title:"later"})).toEqual(first);
     await s.service.wait(project,first.session);
@@ -104,13 +104,13 @@ it.skipIf(process.platform === "win32")("names work after its title, which does 
     expect((await s.sessions.list(project)).sessions.map(x => x.title)).toEqual(["규칙 AB-1 · Codex 1","Task 2"]);
 });
 
-it.skipIf(process.platform === "win32")("keeps following and reading work across server changes, and can cancel it there", {timeout:40000}, async () => {
+it.skipIf(process.platform === "win32")("keeps following and reading work across server changes, and can cancel it there", async () => {
     const first = await server(), request = work({prompt:"hold"});
     const {session} = await first.service.start(request), other = await first.service.start(work({prompt:"hold on"}));
     const stop = new AbortController(), waiting = first.service.wait(project,session,stop.signal);
     stop.abort(new Error("enough"));
     await expect(waiting).rejects.toThrow("enough");
-    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
     first.stop();
 
     const second = await server();
@@ -137,7 +137,7 @@ it.skipIf(process.platform === "win32")("keeps following and reading work across
     expect(await fourth.service.wait(project,session)).toEqual({state:"completed"});
 });
 
-it.skipIf(process.platform === "win32")("records nothing when nothing was started, so the same request may try again", {timeout:30000}, async () => {
+it.skipIf(process.platform === "win32")("records nothing when nothing was started, so the same request may try again", async () => {
     const s = await server(), request = work();
     rmSync(join(home,"bin/codex"));
     const [a,b] = await Promise.allSettled([s.service.start(request),s.service.start(request)]);
@@ -162,7 +162,7 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
     expect(runs()).toHaveLength(before);
 });
 
-it.skipIf(process.platform === "win32")("settles the account of delegated work in every outcome", {timeout:40000}, async () => {
+it.skipIf(process.platform === "win32")("settles the account of delegated work in every outcome", async () => {
     const given: {session: string; account?: string; started: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>}[] = [];
     const accounts = {async assign({session,account}: {session: string; account?: string}) {
         const row = {session,account,started:vi.fn(),failed:vi.fn()};
@@ -204,13 +204,13 @@ it.skipIf(process.platform === "win32")("settles the account of delegated work i
     expect(given).toHaveLength(3);
 });
 
-it.skipIf(process.platform === "win32")("starts a child where its parent works, with its folders, container and profile", {timeout:40000}, async () => {
+it.skipIf(process.platform === "win32")("starts a child where its parent works, with its folders, container and profile", async () => {
     const s = await server(), open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),...extra} as never);
     const registry = s.coordinator.registry, count = runs().length;
     const parent = await open({folder:"sub",checkouts:[more],prompt:{text:"hold",mode:"terminal"}});
     const job = await registry.delegate(parent.id,{provider:"codex",task:"one",request:randomUUID()});
     const seat = await registry.delegate(parent.id,{provider:"codex",task:"hold two",mode:"terminal"});
-    await vi.waitFor(() => expect(runs()).toHaveLength(count + 3),{timeout:10000});
+    await vi.waitFor(() => expect(runs()).toHaveLength(count + 3));
     const by = (text: string) => runs().find(r => r.args.at(-1) === "Delegated task:\n" + text)!;
     for (const run of [by("one"),by("hold two")]) expect(run).toMatchObject({cwd:join(home,"app/sub"),args:expect.arrayContaining(["--add-dir=" + join(home,"lib")])});
     const refs = {checkouts:[checkout,more],cwdRef:checkout,folder:"sub",environment:"local",profile:"default",parent:parent.id};
@@ -225,14 +225,14 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
 
     const box = await open({environment:"docker",profile:"work",prompt:{text:"hold box",mode:"terminal"}});
     const inside = await registry.delegate(box.id,{provider:"codex",task:"three"});
-    await vi.waitFor(() => expect(by("three")).toBeDefined(),{timeout:10000});
+    await vi.waitFor(() => expect(by("three")).toBeDefined());
     expect(by("three").env).toMatchObject({[preparedContainerVariable]:"c".repeat(64),CCC_PROFILE:"work"});
     expect(await listed(inside)).toMatchObject({refs:{environment:"docker",profile:"work",parent:box.id}});
     expect(alive(parent.pid)).toBe(true);
     writeFileSync(join(home,"go"),"");
 });
 
-it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", {timeout:40000}, async () => {
+it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", async () => {
     let s = await server();
     const listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.source,x.state]);
     const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,
@@ -262,7 +262,7 @@ it.skipIf(process.platform === "win32")("no longer lists an agent whose session 
     expect(await listed()).toEqual(rest);
 });
 
-it.skipIf(process.platform === "win32")("forgets agents that were lost with the terminal owner once the list is full", {timeout:90000}, async () => {
+it.skipIf(process.platform === "win32")("forgets agents that were lost with the terminal owner once the list is full", async () => {
     let s = await server();
     const start = (extra: object) => s.sessions.start({project,environment:"local",runtime:"shell",client:s.client,cols:80,rows:24,
         requestId:randomUUID(),...extra});
@@ -270,14 +270,14 @@ it.skipIf(process.platform === "win32")("forgets agents that were lost with the 
     const busy = async () => (await busySessions({projects:nativeProjects(),sessions:s.sessions} as never)(project)).length;
     const lost = await start({runtime:"codex",prompt:{text:"hold terminal",mode:"terminal"}});
     const job = (await s.service.start(work({prompt:"hold job"}))).session;
-    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
     // A crash of the owner, as after a restart of the computer.
     process.kill(ownerPid(home)!,"SIGKILL");
     for (const {pid} of runs()) {
         if (alive(pid)) process.kill(pid,"SIGKILL");
         expect(await gone(pid)).toBe(true);
     }
-    await vi.waitFor(() => expect(s.coordinator.registry.list().map(a => a.phase)).toEqual(["unknown","unknown"]),{timeout:10000});
+    await vi.waitFor(() => expect(s.coordinator.registry.list().map(a => a.phase)).toEqual(["unknown","unknown"]));
     // Only jobs start now, and no page asks for the list.
     for (let i = 0; i < 16; i++) await s.service.wait(project,(await s.service.start(work({prompt:"job " + i}))).session);
     for (let i = 0; i < 16; i++) {
@@ -298,7 +298,7 @@ it.skipIf(process.platform === "win32")("forgets agents that were lost with the 
     expect(await s.service.outcome(project,job)).toMatchObject({state:"unknown"});
 });
 
-it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until the user removes it, and no start that never happened", {timeout:40000}, async () => {
+it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until the user removes it, and no start that never happened", async () => {
     let unanswered = false;
     const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
         if (method === "start" && unanswered) throw new TerminalError("unconfirmed","no answer");
@@ -317,13 +317,13 @@ it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until th
     const start = s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID()});
     await expect(start).rejects.toMatchObject({code:"unconfirmed"});
     expect(await listed()).toHaveLength(1);
-    await vi.waitFor(async () => expect(await listed()).toEqual([]),{timeout:15000,interval:200});
+    await vi.waitFor(async () => expect(await listed()).toEqual([]),{interval:200});
     const {session} = await s.service.start(work());
     expect(await s.service.wait(project,session)).toMatchObject({state:"unknown"});
     expect(await listed()).toEqual([[session,"exited"]]);
 });
 
-it.skipIf(process.platform === "win32")("starts a child where its parent worked, also after the terminal owner forgot that one", {timeout:60000}, async () => {
+it.skipIf(process.platform === "win32")("starts a child where its parent worked, also after the terminal owner forgot that one", async () => {
     let s = await server();
     const open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"},...extra} as never);
     const end = async (id: string) => {
@@ -331,7 +331,7 @@ it.skipIf(process.platform === "win32")("starts a child where its parent worked,
         await s.owner.call("forget",{project,id});
         await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.some(x => x.id === id)).toBe(false));
     };
-    const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; },{timeout:10000});
+    const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; });
     const adopt = (parent: string, task: string, mode: "job" | "terminal" = "job") => s.coordinator.registry.adopt(parent,{provider:"codex",task,mode});
     const local = await open({checkout:more,checkouts:[checkout]}), box = await open({checkout:more,environment:"docker",profile:"work"});
     await end(local.id); await end(box.id);
@@ -365,7 +365,7 @@ it.skipIf(process.platform === "win32")("starts a child where its parent worked,
     writeFileSync(join(home,"go"),"");
 });
 
-it.skipIf(process.platform === "win32")("follows and cancels work whose start was not confirmed", {timeout:60000}, async () => {
+it.skipIf(process.platform === "win32")("follows and cancels work whose start was not confirmed", async () => {
     let lost = true;
     const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
         const value = await owner.call(method as "start",params,launch);
@@ -373,7 +373,7 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
         return value;
     }}) as unknown as OwnerClient);
     const first = await s.service.start(work({prompt:"hold a"})), second = await s.service.start(work({prompt:"hold b"}));
-    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
     expect(await s.service.outcome(project,first.session)).toEqual({state:"running"});
     const pid = (text: string) => runs().find(r => r.args.at(-1) === text)!.pid;
     await s.service.cancel(project,first.session);
@@ -382,7 +382,7 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
     // Work that an earlier server gave up although it runs.
     lost = false;
     const third = await s.service.start(work({prompt:"hold c"}));
-    await vi.waitFor(() => expect(runs()).toHaveLength(3),{timeout:10000});
+    await vi.waitFor(() => expect(runs()).toHaveLength(3));
     s.stop();
     const saved = readCoordinator(project)!, given = new Set([second.session,third.session]);
     saveCoordinator(project,{...saved,sessions:saved.sessions.map(x => given.has(x.id) ? {...x,phase:"unknown" as const} : x)});
@@ -391,13 +391,13 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
     await next.service.cancel(project,second.session);
     expect(await gone(pid("hold b"))).toBe(true);
     writeFileSync(join(home,"go"),"");
-    await vi.waitFor(async () => expect(await next.service.outcome(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"}),{timeout:10000});
+    await vi.waitFor(async () => expect(await next.service.outcome(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"}));
     await next.service.cancel(project,third.session); // over: its answer stays readable
     next.stop();
     expect(await (await server()).service.wait(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"});
 });
 
-it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", {timeout:30000}, async () => {
+it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", async () => {
     vi.stubEnv("CCC_PROFILE","work");
     const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
     const {session} = await s.service.start(work());

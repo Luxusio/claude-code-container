@@ -68,21 +68,21 @@ function start(extra: Partial<StartSession> = {}) {
     return sessions.start({project,environment:"docker",runtime:"codex",profile:"work",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
 }
 
-it("settles the count of a start that nobody confirmed", {timeout:20000}, async () => {
+it("settles the count of a start that nobody confirmed", async () => {
     await connect();
     confirm = "never";
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
     expect(accountsInUse("codex")).toHaveLength(1);
-    await vi.waitFor(() => expect(accountsInUse("codex")).toEqual([]),{timeout:12000});
+    await vi.waitFor(() => expect(accountsInUse("codex")).toEqual([]));
     confirm = "late";
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
     const {id} = open.at(-1)!;
     // From here on the process of the session counts, not this server.
-    await vi.waitFor(() => { releaseSession("codex",id); expect(accountsInUse("codex")).toEqual([]); },{timeout:5000});
+    await vi.waitFor(() => { releaseSession("codex",id); expect(accountsInUse("codex")).toEqual([]); });
     expect(context.services.accounts!.accountOf(id)?.label).toBe("office");
 });
 
-it("settles delegated work in the same way", {timeout:20000}, async () => {
+it("settles delegated work in the same way", async () => {
     const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}},
         refs:{checkouts:[],cwdRef:randomUUID(),environment:"docker",profile:"work",runtime:"codex",origin:"agent"}}) as never;
     confirm = "late";
@@ -92,7 +92,7 @@ it("settles delegated work in the same way", {timeout:20000}, async () => {
     expect(finish).not.toHaveBeenCalled();
     confirm = "never";
     delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
-    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)),{timeout:12000});
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)));
     expect(opened).toHaveBeenLastCalledWith();
 });
 

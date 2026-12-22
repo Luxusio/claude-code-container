@@ -287,9 +287,9 @@ it("does not hold up a start with one account for the renewal of another", async
     expect((await assign())!.label).toBe("personal");
     // The renewal has no answer yet. It goes on for the next start.
     release();
-    await vi.waitFor(async () => expect((await list()).accounts[1].expired).toBeUndefined(),{timeout:12000});
+    await vi.waitFor(async () => expect((await list()).accounts[1].expired).toBeUndefined());
     expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
-}, 30000);
+});
 
 it("lets the user sign in to the profile again and uses the new login only after a look at it", async () => {
     const {company} = await two();
@@ -365,7 +365,7 @@ it("puts back a login that was still held although nothing uses it", async () =>
 });
 
 const heldFile = (profile: string) => { try { return JSON.parse(readFileSync(join(home,".ccc/server/account/logins",profile,"auth.json"),"utf8")).tokens as Record<string,string>; } catch { return undefined; } };
-it("puts back every unused login it can, and a busy one as soon as its renewal is over", {timeout:20000}, async () => {
+it("puts back every unused login it can, and a busy one as soon as its renewal is over", async () => {
     for (const [profile,account] of [["a1","A"],["b2","B"]]) {
         createProfile(profile);
         logins.codex(profile,account,Date.now() + hour);
@@ -375,13 +375,13 @@ it("puts back every unused login it can, and a busy one as soon as its renewal i
     takeLogin("a1",loginIdentity("A","A"));
     const release = logins.hold();
     const renewing = service.assign({session:randomUUID(),profile:"a1",runtime:"codex"});
-    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:5000});
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1));
     rmSync(join(home,".ccc/server/account/connections.json"));
     await feature.start!();
     expect([heldFile("a1")?.account_id,heldFile("b2"),profileFile("b2")?.refresh_token]).toEqual(["A",undefined,expect.stringMatching(/^refresh-/)]);
     release();
     await renewing;
-    await vi.waitFor(() => expect(heldFile("a1")).toBeUndefined(),{timeout:5000});
+    await vi.waitFor(() => expect(heldFile("a1")).toBeUndefined());
     // The renewed one, not the one that was used up.
     expect(profileFile("a1")?.refresh_token).toMatch(/^refresh-/);
     expect(logins.refreshes).toMatchObject([{accepted:true}]);
@@ -435,12 +435,12 @@ it("connects the held login again next to an API key and does not announce its l
     expect((await assign())!.label).toBe("company");
 });
 
-it("says that the held login is being renewed when another sign-in should take its place, and takes it afterwards", {timeout:20000}, async () => {
+it("says that the held login is being renewed when another sign-in should take its place, and takes it afterwards", async () => {
     createProfile("work");
     logins.codex("work","A",Date.now() + 60_000);
     await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
     const release = logins.hold(), renewing = assign();
-    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:10000,interval:10});
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{interval:10});
     logins.codex("work","B",Date.now() + hour);
     const change = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"next"};
     const {body:{stamp}} = await request("accountPreview",{change});
