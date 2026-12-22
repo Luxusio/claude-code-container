@@ -154,10 +154,12 @@ describe('getContainerName', () => {
 describe('workspace removal lifecycle lock', () => {
   it('keeps the final session check and removal in one critical section', () => {
     let insideLock = false
-    const lifecycleLock = vi.fn((_projectId: string, operation: () => string) => {
+    const locked = vi.fn()
+    const lifecycleLock = <T>(projectId: string, operation: () => T) => {
+      locked(projectId, operation)
       insideLock = true
       try { return operation() } finally { insideLock = false }
-    })
+    }
     const activeSessions = vi.fn(() => {
       expect(insideLock).toBe(true)
       return []
@@ -168,14 +170,14 @@ describe('workspace removal lifecycle lock', () => {
     })
 
     expect(withWorkspaceRemovalLifecycleLock('project-id', false, removal, lifecycleLock, activeSessions)).toBe('removed')
-    expect(lifecycleLock).toHaveBeenCalledWith('project-id', expect.any(Function))
+    expect(locked).toHaveBeenCalledWith('project-id', expect.any(Function))
     expect(removal).toHaveBeenCalledOnce()
     expect(insideLock).toBe(false)
   })
 
   it('blocks removal when any session ownership claim appears at the final locked check', () => {
     const removal = vi.fn()
-    const lifecycleLock = (_projectId: string, operation: () => unknown) => operation()
+    const lifecycleLock = <T>(_projectId: string, operation: () => T) => operation()
     const activeSessions = () => ['new-session.lock']
 
     expect(() => withWorkspaceRemovalLifecycleLock('project-id', false, removal, lifecycleLock, activeSessions))
@@ -184,7 +186,7 @@ describe('workspace removal lifecycle lock', () => {
   })
 
   it('uses the project-family ownership-claim query before removal', () => {
-    const lifecycleLock = (_projectId: string, operation: () => unknown) => operation()
+    const lifecycleLock = <T>(_projectId: string, operation: () => T) => operation()
     const activeSessions = vi.fn(() => [
       'project-id--base.lock',
       'project-id--p--work--profile.lock',
@@ -203,7 +205,7 @@ describe('workspace removal lifecycle lock', () => {
   })
 
   it('allows explicit force removal after observing base and profile sessions under the lock', () => {
-    const lifecycleLock = (_projectId: string, operation: () => string) => operation()
+    const lifecycleLock = <T>(_projectId: string, operation: () => T) => operation()
     const activeSessions = vi.fn(() => [
       'project-id--base.lock',
       'project-id--p--work--profile.lock',
@@ -226,11 +228,13 @@ describe('worktree session registration', () => {
   it('checks workspace readiness before creating the session inside one family critical section', () => {
     let insideLock = false
     const sequence: string[] = []
-    const familyLock = vi.fn((_projectId: string, operation: () => string) => {
+    const locked = vi.fn()
+    const familyLock = <T>(projectId: string, operation: () => T) => {
+      locked(projectId, operation)
       insideLock = true
       sequence.push('family lock')
       try { return operation() } finally { insideLock = false }
-    })
+    }
     const workspaceGuard = vi.fn(() => {
       expect(insideLock).toBe(true)
       sequence.push('workspace ready')
@@ -250,7 +254,7 @@ describe('worktree session registration', () => {
       lockCreator,
       '/projects/repo',
     )).toBe('/locks/worktree.lock')
-    expect(familyLock).toHaveBeenCalledWith('worktree-id', expect.any(Function))
+    expect(locked).toHaveBeenCalledWith('worktree-id', expect.any(Function))
     expect(workspaceGuard).toHaveBeenCalledOnce()
     expect(workspaceGuard).toHaveBeenCalledWith(
       '/projects/repo--feature',
@@ -264,7 +268,7 @@ describe('worktree session registration', () => {
   })
 
   it('does not create a session after removal wins and the workspace disappears', () => {
-    const familyLock = (_projectId: string, operation: () => string) => operation()
+    const familyLock = <T>(_projectId: string, operation: () => T) => operation()
     const lockCreator = vi.fn(() => '/locks/worktree.lock')
     const workspaceGuard = () => {
       throw new Error('Workspace no longer exists')
@@ -289,11 +293,13 @@ describe('worktree session registration', () => {
       sequence.push('operation')
       return 'stopped'
     })
-    const familyLock = vi.fn((_projectId: string, callback: () => string) => {
+    const locked = vi.fn()
+    const familyLock = <T>(projectId: string, callback: () => T) => {
+      locked(projectId, callback)
       insideLock = true
       sequence.push('family lock')
       try { return callback() } finally { insideLock = false }
-    })
+    }
     const workspaceGuard = vi.fn(() => {
       expect(insideLock).toBe(true)
       sequence.push('workspace ready')
@@ -306,7 +312,7 @@ describe('worktree session registration', () => {
       workspaceGuard,
       '/projects/repo',
     )).toBe('stopped')
-    expect(familyLock).toHaveBeenCalledWith(getProjectId('/projects/repo--feature'), expect.any(Function))
+    expect(locked).toHaveBeenCalledWith(getProjectId('/projects/repo--feature'), expect.any(Function))
     expect(workspaceGuard).toHaveBeenCalledOnce()
     expect(workspaceGuard).toHaveBeenCalledWith(
       '/projects/repo--feature',
@@ -321,7 +327,7 @@ describe('worktree session registration', () => {
 
   it('does not run stop or container-only removal after the final readiness check fails', () => {
     const operation = vi.fn()
-    const familyLock = (_projectId: string, callback: () => unknown) => callback()
+    const familyLock = <T>(_projectId: string, callback: () => T) => callback()
 
     expect(() => runWorktreeLifecycleOperation(
       '/projects/repo--feature',
@@ -503,7 +509,7 @@ describe('workspace profile container discovery', () => {
     const base = getContainerName(workspace)
     const discovered = [base, `${base}--p--work`, `${base}--p--ci`]
     const listContainers = vi.fn(() => discovered)
-    const removeContainer = vi.fn(() => true)
+    const removeContainer = vi.fn((_name: string, _path: string) => true)
 
     expect(removeWorkspaceContainers(workspace, listContainers, removeContainer)).toEqual(discovered)
     expect(removeContainer.mock.calls.map(([name]) => name)).toEqual(discovered)
@@ -672,12 +678,6 @@ describe('container locale and timezone defaults', () => {
         process.env.TZ = originalTz
       }
     }
-  })
-
-  it('TZ fallback chain ends at UTC', () => {
-    // Simulates the full fallback: no env.TZ, no Intl result
-    const hostTz = undefined || undefined || 'UTC'
-    expect(hostTz).toBe('UTC')
   })
 
   it('LC_TERMINAL and LC_TERMINAL_VERSION remain excluded (iTerm-specific)', () => {

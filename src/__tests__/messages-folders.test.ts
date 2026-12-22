@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => box.close());
 
-const start = (checkout: string, folder?: string, of = project) => sessions.start({project:of,checkout,folder,environment:"local",runtime:"shell",
+const start = (checkout: string, folder?: string, of = project) => sessions.start({project:of,checkout,folder,environment:"local",runtime:"shell",origin:"user",
     client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 const context = () => ({projects,sessions,events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report() {},
     holdFolder:sessions.holdFolder}) as unknown as FeatureContext;

@@ -46,7 +46,7 @@ describe("the container of a new session", () => {
 });
 
 describe("a changed setting", () => {
-    const settings = (seconds: number, defaultTool = "claude") => ({defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
+    const settings = (seconds: number, defaultTool = "claude") => ({version:1 as const,defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
     it("keeps what another window changed meanwhile", async () => {
         let current = settings(10), other = true;
         const request = vi.fn(async (action: string, params?: {candidate: typeof current; expected: typeof current}) => {

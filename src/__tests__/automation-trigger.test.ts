@@ -12,6 +12,7 @@ import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { NewNotice } from "../server/presentation/services.js";
 import type { TerminalErrorCode } from "../terminal/domain/session.js";
+import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real engine, storage and rules. Stand-ins: the extension `fake`, the sessions and the Inbox. */
@@ -39,10 +40,10 @@ beforeEach(() => {
             settings:[{id:"url",key:"url",title:"주소",type:"text"},{id:"token",key:"token",title:"토큰",type:"secret"}]});
     };
     change();
-    context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
+    context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:() => list()} as never,
         services:{extensions,inbox:{raise(n) { notices.set(n.key,n); return n.key; },
-            close(key) { notices.delete(key); },onAnswer() { /* nobody answers */ }}}} as FeatureContext;
+            close(key) { notices.delete(key); },onAnswer() { /* nobody answers */ }}}};
 });
 afterEach(async () => {
     for (const s of servers.splice(0)) {

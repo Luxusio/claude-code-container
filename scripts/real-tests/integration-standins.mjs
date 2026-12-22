@@ -4,6 +4,16 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 
+/**
+ * @typedef {{method: string, path: string, query: URLSearchParams, body: any}} Seen
+ * @typedef {{match: string, status?: number, headers?: Record<string, string>, body?: unknown, delay?: number, lose?: boolean}} Fault
+ * @typedef {{url: string, server: import("node:http").Server, close(): void, requests: Seen[], faults: Fault[], endless?: boolean}} Service
+ * @typedef {{key: string, title?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[]}} JiraIssue
+ * @typedef {{number: number, title: string, repository: string, [field: string]: unknown}} GithubIssue
+ * @typedef {{title: string, iid?: number, id?: number, moved_to_id?: number | null, [field: string]: unknown}} GitlabIssue
+ * @typedef {{state: string, source: string, target: string, title?: string, merged?: boolean, number?: number, iid?: number}} Merge
+ */
+/** @returns {Promise<Service>} */
 async function serve(handle, accepts) {
     const state = {requests:[],faults:[]};
     const server = createServer(async (req,res) => {
@@ -28,7 +38,9 @@ async function serve(handle, accepts) {
     return state;
 }
 
-/** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues, or `page`. */
+/** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues, or `page`.
+ * @param {string} token @param {JiraIssue[]} issues @param {boolean} [cloud]
+ * @returns {Promise<Service & {issues: JiraIssue[], page?: number}>} */
 export async function jira(token, issues, cloud = false) {
     const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,status:{name:"Open"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
         customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
@@ -50,7 +62,9 @@ export async function jira(token, issues, cloud = false) {
     return state;
 }
 
-/** GitHub as an Enterprise server: the API is under /api/v3. */
+/** GitHub as an Enterprise server: the API is under /api/v3.
+ * @param {string} token
+ * @returns {Promise<Service & {issues: GithubIssue[], merges: Merge[], moved: Record<string, {id: number, repository: string, number: number}>}>} */
 export async function github(token) {
     const state = await serve(({method,path,query,body,origin},send) => {
         const p = path.replace(/^\/api\/v3/,"");
@@ -80,6 +94,8 @@ export async function github(token) {
     return Object.assign(state,{issues:[],merges:[],moved:{}});
 }
 
+/** @param {string} token
+ * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], fresh?: boolean}>} */
 export async function gitlab(token) {
     const state = await serve(({method,path,query,body},send) => {
         const p = path.replace(/^\/api\/v4/,"");

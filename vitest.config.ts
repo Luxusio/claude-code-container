@@ -88,7 +88,7 @@ export default defineConfig({
             ],
         } : { include }),
         globals: true,
-        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs'],
+        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-home-guard.cjs'],
         maxWorkers,
         testTimeout: 30000,
         hookTimeout: 60000,

@@ -84,7 +84,7 @@ local("shows the server, announces an update and holds it for the session that b
         for (let i = 0; i < 2; i++) await expect(ask("systemRestart",{requestId})).rejects.toMatchObject({code:"held"});
         await expect(ask("systemRestart",{requestId:randomUUID()})).rejects.toMatchObject({details:{reason:"sessions",sessions:live}});
         // Answering the notice asks the same question and explains itself in the Inbox.
-        await answers[0]({notice:"n",id:"a",choice:"restart"});
+        await answers[0]({notice:"n",id:"a",choice:"restart"},() => undefined);
         expect(raised[1]).toMatchObject({key:"system-update",choices:[{id:"restart"}]});
         expect(raised[1].text).toContain("- " + project.name + " · Shell 1");
         ready = {release:"1.0.0",owner:"reachable",state:"newer"};

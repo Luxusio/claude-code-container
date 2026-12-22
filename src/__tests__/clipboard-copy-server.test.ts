@@ -84,7 +84,7 @@ beforeEach(async () => {
         return proc;
     });
     adapter.spawnSync.mockImplementation((_cmd: string, args: string[]) => {
-        let stdout = Buffer.alloc(0);
+        let stdout: Buffer = Buffer.alloc(0);
         if (args.includes("TARGETS")) stdout = Buffer.from(nativeImage ? "image/png\n" : "UTF8_STRING\n");
         else if (args.includes("-t")) stdout = nativeImage ?? Buffer.alloc(0);
         else if (args.includes("-o")) stdout = nativeText;

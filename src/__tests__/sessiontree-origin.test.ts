@@ -34,6 +34,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     // What the schema of an owner of the version before origins answers, before it starts anything.
     if (earlier && ("origin" in params.refs || "forkOf" in params.refs)) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
+    if (!id) throw new Error("Nobody could find a start without an ID again.");
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
     return session;

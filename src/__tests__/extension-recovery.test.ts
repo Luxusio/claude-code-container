@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StepContext } from "@ccc/extension-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copies } from "../extension/adapters/copies.js";
 import { extensionHost } from "../extension/adapters/host.js";
@@ -27,7 +28,8 @@ afterEach(async () => {
     rmSync(home,{recursive:true,force:true});
 });
 const pause = (milliseconds: number) => new Promise(next => setTimeout(next,milliseconds));
-const context = (more: object = {}) => ({run:"r",step:"s",requestId:"q",settings:{},signal:new AbortController().signal,call:async () => undefined,...more});
+const context = (more: Partial<StepContext> = {}): StepContext => ({run:"r",step:"s",requestId:"q",settings:{},signal:new AbortController().signal,
+    call:async () => { throw new Error("No operation of CCC is expected."); },...more});
 const code = (body: string, version = "a") => `import * as fs from "node:fs";
 export function activate(context) {
     context.register("queries",{id:"who",run:async () => ({pid:process.pid,version:${JSON.stringify(version)},settings:{...context.settings}})});
@@ -374,8 +376,8 @@ it("files written by relative path stay apart from the copy, across a crash, a r
 });
 
 /** A process that speaks the protocol itself, so that the order of its messages is exact. */
-function rawHost(script: string, events: Partial<Parameters<typeof extensionHost>[0]["events"]> = {}) {
-    const quiet = {contributions:vi.fn(),problem:vi.fn(),gaveUp:vi.fn(),idle:vi.fn(),...events};
+function rawHost(script: string) {
+    const quiet = {contributions:vi.fn(),problem:vi.fn(),gaveUp:vi.fn(),idle:vi.fn()};
     const host = extensionHost({directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],prepare:async () => undefined,admit:items => items,
         call:async () => null,events:quiet,limits:{...defaultLimits,grace:200},
         launcher:{command:process.execPath,args:["-e",`const pipe = new (require("node:net").Socket)({fd:3}); pipe.on("error",() => {}); pipe.on("close",() => process.exit()); pipe.resume();
@@ -576,8 +578,8 @@ it("names a session after the runtime of the extension", async () => {
     const s = server(), projects = nativeProjects(), {project} = projects.open(home);
     await s.connect(writeExtension(join(home,"one"),code(`context.register("runtimes",{id:"psql",title:"DB 콘솔",command:async () => ({argv:["/bin/sh"]})});`),{capabilities:["queries","runtimes"],permissions:["session.provide"]}));
     const call = vi.fn(async (_name: string, input: unknown) => _name === "list" ? {sessions:[]} : requests.start.parse(input));
-    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,extended:request => extendedCommand(s.service,request)});
-    expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
+    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,host:async () => { throw new Error("no agents here"); },extended:request => extendedCommand(s.service,request)});
+    expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
 });
 
 it("reports a full disk and an error in CCC under their own names, and only failures of the extension as such", async () => {

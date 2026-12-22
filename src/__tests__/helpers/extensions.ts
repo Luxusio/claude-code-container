@@ -42,7 +42,7 @@ export function serverWith(limits: Partial<Limits> = {}, live: {id: string; stat
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "http://127.0.0.1:1",report} as unknown as FeatureContext;
     const feature = extensionFeature({launcher:extensionLauncher,limits:{grace:1500,restart:[100,300,900],...limits}})(context);
     const handle = sessionApi({projects,owner:{} as never,sessions:sessions as never,events,features:[feature],changed:async () => undefined});
-    const call = async (action: string, params: object = {}) => { const {status,body} = await handle({action,...params}); return {status,...body as {code?: string; message?: string; extensions: Listed[]; [key: string]: unknown}}; };
+    const call = async (action: string, params: object = {}) => { const {status,body} = await handle({action,...params}); return {status,...body as {code?: string; message?: string; value?: unknown; extensions: Listed[]}}; };
     const list = async () => (await call("extensionList")).extensions;
     const find = async (id: string) => (await list()).find(e => e.id === id)!;
     async function connect(path: string) {

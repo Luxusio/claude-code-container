@@ -306,7 +306,7 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
 
 it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", {timeout:30000}, async () => {
     vi.stubEnv("CCC_PROFILE","work");
-    const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
+    const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,origin:"user" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
     const {session} = await s.service.start(work());
     expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
     const opened = await s.sessions.start(request);

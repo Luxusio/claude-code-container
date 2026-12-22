@@ -19,7 +19,7 @@ function world() {
         state.connected.add(checkout);
         return {repository:r.repository,checkout,branch,base:r.base};
     }));
-    const open = vi.fn(async (requestId: string) => { const id = "session-" + ++count; state.sessions?.push({id,requestId,state:"running"}); return id; });
+    const open = vi.fn<StartPorts["open"]>(async requestId => { const id = "session-" + ++count; state.sessions?.push({id,requestId,state:"running"}); return id; });
     const continued = vi.fn(async (_plan: unknown, _branch: string) => ({checkouts:[] as PreparedCheckout[],existing:[] as string[]}));
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
@@ -302,7 +302,7 @@ it("keeps issues that the user queued while something is not ready, also when th
     for (const n of [1,2,3,4]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
     let ready = false;
     const open = w.open.getMockImplementation()!;
-    w.open.mockImplementation(async id => { if (!ready) throw refused("remote-unreachable"); return open(id); });
+    w.open.mockImplementation(async (...start) => { if (!ready) throw refused("remote-unreachable"); return open(...start); });
     w.state.sessions![0].state = "ended";
     await w.starter.pump();
     await w.settled();

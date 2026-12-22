@@ -47,7 +47,7 @@ function apiOf(sessions: ReturnType<typeof createSessions>) {
     const handle = sessionApi({projects,owner,sessions,events:createEvents(Date.now,vi.fn()),changed:async () => undefined});
     return async (action: string, params: object) => (await handle({action,...params})).body as Record<string,unknown> & {id: string; code?: string; message: string; sessions: {id: string}[]};
 }
-const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID(),...more});
+const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:80,rows:24,requestId:randomUUID(),...more});
 async function endOwner() {
     const pid = ownerPid(home)!;
     process.kill(pid,"SIGKILL");
@@ -63,7 +63,7 @@ local("opens a session although the list of the earlier ones cannot be read, and
         damage();
         const kept = readdirSync(join(home,".ccc/server/pty")).filter(name => name.endsWith(".unreadable")).length;
         expect(await call("sessionList",{project})).toMatchObject({code:"state-unreadable",message:expect.stringContaining(journal())});
-        const next = await call("sessionStart",{...shell()});
+        const {origin:_origin,...asked} = shell(), next = await call("sessionStart",asked); // The page cannot state who asked.
         expect(next).toMatchObject({state:"running"});
         expect((await call("sessionList",{project})).sessions.map(s => s.id)).toEqual([next.id]);
         // The evidence of the earlier sessions is kept.

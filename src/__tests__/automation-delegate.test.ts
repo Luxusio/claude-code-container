@@ -12,6 +12,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { DelegationService, NewNotice, Work, WorkOutcome } from "../server/presentation/services.js";
+import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real engine, storage and rules. Stand-ins: the delegation service with its jobs, sessions, accounts, environments and Inbox. */
@@ -44,7 +45,7 @@ beforeEach(() => {
         },
         find:async (_p,requestId) => jobs.find(j => j.work.requestId === requestId)?.id,outcome:(...args) => lookup(...args),wait:() => Promise.reject(new Error("A run must not hold a wait.")),
         async cancel(_p,id) { cancelled.push(id); const job = jobs.find(j => j.id === id)!; if (job.outcome.state === "running") end(job,{state:"cancelled"}); }};
-    context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
+    context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,...(j.outcome.state === "running" ? {state:"running",createdAt:j.at} : {state:"exited"}),refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,
         services:{extensions:localRegistry(),delegation,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer() { /* not needed */ }}}};
 });

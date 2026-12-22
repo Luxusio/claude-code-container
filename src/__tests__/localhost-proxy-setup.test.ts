@@ -103,7 +103,7 @@ describe('setupLocalhostProxy (post-entrypoint verification layer)', () => {
         setupLocalhostProxy('test-container');
 
         expect(warnSpy).toHaveBeenCalled();
-        const messages = warnSpy.mock.calls.map((c) => c[0] as string).join('\n');
+        const messages = warnSpy.mock.calls.map((c: unknown[]) => c[0] as string).join('\n');
         expect(messages).toMatch(/proxy daemon not detected/i);
         expect(messages).toContain('docker logs test-container');
     });

@@ -92,7 +92,7 @@ function world(): World {
         if (record && record.meaning !== ask.meaning) return void expect(answer?.code,"another meaning of " + id).toBe("conflict");
         const known = fact !== undefined && fact !== "unclear" && (record?.state !== "started" || record.executor?.pid === server.pid);
         if (known && "result" in fact) return void expect([value,answer?.code],"the answer about " + id + ", which is done").toEqual([fact.result,undefined]);
-        if (known) return void expect(answer,"the answer about " + id + ", which was refused").toMatchObject(fact.refusal);
+        if (known && "refusal" in fact) return void expect(answer,"the answer about " + id + ", which was refused").toMatchObject(fact.refusal);
         if (!answer) return void expect(value,id + " is reported as done").toBe(effects.get(id) ?? "nothing happened");
         if (answer.kind !== "unsure" && !answer.uncertain) {
             return void expect([answer.code,record],id + " is reported as failed").toEqual(["disk",undefined]);

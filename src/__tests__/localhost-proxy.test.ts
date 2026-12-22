@@ -33,7 +33,7 @@ function sendAndReceive(port: number, data: string, timeout = 500): Promise<stri
 // non-listening allocation while exercising real kernel refusals.
 function refuseFixturePorts() {
     const createConnection = nativeNet.createConnection
-    vi.spyOn(nativeNet, 'createConnection').mockImplementation(((...args: Parameters<typeof net.createConnection>) => {
+    vi.spyOn(nativeNet, 'createConnection').mockImplementation(((...args: [options: net.NetConnectOpts | number | string, ...rest: unknown[]]) => {
         const options = args[0]
         if (typeof options === 'object' && 'host' in options && options.host === '127.0.0.2'
             && 'port' in options && (options.port === 1 || options.port === 2)) {

@@ -61,7 +61,7 @@ function world(services: Services = {}) {
 }
 const mapping = (match = ["TMF *"]) => ({solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
     solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match,project,repositories:[{repository:checkout,mode:"shared",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]}]});
-async function tracker(issues: object[]) {
+async function tracker(issues: Parameters<typeof jira>[1]) {
     const s = await jira(token,issues);
     cleanup.push(s.close);
     return s;
@@ -235,7 +235,7 @@ it("continues an interrupted start with the same IDs", async () => {
 });
 it("waits for the account and for a container without repeating the start at once", async () => {
     let room: any = {available:false,reason:"limit"};
-    const w = world({accounts:{profiles:() => [],accountOf:() => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
+    const w = world({accounts:{profiles:() => [],accountOf:() => undefined,assign:async () => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
     const connection = await connected(w,s.url,{...mapping(),environment:"docker"});
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"waiting",reason:"account"});
     room = {available:true};
@@ -379,7 +379,7 @@ it("starts no second session under the new key of an issue while Jira answers wi
     expect([w.list.length,(await w.call("State")).records.length]).toEqual([1,1]);
 });
 it.each([400,403,404,500])("opens no second session for a moved GitLab issue whose new place cannot be searched for: %s", async status => {
-    const w = world(), lab = await gitlab(token), raw = (id: number, full: string) => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},labels:["TMF 1"]}) as {id: number; moved_to_id?: number};
+    const w = world(), lab = await gitlab(token), raw = (id: number, full: string): Awaited<ReturnType<typeof gitlab>>["issues"][number] => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},labels:["TMF 1"]});
     cleanup.push(lab.close);
     lab.issues.push(raw(100,"group/app#1"));
     const {id:connection} = await w.call("ConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:lab.url});
