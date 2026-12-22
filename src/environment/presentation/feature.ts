@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
+import { nativeFolders } from "../../project/adapters/folders.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -27,12 +28,19 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         projects:() => projects.list(true).map(p => p.id),
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         inside,
+        isAt({inode,born},path) {
+            const now = nativeFolders.observe(path);
+            // The device number of an external volume changes when it is mounted again.
+            return now?.inode === inode && now.born === born;
+        },
+        connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
         profiles:listProfiles,
         extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
             const {project,checkout} = projects.resolve(id,checkoutId);
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");
-            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
+            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,folder:checkout.identity,
+                container:getContainerName(checkout.path,normalizeProfile(name))};
         },
         socketAllowed,
         observe:at => processes.observe(at.root,at.profile,at.left),
@@ -76,7 +84,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentLeft:action(z.strictObject({}),() => environments.left()),
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },
-        beforeDisconnect:(path,folderStays) => environments.beforeDisconnect(path,folderStays),
+        beforeDisconnect:environments.beforeDisconnect,
         start:() => environments.start(),
         stop:() => environments.end(),
     };

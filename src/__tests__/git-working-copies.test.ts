@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Surroundings } from "../git/adapters/plan.js";
 import { openRepository } from "../git/adapters/repository.js";
 import { addedWorktree } from "../git/adapters/worktrees.js";
-import type { References } from "../git/domain/model.js";
+import type { Preview, References } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -546,3 +546,24 @@ it("names the commit of a deleted library branch once nothing that stays has it"
     await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false);
 },180000);
+
+it("sees the containers and ccc sessions of a copy that began before it was moved", async () => {
+    box.put("a","1\n");
+    box.git("add",".");
+    box.git("commit","-qm","a");
+    box.git("branch","side");
+    const before = join(box.home,"before"), after = join(box.home,"after"), {projects} = f;
+    box.git("worktree","add","-q","-b","copy",before);
+    const {id:project} = projects.list()[0], {id:checkout} = projects.connect(project,before).checkouts[1];
+    box.git("worktree","move",before,after);
+    projects.relink(project,checkout,after);
+    box.outside.add(before);
+    const {worktrees} = await f.api<References>("gitReferences");
+    const remove = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === after)!.id} as const;
+    expect((await f.preview(remove)).blocked?.code).toBe("in-use");
+    const warnings = async () => (await f.api<Preview>("gitPreview",{checkout,request:{kind:"switch",branch:"refs/heads/side"}})).warnings;
+    expect(await warnings()).toEqual([expect.stringContaining("컨테이너")]);
+    box.outside.clear();
+    expect(await warnings()).toEqual([]);
+    expect((await f.preview(remove)).blocked).toBeUndefined();
+});

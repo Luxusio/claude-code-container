@@ -53,6 +53,19 @@ it("follows a moved folder and never mistakes a new one for it", () => {
     expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
 });
 
+it("remembers every earlier place of a folder that was moved", () => {
+    const projects = nativeProjects(), {project,checkout} = projects.open(folder("app"));
+    const move = (from: string, to: string) => { renameSync(join(home,from),join(home,to)); return join(home,to); };
+    const former = () => nativeProjects().list()[0].checkouts[0].former;
+    expect(former()).toBeUndefined();
+    projects.open(move("app","one"));
+    projects.connect(project.id,move("one","two"));
+    projects.relink(project.id,checkout.id,move("two","three"));
+    expect(former()).toEqual(["app","one","two"].map(name => join(home,name)));
+    projects.open(move("three","one"));
+    expect(former()).toEqual(["app","two","three"].map(name => join(home,name)));
+});
+
 it("keeps two projects apart when their folders are exchanged", () => {
     const projects = nativeProjects();
     const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;

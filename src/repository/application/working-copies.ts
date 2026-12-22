@@ -1,4 +1,5 @@
-import { objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
+import type { KnownFolder } from "../../project/domain/index.js";
+import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 
 type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals">;
@@ -46,6 +47,21 @@ type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; 
 /** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
 export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
+    /** The record of the copy in this folder. A complete copy is known by the folder itself, wherever that was moved. */
+    function copyAt(path: string) {
+        const {copies} = store.read(), now = places.identity(path);
+        return copies.find(c => isSame(c.identity,now)) ?? copies.find(c => c.path === path);
+    }
+    /** Containers and sessions of the ccc command keep the path that they began at, so a folder has to be known by all of its names. */
+    function knownAs(path: string): KnownFolder {
+        const connected = projects.list(true).flatMap(p => p.checkouts.map(c => ({...c,project:p.id})))
+            .filter(c => c.path === path || places.below(path,c.path));
+        const copy = copyAt(path);
+        const checkouts = connected.map(({project,id}) => ({project,id}));
+        if (copy?.checkout) checkouts.push({project:copy.project,id:copy.checkout});
+        const former = [...connected.flatMap(c => c.former ?? []),...(copy ? [copy.path,...copy.former ?? []] : [])];
+        return {path,checkouts,former:[...new Set(former)].filter(earlier => earlier !== path)};
+    }
     /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
     async function look(path: string, {links,gone,branch,checkout}: LookOptions) {
         const missing = !places.exists(path);
@@ -62,7 +78,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const folders = [...new Set([...below.map(c => c.path),...worktrees])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
         const sessions = await sessionsIn(path,checkout);
         let outside = 0;
-        if (!missing) for (const folder of [path,...below.map(c => c.path)]) outside += await outsideUsers(folder);
+        if (!missing) for (const folder of new Set([path,...below.map(c => c.path),...knownAs(path).former])) outside += await outsideUsers(folder);
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
             status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
@@ -84,11 +100,11 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
     /** The record of the copy at this path. Undefined for a folder of the user, also if a copy was there before. */
     async function recordOf(common: string, path: string) {
-        const copy = store.read().copies.find(c => c.path === path);
+        const copy = copyAt(path);
         if (!copy || !places.exists(path)) return undefined;
         // The identity is only known when a copy is complete.
         const isOurs = copy.state === "planned" ? (await git.worktrees(common)).find(w => w.path === path)?.branch === copy.branch
-            : JSON.stringify(places.identity(path)) === JSON.stringify(copy.identity);
+            : isSame(copy.identity,places.identity(path));
         return isOurs ? copy : undefined;
     }
     /** The commit of its branch, if the branch can go with the copy because another one keeps that commit too. */
@@ -108,7 +124,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const copy = await recordOf(common,path);
         if (!copy) return git.removeWorktree(common,path,force);
         const {id,state} = copy;
-        const begun = {state:"removing" as const,last:last ?? await safeEnd(copy),identity:places.identity(path)};
+        const begun = {state:"removing" as const,path,last:last ?? await safeEnd(copy),identity:places.identity(path)};
         // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
         if (state !== "planned") patch(id,begun);
         try { await git.removeWorktree(common,path,force); }
@@ -152,6 +168,15 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         look,
         checkBranch,
         removals,
+        /** Throws while something else of CCC still needs this folder. */
+        async checkUnneeded(path: string) { await beforeRemove?.(knownAs(path)); },
+        /** Sessions of the ccc command and containers that use this folder itself. */
+        async outside(path: string) {
+            const {former = []} = projects.list(true).flatMap(p => p.checkouts).find(c => c.path === path) ?? {};
+            let count = 0;
+            for (const place of [path,...former]) count += await outsideUsers(place);
+            return count;
+        },
         /** The only way to a removal. No session starts in this folder or below it while `work` looks at it once more and removes it.
          *  Refused while one is starting, or while something else of CCC needs the folder: a container may run on for a folder
          *  that is disconnected or gone. */
@@ -159,7 +184,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             const release = holdFolder?.(path);
             try {
                 return await removals.during(path,async () => {
-                    await beforeRemove?.(path);
+                    await beforeRemove?.(knownAs(path));
                     return work();
                 });
             }

@@ -2,7 +2,12 @@ import { CccError } from "../../failure/domain/index.js";
 
 /** Identifies a directory itself. A path only says where it was last seen. */
 export interface FolderIdentity { device: string; inode: string; born: string }
-export interface Checkout { id: string; path: string; identity: FolderIdentity }
+export interface Checkout { id: string; path: string; identity: FolderIdentity;
+    /** Where it was before it was moved. Containers and `ccc` sessions that began there are still named after that path. */
+    former?: string[];
+}
+/** A folder with everything that was ever called by another name: its connections, also those that ended, and its earlier paths. */
+export interface KnownFolder { path: string; checkouts: {project: string; id: string}[]; former: string[] }
 export interface Project { id: string; name: string; createdAt: number; archived: boolean; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder { path: string; name: string; identity: FolderIdentity }
@@ -19,6 +24,12 @@ export class ProjectError extends CccError {
     }
 }
 
+/** Its connection leads to this folder from now on. */
+function settle(checkout: Checkout, {path,identity}: Folder) {
+    if (checkout.path !== path) checkout.former = [...new Set([...checkout.former ?? [],checkout.path])].filter(earlier => earlier !== path);
+    checkout.path = path;
+    checkout.identity = identity;
+}
 export function sameFolder(a: FolderIdentity, b: FolderIdentity) {
     return a.device === b.device && a.inode === b.inode && a.born === b.born;
 }
@@ -58,8 +69,7 @@ function moved(registry: Registry, folder: Folder) {
 export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {
     const known = recognise(registry,folder,observe);
     if (known) {
-        known.checkout.path = folder.path;
-        known.checkout.identity = folder.identity;
+        settle(known.checkout,folder);
         known.project.archived = false;
         return known;
     }
@@ -76,8 +86,7 @@ export function connect(registry: Registry, projectId: string, folder: Folder, o
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known) {
-        known.checkout.path = folder.path;
-        known.checkout.identity = folder.identity;
+        settle(known.checkout,folder);
         return known.checkout;
     }
     const checkout: Checkout = {id:id(),path:folder.path,identity:folder.identity};
@@ -91,8 +100,7 @@ export function relink(registry: Registry, projectId: string, checkoutId: string
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known && known.checkout !== checkout) throw new ProjectError("folder-connected","This folder is already connected to this project.");
-    checkout.path = folder.path;
-    checkout.identity = folder.identity;
+    settle(checkout,folder);
     return checkout;
 }
 export function disconnect(registry: Registry, projectId: string, checkoutId: string) {

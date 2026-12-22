@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References, Request } from "../git/domain/model.js";
 import { ask } from "../git/adapters/process.js";
+import { openRepository } from "../git/adapters/repository.js";
 import { readRepository } from "../extension/adapters/git-source.js";
 import { describeCheckout } from "../integration/adapters/checkout.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -259,4 +260,21 @@ it("removes the private settings of a server that was killed while Git worked", 
     const next = run("");
     expect(next.status,next.stderr).toBe(0);
     expect(readdirSync(temporary).filter(name => name.startsWith("ccc-git-"))).toEqual([]);
+});
+
+it("allows commands to a repository and not to its path", async () => {
+    save("a","1\n");
+    const command = trap("clean"), set = () => box.git("config","filter.x.clean",command);
+    set();
+    expect(await trust()).toEqual(["filter.x.clean = " + command]);
+    expect((await f.status()).untrusted).toBeUndefined();
+    // Another repository takes its place and names the same command.
+    const away = join(box.home,"away");
+    renameSync(box.root,away);
+    mkdirSync(box.root);
+    box.git("init","-q");
+    set();
+    expect((await openRepository(box.root)).untrusted?.commands).toEqual(["filter.x.clean = " + command]);
+    // The one that the user allowed keeps the permission wherever it is.
+    expect((await openRepository(away)).untrusted).toBeUndefined();
 });

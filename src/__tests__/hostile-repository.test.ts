@@ -359,10 +359,13 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect((await go("repositoryResume",{project,copy})).code).toBe("done");
     expect((await go("repositoryRelink",{project,checkout,path})).code).toBe("done");
     expect((await go("repositoryTarget",{project,checkout,requestId:requestId()})).code).toBe("target-folder");
-    expect((await go("repositoryTarget",{project,checkout,requestId:requestId(),create:true})).code).toBe("done");
+    const target = await go("repositoryTarget",{project,checkout,requestId:requestId(),create:true});
+    expect(target.code).toBe("done");
     writeFileSync(join(path,"-rf"),"side\n");
     const {head,contents} = (await go("repositoryInspect",{project,copy})).value;
     expect((await go("repositoryClean",{project,copy,requestId:requestId(),head,contents})).code).toBe("done");
+    const rest = (await go("repositoryList",{project})).value.folders.find((x: {checkout: string}) => x.checkout === target.value.checkout);
+    expect((await go("repositoryForget",{project,copy:rest.copy})).value).toEqual({left:"folder"});
     expect((await go("repositoryProviders",{})).code).toBe("done");
     expect((await go("repositorySearch",{provider:"none",query:""})).code).toBe("unknown-provider");
     expect([...passed].sort()).toEqual([...names].sort());
@@ -409,6 +412,8 @@ it("starts none of its programs for any single use of Git by repositories, integ
             worktrees:() => nativeGit.worktrees(common),
             followers:() => nativeGit.followers(common,"main"),
             createBranch:() => nativeGit.createBranch(common,"made",main),
+            branch:async () => expect(await nativeGit.branch(common,"made")).toBe(main),
+            heldElsewhere:async () => expect(await nativeGit.heldElsewhere(common,"made",main)).toBe(true),
             follow:() => nativeGit.follow(common,"made","origin/main"),
             addWorktree:() => nativeGit.addWorktree(common,place,"made"),
             fill:async () => expect(await code(nativeGit.fill(place,"made"))).toBe("filter-local"),

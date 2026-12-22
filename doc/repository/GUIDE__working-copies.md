@@ -65,7 +65,7 @@ A removal that breaks off stays in the state `removing`, unless Git left the cop
 
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
-A moved copy that is connected again, with the panel or as a new folder, stays a copy at its new place if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
+A moved copy that is connected again, with the panel or as a new folder, stays a copy at its new place if it is the same folder or has the same Git registration. This also holds if it was disconnected before. Sessions of `ccc` in a terminal and containers keep the name of the path where they began, so its earlier paths are asked too before it is deleted. Any other folder, also one at the earlier path, is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
 
 If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`. If a removal had begun, but Git cannot say what is registered, the same happens and `branchEnd` is `unknown`.
 

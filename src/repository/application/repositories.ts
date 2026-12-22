@@ -1,5 +1,5 @@
-import { assign, chooseBase, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type FolderIdentity, type GitLink, type Repository } from "../domain/index.js";
-import type { Git, Ports, ProjectView } from "../ports/index.js";
+import { assign, chooseBase, isSame, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type Repository } from "../domain/index.js";
+import type { CheckoutView, Git, Ports, ProjectView } from "../ports/index.js";
 import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
 export interface Wanted { repository: string; mode: "shared" | "fork"; base?: string; branch?: string }
@@ -12,7 +12,6 @@ type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder" | "beforeRemove
 export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
-    const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
     const guarded = <T>(repository: Repository, work: () => Promise<T>) => ports.guard(repository.common,work);
 
     function projectOf(id: string) {
@@ -20,24 +19,29 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!project) throw new RepositoryError("unknown-project","Select a registered project.");
         return project;
     }
+    /** Whether this folder is the copy, wherever it was moved. A path alone does not tell: another folder can be there now. */
+    const isCopy = (copy: Copy, folder: string, link: GitLink) => isSame(copy.identity,places.identity(folder))
+        || (link.kind === "worktree" && isSame(copy.registration,places.identity(link.directory)));
     /** What the record of a copy says once its connection leads to another folder: the user moved the copy, or connected something else. */
     function followed(copy: Copy, folder: string, link: GitLink): Partial<Copy> {
-        const same = (a?: FolderIdentity, b?: FolderIdentity) => !!a && JSON.stringify(a) === JSON.stringify(b);
-        const identity = places.identity(folder);
-        const isOurs = same(copy.identity,identity) || (link.kind === "worktree" && same(copy.registration,places.identity(link.directory)));
         // A folder that the user made stays theirs. The record of the lost copy can be removed on its own.
-        return isOurs ? {path:folder,identity} : {checkout:undefined};
+        if (!isCopy(copy,folder,link)) return {checkout:undefined};
+        const former = [...new Set([...copy.former ?? [],copy.path])].filter(path => path !== folder);
+        return {path:folder,identity:places.identity(folder),former};
     }
     /** Connected folders with their repository. The files decide, saved records only keep the IDs. */
     function observe(project: string): Member[] {
         const {checkouts} = projectOf(project);
         const links = checkouts.map(c => c.state === "ready" ? git.link(c.path) : {kind:"none"} as GitLink);
         const known = new Set(projects.list(true).flatMap(p => p.checkouts.map(c => c.id)));
+        // Until a copy is complete, only its planned path is known.
+        const isHere = (copy: Copy, {path,state}: CheckoutView, link: GitLink) =>
+            copy.state === "planned" ? copy.path === path : state === "ready" && isCopy(copy,path,link);
         return store.update(records => {
             for (const id of Object.keys(records.members)) if (!known.has(id)) delete records.members[id];
             return checkouts.map((checkout,i) => {
                 let copy = records.copies.find(c => c.checkout === checkout.id)
-                    ?? records.copies.find(c => c.path === checkout.path && !known.has(c.checkout ?? ""));
+                    ?? records.copies.find(c => !known.has(c.checkout ?? "") && isHere(c,checkout,links[i]));
                 // The user connected a copy again that was disconnected earlier.
                 if (copy && copy.checkout !== checkout.id) Object.assign(copy,{checkout:checkout.id,project});
                 if (copy && checkout.state === "ready" && copy.path !== checkout.path) {
@@ -304,7 +308,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             let copy = store.read().copies.find(c => c.shared && c.project === project && c.repository === repository.id && c.state !== "removing");
             if (copy?.state === "ready") {
                 // Disconnected earlier. If its folder is gone too, a new one is made.
-                if (git.link(copy.path).kind === "worktree") {
+                const link = git.link(copy.path);
+                if (link.kind === "worktree" && isCopy(copy,copy.path,link)) {
                     projects.connect(project,copy.path);
                     const again = observe(project).find(m => m.copy?.id === copy!.id);
                     if (again) { ports.changed(project); return again.checkout.id; }
@@ -515,7 +520,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             if (member.repository && (link.kind === "none" || (head && !await git.contains(folder,head)) || (member.copy && link.common !== member.repository.common)))
                 throw new RepositoryError("different-repository","This folder does not belong to the same repository. Disconnect the old one and connect this one instead.");
             projects.relink(project,checkout,folder);
-            if (member.copy) patch(member.copy.id,followed(member.copy,folder,link));
+            observe(project);
             ports.changed(project);
             return {checkout};
         },

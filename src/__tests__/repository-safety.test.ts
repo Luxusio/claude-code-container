@@ -2,9 +2,14 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
 import { readLink, view, withPrivateSettings } from "../repository/adapters/safe-git.js";
 import { parseRemote } from "../repository/domain/index.js";
+import { nativeRepositories } from "../repository/presentation/feature.js";
+import { claimContainer } from "../server/adapters/environments.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
@@ -591,6 +596,38 @@ it("never takes a worktree of the user for its own after a new connection", asyn
     await repositories.clean({requestId:id(),project:p,copy});
     expect(readFileSync(at("mine/.env"),"utf8")).toBe("secret");
     expect(projects.list()[0].checkouts).toHaveLength(2);
+});
+
+it("keeps a moved copy in which a ccc session of a terminal still works", async () => {
+    // Never asks the Docker of this computer. The claims are those that every ccc command leaves.
+    vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    const work = repository("work"), projects = nativeProjects(), p = projects.open(work).project.id;
+    const sessions = {list:async () => ({sessions:[]})} as unknown as Parameters<typeof nativeRepositories>[0]["sessions"];
+    const repositories = nativeRepositories({projects,sessions,events:createEvents(Date.now,error => { throw error; }),operations:nativeOperations()});
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+    const copy = await copyAt(repositories,p,job.checkout), session = id();
+    await claimContainer(job.path,undefined,process.pid,session);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    git(work,"worktree","move",job.path,at("moved"));
+    await repositories.relink(p,job.checkout,at("moved"));
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    // The record of the copy still knows it when the connection is gone.
+    projects.disconnect(p,job.checkout);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    rmSync(join(home,".ccc/run/locks"),{recursive:true});
+    expect(await codes(repositories,p,copy)).toEqual([]);
+});
+
+it("takes no folder for a copy because it is where the copy once was", async () => {
+    const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+    projects.disconnect(p,job.checkout);
+    git(work,"worktree","remove",job.path);
+    git(work,"worktree","add","-q",job.path,"-b","mine");
+    projects.connect(p,job.path);
+    const {folders,others} = await repositories.overview(p);
+    expect(folders.at(-1)).toMatchObject({path:job.path,branch:"mine",copy:undefined});
+    expect(others).toMatchObject([{path:job.path,branch:"job"}]);
 });
 
 describe("work below a copy", () => {

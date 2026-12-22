@@ -2,7 +2,8 @@ import { checkoutOf, checkoutState, connect, disconnect, locate, open, projectOf
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
-    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
+    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c =>
+        ({id:c.id,path:c.path,state:checkoutState(c,folders.observe),...(c.former?.length ? {former:c.former} : {})}))});
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** Project of an exact, already canonical folder. Registers nothing. */

@@ -1,3 +1,4 @@
+import type { KnownFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
 
 export interface Status {
@@ -86,7 +87,8 @@ export interface Places {
     digest(text: string): string;
 }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface CheckoutView { id: string; path: string; state: "ready" | "missing" | "replaced"; former?: string[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: CheckoutView[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
     connect(project: string, path: string): ProjectView;
@@ -113,10 +115,10 @@ export interface Ports {
     busy(project: string): Promise<string[]>;
     /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
     sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
-    /** Sessions of the ccc command and running containers that use this folder. */
+    /** Sessions of the ccc command and running containers that began at this path, whatever is there now. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
-    beforeRemove?(path: string): Promise<void>;
+    beforeRemove?(folder: KnownFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
     holdFolder?(path: string): () => void;
     removals: Removals;

@@ -17,8 +17,6 @@ export interface Surroundings {
     worktrees(repo: Repository): Promise<Worktree[]>;
     /** Sessions that still run in the checkout of this request, or undefined if that cannot be told. */
     sessions(): Promise<{id: string; title: string}[] | undefined>;
-    /** Containers and sessions of the ccc command that use this folder, outside of this server. */
-    outside(path: string): Promise<number>;
     /** Place, inspection and removal, the same as for the repositories. */
     copies: WorkingCopies;
     connect(path: string): {checkout?: string; note?: string};

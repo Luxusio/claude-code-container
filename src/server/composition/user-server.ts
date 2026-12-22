@@ -71,10 +71,10 @@ async function become(entry: string, folder?: string) {
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
         events,operations:nativeOperations(),services,origin:() => page.origin,report,
-        async beforeRemove(path) {
-            const at = projects.find(path);
+        async beforeRemove(folder) {
+            const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
-            await askBeforeDisconnect(features,path);
+            await askBeforeDisconnect(features,folder);
         },
         holdFolder:sessions.holdFolder,
     };

@@ -33,7 +33,7 @@ const rowId = (layer: Layer, path: string) => digest(layer,path);
 export const trusted = (repo: Repository): repo is Trusted<Repository> => !repo.untrusted;
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
-    trust(repo.common,repo.refused);
+    trust(repo.commonDir,repo.refused);
 }
 
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
@@ -49,7 +49,7 @@ export async function openRepository(folder: string): Promise<Repository> {
     const [directory,commonDir] = paths.out.toString("utf8").trimEnd().split("\n");
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
     const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
-    const refused = notAllowed(common,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
+    const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
     return {cwd,gitDir,commonDir:real,name:basename(cwd),common,refused,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
         ...(refused.length ? {untrusted:{id:commandsId(refused),commands:refused.map(([key,value]) => key + " = " + value)}} : {})};
 }
