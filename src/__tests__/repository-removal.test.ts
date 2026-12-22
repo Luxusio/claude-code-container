@@ -61,10 +61,15 @@ function gitPanel({projects,events}: ReturnType<typeof client>, sessions: object
 }
 /** Replaces the Git process of a removal. `$last` is the folder. */
 const breaking = (script: string) => writeFileSync(at("bin/git"),`#!/bin/sh\nfor last; do :; done\ncase " $* " in *" worktree remove "*) ${script};; esac\nexec "${realGit}" "$@"\n`);
+/** Lets Git begin a removal and go on only when the returned function is called, however long the checks between take. */
+function heldRemoval() {
+    breaking(`: > "${at("reached")}"; while [ ! -f "${at("go")}" ]; do sleep 0.1; done`);
+    return () => writeFileSync(at("go"),"");
+}
 
 it("starts no session in a copy that is being removed", async () => {
     const {sessions,start} = realSessions(), feature = client([],undefined,sessions), {project,job,clean,rest} = await made(feature);
-    writeFileSync(at("slow-remove"),"");
+    const goOn = heldRemoval();
     const removal = clean();
     await until(() => existsSync(at("reached")));
     expect(existsSync(job.path)).toBe(true);
@@ -74,6 +79,7 @@ it("starts no session in a copy that is being removed", async () => {
     const [main] = feature.projects.list()[0].checkouts;
     await sessions.start(shell(project,main.id));
     expect(start).toHaveBeenCalledTimes(1);
+    goOn();
     await removal;
     expect(rest()).toEqual(nothing);
 },60000);
@@ -262,12 +268,13 @@ it("starts no session in a subfolder that is being removed, also after a change 
     const {folder,path} = inner(work), [main] = feature.projects.list()[0].checkouts, request = {...shell(project,main.id),folder};
     // It knows only what is on disk, as the server that follows a crash.
     const next = realSessions();
-    writeFileSync(at("slow-remove"),"");
+    const goOn = heldRemoval();
     const removal = gitPanel(feature,sessions).remove(path);
     await until(() => existsSync(at("reached")) && foldersBeingRemoved().includes(path));
     expect((await refusal(sessions.start(request))).code).toBe("in-use");
     expect((await refusal(next.sessions.start(request))).code).toBe("in-use");
     await next.sessions.start(shell(project,main.id));
+    goOn();
     await removal;
     expect([existsSync(path),foldersBeingRemoved()]).toEqual([false,[]]);
 },60000);
