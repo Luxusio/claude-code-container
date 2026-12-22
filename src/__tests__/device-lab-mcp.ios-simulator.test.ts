@@ -651,12 +651,14 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         expect(JSON.parse(((statusAfterFailedStart.content as Array<{ text?: string }>)[0].text ?? "{}")).recording).toBeNull();
 
         writeFileSync(join(homeDir, "fake-ios-record-natural-exit-once"), "1");
+        writeFileSync(join(homeDir, "fake-ios-record-held"), "1");
         const naturalExitRecordingPath = join(homeDir, "natural-exit-ios-recording.mp4");
         const naturalExitStart = await client.callTool({
             name: "record_video",
             arguments: { action: "start", deviceId: ownedDeviceId, localPath: naturalExitRecordingPath },
         });
         expect(naturalExitStart.isError, (naturalExitStart.content as Array<{ text?: string }>)[0].text).not.toBe(true);
+        rmSync(join(homeDir, "fake-ios-record-held"));
         await vi.waitFor(async () => {
             const status = await client.callTool({ name: "record_video", arguments: { action: "status", deviceId: ownedDeviceId } });
             expect(parseToolJson(status).recording).toEqual(expect.objectContaining({ active: false, localPath: naturalExitRecordingPath }));

@@ -341,6 +341,9 @@ if (prefix('simctl', 'list')) {
   fs.writeFileSync(args[4], 'fakevideo');
   const natural = present('fake-ios-record-natural-exit-once');
   if (natural) remove('fake-ios-record-natural-exit-once');
+  // A test that needs the recorder first and its end later says itself when it ends.
+  const end = () => { if (!present('fake-ios-record-held')) process.exit(0); };
+  if (natural && present('fake-ios-record-held')) setInterval(end, 20);
   // The returned Node process owns both the file and the exact original delay.
   setTimeout(() => {}, natural ? 800 : 20000);
 } else if (prefix('simctl', 'launch')) {

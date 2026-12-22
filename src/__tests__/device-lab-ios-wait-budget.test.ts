@@ -117,8 +117,9 @@ it.each(["headers", "body"])("aborts real stalled Appium %s within observation a
 it.skipIf(process.platform === "win32")("rejects matching partial output from an actual timed-out simulator child", async () => {
     const root = mkdtempSync(join(tmpdir(), "ccc-ios-budget-"));
     const exe = join(root, "xcrun");
-    writeFileSync(exe, `#!${process.execPath}\nprocess.stdout.write('123 app.target'); setTimeout(() => {}, 3000);\n`);
+    writeFileSync(exe, "#!/bin/sh\nprintf '123 app.target'\nexec /bin/sleep 3\n");
     chmodSync(exe, 0o755);
+    // A shell writes at once. Node needs longer to start than the 300 ms that it has here, if the computer is busy.
     const start = performance.now();
     try {
         const result = await simulator.waitForIosApp(exe, "UDID", "app.target", 300, 500);
