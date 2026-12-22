@@ -21,7 +21,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     let {browser,kill} = await t.browser();
     let context = await browser.newContext({viewport:{width:1360,height:860}});
     let page = await t.page(context,server.url);
-    const tree = page => page.evaluate(() => [...document.querySelectorAll(".tree .session, .tree .gone")].map(b => [Number(b.getAttribute("aria-level") ?? 0),b.textContent]));
+    const tree = page => page.evaluate(() => [...document.querySelectorAll(".tree .session")].map(b => [Number(b.getAttribute("aria-level") ?? 0),b.textContent]));
     const session = (page, title) => page.locator(".tree .session").filter({hasText:title}).first();
 
     // A second project by full path, then one shell per project and one more.
@@ -54,7 +54,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.keyboard.insertText("printf '%s' '");
     await t.compose(page,["ㅎ","하"]);
     const other = await server.api("sessionStart",{project:id("one"),environment:"local",runtime:"shell",client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:80,rows:24,parent:s1.id});
-    await page.locator(`.tree [data-key="s:${other.id}"]`).waitFor();
+    // It is a terminal of the first session, so it has no row. A new name draws the list again.
+    await server.api("sessionRename",{project:id("one"),session:s2.id,title:"다시 그림"});
+    await session(page,"다시 그림").waitFor();
+    assert.equal(await page.locator(`.tree [data-key="s:${other.id}"]`).count(),0);
+    await server.api("sessionRename",{project:id("one"),session:s2.id,title:""});
     await t.compose(page,["한","한그","한글"]);
     await t.commit(page,"한글");
     await t.delay(60);
@@ -74,7 +78,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     console.log("PASS two projects, three shells, composition next to output, messages and a session change");
 
     // The tree shows who created what. The shell panel lists only shells of this session.
-    assert.deepEqual((await tree(page)).map(([level]) => level).filter(Boolean),[2,3,2,2]);
+    assert.deepEqual((await tree(page)).map(([level]) => level).filter(Boolean),[2,2,2]);
     await page.locator('[data-tool="terminal"]').click();
     await page.locator(below + ` [data-session="${other.id}"]`).waitFor();
     assert.equal(await page.locator(below + " [data-session]").count(),1);
@@ -197,8 +201,9 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await show(page,s1);
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
-    await page.locator("dialog button[type=submit]").click();
-    await page.locator(".tree .gone").waitFor();
+    await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
+    // Without its session nothing leads to the terminal, so it is listed.
+    await page.locator(`.tree [data-key="s:${other.id}"]`).waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
     await page.locator(center + " [data-action=archive]").click();

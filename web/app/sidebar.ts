@@ -2,10 +2,11 @@ import { h, icon, iconButton } from "./dom";
 import { noticeSwitch } from "./attention";
 import type { App } from "./contract";
 import { field, form } from "./dialogs";
-import { found, nameOf, runtimes, sessionState } from "./labels";
+import { found, nameOf } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
-import type { Row } from "./tree";
+import { relations, workShown, type Row } from "./tree";
+import { orphansRow, sessionRow as drawRow } from "../sessions/parts/session";
 
 const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
@@ -37,43 +38,15 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
         tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
     }
-    /** The second part of a row: what the user has to know first, else the tool. */
-    function besides(s: Session, tool?: string) {
-        const {tone,mark,label} = sessionState(s);
-        if (mark === "waiting" || mark === "ready") return h("small",{class:mark},label);
-        if (s.source === "external") return h("small",{},tone === "running" ? "외부 터미널" : "끝난 세션");
-        return tone === "running" ? tool && h("small",{},tool) : h("small",{},label);
+    function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
+        if (!s) return [orphansRow(work)];
+        const open = () => go({project,session:s.id});
+        return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
-    function sessionRow(project: string, row: Row<Session>) {
-        const s = row.session;
-        const indent = "padding-left:" + (24 + 14 * Math.min(row.depth,8)) + "px";
-        if (!s) {
-            const gone = h("div",{class:"gone",title:"이 세션을 만든 부모는 종료 후 목록에서 제거되었습니다."},"제거된 세션");
-            gone.style.cssText = indent;
-            return gone;
-        }
-        const {mark,label} = sessionState(s), {name,tool} = nameOf(s);
-        const button = h("button",{type:"button",class:"session",title:[name,tool,label].filter(Boolean).join(" · "),
-            data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
-            h("i",{class:"dot " + mark}),h("i",{class:"logo " + (Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension")}),
-            h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
-            s.agent?.queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + s.agent.queued + "개"},String(s.agent.queued)) : undefined);
-        button.style.cssText = indent;
-        button.setAttribute("aria-level",String(row.depth + 2));
-        // The color of a dot says nothing to a screen reader.
-        button.ariaLabel = [name,tool,label].filter(Boolean).join(", ");
-        const edit = () => void rename(s);
-        button.ondblclick = edit;
-        button.onkeydown = event => { if (event.key === "F2") { event.preventDefault(); edit(); } };
-        const pencil = iconButton("edit","세션 이름 바꾸기 (F2)",edit);
-        // Keeps the focus when the list is drawn anew.
-        pencil.dataset.key = "e:" + s.id;
-        return h("div",{class:"session-row"},button,pencil);
-    }
-    function section(key: string, title: string, rows: HTMLElement[]) {
+    function section(key: string, title: string, rows: HTMLElement[], count = rows.length) {
         if (!rows.length) return [];
         const shown = open.has(key);
-        const toggle = h("button",{type:"button",class:"archive",data:{key:"a:" + key},onclick:() => { if (shown) open.delete(key); else open.add(key); draw(); }},(shown ? "▾ " : "▸ ") + title + " " + rows.length);
+        const toggle = h("button",{type:"button",class:"archive",data:{key:"a:" + key},onclick:() => { if (shown) open.delete(key); else open.add(key); draw(); }},(shown ? "▾ " : "▸ ") + title + " " + count);
         toggle.setAttribute("aria-expanded",String(shown));
         return shown ? [toggle,...rows] : [toggle];
     }
@@ -87,13 +60,18 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             for (let i = index, depth = row.depth + 1; i >= 0 && depth > 0; i--) if (active[i].depth < depth) { kept.add(active[i]); depth = active[i].depth; }
         });
         const rows = active.filter(row => kept.has(row)), old = archived.filter(row => matches(row.session));
+        if (query) {
+            // The work of agents is not in the list, but whoever looks for it finds it.
+            const {listed} = relations(store.sessions(p.id)), there = new Set([...active,...archived].map(row => row.id));
+            for (const s of store.sessions(p.id)) if (!listed(s) && !there.has(s.id) && found(s,query)) rows.push({session:s,id:s.id,depth:0,work:{running:0,waiting:0}});
+        }
         if (query && !rows.length && !old.length && !p.name.toLowerCase().includes(query)) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
-            ...rows.map(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.map(row => sessionRow(p.id,row)))];
+            ...rows.flatMap(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is. */
     let pressed = false, letGo = 0;
@@ -129,6 +107,11 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
         for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
+        // The work of an agent has no row of its own. The one that leads to it is marked instead.
+        if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
+            const row = relations(store.sessions(view.project)).row(view.session);
+            tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
+        }
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
     store.on(draw);

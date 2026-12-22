@@ -1,0 +1,82 @@
+import type { App } from "../app/contract";
+import { page } from "../app/page";
+import type { Session } from "../app/store";
+import { relations, workShown } from "../app/tree";
+import { h } from "../ui";
+import { helperCard, subtaskCard, workToggle } from "./parts/session";
+import { nameOf } from "./parts/state";
+import { goesOn, stopSession } from "./stop";
+
+const live = (s: Session) => s.state === "running" || s.state === "unknown";
+const isJob = (s: Session) => s.mode === "pipe" || (s.source === "external" && s.origin === "agent");
+
+/** What a session has given to others: one line, or one card for each. */
+export function createWork(app: App) {
+    const {store} = page(), root = h("div",{class:"work-strip",hidden:true});
+    const results = new Map<string,string>(), asked = new Set<string>(), waiting = new Map<string,number>();
+    let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
+
+    const failed = (error: unknown) => app.say((error as Error).message,"error");
+    async function stop(s: Session) {
+        if (s.mode !== "pipe" || s.agent?.phase !== "running") return void await stopSession(app,s);
+        const text = nameOf(s).name + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다." + goesOn(s);
+        if (!await app.confirm({title:"작업을 중지할까요?",text,action:"중지",danger:true})) return;
+        try { await app.request("delegateCancel",{project:s.project,session:s.id}); }
+        catch (error) { failed(error); }
+        await store.loadSessions(s.project);
+    }
+    async function pin(s: Session, pinned: boolean) {
+        try { await app.request("sessionPin",{project:s.project,session:s.id,pinned}); }
+        catch (error) { failed(error); }
+        await store.loadSessions(s.project);
+    }
+    /** The answer of a task that ended. Asked for once, and again after a failure when the card is drawn the next time. */
+    function result(s: Session) {
+        if (!isJob(s) || live(s)) return undefined;
+        if (!asked.has(s.id)) {
+            asked.add(s.id);
+            app.request<{result?: string}>("delegateResult",{project:s.project,session:s.id}).then(answer => {
+                results.set(s.id,answer.result || "남긴 내용이 없습니다.");
+                draw();
+            },() => { asked.delete(s.id); });
+        }
+        return results.get(s.id);
+    }
+    function draw() {
+        if (pressed) return;
+        const s = session;
+        if (!s) { root.hidden = true; return; }
+        const {cards,work} = relations(store.sessions(s.project)), list = cards(s), helpers = s.state === "running" ? s.subagents ?? [] : [];
+        root.hidden = !list.length && !helpers.length;
+        if (root.hidden) { drawn = ""; root.replaceChildren(); return; }
+        const sum = work(s);
+        // A new question opens the list once more, also if the user had closed it.
+        if (sum.waiting > (waiting.get(s.id) ?? 0)) workShown.delete(s.id);
+        waiting.set(s.id,sum.waiting);
+        const open = workShown.get(s.id) ?? sum.waiting > 0;
+        const items = open ? list.map(child => ({child,work:work(child),result:result(child)})) : [];
+        const now = JSON.stringify([s.id,sum,open,items,open && helpers]);
+        if (now === drawn) return;
+        drawn = now;
+        const focused = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        const scrolled = root.querySelector(".work-list")?.scrollTop ?? 0;
+        const toggle = workToggle(sum,open,() => { workShown.set(s.id,!open); draw(); });
+        const node = h("ul",{class:"work-list",ariaLabel:"하위 작업"},...items.map(({child,work:below,result:text}) => subtaskCard(child,{work:below,result:text,
+            open:() => app.select({project:child.project,session:child.id}),
+            ...(live(child) && child.source === "ccc" ? {stop:() => stop(child)} : {}),
+            ...(child.origin === "agent" ? {pin:(pinned: boolean) => pin(child,pinned)} : {})})),...helpers.map(helperCard));
+        root.replaceChildren(toggle,...(open ? [node] : []));
+        node.scrollTop = scrolled;
+        if (focused) (root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? toggle).focus({preventScroll:true});
+    }
+    /** A click needs the same element from its beginning to its end. */
+    const press = () => { clearTimeout(letGo); pressed = true; };
+    const release = () => { clearTimeout(letGo); letGo = window.setTimeout(() => { if (pressed) { pressed = false; draw(); } }); };
+    root.addEventListener("pointerdown",press);
+    root.addEventListener("keydown",event => { if (event.key === " ") press(); });
+    const ends = ["pointerup","pointercancel","keyup","contextmenu","blur"];
+    for (const end of ends) window.addEventListener(end,release);
+    return {root,
+        show(next?: Session) { session = next; draw(); },
+        dispose() { clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
+}

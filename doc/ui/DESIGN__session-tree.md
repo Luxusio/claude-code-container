@@ -27,3 +27,9 @@ Asked for by the user on 2026-12-22: the left side shows only sessions of the us
 
 - `포크` on a session of the user starts a new session of the same tool, place and folders, with the conversation up to now where the CLI can do that, below the original. The original goes on unchanged.
 - Offered only if the conversation is known and the CLI has a documented way to fork it; otherwise the button says why not. Both sessions work in the same folder; the dialog says so and offers a new working copy instead.
+
+Commands, read in the official documentation on 2026-12-22 and not run with a real CLI:
+
+- Claude Code: `claude --resume <id> --fork-session` makes a new session ID and leaves the original alone.
+- Codex: `codex fork <id>` opens a new chat and keeps the original transcript. Whether options before `fork` work as before `resume` is not documented.
+- Antigravity: only `/fork` inside a session, so the button says why it cannot be used.

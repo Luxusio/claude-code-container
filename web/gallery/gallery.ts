@@ -2,6 +2,8 @@ import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
+import { helperCard, orphansRow, pathBack, sessionRow, subtaskCard, workToggle } from "../sessions/parts/session";
+import type { ShownSession } from "../sessions/parts/state";
 import { badge, button, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
@@ -81,7 +83,17 @@ menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);
 
 const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delivering","delivered","unconfirmed","undelivered","closed"];
+const nothing = () => { /* example */ }, none = {running:0,waiting:0}, some = {running:3,waiting:1};
+const shown = (id: string, more: Partial<ShownSession> = {}): ShownSession => ({id,source:"ccc",mode:"pty",state:"running",title:"결제 오류 수정",label:"Codex 2",
+    createdAt:at,origin:"agent",refs:{runtime:"codex"},...more});
+const sessions = [shown("a",{activity:{state:"waiting",since:at}}),shown("b",{activity:{state:"working",since:at}}),shown("c",{activity:{state:"ready",since:at}}),shown("d"),
+    shown("e",{state:"exited",exitCode:1,title:long}),shown("f",{state:"unknown"})];
 const domain = [
+    part("sessions/row",h("div",{class:"gallery-wide tree"},...sessions.flatMap((s,i) =>
+        sessionRow(s,{depth:i % 3,work:i ? none : some,project:"p",open:nothing,rename:nothing,openWork:nothing})),orphansRow(some))),
+    part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
+        h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
+            helperCard({id:"h",type:"Explore",state:"running"})))),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
 ];

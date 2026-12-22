@@ -2,6 +2,8 @@ import type { Connection } from "./connection";
 import type { Scope } from "./contract";
 import type { Events } from "./events";
 import { treeRows } from "./tree";
+import type { Helper } from "../sessions/parts/state";
+import type { Origin } from "../../src/terminal/domain/index.js";
 
 export interface Checkout { id: string; path: string; state: "ready" | "missing" | "replaced" }
 export interface Project { id: string; name: string; archived: boolean; checkouts: Checkout[] }
@@ -23,7 +25,17 @@ export interface Session {
     resumable?: boolean;
     createdAt?: number;
     parent?: string;
-    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string};
+    /** Who asked for it. Missing for sessions of an earlier version. */
+    origin?: Origin;
+    /** The session whose conversation the user copied into this one. */
+    forkOf?: string;
+    /** Whether the user can copy its conversation. Missing: it has none, or an agent started it. */
+    fork?: "ready" | "unknown" | "unsupported";
+    /** An agent started it, and the user wants it on the left. */
+    pinned?: boolean;
+    /** Agents inside its program. */
+    subagents?: Helper[];
+    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
     agent?: {phase: string; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
@@ -135,7 +147,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         add(session: Session) {
             const list = sessions.get(session.project) ?? [];
-            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent}]);
+            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent,origin:session.refs.origin,forkOf:session.refs.forkOf}]);
             changed();
         },
     };

@@ -1,4 +1,5 @@
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import { phases, runtimes, toolName as nameOf } from "../sessions/parts/state";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
@@ -11,15 +12,11 @@ interface View {
     others: Other[];
     messages: Message[];
 }
-const runtimes: Record<string,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"Shell"};
-/** An extension names its own runtimes. */
-const nameOf = (runtime: string) => runtimes[runtime] ?? runtime;
 const agents = ["claude","codex","antigravity"];
 const places: Record<string,string> = {local:"이 컴퓨터",docker:"Docker"};
 const states: Record<State,string> = {queued:"대기 중",received:"도구가 받음",processed:"처리함",failed:"처리하지 못함",undeliverable:"전달되지 않음",unconfirmed:"읽었는지 모름"};
 const reasons: Record<string,string> = {ended:"읽기 전에 세션이 끝났습니다.",unlinked:"읽기 전에 연결이 해제되었습니다.",expired:"3일 동안 읽지 않아 지웠습니다.",lost:"서버가 바뀔 때 본문을 읽지 못했습니다. 다시 보내세요."};
 const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝났습니다.",unlinked:"확인하기 전에 연결이 해제되었습니다.",expired:"3일 동안 확인되지 않았습니다.",lost:"확인하기 전에 서버가 바뀌었습니다."};
-const phases: Record<string,string> = {open:"열려 있음",running:"작업 중",completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨",unknown:"결과 미확인"};
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string | false | undefined)[]): HTMLElementTagNameMap[K] {
     const element = document.createElement(tag);
@@ -38,7 +35,8 @@ const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = 
 /** Written by CCC for the agent. IDs of other messages cannot start like this. */
 const ended = (m: Message) => m.id.startsWith("ended:");
 const when = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
-const phaseOf = (s: Known) => s.mode === "terminal" && s.phase === "completed" ? "끝남" : s.phase ? phases[s.phase] : s.state === "running" ? "열려 있음" : s.state === "exited" ? "끝남" : "상태 미확인";
+const phaseOf = (s: Known) => s.mode === "terminal" && s.phase === "completed" ? "종료됨" : s.phase ? phases[s.phase]
+    : s.state === "running" ? phases.open : s.state === "exited" ? "종료됨" : phases.unknown;
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first, visible = false, view: View | undefined, abort: AbortController | undefined, edited = false;

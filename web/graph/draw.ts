@@ -1,6 +1,7 @@
-import { activities } from "../app/labels";
+import { activities, phases, runtimes } from "../sessions/parts/state";
 import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
+export { runtimes };
 const space = "http://www.w3.org/2000/svg";
 function s(tag: string, attributes: Record<string,string | number>, ...children: Node[]) {
     const element = document.createElementNS(space,tag);
@@ -19,15 +20,12 @@ function short(value: string, length: number) {
     }
     return value;
 }
-export const runtimes: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
-
 type Session = Graph["sessions"][number];
-const phases: Record<string,string> = {completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨"};
 /** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
 export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity">): {tone: string; label: string} {
     if (v.state === "lost") return {tone:"lost",label:"연결 유실"};
     if (v.state === "unknown" || v.phase === "unknown") return {tone:"unknown",label:"상태 미확인"};
-    if (v.phase === "cancelling" || v.job && v.state !== "running" && v.phase && phases[v.phase]) return {tone:v.phase === "failed" ? "failed" : "ended",label:phases[v.phase!]};
+    if (v.phase === "cancelling" || v.job && v.state !== "running" && v.phase && v.phase !== "open" && v.phase !== "running" && phases[v.phase]) return {tone:v.phase === "failed" ? "failed" : "ended",label:phases[v.phase!]};
     if (v.state === "running") return v.activity ? {tone:v.activity.state,label:activities[v.activity.state]} : {tone:"running",label:"실행 중"};
     if (v.completed) return {tone:"ended",label:"완료로 표시함"};
     // A shell passes on the result of its last command, and Ctrl+C ends a CLI on purpose.
