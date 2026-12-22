@@ -32,9 +32,10 @@ sandbox(async t => {
     const section = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
     const button = name => panel.getByRole("button",{name,exact:true});
     const refresh = async (next, more = []) => { state = {...state,sessions:[],operation:null,...next}; left = more; await button("새로 고침").click(); await page.waitForTimeout(150); };
-    async function look(name) {
+    const question = page.locator("dialog"), answer = name => question.getByRole("button",{name,exact:true});
+    async function look(name, at = ".section-panel:not([hidden])") {
         if (pictures) await page.screenshot({path:join(pictures,name + ".png")});
-        assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[],name + " is hard to read");
+        assert.deepEqual(await contrast(page,at),[],name + " is hard to read");
     }
 
     // The saved environment and profile reach the dialog. Everything but the state of the container is real.
@@ -105,18 +106,18 @@ sandbox(async t => {
     assert.equal(asked(),settled,"a stopped container is not asked about again");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true});
     await button("교체").click();
-    await panel.getByText("컨테이너를 교체할까요?").waitFor();
-    await panel.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
-    await panel.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
-    assert.equal(await panel.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
-    await look("replace");
-    const confirm = button("세션을 끝내고 교체");
+    await question.getByText("컨테이너를 교체할까요?").waitFor();
+    await question.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
+    await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
+    assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
+    await look("replace","dialog");
+    const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();
-    await look("replace-hover");
-    await button("취소").click();
+    await look("replace-hover","dialog");
+    await answer("취소").click();
     await refresh({container:{state:"stopped",id,outdated:false},operation:{id:"x",action:"stop",state:"failed",phase:"stopping",at:1,code:"unconfirmed",message:"details"}});
     await look("stopped");
-    assert.deepEqual(await foreign(page,".environments","env"),[],"another panel styles the class names of this one");
+    assert.deepEqual(await foreign(page,".environments",["env","container-"]),[],"another panel styles the class names of this one");
     await page.setViewportSize({width:400,height:900});
     await look("narrow");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"fits a narrow page");

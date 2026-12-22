@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
+import { pageStyles } from "../lib/page-styles.mjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW || "playwright-core");
 const home = realpathSync(mkdtempSync("/tmp/ccc-p-")), shots = process.argv[2];
@@ -37,17 +38,18 @@ const project = projects.open(join(home,"app")).project.id;
 const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
 const api = sessionApi({projects,sessions,events,features:[accountFeature(changed => nativeAccountPorts(changed,logins.host,ask))(context)],changed:async () => {}});
-const bundle = await build({entryPoints:["web/accounts/panel.ts"],bundle:true,write:false,format:"esm",target:"es2022"});
-const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>body{margin:0;background:#19191a;color:#e8e8ea;font:14px system-ui}#root{height:100vh}</style><div id="root"></div><script type="module">
-import {mount} from "/panel.js";
-class RequestError extends Error{constructor(code,message,details){super(message);this.code=code;this.details=details}}
-window.calls=[];window.said=[];window.selected=[];window.handlers=[];
-const app={async request(action,input={},signal){calls.push(action);const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();if(!r.ok)throw Object.assign(new window.RequestErrorOfPanel(b.code,b.message,b.details));return b},
- onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(s){selected.push(s)},say(t){said.push(t)},confirm:async()=>true};
+const entry = `import "./web/app/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
+const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",target:"es2022",plugins:[pageStyles]});
+const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
+import {mount,RequestError} from "/panel.js";
+window.calls=[];window.said=[];window.selected=[];window.handlers=[];window.failures=[];
+const app={async request(action,input={},signal){calls.push(action);if(action==="settingsRead")return{};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
+ if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
+ if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
+ onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})})},confirm:async()=>true};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;
-// The page shell shares one RequestError class with the panels. The harness takes it from the same bundle.
-const code = bundle.outputFiles[0].text.replace(/export\s*{/,"window.RequestErrorOfPanel = RequestError;\nexport {");
+const code = bundle.outputFiles[0].text;
 const server = createServer((req,res) => void (async () => {
     if (req.url === "/panel.js") return res.writeHead(200,{"Content-Type":"text/javascript"}).end(code);
     if (req.url !== "/api") return res.writeHead(200,{"Content-Type":"text/html"}).end(harness);
@@ -65,50 +67,78 @@ try {
     await page.goto("http://127.0.0.1:" + server.address().port);
     const company = page.locator("section",{has:page.getByRole("heading",{name:"company",exact:true})}), preview = page.locator(".acct-preview");
     const shot = async name => { if (shots) await page.screenshot({path:join(shots,name + ".png"),fullPage:true}); };
-    await page.getByText("마지막 확인").first().waitFor();
-    await page.getByText("조회 횟수 제한").waitFor();
-    await page.getByText("조회 실패. 한도에 도달했다는 뜻은 아닙니다").waitFor();
+    const dialog = page.locator("dialog"), button = name => dialog.getByRole("button",{name,exact:true});
+    const choose = async (where, menu, entry) => { await where.getByRole("button",{name:menu,exact:true}).click(); await page.getByRole("menuitem",{name:entry,exact:true}).click(); };
+    const connect = async (login, alias) => {
+        await company.getByRole("button",{name:"계정 연결"}).click();
+        await dialog.getByLabel("연결할 로그인").selectOption(login);
+        assert.equal(await button("계속").getAttribute("aria-disabled"),"true","an alias is needed first");
+        await dialog.getByLabel("계정 별칭").fill(alias);
+        await button("계속").click();
+        await preview.waitFor();
+    };
+    await page.getByText(/ 확인$/).first().waitFor();
+    await page.getByText("사용량을 너무 자주 조회했습니다").waitFor();
+    await page.getByText("사용량을 조회하지 못했습니다. 한도에 도달했다는 뜻은 아닙니다").waitFor();
 
-    await company.getByLabel("company에 연결할 로그인").selectOption("codex:mac");
-    await company.getByLabel("계정 별칭").fill("<b>개인</b>");
-    await company.getByRole("button",{name:"계정 연결"}).click();
-    await preview.getByText("아직 적용하지 않았습니다.").waitFor();
+    await connect("codex:mac","<b>개인</b>");
     assert.equal(await page.evaluate(() => panel.dirty()),true);
     await shot("preview");
     assert.equal(await company.locator(".acct-item").count(),0);
-    await preview.getByRole("button",{name:"적용"}).click();
+    await button("취소").click();
+    assert.equal(await page.evaluate(() => calls.includes("accountApply")),false,"cancelling applies nothing");
+    await connect("codex:mac","<b>개인</b>");
+    await button("적용").click();
     await company.getByText("<b>개인</b>").waitFor();
     assert.equal(await page.evaluate(() => panel.dirty()),false);
     console.log("ok connect after a preview, alias shown as text");
 
-    await company.getByLabel("company에 연결할 로그인").selectOption("codex:company");
-    await company.getByLabel("계정 별칭").fill("회사");
-    await company.getByRole("button",{name:"계정 연결"}).click();
+    await connect("codex:company","회사");
     await preview.getByText("로그인 파일(auth.json)을 컨테이너가 볼 수 없는").waitFor();
     await shot("move");
     logins.codex("company","E",hour);
-    await preview.getByRole("button",{name:"적용"}).click();
-    await page.waitForFunction(() => calls.filter(c => c === "accountPreview").length === 3);
+    const looks = await page.evaluate(() => calls.filter(c => c === "accountPreview").length);
+    await button("적용").click();
+    await dialog.getByText("미리 본 뒤 상태가 바뀌었습니다").waitFor();
+    assert.equal(await page.evaluate(() => calls.filter(c => c === "accountPreview").length),looks + 1);
     assert.equal(await company.locator(".acct-item").count(),1);
-    await preview.getByRole("button",{name:"적용"}).click();
+    await button("적용").click();
     await company.getByText("회사",{exact:true}).waitFor();
     console.log("ok a changed login needs a new look at the preview");
 
-    await company.getByRole("button",{name:"먼저 선택"}).click();
-    await preview.getByRole("button",{name:"적용"}).click();
+    await choose(company,"회사 메뉴","먼저 선택");
+    // It happened, but the answer is lost. Nothing repeats it, and the user can look at the present state.
+    await page.evaluate(() => { window.lost = "accountApply"; });
+    await button("적용").click();
     await page.waitForFunction(() => document.querySelector("section .acct-item b")?.textContent === "회사");
-    await company.getByRole("button",{name:"설정 분리"}).click();
-    await preview.getByRole("button",{name:"적용"}).click();
-    await company.getByText("별도 설정").waitFor();
-    await page.getByLabel("새 Profile 이름").fill("mac");
-    await page.getByRole("button",{name:"Profile 만들기"}).click();
-    await page.getByRole("alert").getByText("이미 쓰는 Profile 이름입니다.").waitFor();
+    assert.equal(await dialog.count(),0);
+    assert.deepEqual(await page.evaluate(() => failures),[{code:"unconfirmed",next:["check"]}]);
+    await choose(company,"company 프로필 메뉴","설정 분리");
+    await button("적용").click();
+    await company.getByText("별도 설정을 씁니다.").waitFor();
+    await choose(company,"회사 메뉴","이름 변경");
+    await dialog.getByLabel("계정 별칭").fill("큰 회사");
+    await button("저장").click();
+    await company.getByText("큰 회사",{exact:true}).waitFor();
+    await choose(company,"큰 회사 메뉴","이름 변경");
+    await dialog.getByLabel("계정 별칭").fill("회사");
+    await button("저장").click();
+    await company.getByText("회사",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"프로필 만들기"}).click();
+    for (const [name,reason] of [["Not Allowed","소문자, "],["mac","이미 쓰는 프로필 이름입니다."]]) {
+        await dialog.getByLabel("이름").fill(name);
+        await button("계속").click();
+        await dialog.locator(".ui-problem",{hasText:reason}).waitFor();
+    }
+    assert.equal(await dialog.locator(".ui-notice").count(),0,"the field says it, and only once");
+    await shot("name");
+    await button("취소").click();
     await page.getByText("대화를 이어갈 수 있는 범위").click();
     await page.getByRole("button",{name:"사용량 확인"}).click();
     await page.waitForTimeout(300);
-    await company.getByText("한도에 도달해 자동 선택에서 제외").waitFor();
+    await company.getByText("자동 선택에서 제외됩니다").waitFor();
     await shot("accounts");
-    console.log("ok order, separation, name conflict");
+    console.log("ok order with a lost answer, separation, new alias, name conflict");
 
     const office = company.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
     await office.getByText("로그인 저장됨").waitFor();
@@ -121,8 +151,12 @@ try {
     process.env.CCC_CODEX_ACCOUNTS = "default,company";
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
     await office.getByText(/갱신 실패 \(/).waitFor();
-    await page.getByText("환경 변수 CCC_CODEX_ACCOUNTS가 계정을 고릅니다").waitFor();
-    await company.getByText("여기에 연결할 수 없음: Claude · Profile other의 로그인").waitFor();
+    await page.getByText("환경 변수 CCC_CODEX_ACCOUNTS가 계정을 고릅니다").first().waitFor();
+    await company.getByRole("button",{name:"계정 연결"}).click();
+    const other = dialog.locator("option",{hasText:"Claude · 프로필 other의 로그인"});
+    assert.match(await other.textContent(),/자기 프로필에서만 쓸 수 있음/);
+    assert.equal(await other.evaluate(o => o.disabled),true);
+    await button("취소").click();
     await shot("problems");
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
@@ -130,7 +164,7 @@ try {
     logins.codex("company","E",hour);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
     await office.getByRole("button",{name:"새 로그인 사용"}).click();
-    await preview.getByRole("button",{name:"적용"}).click();
+    await button("적용").click();
     await office.getByText("로그인 저장됨").waitFor();
     console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
 

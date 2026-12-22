@@ -1,6 +1,9 @@
 import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
+import { profilePicker } from "../accounts/parts/profile";
+import { remainingUsage, usageProblems, type UsageState } from "../accounts/parts/usage";
+import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { badge, button, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
@@ -81,7 +84,19 @@ menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);
 
 const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delivering","delivered","unconfirmed","undelivered","closed"];
+const windows = [{label:"5시간",remaining:72,reset:at},{label:"주간",remaining:12}];
+const containers = (Object.keys(containerStates) as ContainerState[]).map(state => {
+    const status = containerStatus();
+    status.show(state);
+    return status.root;
+}), preparing = containerStatus();
+preparing.show("none",{action:"prepare",phase:"image",at},at + 12_000);
 const domain = [
+    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),remainingUsage({state:"failed",windows,checkedAt:at + 60_000,measuredAt:at}),
+        ...(Object.keys(usageProblems) as UsageState[]).map(state => remainingUsage({state,windows:[]})))),
+    part("accounts/profile",profilePicker([{name:"default"},{name:"work",login:true}],{label:"프로필"}),
+        profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
+    part("environments/container",wide(...containers,preparing.root)),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
 ];

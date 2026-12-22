@@ -374,10 +374,11 @@ await sandbox(async t => {
             const place = l(".environments");
             await place.getByLabel("폴더").selectOption({label:folder});
             await place.getByRole("button",{name:"중지",exact:true}).click();
-            await place.getByText("끝나는 세션 1개").waitFor();
+            const question = l("dialog");
+            await question.getByText("끝나는 세션 1개").waitFor();
             await picture("stop");
             own(server.child.pid);
-            await place.getByRole("button",{name:"세션을 끝내고 중지"}).click();
+            await question.getByRole("button",{name:"세션을 끝내고 중지"}).click();
             await place.getByText("중지됨",{exact:true}).waitFor({timeout:40000});
             assert.equal(box.docker("inspect",container,"--format","{{.State.Running}}"),"false");
             assert.equal(await say(host,"git log -1 --format=%s"),"file from docker");
