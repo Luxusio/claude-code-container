@@ -38,7 +38,11 @@ void sandbox(async t => {
     const project = projects[0].id, [first] = (await api("sessionList",{project})).sessions;
     const other = await api("sessionStart",{project,environment:"local",runtime:"claude",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24});
     await api("messageLink",{project,session:first.id,other:other.id,enabled:true});
-    await page.locator('[data-tool="messages"]').click();
+    const tool = page.locator('[data-tool="messages"]');
+    if (!await tool.isVisible()) await page.locator(".tools > button").last().click();
+    await tool.click();
+    await page.locator(".msgs").waitFor();
+    await page.evaluate(() => { for (const part of document.querySelectorAll(".msgs details")) part.open = true; });
     const panel = page.locator(".msgs"), remove = panel.getByRole("button",{name:"해제",exact:true});
     await remove.waitFor();
     const linked = async () => (await api("messageList",{project,session:first.id})).others[0].linked;

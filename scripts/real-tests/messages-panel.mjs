@@ -9,7 +9,7 @@ import { build } from "esbuild-wasm";
 import { sandbox, terminals, until } from "./messages-support.mjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
-const built = await build({stdin:{contents:'export {mount} from "./web/messages/panel"',resolveDir:process.cwd()},bundle:true,format:"iife",globalName:"messages",write:false,outdir:"out",logLevel:"error"});
+const built = await build({stdin:{contents:'export {mount} from "./web/messages/panel";export {createStore} from "./web/app/store";export {setPage} from "./web/app/page"',resolveDir:process.cwd()},bundle:true,format:"iife",globalName:"messages",write:false,outdir:"out",logLevel:"error"});
 const file = end => built.outputFiles.find(f => f.path.endsWith(end)).text;
 
 await sandbox(async ({serve,home}) => {
@@ -27,19 +27,24 @@ await sandbox(async ({serve,home}) => {
         await page.goto("http://127.0.0.1:9/");
         await page.addStyleTag({content:file(".css")});
         await page.addScriptTag({content:file(".js")});
-        await page.evaluate(scope => {
-            const listeners = new Set();
+        await page.evaluate(async scope => {
+            const listeners = new Set(), wanted = (types,type) => types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)));
             window.said = []; window.asked = []; window.selected = [];
             const app = {
                 async request(action,params,signal) { const {status,value} = await window.call(action,params ?? {}); signal?.throwIfAborted(); if (status !== 200) throw Object.assign(new Error(value.message),value); return value; },
                 onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
                 select: s => window.selected.push(s), open() {}, say: text => window.said.push(text), failed: error => window.said.push(error.message), async confirm(q) { window.asked.push(q.title); return true; },
             };
-            window.panel = window.messages.mount(document.getElementById("panel"),app,scope);
+            // The list of sessions of the real page.
+            const {createStore,setPage,mount} = window.messages;
+            const store = createStore({request:app.request,online:() => true},{on:app.onEvents},app.failed);
+            setPage({store});
+            await store.load();
+            window.panel = mount(document.getElementById("panel"),app,scope);
             window.panel.setVisible(true);
             let after = 0;
             (async () => { for (;;) { const r = await app.request("eventList",{after,wait:1000}).catch(() => undefined); if (!r) return; after = r.sequence;
-                for (const l of listeners) { const list = r.events.filter(e => l.types.includes(e.type)); if (list.length || r.gap) l.handle(list,r.gap); } } })();
+                for (const l of listeners) { const list = r.events.filter(e => wanted(l.types,e.type)); if (list.length || r.gap) l.handle(list,r.gap); } } })();
         },{project,session:claude.id});
         const text = () => page.locator("#panel").innerText();
         const shows = (what,timeout) => until(async () => (await text()).includes(what),"panel shows " + what,timeout);

@@ -149,9 +149,11 @@ What a panel has to know:
 - **A failed reading** is said in `place`, above what was known, and goes with the next one that works. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
 - **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
 
+A panel of the session screen takes the names and states of sessions from the store of the page (`page().store`), not from its own answer, so that it says the same as the list. `web/messages/panel.ts` is the example.
+
 Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
 
-Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system. The others, with what they have today:
+Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system, messages. The others, with what they have today:
 
 | Area | Goes | Readers |
 | --- | --- | --- |
@@ -160,5 +162,4 @@ Moved: inbox, dashboard with its widgets, graph, accounts, environments, reposit
 | automation | `turn`, `stale`, `timer`, `accountsKnown` | rules; runs; the open run (`of: () => run id`); accounts for the pickers |
 | integrations | `stale`, `loading`, the loop in `load` | the state with the projects; list of the open connection |
 | files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
-| messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
 | sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |
