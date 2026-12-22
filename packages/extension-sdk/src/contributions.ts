@@ -47,7 +47,7 @@ export interface AutomationStep {
      *  Leave alone what has already started. May be called while `execute` still works, and again. After a pause the step runs again. */
     cancel?(input: unknown, context: StepContext): Promise<void>;
 }
-export interface EarlierEvents { ids: string[]; same(data: unknown): boolean }
+export interface EarlierEvents { ids: string[]; same(id: string, data: unknown): boolean }
 export interface AutomationTrigger {
     id: string;
     title: string;
@@ -55,7 +55,7 @@ export interface AutomationTrigger {
     output: object;
     /** Emits facts with a stable event ID, until `signal` ends it. Must not call a model.
      *  `earlier` and `told` exist only for triggers of CCC itself.
-     *  `earlier`: other IDs that this event had before. A rule with a run of one of them starts none, if `same` agrees to the data of that run.
+     *  `earlier`: other IDs that this event had before. A rule with a run of one of them starts none, if `same` agrees to that ID and the data of the run.
      *  `told`: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
     watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown; earlier?: EarlierEvents}) => void, signal: AbortSignal,
         told?: (problem?: {message: string; user?: boolean}) => void): void;

@@ -5,16 +5,16 @@ export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 export type ExtensionKind = `${string}/${string}`;
 export type ConnectionKind = BuiltinKind | ExtensionKind;
 export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
-/** What the ID of an issue says about the service of an extension. */
-export type Told = Pick<Connection,"baseUrl" | "service">;
+/** What a connection to an extension was, and how its service was told then. */
+export type Past = Pick<Connection,"kind" | "baseUrl" | "service" | "settings">;
 /** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
 export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean>;
     /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
     place?: string;
     /** The part of `place` that certainly names the service, such as a marked tenant. Tells apart the issues of two services at one address. */
     service?: string;
-    /** How its service was told before an update of the extension marked other settings. No value changed, so its assignments are no new ones. */
-    earlier?: Told[];
+    /** What it was before each change by the user or by an update of the extension. Tells which earlier event IDs meant the service of today. */
+    past?: Past[];
     /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
@@ -70,16 +70,14 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
     const who = me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
     return "issue-assigned:" + issueId(connection,issue.key) + ":" + who;
 }
-/** The IDs that the same assignment had before an update of the extension. */
-export const earlierAssignments = (connection: Connection, issue: Issue, me: string | undefined) =>
-    (connection.earlier ?? []).map(told => assignmentId({...connection,service:undefined,...told},issue,me));
-/** For `Connection.earlier`, when `next` has the values of `before` and only the extension tells the service differently. */
-export function earlierServices(before: Connection, next: Connection): Told[] | undefined {
-    const {baseUrl,service} = before, all = new Map<string,Told>();
-    for (const told of [...before.earlier ?? [],{baseUrl,...(service === undefined ? {} : {service})}])
-        all.set(JSON.stringify([told.baseUrl,told.service]),told);
-    all.delete(JSON.stringify([next.baseUrl,next.service]));
-    return all.size ? [...all.values()] : undefined;
+/** For `Connection.past`, when `next` takes the place of `before`. */
+export function pastOf(before: Connection, next: Connection): Past[] | undefined {
+    const past = before.past ?? [];
+    const text = ({kind,baseUrl,service,settings}: Past) => JSON.stringify([kind,baseUrl,service,settings]);
+    const known = [next,...past].some(p => text(p) === text(before));
+    if (known || !isExtension(before.kind)) return before.past;
+    const {kind,baseUrl,service,settings} = before;
+    return [...past,{kind,baseUrl,service,settings}];
 }
 
 /** What only the user can repair at a connection. Anything else may pass. */

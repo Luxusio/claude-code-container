@@ -10,8 +10,8 @@ import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead }
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, earlierAssignments, earlierServices, fieldsOf, IntegrationError, isExtension, issueId, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
-    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
+import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueId, issueKey, pastOf, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+    type MainSession, type Mapping, type NewMergeRequest, type Past, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
@@ -289,7 +289,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!kind || ending.signal.aborted) continue;
             const lead = leadOf(kind,before.settings);
             if (sameLead(before,lead)) continue;
-            const told = {...before,...lead}, next = {...told,earlier:earlierServices(before,told)};
+            const told = {...before,...lead}, next = {...told,past:pastOf(before,told)};
             try {
                 await starter.move(before,next,() => settings.update(s => {
                     const at = s.connections.findIndex(c => JSON.stringify(c) === JSON.stringify(before));
@@ -367,21 +367,29 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         creation,pause,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
-        /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides. */
+        /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides.
+         *  The extension of today tells which earlier settings meant the same service. */
         earlierEvents(c: Connection, me: string | undefined, issue: Issue) {
-            const ids = earlierAssignments(c,issue,me);
-            if (!ids.length) return undefined;
-            return {ids,same(data: unknown) {
-                const from = (data as {connection?: unknown} | null)?.connection, other = settings.read().connections.find(x => x.id === from);
+            const kind = added(c);
+            if (!kind) return undefined;
+            const today = (id: string, {settings}: Past) => issueId({id,kind:c.kind,...leadOf(kind,settings)},issue.key);
+            const then = (at: Connection, {baseUrl,service}: Past) => assignmentId({...at,kind:c.kind,baseUrl,service},issue,me);
+            const same = (at: Connection, past: Past) => past.kind === c.kind && today(at.id,past) === today(c.id,c);
+            const ids = new Set((c.past ?? []).filter(p => same(c,p)).map(p => then(c,p)));
+            ids.delete(assignmentId(c,issue,me));
+            if (!ids.size) return undefined;
+            return {ids:[...ids],same(id: string, data: unknown) {
+                const from = (data as {connection?: unknown} | null)?.connection, at = settings.read().connections.find(x => x.id === from);
+                const meant = at ? [...at.past ?? [],at].filter(p => p.kind === c.kind && then(at,p) === id) : [];
                 // Nobody knows what a removed connection led to. Work that is done twice would be worse.
-                return !other || issueId(other,issue.key) === issueId(c,issue.key);
+                return !at || !meant.length || meant.some(p => same(at,p));
             }};
         },
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
             const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.extensions);
-            return {connections:connections.map(c => isExtension(c.kind) ? {...c,token:kinds.some(k => k.kind === c.kind),saved:Object.keys(ownSecrets(c)),tracks:tracks(c)} : {...c,token:secrets.has(c),tracks:true}),
+            return {connections:connections.map(c => isExtension(c.kind) ? {...c,past:undefined,token:kinds.some(k => k.kind === c.kind),saved:Object.keys(ownSecrets(c)),tracks:tracks(c)} : {...c,token:secrets.has(c),tracks:true}),
                 kinds:kinds.map(({kind,title,settings}) => ({kind,title,settings:settings.map(s => s.type === "secret" ? {...s,default:undefined} : s)})),limit,mapping,revision,
                 watches:watches.map(w => ({...w,status:status.get(w.id)})),records:(await starter.overview()).map(view)};
         },
@@ -398,15 +406,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 // The extension may have marked further settings since the secrets were saved, so their binding does not tell
                 // whether something changed. They stay only while all values stay.
                 elsewhere = before?.kind !== next.kind || !sameLead(leadOf(kind,before.settings),next);
-                if (before && !elsewhere) {
-                    kept = secrets.read(before);
-                    next.earlier = earlierServices(before,next);
-                }
+                if (before && !elsewhere) kept = secrets.read(before);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
+            if (before) next.past = pastOf(before,next);
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
                 // Nothing refuses the change any more, and nobody may use them with the new values.

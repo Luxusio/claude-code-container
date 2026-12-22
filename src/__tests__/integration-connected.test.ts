@@ -244,29 +244,36 @@ it("keeps the issues of two tenants at one address apart, also of connections th
     expect(found.id).toBe(second.id);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("runs a rule for no assignment again when an update marks a setting, but for those of another tenant", {timeout:60000}, async () => {
+/** An extension whose tenant carries a mark or not. Its issues are in a file. */
+function marks() {
     const folder = join(home,"marks"), id = {id:"test.marks",name:"Marks",capabilities:["issueTrackers"]}, listed = join(home,"listed.json");
     const source = (mark: string) => `import { readFileSync } from "node:fs";
-        const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}}];
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"owner",title:"담당",type:"text"}];
         const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"]}});
         const all = () => JSON.parse(readFileSync(${JSON.stringify(listed)},"utf8")).map(issue);
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Marks",settings,
             search:async () => all(),get:async (s,key) => issue(key)});`;
-    writeFileSync(listed,JSON.stringify(["P-1","P-2"]));
-    let w = await serve([]);
-    const approve = async (mark: string, version: string) => {
+    const list = (...keys: string[]) => writeFileSync(listed,JSON.stringify(keys));
+    const approve = async (w: World, mark: string, version: string) => {
         const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,source(mark),{...id,version})});
         const {waiting} = extensions.find((e: any) => e.id === id.id);
         if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
     };
-    const services = async () => (await w.call("integrationState")).connections.map((c: any) => c.service);
-    const marked = () => until(async () => (await services()).every((s: unknown) => s !== undefined),"the connections follow the mark");
     const draft = (connection: string) => ({trigger:{type:"issue.assigned",settings:{connection,query:"",everySeconds:30}},limit:3,
         steps:[{id:"note",type:"transform",input:{key:"{{issue.key}}"}}]});
-    const events = async (rule: string) => (await w.call("automationRuns",{rule})).runs.filter((r: any) => r.status === "done").length;
+    const events = async (w: World, rule: string) => (await w.call("automationRuns",{rule})).runs.filter((r: any) => r.status === "done").length;
+    /** Long enough for several looks at the service. */
     const rounds = () => new Promise(next => setTimeout(next,500));
-    await approve("","1.0.0");
+    return {list,approve,draft,events,rounds};
+}
+it("runs a rule for no assignment again when an update marks a setting, but for those of another tenant", {timeout:60000}, async () => {
+    const {list,approve,draft,events,rounds} = marks();
+    list("P-1","P-2");
+    let w = await serve([]);
+    const services = async () => (await w.call("integrationState")).connections.map((c: any) => c.service);
+    const marked = () => until(async () => (await services()).every((s: unknown) => s !== undefined),"the connections follow the mark");
+    await approve(w,"","1.0.0");
     const rules: string[] = [];
     for (const [name,tenant] of [["One",1],["Two",2]] as const) {
         await w.call("integrationConnectionSave",{kind:"test.marks/work",name,settings:{address:"https://api.example",tenant}});
@@ -274,30 +281,30 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
         await w.call("automationActivate",{rule:made.id,revision:made.revision});
         rules.push(made.id);
     }
-    const counts = () => Promise.all(rules.map(events));
+    const counts = () => Promise.all(rules.map(r => events(w,r)));
     await until(async () => (await counts()).join() === "2,2","first runs");
 
-    await approve(",address:true","1.1.0");
+    await approve(w,",address:true","1.1.0");
     await marked();
     await rounds();
     expect(await counts(),"after the update").toEqual([2,2]);
     // A later assignment is a new one, once.
-    writeFileSync(listed,JSON.stringify(["P-1","P-2","P-3"]));
+    list("P-1","P-2","P-3");
     await until(async () => (await counts()).join() === "3,3","a new issue");
     // The mark goes away again. Its runs count as well.
-    await approve("","1.2.0");
+    await approve(w,"","1.2.0");
     await until(async () => (await services()).every((s: unknown) => s === undefined),"the connections follow without the mark");
     await rounds();
     expect(await counts(),"without the mark").toEqual([3,3]);
-    await approve(",address:true","1.3.0");
+    await approve(w,",address:true","1.3.0");
     await marked();
 
     // The first start after an update of CCC: the stored connections say nothing about their service yet.
     await w.stop();
     const file = join(home,".ccc/server/integration/settings.json"), kept = JSON.parse(readFileSync(file,"utf8"));
-    for (const c of kept.content.connections) { delete c.service; delete c.earlier; }
+    for (const c of kept.content.connections) { delete c.service; delete c.past; }
     writeFileSync(file,JSON.stringify(kept));
-    writeFileSync(listed,JSON.stringify(["P-1","P-2"]));
+    list("P-1","P-2");
     w = await serve([]);
     await marked();
     await rounds();
@@ -307,11 +314,53 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     const {revision} = (await w.call("automationList")).rules.find((r: any) => r.id === rules[0]);
     const saved = await w.call("automationSave",{rule:rules[0],revision,name:"One",project:w.project,draft:draft("Two")});
     await w.call("automationActivate",{rule:rules[0],revision:saved.revision});
-    await until(async () => await events(rules[0]) === 5,"own events of the second tenant");
+    await until(async () => await events(w,rules[0]) === 5,"own events of the second tenant");
     // Another tenant at the same connection is a change of the user.
     const [,two] = (await w.call("integrationState")).connections;
     await w.call("integrationConnectionSave",{id:two.id,kind:two.kind,name:"Two",settings:{address:"https://api.example",tenant:3}});
     await until(async () => (await counts()).join() === "7,5","events of the third tenant");
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("runs a rule for no assignment again after an update, however the user changes the connection", {timeout:60000}, async () => {
+    const {list,approve,draft,events,rounds} = marks();
+    list("P-1","P-2");
+    let w = await serve([]);
+    await approve(w,"","1.0.0");
+    const base = {kind:"test.marks/work",name:"One"}, address = "https://api.example";
+    const {id} = await w.call("integrationConnectionSave",{...base,settings:{address,tenant:1,owner:"team.one"}});
+    const save = (settings: object) => w.call("integrationConnectionSave",{...base,id,settings:{address,tenant:1,owner:"team.one",...settings}});
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft:draft("One")});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const count = () => events(w,made.id);
+    const restart = async () => {
+        await w.stop();
+        w = await serve([]);
+        await rounds();
+    };
+    await until(async () => await count() === 2,"first runs");
+    // While the rule is off nothing looks at the assignments under their new names.
+    await w.call("automationEnable",{rule:made.id,enabled:false});
+    await approve(w,",address:true","1.1.0");
+    await until(async () => (await w.call("integrationState")).connections[0].service !== undefined,"the connection follows the mark");
+
+    // Looks like a host name, but does not name the service.
+    await save({owner:"team.two"});
+    await w.call("automationEnable",{rule:made.id,enabled:true});
+    await rounds();
+    expect(await count(),"another owner").toBe(2);
+    await restart();
+    expect(await count(),"another owner, after a restart").toBe(2);
+
+    await save({tenant:9});
+    await until(async () => await count() === 4,"events of another tenant");
+    await save({});
+    await rounds();
+    expect(await count(),"the first tenant again").toBe(4);
+    await restart();
+    expect(await count(),"the first tenant again, after a restart").toBe(4);
+    list("P-1","P-2","P-3");
+    await until(async () => await count() === 5,"a new issue");
+    expect((await w.call("integrationState")).connections[0].past).toBeUndefined();
     expect(w.report.mock.calls).toEqual([]);
 });
 /** Settings that are no web addresses. `site` carries a mark or not. */

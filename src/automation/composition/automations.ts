@@ -278,7 +278,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     /** Whether the rule has a run of this event under an ID that it had before. */
     const repeated = (rule: string, type: string, {ids,same}: EarlierEvents) => ids.some(id => {
         const run = rules.runOf(rule,type + ":" + id), known = runs.read(run);
-        return known ? same(known.event.data) : runs.wasRemoved(run);
+        return known ? same(id,known.event.data) : runs.wasRemoved(run);
     });
     function offer(rule: Rule, event: Incoming, earlier?: EarlierEvents) {
         try {
