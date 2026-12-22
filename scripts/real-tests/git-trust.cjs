@@ -58,8 +58,8 @@ sandbox(async t => {
     const made = await server.api("repositoryFork",{project:project.id,requestId:crypto.randomUUID(),repository:repository.id,branch:"job"}), nested = join(made.path,".claude/worktrees/x");
     at(made.path)("worktree","add","-q","-b","inner",nested); put(join(nested,"work.txt"),"mine");
     await menu("app--job","제거");
-    await sheet.locator(".bad",{hasText:nested}).waitFor(); await shot("nested");
-    assert.equal((await sheet.locator(".bad").textContent()).split("worktrees/x").length,2,"named once");
+    await sheet.locator(".ui-notice",{hasText:nested}).waitFor(); await shot("nested");
+    assert.equal((await sheet.locator(".ui-notice").textContent()).split("worktrees/x").length,2,"named once");
     assert(await sheet.getByRole("button",{name:"제거",exact:true}).isDisabled());
     await sheet.getByRole("button",{name:"닫기"}).click();
     assert.equal(readFileSync(join(nested,"work.txt"),"utf8"),"mine");

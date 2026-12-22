@@ -139,7 +139,7 @@ await sandbox(async t => {
 
     /** Right click on the working copy in the Git panel. Before its state has arrived the panel has no menu. */
     const gitMenu = async () => {
-        await page.waitForFunction(() => { const b = [...document.querySelectorAll('[data-panel="git"] button')].find(e => e.textContent === "main"); return b && !b.disabled; });
+        await page.waitForFunction(() => { const b = [...document.querySelectorAll('[data-panel="git"] button')].find(e => e.textContent === "main"); return b && b.getAttribute("aria-disabled") !== "true"; });
         await l(".git-refs [role=option]",{hasText:"● app"}).first().click({button:"right"});
         await page.getByRole("menuitem").first().waitFor();
         return page.getByRole("menuitem",{name:"메모 남기기"});

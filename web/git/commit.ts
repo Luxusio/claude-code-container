@@ -1,0 +1,110 @@
+import type { CommitDetail } from "../../src/git/domain/model";
+import { button, checkbox, h, setButton, textarea } from "../ui";
+import type { Git } from "./git";
+import { short } from "./words";
+
+const messageOf = ({subject,body}: Pick<CommitDetail,"subject" | "body">) => subject + (body ? "\n\n" + body : "");
+const plain = (text: string) => text.replace(/\s+/g," ").trim();
+
+/** The message, and the commit of what is staged. */
+export class CommitBox {
+    /** Messages that are not committed yet, by place. */
+    private readonly drafts = new Map<string,string>();
+    /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
+    private place = "";
+    /** A commit whose answer was lost. */
+    private unanswered: {place: string; message: string; amend: boolean; head: string} | undefined;
+    private readonly message = textarea({label:"커밋 메시지",placeholder:"커밋 메시지",oninput:text => {
+        this.git.choices.change("draft");
+        this.drafts.set(this.place,text);
+        this.draw();
+    }});
+    private readonly amendLabel = checkbox("마지막 커밋 고치기",{onchange:() => void this.fillAmend()});
+    private readonly amend = this.amendLabel.querySelector("input")!;
+    private readonly commitButton = button("커밋…",() => this.commit(),{kind:"main"});
+    private readonly stashButton = button("Stash…",() => this.git.stashes.create());
+    readonly root = h("div",{class:"git-commit"},this.message,h("div",{class:"git-line"},this.amendLabel,this.commitButton,this.stashButton));
+    constructor(private readonly git: Git) {}
+
+    get written() { return [...this.drafts.values()].some(text => text.trim()); }
+    /** The message belongs to the folder that is shown. */
+    private follow() {
+        const {checkout,scope} = this.git.folder, project = "project " + scope.project, place = checkout ?? scope.checkout ?? project;
+        if (place === this.place) return;
+        // Typed before the folder of this project was known. A folder that was chosen since then is not the one it was meant for.
+        const found = this.place === project && !scope.checkout, early = found ? this.drafts.get(project) ?? "" : "";
+        const kept = this.drafts.get(place) ?? "";
+        const text = early.trim() ? [kept,early].filter(Boolean).join("\n\n") : kept;
+        this.place = place;
+        if (found) this.drafts.delete(project);
+        if (text) this.drafts.set(place,text);
+        // Written again, it would disturb somebody who is typing.
+        if (this.message.value !== text) this.message.value = text;
+        this.amend.checked = false;
+        this.git.choices.change("draft");
+    }
+    draw() {
+        this.follow();
+        const {status,blocked} = this.git.folder;
+        this.amendLabel.hidden = !status?.head || !!status.operation;
+        setButton(this.stashButton,{blocked});
+        setButton(this.commitButton,{blocked:blocked || this.missing()});
+    }
+    /** What a commit still needs. */
+    private missing() {
+        const status = this.git.folder.status!, staged = status.truncated || status.changes.some(r => r.layer === "staged");
+        if (status.conflicts) return "충돌을 먼저 해결하세요.";
+        if (!staged && !this.amend.checked && status.operation?.kind !== "merge") return "스테이징한 변경이 없습니다.";
+        return this.message.value.trim() ? "" : "커밋 메시지를 입력하세요.";
+    }
+    /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
+    private async fillAmend() {
+        const {folder} = this.git, choice = this.git.choices.change("draft");
+        this.draw();
+        if (!this.amend.checked || this.message.value.trim() || !folder.status?.head) return;
+        await this.git.attempt("last message",async current => {
+            const last = await this.detail(folder.status!.head);
+            if (!current()) return;
+            this.message.value = messageOf(last);
+            this.draw();
+        },{choice});
+    }
+    private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
+    private commit() {
+        const status = this.git.folder.status!, place = this.place, message = this.message.value, amend = this.amend.checked;
+        const staged = status.changes.filter(r => r.layer === "staged");
+        this.unanswered = undefined;
+        this.git.ask({
+            title:amend ? "마지막 커밋 고치기" : "커밋",
+            action:"커밋",
+            request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
+            shown:{ids:{index:status.index,head:status.head,branch:status.branch},...(status.truncated ? {} : {files:staged})},
+            done:() => this.forget(place,message),
+            lost:() => {
+                this.unanswered = {place,message,amend,head:status.head};
+                return this.recall();
+            },
+        });
+    }
+    private forget(place: string, message: string) {
+        if ((this.drafts.get(place) ?? message) === message) {
+            this.drafts.delete(place);
+            if (this.place === place) this.message.value = "";
+        }
+        this.amend.checked = false;
+        this.git.choices.change("draft");
+        this.draw();
+    }
+    /** Looks whether the commit exists whose answer was lost. Its message would otherwise wait for a second one. */
+    async recall() {
+        const wanted = this.unanswered, head = this.git.folder.status?.head;
+        if (!wanted || !head || wanted.place !== this.place || head === wanted.head) return false;
+        this.unanswered = undefined;
+        const [now,old] = await Promise.all([this.detail(head),wanted.head ? this.detail(wanted.head) : undefined]);
+        const follows = now.parents[0] === (wanted.amend ? old?.parents[0] : old?.sha);
+        if (!follows || plain(messageOf(now)) !== plain(wanted.message)) return false;
+        this.forget(wanted.place,wanted.message);
+        this.git.message.say("연결이 끊겼지만 커밋된 것을 확인했습니다: " + short(head));
+        return true;
+    }
+}

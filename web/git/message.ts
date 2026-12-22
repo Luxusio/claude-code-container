@@ -1,0 +1,93 @@
+import type { App } from "../app/contract";
+import { explain } from "../app/errors";
+import type { Choice } from "./choices";
+import { h, notice, type NoticeContent } from "../ui";
+import { RequestError } from "../app/contract";
+
+/** What Git or a hook wrote, for the user to read and copy. */
+export const outputOf = (error: unknown) => {
+    const output = error instanceof RequestError ? (error.details as {output?: unknown} | undefined)?.output : undefined;
+    return typeof output === "string" && output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined;
+};
+interface More {
+    /** `state` for what went differently than wanted. */
+    kind?: "info" | "state";
+    output?: string;
+    next?: {label: string; run(): unknown};
+}
+/** For a failure of something that only reads. */
+export interface Reading {
+    /** What was read. Its next success removes the message. */
+    about?: string;
+    /** Reads it again. */
+    again?(): unknown;
+    /** What it was read for. The message goes together with it. */
+    choice?: Choice;
+    /** The panel tries again by itself. The user hears of that only the first time. */
+    repeat?: boolean;
+}
+/** The one line of the panel that says how the last action went. */
+export class Message {
+    readonly root = h("div",{class:"git-notice",hidden:true});
+    /** The reading that the shown failure is about. */
+    private about = "";
+    /** Reads that again. */
+    private again: Reading["again"];
+    /** What it was read for. */
+    private choice: Choice = () => true;
+    private text = "";
+    private code = "";
+    /** Readings whose failure the user has heard of. */
+    private readonly told = new Set<string>();
+    constructor(private readonly app: App, private readonly check: () => unknown) {}
+    private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
+        this.about = "";
+        this.text = content.text;
+        this.code = "";
+        this.root.hidden = false;
+        this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
+    }
+    say(text: string, {kind = "info",output,next}: More = {}) {
+        this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
+    }
+    /** Says what is running. Returns the end of that, for a result that is not shown here. */
+    progress(text: string) {
+        this.say(text);
+        const line = this.root.firstChild;
+        return () => { if (this.root.firstChild === line) this.clear(); };
+    }
+    fail(error: unknown, {about = "",again,choice = () => true,repeat = false}: Reading = {}) {
+        const shown = explain(error);
+        if (!shown || (repeat && this.told.has(about))) return;
+        const same = about && about === this.about && shown.text === this.text;
+        this.again = again;
+        this.choice = choice;
+        // Drawn again, it would take the focus from its buttons.
+        if (same) return;
+        const {next} = shown, repeated = again && (() => this.again?.());
+        this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
+            ...(next ? {next:{label:next.label,run:() => this.app.open(next.panel,next.scope)}} : {})},outputOf(error));
+        this.about = about;
+        if (about) this.told.add(about);
+        this.code = error instanceof RequestError ? error.code : "";
+    }
+    /** The user turned to something else. */
+    settle() { if (this.about && !this.choice()) this.done(this.about); }
+    /** This was read, so its earlier failure is over. */
+    done(about: string) {
+        this.told.delete(about);
+        if (this.about === about) this.clear();
+    }
+    /** Git ended, so nobody has to wait for it any more. */
+    idle() { if (this.code === "running") this.clear(); }
+    clear() {
+        this.about = "";
+        this.code = "";
+        this.root.hidden = true;
+    }
+    /** Another folder is shown. */
+    reset() {
+        this.told.clear();
+        this.clear();
+    }
+}

@@ -1,0 +1,148 @@
+import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/model";
+import { button, h, setButton } from "../ui";
+import type { Choice } from "./choices";
+import { Conflicts } from "./conflicts";
+import { DiffView } from "./diff";
+import type { Git } from "./git";
+import { joined, layerName, pathText } from "./words";
+
+type CommitFile = {kind: "commit"; from?: string; to: string; file: FileChange};
+type Shown = {kind: "row"; row: Row} | CommitFile;
+
+/** The lines of one file: a change of the folder, a file of a commit, or a conflict. */
+export class Compare {
+    private shown: Shown | undefined;
+    private whitespace = true;
+    private readonly title = h("strong");
+    private readonly note = h("span",{class:"ui-quiet note",attrs:{role:"status"}});
+    private readonly view = new DiffView();
+    readonly conflicts: Conflicts;
+    private readonly tools: HTMLElement;
+    readonly root: HTMLElement;
+    constructor(private readonly git: Git) {
+        this.conflicts = new Conflicts(git);
+        let beside = false;
+        const split: HTMLButtonElement = button("나란히",() => {
+            beside = !beside;
+            setButton(split,{pressed:beside});
+            this.view.setSplit(beside);
+        },{pressed:false});
+        const blank: HTMLButtonElement = button("공백 무시",() => {
+            this.whitespace = !this.whitespace;
+            setButton(blank,{pressed:!this.whitespace});
+            this.git.choices.change("file");
+            return this.load();
+        },{pressed:false});
+        this.tools = h("span",{class:"git-line"},split,blank);
+        this.root = h("section",{class:"git-diff",ariaLabel:"파일 비교"},
+            h("div",{class:"git-head git-line"},this.title,this.note,h("span",{class:"git-space"}),this.view.bar,this.tools,
+                button("닫기",() => this.close(),{kind:"quiet"})),
+            h("div",{class:"git-body"},this.view.body,this.conflicts.root));
+    }
+    get isOpen() { return this.shown !== undefined; }
+    showsRow(id: string) { return this.shown?.kind === "row" && this.shown.row.id === id; }
+    showsCommit() { return this.shown?.kind === "commit"; }
+    showsFile(file: FileChange) { return this.shown?.kind === "commit" && this.shown.file === file; }
+
+    private show(next: Shown | undefined) {
+        this.shown = next;
+        this.git.choices.change("file");
+    }
+    openRow(row: Row) {
+        this.conflicts.put(row);
+        this.show({kind:"row",row});
+        this.git.changes.draw();
+        void this.load();
+    }
+    openFile(file: CommitFile) {
+        this.conflicts.put();
+        this.show(file);
+        void this.load();
+    }
+    close() {
+        this.conflicts.put();
+        this.show(undefined);
+        this.git.main.classList.add("nofile");
+        this.view.show();
+        this.git.detail.redraw();
+        this.git.changes.draw();
+    }
+    /** The folder is in a new state. `own`: after a change made here. */
+    follow(before: Status | undefined, next: Status, own: boolean) {
+        const {shown,conflicts,git} = this;
+        if (shown?.kind !== "row") return undefined;
+        const now = next.changes.find(r => r.id === shown.row.id);
+        if (!now) {
+            if (!conflicts.editing) this.close();
+            else git.message.say("이 파일의 충돌 상태가 바뀌었습니다. 편집한 내용은 남아 있지만 저장할 수 없습니다.",{kind:"state"});
+            return undefined;
+        }
+        if (now.seen !== shown.row.seen) {
+            if (conflicts.editing) {
+                git.message.say("편집하는 동안 이 파일이 다른 곳에서 바뀌었습니다. 내용을 복사해 둔 뒤 파일을 다시 선택하세요.",{kind:"state"});
+                return undefined;
+            }
+            shown.row = now;
+            return this.load(own ? "" : "파일이 바뀌어 다시 읽었습니다.");
+        }
+        const {folder} = git;
+        return folder.locked(before) !== folder.locked(next) && !conflicts.editing ? this.load() : undefined;
+    }
+    private async load(news = ""): Promise<void> {
+        const {shown,git} = this;
+        if (!shown) return;
+        const conflict = shown.kind === "row" && shown.row.layer === "conflict";
+        git.main.classList.remove("nofile");
+        git.main.dataset.shown = shown.kind;
+        this.title.textContent = this.title.title = pathText(shown.kind === "row" ? shown.row : shown.file);
+        this.note.textContent = "읽는 중…";
+        this.conflicts.root.hidden = !conflict;
+        this.tools.hidden = conflict;
+        this.view.body.hidden = conflict;
+        const read = await git.attempt("lines",async current => {
+            if (conflict) {
+                const data = await this.conflicts.load(shown.row,current);
+                if (!data) return;
+                // What is shown and what a decision refers to must be the same state.
+                shown.row = {...shown.row,seen:data.seen};
+                this.note.textContent = joined(data.kind,news);
+            } else if (shown.kind === "row") await this.loadRow(shown,current,news);
+            else await this.loadFile(shown,current);
+        },{again:() => this.load(news),choice:git.choices.now("file")});
+        if (read) return;
+        this.note.textContent = "";
+        this.view.show();
+    }
+    private async loadRow(shown: {row: Row}, current: Choice, news: string) {
+        const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace});
+        if (!current()) return;
+        const {row} = shown, staged = row.layer === "staged";
+        // The list may still be older than what the user sees here now.
+        const listed = folder.status?.changes.find(r => r.id === row.id);
+        if (data.seen) row.seen = data.seen;
+        if (listed && data.seen) listed.seen = data.seen;
+        this.note.textContent = joined(layerName(row.layer),...this.about(data),!this.whitespace && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
+        // The numbers of the lines fit only this diff, and after the change there is a new one.
+        let running = false;
+        const apply = async (lines: number[]) => {
+            if (running) return;
+            running = true;
+            try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
+            finally { running = false; }
+        };
+        this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
+    }
+    private async loadFile({from,to,file}: CommitFile, current: Choice) {
+        const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
+            ...(file.from ? {earlier:file.from} : {}),whitespace:this.whitespace});
+        if (!current()) return;
+        this.note.textContent = joined(this.git.detail.title,...this.about(data));
+        this.view.show(data);
+    }
+    private about(data: DiffResult) {
+        return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,
+            data.truncated && "너무 커서 일부만 표시합니다. 파일 전체로만 스테이징할 수 있습니다.",
+            !data.lines.length && !data.binary && !data.oldMode && "표시할 줄이 없습니다"];
+    }
+    dispose() { this.view.dispose(); }
+}

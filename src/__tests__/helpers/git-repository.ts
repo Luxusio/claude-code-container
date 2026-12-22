@@ -43,7 +43,7 @@ export function gitSandbox(name = "app") {
         const rows = async (path: string, layer?: string) => (await status()).changes.filter(r => r.path === path && (!layer || r.layer === layer));
         const preview = (request: Request) => api<Preview>("gitPreview",{request});
         const run = (request: Request, ids: Record<string,string>, requestId: string = randomUUID()) => api<Outcome>("gitRun",{request,seen:ids,requestId});
-        return {projects,services,actions:Object.keys(made.actions!),base,api,status,rows,preview,run,
+        return {actions:made.actions!,projects,services,base,api,status,rows,preview,run,
             async go(request: Request) { return run(request,(await preview(request)).ids); },
             async stage(list: Row[], kind: "stage" | "unstage" = "stage") { return run({kind,files:list.map(r => r.id)},Object.fromEntries(list.map(r => [r.id,r.seen]))); }};
     }

@@ -1,132 +1,269 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
-import { el, move, time, VirtualList } from "./dom";
+import { h, iconButton } from "../ui";
+import type { Choice, Choices } from "./choices";
+import type { Git } from "./git";
+import { VirtualList, wantsMenu } from "./list";
+import { short, when } from "./words";
 
-const page = 200, wide = 14, kept = 12;
-const colors = Array.from({length:8},(_,i) => `var(--lane-${i + 1})`);
+const page = 200, wide = 14, kept = 12, colors = 8, refsShown = 4;
+const colorOf = (lane: number) => `var(--lane-${lane % colors + 1})`;
 const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string,string | number>) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
     for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,String(value));
     return node;
 };
+/** The lines that pass by, end in and leave one commit. */
 function lanes(row: GraphRow, height: number, width: number, highlighted: boolean) {
-    const x = (lane: number) => 9 + lane * wide, middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"});
-    // The page gives every other drawing the size of an icon.
-    node.style.width = width + "px"; node.style.height = height + "px";
-    const path = (d: string, lane: number) => node.append(svg("path",{d,stroke:colors[lane % colors.length],"stroke-width":1.7,fill:"none"}));
-    const visible = (lane: number) => x(lane) < width + wide;
-    for (const lane of row.through) if (visible(lane)) path(`M${x(lane)} 0V${height}`,lane);
-    for (const lane of row.into) if (visible(lane)) path(lane === row.lane ? `M${x(lane)} 0V${middle}` : `M${x(lane)} 0C${x(lane)} ${middle} ${x(row.lane)} 2 ${x(row.lane)} ${middle}`,lane);
-    for (const lane of row.out) if (visible(lane)) path(lane === row.lane ? `M${x(lane)} ${middle}V${height}` : `M${x(row.lane)} ${middle}C${x(row.lane)} ${height - 2} ${x(lane)} ${middle} ${x(lane)} ${height}`,lane);
-    node.append(svg("circle",{cx:Math.min(x(row.lane),width - 4),cy:middle,r:highlighted ? 5 : 4,fill:row.parents.length > 1 ? "var(--group)" : colors[row.lane % colors.length],stroke:colors[row.lane % colors.length],"stroke-width":2}));
+    const x = (lane: number) => 9 + lane * wide, own = x(row.lane), middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"});
+    const path = (lane: number, d: string) => {
+        if (x(lane) < width + wide) node.append(svg("path",{d,stroke:colorOf(lane),"stroke-width":1.7,fill:"none"}));
+    };
+    for (const lane of row.through) path(lane,`M${x(lane)} 0V${height}`);
+    for (const lane of row.into) path(lane,lane === row.lane ? `M${own} 0V${middle}` : `M${x(lane)} 0C${x(lane)} ${middle} ${own} 2 ${own} ${middle}`);
+    for (const lane of row.out) path(lane,lane === row.lane ? `M${own} ${middle}V${height}`
+        : `M${own} ${middle}C${own} ${height - 2} ${x(lane)} ${middle} ${x(lane)} ${height}`);
+    node.append(svg("circle",{cx:Math.min(own,width - 4),cy:middle,r:highlighted ? 5 : 4,fill:row.parents.length > 1 ? "var(--bg)" : colorOf(row.lane),
+        stroke:colorOf(row.lane),"stroke-width":2}));
     return node;
 }
 export interface GraphHost {
     load(input: {graph?: string; scope: "all" | "head"; from: number; count: number; locate?: string}): Promise<GraphPage>;
     /** Undefined: the uncommitted changes. */
     select(sha: string | undefined, compareWith: string | undefined, keys: boolean): void;
+    choices: Choices;
     menu(row: GraphRow, at: HTMLElement): void;
-    failed(error: unknown): void;
+    attempt: Git["attempt"];
+    /** The server was replaced and the history moved on. */
+    replaced(): void;
+    /** The commit that was sought is on no line. */
+    absent(): void;
+    /** The history is being read again already. */
+    reading(): boolean;
 }
 /** The history as one long list. Pages are loaded when they come into view and dropped again later. */
 export class GraphView {
-    readonly body = el("div",{class:"git-graph",tabIndex:0,role:"listbox","aria-label":"커밋 그래프"});
-    private readonly list = new VirtualList(this.body,26,i => this.draw(i),(from,to) => this.need(from,to));
+    readonly body = h("div",{class:"git-graph",tabIndex:0,attrs:{role:"listbox","aria-label":"커밋 그래프","aria-multiselectable":"true"},
+        onkeydown:event => this.key(event)});
+    private readonly list = new VirtualList(this.body,28,i => this.draw(i),(from,to) => this.need(from,to));
     private readonly pages = new Map<number,GraphRow[]>();
     private readonly loading = new Set<number>();
+    /** The lines of the commits of this history that were read so far. They stay known when their page is dropped.
+     *  Undefined: this history does not have the commit. */
+    private readonly lines = new Map<string,number | undefined>();
     private graph: string | undefined;
     private total = 0;
-    private generation = 0;
-    private at = 0;
     private lanes = 1;
-    selected: string | undefined;
     private other: string | undefined;
-    get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
+    selected: string | undefined;
+    /** The selected commit was chosen elsewhere and has to come into view. The next answer about its line does it. */
+    private sought = false;
+    /** The user went to the line at the cursor before its commit was read. It is chosen as soon as it is there. */
+    private going: {compare: boolean; keys: boolean} | undefined;
+    /** The question for the line of the selected commit that is on its way. */
+    private asked: Choice | undefined;
     changes = 0;
     scope: "all" | "head" = "all";
-    constructor(private readonly host: GraphHost) {
-        this.body.addEventListener("keydown",e => {
-            const next = move(e.key,this.at,this.list);
-            if (next !== undefined) { this.at = next; this.list.show(next); this.choose(next,false,true); }
-            else if (e.key === "Enter") this.choose(this.at);
-            else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { const row = this.get(this.at - 1), at = this.list.row(this.at); if (row && at) this.host.menu(row,at); }
-            else return;
-            e.preventDefault();
-        });
+    constructor(private readonly host: GraphHost) {}
+    /** The selected commit, and the one it is compared with. */
+    get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
+    /** The commit that was chosen last. The place in the list goes with it. */
+    private get last() { return this.other ?? this.selected; }
+    /** The cursor belongs to the selected commit, and its line in this history was not read yet. */
+    private get unplaced() { return this.last !== undefined && !this.going && !this.lines.has(this.last); }
+
+    private key(event: KeyboardEvent) {
+        if (event.target !== this.body) return;
+        const {at,lost} = this.list, next = this.list.target(event.key);
+        if (next !== undefined) {
+            this.list.go(next);
+            this.choose(next,false,true);
+        } else if (this.list.waits(event.key)) void this.find();
+        // There is no commit at the cursor that could be opened.
+        else if (lost) return;
+        else if (event.key === "Enter") this.choose(at);
+        else if (wantsMenu(event)) {
+            const row = this.get(at - 1), line = this.list.row(at);
+            if (row && line) this.host.menu(row,line);
+        } else return;
+        event.preventDefault();
     }
-    /** Reads the history again. The selected commit and the place in the list stay. */
-    async reload(locate = this.selected, center = false) {
-        const mine = ++this.generation, top = this.body.scrollTop, held = this.graph;
+    /** There is a history to draw, even if it is an old one. */
+    get known() { return this.graph !== undefined; }
+    /** Reads the history again and draws it, whatever the user chose meanwhile. The selected commit and the place in the list stay. */
+    async reload(current: Choice): Promise<GraphPage | undefined> {
+        // Without a selected commit the first line in view tells how far the lines moved.
+        const {list} = this, locate = this.last ?? this.get(list.first - 1)?.sha;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
-        if (mine !== this.generation) return;
-        const offset = locate && held && first.at !== undefined ? (first.at + 1 - this.at) * this.list.height : 0;
-        this.graph = first.graph; this.total = first.total; this.pages.clear(); this.loading.clear();
-        this.list.reset(this.total + 1);
-        if (first.at !== undefined) {
-            this.at = first.at + 1; this.selected = locate;
-            if (center || !held) this.list.show(this.at,true); else { this.body.scrollTop = top + offset; this.redraw(); }
-        } else { if (locate) this.selected = undefined; this.at = Math.min(this.at,this.total); this.redraw(); }
+        if (!current()) return;
+        const line = first.at === undefined ? undefined : first.at + 1, before = locate && this.lines.get(locate);
+        // Nobody has seen its place yet.
+        if (!this.known && this.last) list.want("middle");
+        // Rows of the former history do not fit into this one.
+        this.host.choices.change("graph");
+        this.graph = first.graph;
+        this.total = first.total;
+        this.forget();
+        // Only the way of one and the same commit tells how far the lines moved.
+        if (line && before) {
+            list.move(line - before);
+            // The first line is no commit and stays where it is.
+            if (list.at) list.at = Math.max(1,list.at + line - before);
+        }
+        if (locate) this.lines.set(locate,line);
+        if (locate && locate === this.last) this.place();
+        this.redraw();
         return first;
     }
-    clear() { this.generation++; this.graph = undefined; this.total = 0; this.selected = this.other = undefined; this.at = 0; this.lanes = 1; this.pages.clear(); this.loading.clear(); this.body.scrollTop = 0; this.list.reset(0); }
-    setChanges(count: number) { this.changes = count; this.redraw(); }
-    /** Brings the current line into view. */
-    /** Marks one commit, or none, without asking for it. */
-    mark(sha: string | undefined) {
-        this.selected = sha;
-        this.other = undefined;
+    /** Asks for the line of the selected commit in the history that is drawn, if nothing told it yet. */
+    async find(): Promise<void> {
+        const sha = this.last;
+        if (!sha || !this.known || !this.unplaced || this.asked?.() || this.host.reading()) return;
+        const same = this.host.choices.now("graph");
+        let mine: Choice | undefined;
+        await this.host.attempt("line",async current => {
+            this.asked = mine = current;
+            const {graph,at} = await this.host.load({graph:this.graph,scope:this.scope,from:0,count:1,locate:sha});
+            if (!current()) return;
+            if (graph !== this.graph) return this.outdated();
+            // The commits around it came first, or the user went on.
+            if (!this.unplaced) return;
+            this.lines.set(sha,at === undefined ? undefined : at + 1);
+            this.place();
+            this.redraw();
+        },{again:() => this.find(),choice:() => same() && this.last === sha});
+        if (this.asked === mine) this.asked = undefined;
+    }
+    /** The line of the selected commit is known, or that it has none. Such a commit stays selected: its details are shown or on their way. */
+    private place() {
+        const {list,sought} = this, line = this.last && this.lines.get(this.last);
+        this.sought = false;
+        if (line) {
+            list.at = line;
+            if (sought) list.want("middle");
+        } else {
+            list.stay();
+            if (sought) this.host.absent();
+        }
+    }
+    /** The server has only a newer history. What was asked about the drawn one does not count any more. */
+    private outdated() {
+        this.host.choices.change("graph");
+        this.host.replaced();
+    }
+    private forget() {
+        this.pages.clear();
+        this.loading.clear();
+        this.lines.clear();
+        this.going = undefined;
+    }
+    /** What is selected stays. */
+    clear() {
+        this.host.choices.change("graph");
+        this.graph = undefined;
+        this.total = 0;
+        this.lanes = 1;
+        this.forget();
+        this.list.home();
         this.redraw();
     }
-    reveal() { this.list.show(this.at); }
-    redraw() { this.list.reset(this.graph === undefined ? 0 : this.total + 1); }
+    setChanges(count: number) {
+        this.changes = count;
+        this.redraw();
+    }
+    /** Marks one commit, two that are compared, or none. Only `Detail` decides which. The keys go on from there. */
+    mark(sha?: string, other?: string) {
+        const before = this.last;
+        this.selected = sha;
+        this.other = other;
+        this.going = undefined;
+        // Turning to the commit that was found does not end the way to its line.
+        if (this.last !== before) {
+            this.sought = false;
+            this.list.stay();
+        }
+        const line = this.last && this.lines.get(this.last);
+        if (line) this.list.at = line;
+        this.redraw();
+    }
+    /** The selected commit was chosen elsewhere. */
+    seek() { this.sought = true; }
+    /** Brings the current line into view. */
+    reveal() {
+        this.list.want("near");
+        this.list.draw();
+    }
+    redraw() {
+        this.list.lost = this.unplaced;
+        this.list.reset(this.known ? this.total + 1 : 0);
+    }
+
     private get(i: number) { return this.pages.get(Math.floor(i / page))?.[i % page]; }
     private need(from: number, to: number) {
         if (this.graph === undefined || !this.total) return;
-        for (let p = Math.max(0,Math.floor((from - 1) / page)); p <= Math.floor(Math.max(0,to - 2) / page) && p * page < this.total; p++) {
-            if (this.pages.has(p) || this.loading.has(p)) continue;
-            const mine = this.generation;
-            this.loading.add(p);
-            this.host.load({graph:this.graph,scope:this.scope,from:p * page,count:page}).then(result => {
-                if (mine !== this.generation) return;
-                this.loading.delete(p);
-                // The server was replaced and the history moved on. Start again at the same commit.
-                if (result.graph !== this.graph) return void this.reload().catch(this.host.failed);
-                this.pages.set(p,result.rows);
-                for (const row of result.rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
-                for (const key of this.pages.keys()) { if (this.pages.size <= kept) break; if (Math.abs(key - p) > 2) this.pages.delete(key); }
-                this.redraw();
-            },error => { if (mine === this.generation) { this.loading.delete(p); this.host.failed(error); } });
-        }
+        const last = Math.floor(Math.max(0,to - 2) / page);
+        for (let p = Math.max(0,Math.floor((from - 1) / page)); p <= last && p * page < this.total; p++)
+            if (!this.pages.has(p) && !this.loading.has(p)) void this.load(p);
+    }
+    private async load(p: number): Promise<void> {
+        const choice = this.host.choices.now("graph");
+        this.loading.add(p);
+        const read = await this.host.attempt("commits " + p,async current => {
+            const {graph,rows} = await this.host.load({graph:this.graph,scope:this.scope,from:p * page,count:page});
+            if (!current()) return;
+            this.loading.delete(p);
+            if (graph !== this.graph) return this.outdated();
+            const {unplaced} = this;
+            this.pages.set(p,rows);
+            rows.forEach((row,i) => this.lines.set(row.sha,p * page + i + 1));
+            for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
+            for (const key of this.pages.keys()) {
+                if (this.pages.size <= kept) break;
+                if (Math.abs(key - p) > 2) this.pages.delete(key);
+            }
+            // The commit that the cursor belongs to was among them.
+            if (unplaced && !this.unplaced) this.place();
+            this.redraw();
+            const {going} = this;
+            if (going && this.get(this.list.at - 1)) this.choose(this.list.at,going.compare,going.keys);
+        },{again:() => this.load(p),choice});
+        if (!read) this.loading.delete(p);
     }
     private choose(i: number, compare = false, keys = false) {
-        this.at = i;
-        if (i === 0) { this.selected = this.other = undefined; this.host.select(undefined,undefined,keys); }
-        else {
-            const row = this.get(i - 1);
-            if (!row) return this.redraw();
-            if (compare && this.selected && this.selected !== row.sha) { this.other = row.sha; this.host.select(this.selected,row.sha,keys); }
-            else { this.selected = row.sha; this.other = undefined; this.host.select(row.sha,undefined,keys); }
+        this.list.at = i;
+        const sha = i ? this.get(i - 1)?.sha : undefined;
+        // It was chosen here, so it is in view.
+        this.sought = false;
+        if (i && !sha) {
+            this.going = {compare,keys};
+            return this.redraw();
         }
-        this.redraw();
+        if (compare && sha && this.selected && this.selected !== sha) this.host.select(this.selected,sha,keys);
+        else this.host.select(sha,undefined,keys);
     }
     private draw(i: number) {
-        const width = Math.min(Math.max(1,this.lanes) * wide + 10,Math.max(60,this.body.clientWidth * 0.3));
-        if (i === 0) {
-            const row = el("div",{role:"option","aria-selected":String(!this.selected),class:"changes" + (this.at === 0 ? " current" : ""),onclick:() => this.choose(0)},
-                el("span",{class:"lanes"}),el("span",{class:"subject"},this.changes ? `작업 중인 변경 ${this.changes}개` : "작업 중인 변경 없음"));
-            (row.firstChild as HTMLElement).style.width = width + "px";
-            return row;
-        }
-        const data = this.get(i - 1), chosen = data && (data.sha === this.selected || data.sha === this.other);
-        const row = el("div",{role:"option","aria-selected":String(chosen ?? false),class:i === this.at ? "current" : ""});
-        if (!data) { row.append(el("span",{class:"loading"},"불러오는 중…")); return row; }
-        const graph = el("span",{class:"lanes"},lanes(data,this.list.height,width,data.refs.some(r => r.current)));
-        const more = el("button",{type:"button",class:"more","aria-label":"커밋 메뉴",tabIndex:-1,onclick:e => { e.stopPropagation(); this.host.menu(data,more); }},"⋯");
-        row.append(graph,...data.refs.slice(0,4).map(r => el("span",{class:"ref " + r.kind + (r.current ? " now" : ""),title:r.name},r.name)),
-            ...(data.refs.length > 4 ? [el("span",{class:"ref",title:data.refs.map(r => r.name).join("\n")},"+" + (data.refs.length - 4))] : []),
-            el("span",{class:"subject",title:data.subject},data.subject || "(제목 없음)"),el("span",{class:"author"},data.author),el("span",{class:"when"},time(data.at)),el("code",{},data.sha.slice(0,8)),more);
-        row.onclick = e => this.choose(i,e.metaKey || e.ctrlKey);
-        row.oncontextmenu = e => { e.preventDefault(); this.host.menu(data,more); };
-        return row;
+        const width = Math.min(Math.max(1,this.lanes) * wide + 10,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
+        const space = h("span",{class:"lanes"});
+        space.style.width = width + "px";
+        if (i === 0) return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected)},onclick:() => this.choose(0)},
+            space,h("span",{class:"subject"},this.changes ? `작업 중인 변경 ${this.changes}개` : "작업 중인 변경 없음"));
+        if (!data) return h("div",{attrs:{role:"option","aria-selected":"false"}},h("span",{class:"loading"},"불러오는 중…"));
+        const {refs} = data, more = iconButton("more","커밋 메뉴",event => {
+            event.stopPropagation();
+            this.host.menu(data,more);
+        });
+        more.classList.add("more");
+        more.tabIndex = -1;
+        space.append(lanes(data,this.list.height,width,refs.some(r => r.current)));
+        return h("div",{attrs:{role:"option","aria-selected":String(this.chosen.includes(data.sha))},
+            onclick:event => this.choose(i,event.metaKey || event.ctrlKey),
+            oncontextmenu:event => {
+                event.preventDefault();
+                this.host.menu(data,more);
+            }},
+        space,...refs.slice(0,refsShown).map(r => h("span",{class:"ref " + r.kind + (r.current ? " now" : ""),title:r.name},r.name)),
+        refs.length > refsShown && h("span",{class:"ref",title:refs.map(r => r.name).join("\n")},"+" + (refs.length - refsShown)),
+        h("span",{class:"subject",title:data.subject},data.subject || "(제목 없음)"),h("span",{class:"author"},data.author),
+        h("span",{class:"when"},when(data.at)),h("code",{},short(data.sha)),more);
     }
-    dispose() { this.generation++; this.list.dispose(); }
+    dispose() { this.list.dispose(); }
 }

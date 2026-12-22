@@ -7,7 +7,7 @@ import { nativeWorkingCopies } from "../../repository/composition/working-copies
 import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { inside, runningSessions } from "../../server/adapters/session-folders.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
@@ -37,7 +37,7 @@ const pointLimit = 1000;
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
-    const reading = new Map<string,Promise<Snapshot>>();
+    const looks = new Map<string,Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
@@ -49,8 +49,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {id:found.checkout.id,repo:await openRepository(found.cwd)};
     };
     const look = (repo: Repository) => {
-        const task = reading.get(repo.cwd) ?? snapshot(repo).finally(() => reading.delete(repo.cwd));
-        reading.set(repo.cwd,task);
+        const task = looks.get(repo.cwd) ?? snapshot(repo).finally(() => looks.delete(repo.cwd));
+        looks.set(repo.cwd,task);
         return task;
     };
     /** For what changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
@@ -222,12 +222,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
-    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => action(schema,input => asked(input,run));
+    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => reading(schema,input => asked(input,run));
     return {
         actions:{
             gitStatus:question(schemas.gitStatus,gitStatus),
             gitDiff:question(schemas.gitDiff,gitDiff),
-            gitRepositories:action(schemas.gitRepositories,gitRepositories),
+            gitRepositories:reading(schemas.gitRepositories,gitRepositories),
             gitGraph:question(schemas.gitGraph,async input => graphPage(await at(input),input)),
             gitSearch:question(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
             gitCommitDetail:question(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
@@ -248,7 +248,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             gitPreview:question(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
-            gitPointList:action(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
+            gitPointList:reading(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
             gitPointRemove:action(schemas.gitPointRemove,({project,id}) => pointStore.update(points => {
                 const found = points.findIndex(p => p.id === id && p.project === project);
                 if (found >= 0) points.splice(found,1);

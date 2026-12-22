@@ -29,14 +29,14 @@ sandbox(async t => {
     let at = await box(panel); await drag([at.x - 1,at.y + 300],[at.x + at.width - 400,at.y + 300]); at = await box(panel); assert(Math.abs(at.width - 400) < 12,"side panel of " + at.width);
     put("src/login.ts",lines.join("\n").replace("value7 = 7","value7 = 'mine'") + "\n// 추가\n"); put("docs/아주 긴 이름의 새 문서 파일입니다.md","x\n"); put("notes.md","2\n"); git("add","notes.md");
     await row("login.ts").waitFor(); assert.deepEqual(await chrome(),before,"the panel does not restyle the page");
-    const fits = async what => { const wide = await panel.evaluate(p => { const own = p.getBoundingClientRect(); return [...p.querySelectorAll(".git-bar *,.git-tabs *,.git-head *,.git-commit *,.git-sheet form *,.git-op *,.git-notice *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && !e.closest("pre,ul") && (r.right > own.right + 1 || r.left < own.left - 1); }).map(e => e.className || e.textContent); }); assert.deepEqual(wide,[],what + " fits");
-        assert.deepEqual(await panel.locator("button:not(.git-branch)").evaluateAll(all => all.filter(b => b.offsetWidth && b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)),[],what + " shows the whole text of its buttons"); };
+    const fits = async what => { const wide = await page.evaluate(() => [document.querySelector('[data-panel="git"]'),...document.querySelectorAll("dialog[open]")].flatMap(p => { const own = p.getBoundingClientRect(); return [...p.querySelectorAll(".git-bar *,.git-tabs *,.git-head *,.git-commit *,.git-sheet *,.git-op *,.git-notice *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && !e.closest("pre,ul") && (r.right > own.right + 1 || r.left < own.left - 1); }).map(e => e.className || e.textContent); })); assert.deepEqual(wide,[],what + " fits");
+        assert.deepEqual(await page.locator('[data-panel="git"] button:not(.git-branch), .git-sheet button').evaluateAll(all => all.filter(b => b.offsetWidth && b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)),[],what + " shows the whole text of its buttons"); };
     await fits("work"); await shot("side-work");
     // One tab each, with the text in the middle, and no text of a button cut off.
     const tabs = await panel.locator(".git-tabs button").evaluateAll(all => all.map(b => { const r = document.createRange(); r.selectNodeContents(b); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.left - y.left - (y.right - x.right)); })); assert(await panel.locator(".git-group button").evaluateAll(all => all.every(b => b.offsetHeight <= b.closest(".git-row").offsetHeight)),"buttons fit into their rows"); assert(tabs.length === 3 && tabs.every(off => off < 3),"tabs " + tabs);
     await row("login.ts").click(); await panel.locator(".git-code .plus",{hasText:"mine"}).waitFor(); await fits("diff"); await shot("side-diff");
     await panel.getByRole("tab",{name:"기록"}).click(); await panel.locator(".git-graph .subject",{hasText:"처음 버전"}).waitFor();
-    const lane = await panel.locator(".git-graph svg").evaluateAll(all => all.map(s => { const r = s.getBoundingClientRect(); return [Math.round(r.width) === Number(s.getAttribute("width")),Math.round(r.height) === Number(s.getAttribute("height"))]; }).flat()); assert(lane.length && lane.every(Boolean),"lines of the graph have their own size, not that of icons");
+    const lane = await panel.locator(".git-graph .lanes svg").evaluateAll(all => all.map(s => { const r = s.getBoundingClientRect(); return [Math.round(r.width) === Number(s.getAttribute("width")),Math.round(r.height) === Number(s.getAttribute("height"))]; }).flat()); assert(lane.length && lane.every(Boolean),"lines of the graph have their own size, not that of icons");
     await fits("graph"); await shot("side-graph"); await panel.getByRole("tab",{name:"브랜치"}).click(); await panel.locator(".git-refs .git-row",{hasText:"feature/login"}).waitFor(); await fits("branches"); await shot("side-branches");
     const branch = panel.locator(".git-refs .git-row",{hasText:"feature/login"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await shot("side-menu"); await page.keyboard.press("Escape");
     console.log("PASS beside a shell at",Math.round(at.width),"px");
@@ -46,6 +46,8 @@ sandbox(async t => {
     await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"}); assert.equal(git("show","--format=%s","--name-only"),"메모 고침\n\nnotes.md");
     // A hook that puts everything aside and then refuses. The message stays.
     const hook = join(root,".git/hooks/pre-commit"); writeFileSync(hook,"#!/bin/sh\ngit stash push -q --keep-index; echo 'lint: 1 error' >&2; git stash pop -q; exit 1\n"); chmodSync(hook,0o755);
+    // The state after the commit moves the other rows up, away from the pointer.
+    await panel.locator(".git-group",{hasText:"스테이징됨"}).waitFor({state:"detached"});
     await row("login.ts").hover(); await row("login.ts").getByRole("button",{name:"스테이징"}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); await panel.locator(".git-commit textarea").fill("값 바꿈"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click();
     await sheet.locator(".git-message",{hasText:"lint: 1 error"}).waitFor(); await fits("refused commit"); await shot("side-refused"); await sheet.getByRole("button",{name:"닫기"}).click(); assert.equal(await panel.locator(".git-commit textarea").inputValue(),"값 바꿈"); assert.equal(git("log","-1","--format=%s"),"메모 고침");
     writeFileSync(hook,"#!/bin/sh\nexit 0\n"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"});
@@ -93,8 +95,13 @@ sandbox(async t => {
     const other = join(t.home,"series"), there = (...args) => execFileSync("git",args,{cwd:other,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}); git("worktree","add","-q","-b","series",other);
     for (const [name,text] of [["notes.md","series\n"],["main0","series\n"],["main1","series\n"]]) { writeFileSync(join(other,name),text); there("commit","-qam","연속 " + name); }
     put("notes.md","3\n"); git("commit","-qam","메모 3"); const begin = git("rev-parse","HEAD"), pick = () => { try { git("cherry-pick","main..series"); assert.fail("no conflict"); } catch (error) { if (error.code === "ERR_ASSERTION") throw error; } };
+    // The server reads the changed files before the operation, so one state can hold the files from before the cherry-pick.
+    const stopped = async () => {
+        await panel.getByText("Cherry-pick 진행 중").waitFor();
+        await panel.locator(".git-group",{hasText:"충돌 1"}).waitFor();
+    };
     const op = panel.locator(".git-op"), run = async name => { await sheet.getByRole("button",{name,exact:true}).click(); };
-    pick(); await panel.getByText("Cherry-pick 진행 중").waitFor(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
+    pick(); await stopped(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await panel.locator(".git-commit textarea").fill("직접 해결"); await button("커밋…").click(); await sheet.getByText("2개 더 남아 있습니다").waitFor(); await fits("commit in a series"); await shot("side-series-commit"); await run("커밋"); await sheet.waitFor({state:"detached"});
     await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await fits("series"); await shot("side-series"); put("main0","MINE\n"); await row("main0").waitFor();
     await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await fits("continue sheet"); await shot("side-series-continue"); await run("계속"); await sheet.locator(".git-message",{hasText:"main0"}).waitFor(); await fits("stopped series"); await shot("side-series-stopped"); await sheet.getByRole("button",{name:"닫기"}).click();
@@ -102,7 +109,7 @@ sandbox(async t => {
     await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.waitFor({state:"detached"}); await op.waitFor({state:"hidden"}); assert.equal(git("log","--format=%s",begin + ".."),"연속 main1\n연속 main0\n직접 해결"); git("reset","-q","--hard",begin);
     // An own edit stops the next commit. It can be put aside here, and a commit from a terminal does not make the panel forget anything.
     for (const aside of [true,false]) {
-        pick(); await panel.getByText("Cherry-pick 진행 중").waitFor(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); put("main0","1\nMINE\n"); await row("main0").waitFor();
+        pick(); await stopped(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); put("main0","1\nMINE\n"); await row("main0").waitFor();
         await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.locator(".git-message",{hasText:"main0"}).waitFor(); await sheet.getByRole("button",{name:"닫기"}).click(); await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor();
         if (aside) { await button("Stash…").click(); await sheet.getByText("stash에 넣을 변경 1").waitFor(); await run("Stash"); await sheet.waitFor({state:"detached"}); await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.waitFor({state:"detached"}); await op.waitFor({state:"hidden"}); assert.equal(git("log","--format=%s",begin + ".."),"연속 main1\n연속 main0\n연속 notes.md"); assert.equal(git("show","stash@{0}:main0"),"1\nMINE"); git("stash","drop","-q"); }
         else { git("commit","-qam","내 수정"); await op.getByText(/확인할 수 없는 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await fits("unsure series"); await shot("side-series-unsure"); await button("계속").click(); await sheet.getByText(/확인할 수 없습니다: [0-9a-f]{8} 연속 main0\./).waitFor(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await fits("unsure continue"); await shot("side-series-unsure-continue"); await page.keyboard.press("Escape"); await sheet.waitFor({state:"detached"});
@@ -126,6 +133,8 @@ sandbox(async t => {
     // As a tab of the middle, over the whole width.
     const tab = await box(l('.dv-default-tab[data-tab="git"]')), middle = await box(l(center)); await drag([tab.x + 12,tab.y + 12],[middle.x + middle.width / 2,middle.y + middle.height / 2]);
     await t.until(async () => (await box(panel))?.width > 1000,"wide tab"); await panel.locator(".git-graph .subject",{hasText:"값 바꿈"}).waitFor(); await fits("wide"); await shot("wide"); await conflict("wide-conflict");
+    // Everything below its line moves when it goes, also away from under the mouse.
+    await panel.locator(".git-op").waitFor({state:"hidden"});
     await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"main에 병합"}).click(); await sheet.getByText(/^공통 조상/).waitFor(); await shot("wide-merge"); await sheet.getByRole("button",{name:"병합",exact:true}).click(); await sheet.waitFor({state:"detached"});
     assert.match(git("log","-1","--format=%s"),/^Merge branch 'feature\/login' into main/);
     put("src/login.ts",readFileSync(join(root,"src/login.ts"),"utf8").replace("value20 = 20","value20 = 'wide'").replace("const value30 = 30;\n","")); await row("login.ts").first().click(); await panel.locator(".git-code .plus",{hasText:"wide"}).waitFor(); await shot("wide-diff");

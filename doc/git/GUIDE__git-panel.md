@@ -1,7 +1,7 @@
 # Git panel
 
 The panel shows the real state of one connected folder and changes it only after a confirmation that still fits.
-Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../architecture/DESIGN__dashboard-git.md).
+Server: `src/git`. Page: `web/git`. Design: [dashboard and Git](../architecture/DESIGN__dashboard-git.md).
 
 ## Requests
 
@@ -18,7 +18,74 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 | `gitTrust` | Allows the commands and connections in the configuration of this repository, by the `id` that `gitStatus` gave |
 | `gitPointAdd`, `gitPointList`, `gitPointRemove` | Git state recorded at a moment of a conversation |
 
-`src/git/domain/model.ts` has all types, also for the page.
+`src/git/domain/model.ts` has all types, also for the page. Requests that only read are marked with `reading`, so a failure
+of theirs is never shown as something that may have happened.
+
+## Parts of the page
+
+`panel.ts` creates the parts, puts them in their places and tells them what is new. A part asks the others only through the
+interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the text and kind of a failure from `web/app/errors.ts`
+([rules](../ui/DESIGN__errors-and-parts.md)).
+
+| What the user does | Files |
+| --- | --- |
+| Look at changes, stage, commit, put aside | `changes.ts`, `commit.ts`, `stash.ts` |
+| Read the history and bring something back | `history.ts`, `graph.ts`, `detail.ts`, `recovery.ts`, `points.ts` |
+| Compare lines | `compare.ts`, `diff.ts` |
+| Solve conflicts, continue or end an operation | `conflicts.ts`, `conflict.ts`, `operation.ts` |
+| Work with branches and working copies | `branches.ts`, `branch-actions.ts`, `extension-actions.ts` |
+| Fetch, pull, push | `remotes.ts` |
+| Confirm a change | `sheet.ts`, `facts.ts` |
+
+`folder.ts` holds the state of the shown folder and sends every request about it. It drops late answers and says why nothing
+can be changed (`blocked`). `list.ts` is the list of all of them: the list has the focus, the arrow keys, page keys, Home and
+End move the line, Enter opens it, Shift+F10 opens its menu.
+
+What only reads goes through `attempt(about, work)`. A failure is shown with 다시 시도, and only the next success of the same
+reading, or closing what it was for, removes it. Branches, graph, list of moves and recorded points that could not be read
+are read again with the next look at the state. The user hears of these repeats only once.
+다시 시도 always repeats the latest reading of its kind.
+
+What changes something goes through `App.change`, for the shown folder with `folder.change`. It goes on when the panel is
+closed or shows another folder. The page then says how it ended (`told`), and the panel does not say it again. `folder.read`
+takes only the names of requests that read. The words about a result that the user must know are in `says` of a sheet,
+because the page needs them too. What follows from the result in the panel is in `done`.
+
+`choices.ts` is the one owner of what is chosen now: the folder, the conversation, what is looked at or looked up in the
+history, the drawn history, the file, and the message that is written. Every change gives a new identity, also when the same
+thing is chosen again. A reading gets the choice that it is made for and asks `current()` before it shows anything. As soon as
+that choice is over, its answer and its notice are both dropped. A new kind of choice calls `change`, and needs no flag.
+A search, the lookup of a commit, a comparison and another parent are all choices in the history, so each ends the others.
+Another tab or view, work on the changes, or a file of the shown commit ends what is still being read there and selects the
+shown commit again.
+`createReading` of `web/app/reading.ts` does not carry this: it knows its subject by value, so the same search or commit
+chosen twice is no change for it, and it has no place for answers that open a menu or for pages of one history.
+
+Hiding the panel cuts off every reading. `attempt` remembers those and repeats the ones that are still wanted with the next
+look at the state, which then does not read the same thing a second time. This is no failure, so the history goes on saying
+that it is being read.
+
+A commit that is chosen outside the graph (`locate`) is selected at once. Its details and the history are read side by side,
+and a failed history belongs to the folder and not to the lookup. The next reading of the history,
+whatever caused it, finds its line or says that it is on no branch (`sought` in `graph.ts`). A commit without a line stays
+selected until the user chooses something else. Opening one of its files does not end this, because the commit stays the same.
+
+The place in the history has one owner, `list.ts`: the scroll position, the cursor, and the wish to see the cursor. Without a
+height, for example behind another tab, the browser keeps no scroll position. The list then keeps it itself, and brings it
+to the screen when it has a height again.
+
+When the history is read again, it is drawn as soon as it arrives, whatever the user chose meanwhile, and the lines in view
+stay in their place. There is one reading at a time. What asks for another one meanwhile gets one more reading after it.
+`graph.ts` keeps the lines of the commits it has read. How far the list moves is the way of the commit chosen last, or of the
+first line in view if none is chosen, from its line in the former history to its line in the new one. If one of the two is not
+known, the list is not moved.
+
+The cursor belongs to the commit chosen last. If its line in the drawn history is not known, `find` asks for it once, and the
+page of the graph that has it answers as well. Until then there is no cursor (`lost`): arrow keys do nothing, because nobody
+knows from where. A line that the user goes to before its commit was read is chosen when the commit is there (`going`).
+
+A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
+folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
 
 ## Rules for changes
 
@@ -182,16 +249,18 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-copies.cjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part of a name]
 ```
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
 The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
 The fifth checks hooks of new copies and the reasons that both panels give for keeping a copy.
-All styles are inside of `.git-panel2`, and the names starting with `git-` belong to this panel. (`g-` is
-taken by the dashboard, whose styles apply to the whole page.)
+The sixth lets reads fail or answer late in the real page, and checks what the user typed, double clicks and a cancelled fetch.
+Styles are in `web/git/panel.css`. The names starting with `git-` belong to this panel, and the colors of the graph and the
+diff are in `web/app/work-tokens.css`. (`g-` is taken by the dashboard, whose styles apply to the whole page.)

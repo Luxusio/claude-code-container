@@ -190,7 +190,7 @@ async function lookAtEverything() {
     expect(all).toHaveLength(3);
     for (const {id,path} of all) {
         const table = looks(id,path);
-        expect([...Object.keys(table),"gitPreview","gitRun"].sort()).toEqual([...f.actions].sort());
+        expect([...Object.keys(table),"gitPreview","gitRun"].sort()).toEqual(Object.keys(f.actions).sort());
         for (const [name,look] of Object.entries(table)) expect([...new Set(await look())].filter(c => c !== "done"),name + " " + path).toEqual([]);
         for (const [name,ask] of Object.entries(f.services.git!)) await quietly("services.git." + name,(ask as (p: string, c: string) => Promise<unknown>)(f.base.project,id));
     }

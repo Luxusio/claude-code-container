@@ -1,0 +1,97 @@
+.git-panel2{position:relative;display:flex;flex-direction:column;height:100%;width:100%;min-width:0;overflow:hidden;container:git/inline-size;background:var(--bg);color:var(--text);font-size:var(--size)}
+.git-panel2 [hidden]{display:none!important}
+:is(.git-panel2,.git-sheet) :is(h3,h4,p,ul,pre){margin:0}
+:is(.git-panel2,.git-sheet) .note{color:var(--muted)}:is(.git-panel2,.git-sheet) :is(.bad,.warn){color:var(--yellow)}:is(.git-panel2,.git-sheet) .good{color:var(--green)}
+.git-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.git-space{flex:1}
+/* The place of the menu of a line. */
+.git-anchor{position:absolute;padding:0;border:0;opacity:0;pointer-events:none}
+.git-output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;padding:7px;border-radius:var(--radius);background:var(--bg-code);font:var(--size-small)/1.5 var(--mono)}
+
+.git-bar{padding:7px 9px;border-bottom:1px solid var(--border)}.git-bar>select{flex:0 1 230px}
+.git-branch{max-width:240px}.git-branch>span{overflow:hidden;text-overflow:ellipsis}
+.git-op{padding:7px 9px;background:var(--yellow-soft);border-bottom:1px solid var(--yellow-line)}.git-op b{color:var(--yellow)}.git-op>span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.git-notice{flex:none;padding:7px 9px;border-bottom:1px solid var(--border);max-height:35%;overflow:auto}.git-notice .git-output{margin-top:6px}
+.git-notice .ui-notice{padding:6px 11px}.git-notice .ui-notice.info{display:flex;align-items:center;gap:10px}.git-notice .ui-notice.info>p{flex:1;margin:0;min-width:0}.git-notice .ui-notice.info>.ui-actions{flex:none;margin:0}
+.git-panel2 .git-tabs{display:none;flex:none}.git-tabs .ui-tab{flex:1;justify-content:center}
+.git-panel2 .git-modes{border:0;padding:0}
+
+.git-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr) minmax(260px,330px);grid-template-rows:minmax(0,55%) minmax(0,45%)}
+.git-main.nofile{grid-template-rows:minmax(0,1fr) 0}.git-main.nofile>.git-diff{display:none}
+.git-main>section{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--border)}
+.git-main>.git-diff{grid-column:1/-1;border-top:1px solid var(--border);border-right:0}
+.git-main:not(.chosen)>.git-chosen,.git-main.chosen>.git-work{display:none}
+.git-head{flex:none;padding:4px 8px;border-bottom:1px solid var(--border);min-height:37px}.git-head>input{flex:1 1 90px}
+.git-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0;font-weight:600}
+.git-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.git-scroll{flex:1;min-height:0;overflow:auto}
+.git-pad{padding:10px;display:flex;flex-direction:column;gap:9px}.git-pad .git-pad{padding:0}
+.git-card{border:1px solid var(--border);border-radius:var(--radius-card);padding:9px;display:flex;flex-direction:column;gap:5px}.git-card code{font:var(--size-small) var(--mono);color:var(--muted)}
+
+/* Lists. The line that the keys work on has a frame as long as the list has the focus. */
+.git-list{position:relative;flex:1;min-height:0;overflow:auto}.git-list:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.git-sizer{position:relative}
+.git-row{position:absolute;left:0;right:0;display:flex;align-items:center;gap:7px;padding:0 8px;white-space:nowrap;overflow:hidden;cursor:default}
+.git-row:hover{background:var(--hover)}.git-row.current{background:var(--active)}.git-row[aria-selected=true]{background:var(--selected)}
+.git-list:focus-visible .git-row.current{outline:1px solid var(--focus);outline-offset:-1px}
+.git-row :is(.subject,.name){flex:1;overflow:hidden;text-overflow:ellipsis}.git-row .sub{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:var(--size-small)}
+.git-row .more{flex:none;visibility:hidden}.git-row:is(:hover,.current,:focus-within) .more{visibility:visible}
+@media(hover:none){.git-row .more{visibility:visible}}
+.git-group{color:var(--muted);font-size:var(--size-small)}.git-group .name{font-weight:600}
+.git-row b[data-code]{flex:none;width:12px;color:var(--yellow);font:var(--size-small) var(--mono)}.git-row b[data-code="?"],.git-row b[data-code=A]{color:var(--green)}.git-row b[data-code=D],.git-row b[data-code=U]{color:var(--red)}
+
+.git-graph .git-row{padding-left:0}.git-graph .lanes{flex:none;overflow:hidden;height:100%;display:block}.git-graph .lanes svg{display:block;max-width:none}
+.git-graph .author{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}.git-graph :is(.when,code){flex:none;color:var(--muted);font-size:var(--size-small)}.git-graph code{font-family:var(--mono)}
+.git-graph .ref{flex:0 1 auto;min-width:26px;max-width:130px;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--border-strong);border-radius:var(--radius-small);padding:0 5px;font-size:var(--size-small);line-height:17px;color:var(--lane-1)}
+.git-graph .ref.now{border-color:currentColor;background:var(--info);font-weight:600}.git-graph .ref.remote{color:var(--lane-2)}.git-graph .ref.tag{color:var(--lane-3)}.git-graph .ref.stash{color:var(--lane-4)}
+.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
+
+.git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}.git-commit textarea{min-height:54px;height:70px}
+.git-detail{flex:none;padding:8px;max-height:45%;overflow:auto;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
+.git-detail :is(p,pre){white-space:pre-wrap;overflow-wrap:anywhere}.git-detail pre{font:inherit}.git-detail code{font:var(--size-small) var(--mono);color:var(--muted);overflow-wrap:anywhere}
+
+/* Lines of a file. */
+.git-code{font:var(--size-small)/20px var(--mono);tab-size:4}.git-code .git-row{padding:0;gap:0;overflow:visible}.git-code .git-row:is(:hover,.current){background:none}.git-code .text{white-space:pre}
+.git-code:focus-visible .git-row.current{outline:1px solid var(--focus);outline-offset:-1px}
+.git-code .cell{display:flex;flex:1;min-width:0;height:20px}.git-code.split .cell{flex:0 0 50%;overflow:hidden;border-right:1px solid var(--border)}
+.git-code .gutter{flex:none;display:flex;color:var(--muted);background:var(--bg-bar);user-select:none}.git-code .gutter i{font-style:normal;width:44px;text-align:right;padding-right:7px}
+.git-code .gutter.can{cursor:pointer}.git-code .gutter.can:hover{background:var(--selected);color:var(--text-strong)}
+.git-code .cell>b{flex:none;width:16px;text-align:center;font-weight:400}.git-code .plus{background:var(--diff-added);color:var(--on-diff-added)}.git-code .minus{background:var(--diff-removed);color:var(--on-diff-removed)}.git-code .empty{padding:0;background:var(--diff-none)}
+.git-code .chosen{box-shadow:inset 3px 0 var(--focus)}.git-code .chosen .gutter{background:var(--selected);color:var(--text-strong)}
+.git-code .git-row.hunk{background:var(--info);color:var(--on-info);gap:12px;padding:0 9px}.git-code .git-row.remark{padding-left:104px;color:var(--muted)}
+/* The line is lower than a button has to be, so the button reaches over its neighbors where nobody sees it. */
+.git-code .hunk .ui-button{position:sticky;right:9px;min-height:0;height:18px;padding:0 9px;border-color:currentColor;background:var(--info);font:var(--size-small)/1 var(--font)}.git-code .hunk .ui-button::before{content:"";position:absolute;inset:-6px 0}
+.git-code .git-row.hunk{z-index:1}
+
+.git-conflict{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px}
+.git-sides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;flex:1 0 130px;min-height:130px}.git-sides mark{background:var(--yellow-soft);color:inherit}
+.git-sides .side{display:flex;flex-direction:column;min-width:0;min-height:0;gap:4px}.git-sides .side>.ui-button{flex:none}
+.git-sides h4{font-size:var(--size-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-sides pre{flex:1;overflow:auto;padding:6px;border-radius:var(--radius);background:var(--bg-code);font:var(--size-small)/18px var(--mono);min-height:70px;max-height:260px}
+.git-conflict textarea{flex:1 0 150px;line-height:18px;white-space:pre}.git-blocks{flex:none;max-height:130px;overflow:auto;display:flex;flex-direction:column;gap:3px}
+
+/* Lies in the page and not in the panel, as every dialog. */
+.git-sheet,.git-sheet-body{display:flex;flex-direction:column;gap:8px}.git-sheet .ui-field{margin:0}.git-sheet .ui-actions{margin-top:8px}.git-message:empty{display:none}.git-message .git-output{margin-top:6px}
+.git-fact{display:flex;gap:9px}.git-fact span{flex:0 0 112px;color:var(--muted)}.git-fact b{font-weight:500;overflow-wrap:anywhere;min-width:0}
+.git-facts ul{max-height:170px;overflow:auto;padding:5px 0 0 14px;list-style:none;font:var(--size-small)/1.6 var(--mono)}.git-facts li{white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.git-sheet .git-facts.bad{color:inherit}.git-sheet .git-facts.bad>summary{color:var(--yellow)}
+.git-change pre{font:var(--size-small)/18px var(--mono);background:var(--bg-code);max-height:200px;overflow:auto;padding:6px;margin-top:4px}.git-change .plus{color:var(--on-diff-added)}.git-change .minus{color:var(--on-diff-removed)}
+.git-shape{font:var(--size-small)/1.6 var(--mono);background:var(--bg-code);padding:8px;border-radius:var(--radius);overflow:auto}
+.git-confirm{padding:6px 10px;border:1px solid var(--yellow-line);border-radius:var(--radius);background:var(--yellow-soft)}
+
+@container git (max-width:760px){
+.git-panel2 .git-tabs{display:flex}.git-main,.git-main.nofile{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.git-main>section{border-right:0}
+.git-main>.git-diff{grid-column:auto}
+.git-main[data-tab=refs]>:not(.git-refs),.git-main[data-tab=graph]>:not(.git-history),.git-main[data-tab=work]>:not(.git-work):not(.git-diff){display:none}
+.git-main[data-tab=work]>.git-work{display:flex}
+.git-main.chosen[data-tab=graph]>.git-chosen{display:flex;border-top:1px solid var(--border-strong)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile)>.git-diff{display:flex}
+.git-main[data-tab=work][data-shown=commit]>.git-diff{display:none}
+.git-main[data-tab=work][data-shown=row]:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile) .git-detail{display:none}
+.git-main.chosen[data-tab=graph]{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,3fr) minmax(0,4fr)}
+.git-graph :is(.author,.when,code){display:none}
+/* The search gets a line of its own before its words are cut, and the buttons of a commit do not end at its edge. */
+.git-history>.git-head>input{flex-basis:130px}.git-detail{max-height:60%}
+.git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}
+.git-bar>select{flex:1 1 130px}.git-bar>:is(.git-space,.ui-quiet:empty){display:none}
+}

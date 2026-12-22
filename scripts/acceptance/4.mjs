@@ -269,7 +269,7 @@ await sandbox(async t => {
         let tip, upstream, before;
         const prepared = await clause("The branch is pushed from the page, develop moves on, and both sides commit once more","real",async () => {
             await button("Push").click();
-            const target = sheet().getByLabel("원격 브랜치 이름");
+            const target = sheet().getByLabel("원격 브랜치",{exact:true});
             if (await target.inputValue() !== "feature/login") await target.fill("feature/login");
             await sheet().getByText("없음 (새 브랜치)").waitFor();
             await press("Push");

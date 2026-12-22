@@ -217,7 +217,7 @@ it("every color of the page, its parts and its panels is a token", () => {
     // The check is worth nothing if it does not find the parts.
     expect([...new Set(all.map(p => p.file))]).toEqual(expect.arrayContaining(["app/app.css","app/activity.css","app/screen.css","app/settings.css",
         "sessions/create.css","sessions/parts/session.css","messages/panel.css","automation/panel.css","inbox/parts/notice.css","ui/atoms/atoms.css",
-        "ui/molecules/molecules.css","ui/molecules/dialog.css","git/style.ts","editor.ts"]));
+        "ui/molecules/molecules.css","ui/molecules/dialog.css","git/panel.css","editor.ts"]));
     expect(all.flatMap(p => ownColors(p).map(color => `${p.file} ${p.property}: ${color}`))).toEqual([]);
     // A mixed color has a contrast that no pair of tokens shows. It may only shine around something.
     expect(all.filter(p => p.value.includes("color-mix") && p.property !== "box-shadow")).toEqual([]);
@@ -278,7 +278,7 @@ it.each(themes)("the edge of every button and field has a contrast of 3 in the %
     const control = /(?:^|[ (,>])(?:button|input|select|textarea)|\.(?:ui-button|ui-input|plain|filter)$/;
     const edges = rules.filter(({selector}) => control.test(selector) && !/disabled/.test(selector))
         .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,color]) => ({file,selector,color})));
-    expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","ui/atoms/atoms.css","git/style.ts"]));
+    expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","ui/atoms/atoms.css"]));
     const low = edges.filter(({color}) => ["bg","bg-side","bg-bar","bg-raised","group"].some(g => contrast(tokens.get(color)!,tokens.get(g)!) < 3));
     expect(low).toEqual([]);
 });

@@ -1,0 +1,53 @@
+import type { Operation as Running } from "../../src/git/domain/model";
+import { button, h } from "../ui";
+import type { Git } from "./git";
+import { joined, operations, short } from "./words";
+
+/** Where a merge, rebase or series of commits stands. */
+function progress(o: Running) {
+    const next = !o.waiting ? "" : o.unsure ? "적용했는지 확인할 수 없는 커밋" : o.current ? "다음 커밋" : "남은 커밋 없음";
+    return joined(o.branch,o.kind === "rebase" ? "→ " + short(o.other) + " 위로" : o.other && "← " + short(o.other),o.steps ? `${o.step}/${o.steps}` : "",next,
+        o.current && `${short(o.current.sha)} ${o.current.subject}`);
+}
+/** The line for what is unfinished in the folder: an operation, conflicts, a Git that still works, or commands that nobody allowed yet. */
+export class Operation {
+    readonly root = h("div",{class:"git-op git-line",hidden:true});
+    constructor(private readonly git: Git) {}
+    draw() {
+        const {status} = this.git.folder, o = status?.operation;
+        this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted;
+        if (!status || this.root.hidden) return;
+        if (status.untrusted) return this.show("확인 필요",
+            "이 저장소의 설정이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. "
+                + "허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다.",
+            [button("설정 보기…",() => this.trust())]);
+        // Going on or back while Git still works would start a second one on the same files.
+        if (status.running) return this.show("Git 실행 중",
+            (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
+        const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
+        if (!o) return this.show("충돌",conflicts);
+        this.show(operations[o.kind] + " 진행 중",joined(progress(o),conflicts),[
+            button("계속",() => this.step("continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : ""}),
+            ...(o.kind === "merge" ? [] : [button("건너뛰기",() => this.step("skip","건너뛰기"))]),
+            button("중단",() => this.step("abort","중단")),
+        ]);
+    }
+    private show(title: string, text: string, actions: Node[] = []) { this.root.replaceChildren(h("b",{},title),h("span",{},text),...actions); }
+    private step(kind: "continue" | "skip" | "abort", action: string) {
+        const {index,head,operation} = this.git.folder.status!;
+        this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
+    }
+    private async trust() {
+        const {app,folder} = this.git, wanted = folder.status?.untrusted;
+        if (!wanted) return;
+        const here = this.git.choices.now("folder");
+        const text = "컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 내용입니다. 허용하면 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. "
+            + "프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, Git 로그인이 다른 서버로 전달될 수 있습니다. "
+            + "직접 설정한 것이 맞을 때만 허용하세요. •••는 숨긴 로그인 정보입니다.\n\n" + wanted.commands.join("\n");
+        if (!await app.confirm({title:"저장소 설정 허용",text,action:"허용",danger:true})) return;
+        if (!here()) return;
+        try { await folder.change("설정 허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id})); }
+        catch (error) { this.git.failed(error); }
+        await folder.poll();
+    }
+}

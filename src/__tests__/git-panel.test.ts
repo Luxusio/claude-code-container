@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Preview, Status } from "../git/domain/model.js";
+import { RequestError, type App } from "../../web/app/contract.js";
+import { Choices } from "../../web/git/choices.js";
+import { newsOf } from "../../web/git/facts.js";
+import { Folder } from "../../web/git/folder.js";
+import type { Git } from "../../web/git/git.js";
+import { Message } from "../../web/git/message.js";
+import { gitSandbox } from "./helpers/git-repository.js";
+import { inPage, standInPage } from "./helpers/page-elements.js";
+
+beforeEach(standInPage);
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("tells the server which requests only read, so that their failure is never reported as a possible change", () => {
+    const box = gitSandbox();
+    try {
+        const {actions} = box.feature();
+        const changing = Object.entries(actions).filter(([,action]) => !action.reads).map(([name]) => name).sort();
+        expect(changing).toEqual(["gitCancel","gitPointAdd","gitPointRemove","gitRun","gitTrust"]);
+    } finally { box.close(); }
+});
+
+it("names what is different from the view that the user agreed to", () => {
+    const file = (path: string, seen: string) => ({id:path,path,code:"M",seen});
+    const now = {ids:{index:"2",head:"1"},facts:{files:[file("a","new"),file("b","1")]},warnings:[]} as unknown as Preview;
+    expect(newsOf({ids:now.ids,files:now.facts.files},now)).toBeUndefined();
+    const news = newsOf({ids:{index:"1",head:"1"},files:[file("a","old"),file("c","1")]},now)!;
+    expect(news.read.map(f => f.path),"the user has to see these").toEqual(["a","b"]);
+    const text = inPage(news.note).textContent;
+    for (const part of ["스테이징한 내용","새로 포함됨  M  b","빠짐  M  c","내용이 바뀜  M  a"]) expect(text).toContain(part);
+});
+
+function open() {
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    const answers: ((value: unknown) => void)[] = [], shown: string[] = [];
+    const request = (action: string) => action === "gitRepositories" ? Promise.resolve({repositories:[{checkout:"c",name:"app"}]})
+        : new Promise(done => { answers.push(done); });
+    const ignore = () => { /* not part of this test */ };
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,
+        failed(error) { throw error; },async status() { shown.push(folder.status!.stamp); },same:async () => undefined,
+        attempt:(_about,work) => work(() => true).then(() => true)});
+    return {folder,answers,shown};
+}
+const state = (stamp: string, more: Partial<Status> = {}) => ({stamp,changes:[],...more}) as unknown as Status;
+
+it("does not go back to an older state whose answer arrives late", async () => {
+    const {folder,answers,shown} = open();
+    folder.show(true);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const second = folder.poll();
+    answers[1](state("new"));
+    await second;
+    answers[0](state("old"));
+    await new Promise(done => setImmediate(done));
+    expect(shown).toEqual(["new"]);
+    // The same for a folder that is not shown any more.
+    const third = folder.poll();
+    folder.leave("other");
+    answers[2](state("late"));
+    await third;
+    expect([shown,folder.status]).toEqual([["new"],undefined]);
+});
+
+it("says why nothing can be changed", () => {
+    const {folder} = open();
+    expect(folder.blocked).toContain("아직 읽지 못했습니다");
+    folder.status = state("1",{running:true});
+    expect([folder.locked(),folder.blocked]).toEqual([true,"Git이 이 폴더에서 아직 작업 중입니다."]);
+    folder.status = state("2",{untrusted:{id:"x",commands:["a"]}});
+    expect(folder.blocked).toContain("먼저 확인하세요");
+    folder.status = state("3");
+    expect([folder.locked(),folder.blocked]).toEqual([false,""]);
+});
+
+const broken = (code = "git-failed") => new RequestError(code,"",undefined,{kind:"outside",action:"gitStatus"});
+
+it("reads the folders and the branches again after a failure", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    const failing = new Set(["gitRepositories","gitReferences"]), sent: string[] = [], again: Record<string,(() => unknown) | undefined> = {};
+    const answers: Record<string,unknown> = {gitRepositories:{repositories:[{checkout:"c",name:"app"}]},gitStatus:state("1"),gitReferences:{branches:[]},
+        extensionContributed:{contributions:{}}};
+    const request = async (action: string) => {
+        sent.push(action);
+        if (failing.has(action)) throw broken();
+        return answers[action];
+    };
+    const ignore = () => { /* not part of this test */ };
+    const attempt: Git["attempt"] = (about,work,options) => {
+        again[about] = options?.again;
+        return work(() => true).then(() => true,() => false);
+    };
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
+        status:() => folder.loadReferences(),same:async () => undefined,attempt});
+    folder.show(true);
+    await vi.waitFor(() => expect(again.folders).toBeDefined());
+    expect([sent,folder.checkout]).toEqual([["gitRepositories"],undefined]);
+    failing.delete("gitRepositories");
+    await again.folders!();
+    expect([folder.checkout,folder.status?.stamp,folder.missed]).toEqual(["c","1",true]);
+    failing.clear();
+    await folder.loadReferences(true);
+    expect([folder.refs,folder.missed]).toEqual([answers.gitReferences,false]);
+});
+
+it("keeps the notice of a failed reading until that was read, and offers to read it again", () => {
+    const check = vi.fn(), again = vi.fn(), message = new Message({} as App,check), root = inPage(message.root);
+    const press = (label: string) => root.all.find(e => e.tag === "button" && e.textContent === label)!.press();
+    message.fail(broken(),{about:"branches",again});
+    const shown = root.children[0];
+    press("다시 시도");
+    expect([again.mock.calls.length,check.mock.calls.length]).toEqual([1,0]);
+    message.fail(broken(),{about:"branches",again});
+    expect(root.children[0],"the same failure does not take the focus from the button").toBe(shown);
+    message.done("state");
+    expect(root.hidden).toBe(false);
+    message.done("branches");
+    expect(root.hidden).toBe(true);
+    // What the panel repeats by itself does not come back after the user closed it.
+    message.fail(broken(),{about:"branches",again});
+    message.clear();
+    message.fail(broken(),{about:"branches",again,repeat:true});
+    expect(root.hidden).toBe(true);
+    message.reset();
+    message.fail(broken(),{about:"branches",again,repeat:true});
+    expect(root.hidden).toBe(false);
+});
+
+it("removes the notice of a failed reading together with the choice that it was made for", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), choices = new Choices(() => message.settle());
+    message.fail(broken(),{about:"search",again:vi.fn(),choice:choices.change("commit")});
+    choices.change("file");
+    expect(root.hidden).toBe(false);
+    choices.change("commit");
+    expect(root.hidden).toBe(true);
+    // Another message has nothing to do with it.
+    message.say("done");
+    choices.change("commit");
+    expect(root.hidden).toBe(false);
+});
+
+it("belongs to the latest failure, although the same notice stays", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), first = vi.fn(), second = vi.fn();
+    const choices = new Choices(() => message.settle()), choice = choices.now("commit");
+    message.fail(broken(),{about:"commit",again:first,choice:choices.now("file")});
+    const shown = root.children[0];
+    message.fail(broken(),{about:"commit",again:second,choice});
+    choices.change("file");
+    expect([root.hidden,root.children[0] === shown]).toEqual([false,true]);
+    root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    expect([first.mock.calls.length,second.mock.calls.length]).toEqual([0,1]);
+});
