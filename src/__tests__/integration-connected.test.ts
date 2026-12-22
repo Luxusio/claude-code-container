@@ -551,7 +551,7 @@ it("waits with the merge requests while the extension of the connection is turne
     const start = w.context.sessions.start;
     w.context.sessions.start = async (...args) => { const made = await start(...args); await (off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false})); return made; };
     w.end(w.sessions[0].id);
-    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Extension이 꺼져")),"notice of the waiting run");
+    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("확장이 꺼져")),"notice of the waiting run");
     expect((await states()).filter(s => s === "failed" || s === "done")).toEqual(["done"]);
     await w.call("extensionEnable",{extension:"test.forge",enabled:true});
     await passing(async () => (await states()).join() === "done,done","run after the extension came back");
@@ -620,7 +620,7 @@ it("makes the merge requests that it can, and waits for the extension that has t
     await connect(w);
     await library(w);
     const old = await turnedOff(w,"repositoryProviders",{address:"https://bitbucket.example"}), runs = await activated(w);
-    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 Extension이 꺼져")),"notice of the waiting run");
+    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 확장이 꺼져")),"notice of the waiting run");
     expect(stored().merges).toHaveLength(1);
     await w.call("integrationConnectionRemove",{id:old});
     await passing(async () => (await runs())[0].status === "done","run without the connection");

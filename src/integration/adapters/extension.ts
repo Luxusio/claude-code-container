@@ -101,12 +101,12 @@ export interface AddedPorts {
 export function addedService(connection: Connection, ports: AddedPorts, {timeoutMs = 30000,signal:life}: HttpOptions = {}): Service {
     async function ask<T>(work: (kind: AddedKind, settings: Values, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
         const kind = ports.kind();
-        if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+        if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
         const secrets = ports.secrets();
         const {values:shared,withheld} = sharedWith(connection,kind,ports.shared(kind.extension));
         const settings = given(kind.settings,{...connection.settings,...secrets},shared);
         const missing = kind.settings.filter(s => withheld.includes(s.key) && !secrets[s.key]).map(s => s.title);
-        const hint = !missing.length ? "" : " 연결의 주소가 Extension 설정과 달라 Extension에 저장한 비밀 값을 쓰지 않았습니다. 이 연결에 저장하세요: " + missing.join(", ");
+        const hint = !missing.length ? "" : " 연결의 주소가 확장 설정과 달라 확장에 저장한 비밀 값을 쓰지 않았습니다. 이 연결에 저장하세요: " + missing.join(", ");
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
         catch (error) {
             if (error instanceof IntegrationError) throw error;

@@ -110,7 +110,7 @@ export function triggerValues(declared: Declared[], shared: Declared[], saved: V
     const known = declared.map(s => ({...s,address:s.address ?? shared.find(o => o.key === s.key)?.address}));
     const {elsewhere,unsure} = differences(known,saved,own);
     if (secret && elsewhere.length)
-        problems.push("규칙의 주소가 Extension 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 Extension 설정에서 정하세요.");
+        problems.push("규칙의 주소가 확장 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 확장 설정에서 정하세요.");
     // Also without a saved secret, because the user may save one later.
     const sent = !secrets.length ? [] : unsure.map(({key,title}): Sent =>
         ({title,value:written(own[key]),usual:written(saved[key]),kept:shared.some(s => s.key === key)}));

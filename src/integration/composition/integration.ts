@@ -49,7 +49,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         if (!found) throw new IntegrationError("not-configured","연결이 없습니다. 연동 설정에서 확인하세요.");
         return found;
     }
-    const turnedOff = (c: Connection) => new IntegrationError("not-configured",c.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+    const turnedOff = (c: Connection) => new IntegrationError("not-configured",c.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
     const noToken = (c: Connection) => new IntegrationError("not-configured",c.name + "의 토큰을 저장하세요.");
     const added = (c: Connection) => addedKinds(services.extensions).find(k => k.kind === c.kind);
     /** A connection whose extension is turned off keeps its place, so nothing silently uses another one. */
@@ -382,7 +382,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             let kept: string | undefined, elsewhere = false;
             if (isExtension(next.kind)) {
                 const kind = added(next);
-                if (!kind) throw new IntegrationError("not-configured","이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켠 뒤 저장하세요.");
+                if (!kind) throw new IntegrationError("not-configured","이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켠 뒤 저장하세요.");
                 next.settings = readSettings(kind,entered ?? {});
                 Object.assign(next,leadOf(kind,next.settings));
                 // The extension may have marked further settings since the secrets were saved, so their binding does not tell

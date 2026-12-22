@@ -50,7 +50,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     const make = (own: string, name: string, find: (name: unknown) => Connection): RepositoryProvider => ({id:own,title:name,settings:[connection],
         search:(settings,query,signal) => translated(() => {
             const c = find(settings.connection), {repositories} = open(c);
-            if (!repositories) throw new IntegrationError("not-configured",c.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+            if (!repositories) throw new IntegrationError("not-configured",c.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
             return repositories(query,signal);
         }),
         findMergeRequest:(settings,repository,source,signal) => translated(async () => {

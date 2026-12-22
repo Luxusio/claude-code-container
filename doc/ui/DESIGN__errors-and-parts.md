@@ -72,7 +72,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel. Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
@@ -87,7 +87,6 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
 | graph | 9 | 0 | 3 | 1 | 5 | 0 | no |
-| integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
 | messages | 12 | 2 | 9 | 3 | 13 | 0 | no |
 | repositories | 25 | 3 | 9 | 2 | 10 | 2 | `messages`, 47 entries |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
