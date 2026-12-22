@@ -1,15 +1,30 @@
-const informs = (args: readonly string[]) => args.some(arg => ["--version", "-v", "--help", "-h"].includes(arg));
-/** These commands change the profile itself. They need its own folder, not one of a session. */
-export const administers = (args: readonly string[]) => args.some(arg => ["auth", "login", "logout", "setup-token", "update", "mcp", "plugin", "doctor", "help"].includes(arg));
+import { isCodexValueOption } from "../../tooling/domain/index.js";
 
-export const needsLogin = (args: readonly string[]) => !informs(args) && !administers(args);
+const informs = (args: readonly string[]) => args.some(arg => ["--version", "-v", "--help", "-h"].includes(arg));
+/** The word that Codex takes as its command. A prompt or the value of an option can contain the same words. */
+export function codexCommand(args: readonly string[]): string | undefined {
+    for (let at = 0; at < args.length && args[at] !== "--"; at++) {
+        if (!args[at].startsWith("-")) return args[at];
+        if (isCodexValueOption(args[at])) at++;
+    }
+    return undefined;
+}
+/** These commands change the profile itself. They need its own folder, not one of a session. */
+const administrative = ["auth", "login", "logout", "setup-token", "update", "mcp", "plugin", "doctor", "help"];
+function administers(tool: string, args: readonly string[]) {
+    if (tool === "codex") return administrative.includes(codexCommand(args) ?? "");
+    // CCC does not know which options of the other CLIs take a value, so any such word counts.
+    return args.some(arg => administrative.includes(arg));
+}
+
+export const codexNeedsLogin = (args: readonly string[]) => !informs(args) && !administers("codex", args);
 
 export function sessionPool(tool: string, args: readonly string[], env: Readonly<Record<string, string | undefined>>) {
     if (env.CCC_PROFILE || (tool !== "claude" && tool !== "codex" && tool !== "agy")) return;
     const pool = tool === "agy" ? env.CCC_AGY_ACCOUNTS : tool === "claude" ? env.CCC_CLAUDE_ACCOUNTS : env.CCC_CODEX_ACCOUNTS;
     if (!pool || informs(args)) return;
     if (tool === "agy" && args[0] === "login" && args.includes("--status")) return { tool, pool } as const;
-    if (administers(args)) return;
+    if (administers(tool, args)) return;
     return { tool, pool } as const;
 }
 

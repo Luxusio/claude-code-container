@@ -6,15 +6,31 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, placeOf, placeValues, readSettings } from "../adapters/extension.js";
+import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead, tellingSettings } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
-    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
+import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueId, issueKey, pastOf, repairOf, repositoryAt, sameHost, sameRepository, settingsThen, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+    type MainSession, type Mapping, type NewMergeRequest, type Past, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
-export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
+/** What the page gets of a connection. Built field by field: a new field of `Connection` stays inside until somebody adds it here. */
+export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" | "baseUrl" | "place" | "email" | "settings"> {
+    /** It can be used. */
+    token: boolean;
+    /** Names of the stored secrets of an extension. */
+    saved?: string[];
+    /** It has issues. */
+    tracks: boolean;
+}
+/** What the page gets of an issue. The IDs that make a repetition safe and what only the queue needs stay inside. */
+const recordFields = ["id","connection","key","earlier","title","origin","state","at","reason","text","until","url","plan","checkouts","bases","onlyNew","session"] as const;
+export type RecordView = Pick<IssueRecord,typeof recordFields[number]> & {main?: MainSession};
+export interface IntegrationOptions extends HttpOptions {
+    tickMs?: number;
+    /** Length of a second between two looks at a service. Shorter in tests. */
+    watchUnitMs?: number;
+}
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
@@ -43,6 +59,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         unchanged = new AbortController();
     }
     const pause = (milliseconds: number, signal: AbortSignal) => delay(milliseconds,undefined,{signal,ref:false}).then(() => undefined,() => undefined);
+    const unit = options.watchUnitMs ?? 1000;
+    /** Before the next look for a merge request whose creation had no answer. */
+    const beforeLook = (signal?: AbortSignal) => (milliseconds: number) =>
+        signal ? pause(milliseconds * unit / 1000,signal) : delay(milliseconds * unit / 1000);
 
     function connection(id: string) {
         const found = settings.read().connections.find(c => c.id === id);
@@ -80,6 +100,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const ownSecrets = (c: Connection) => JSON.parse(secrets.read(c) ?? "{}") as Record<string,string>;
     const wanted = (c: string, mapping = settings.read().mapping) => { const {solutionField,cycleField} = fieldsOf(mapping,c); return [solutionField,cycleField]; };
     const changed = () => events.publish({type:"integration.changed"});
+    const past = (before: Connection, next: Connection) => pastOf(before,next,c => isExtension(c.kind) ? tellingSettings(added(c),c) : []);
+    function shownConnection(c: Connection): ConnectionView {
+        const {id,name,baseUrl,place} = c;
+        if (!isExtension(c.kind)) return {id,kind:c.kind,name,baseUrl,...(c.email === undefined ? {} : {email:c.email}),token:secrets.has(c),tracks:true};
+        const kind = added(c), hidden = new Set(kind?.settings.filter(s => s.type === "secret").map(s => s.key));
+        // An update may declare as secret what the user had to enter as text.
+        const settings = Object.fromEntries(Object.entries(c.settings ?? {}).filter(([key]) => !hidden.has(key)));
+        return {id,kind:c.kind,name,baseUrl,...(place === undefined ? {} : {place}),settings,token:kind !== undefined,saved:Object.keys(ownSecrets(c)),tracks:tracks(c)};
+    }
 
     async function repositories(project: string): Promise<{fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[]}> {
         if (services.repositories) return {fork:true,repositories:services.repositories.list(project)};
@@ -199,11 +228,12 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed:notify,ended:() => ending.signal.aborted,report,now:Date.now,id:randomUUID,
     });
 
-    const unit = options.watchUnitMs ?? 1000;
     /** The only watch of issues, for the page and for the trigger of automations. */
     function watchIssues(watch: IssueWatch, signal: AbortSignal, found: (at: Connection, page: IssuePage) => Promise<void>, told: (state: WatchState) => void) {
         let current = signal;
-        return follow({everySeconds:watch.everySeconds * unit / 1000},{found,told,
+        return follow({everySeconds:watch.everySeconds * unit / 1000},{told,
+            // While the service was asked, an update may have changed how its events are named.
+            found:(at,page) => found(connection(at.id),page),
             connect() {
                 current = AbortSignal.any([signal,unchanged.signal]);
                 const at = watch.connection();
@@ -257,7 +287,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         // Its settings may have changed. The list of contributions says nothing about that.
         if (e.type === "extension.changed") extensionsChanged();
     });
-    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Map<string,string>(), offered = "";
+    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Map<string,string>(), offered = "", leads = Promise.resolve();
     /** An extension was installed, updated, turned off or got new settings. Its connections come and go with it. */
     function extensionsChanged() {
         if (ending.signal.aborted) return;
@@ -265,24 +295,51 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
+        // An earlier CCC drops the place of a connection, and its token does not fit without it. Only the place it was entered for counts.
+        // Before anything looks for a token, also the watches that start next.
+        const placed = (c: Connection) => {
+            const kind = kinds.find(k => k.kind === c.kind);
+            const place = kind && c.place === undefined && !secrets.has(c) ? leadOf(kind,c.settings).place : undefined;
+            return place !== undefined && secrets.has({...c,place}) ? place : undefined;
+        };
+        if (settings.read().connections.some(placed)) settings.update(s => { for (const c of s.connections) c.place ??= placed(c); });
+        leads = refreshLeads().catch(report);
         // They are back, or work with other values of the extension now.
         const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);
         usable = saved;
         // Known also while the extension is off.
         const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
         if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });
-        // An earlier CCC drops the place of a connection, and its token does not fit without it. Only the place it was entered for counts.
-        const placed = (c: Connection) => {
-            const kind = kinds.find(k => k.kind === c.kind);
-            const place = kind && c.place === undefined && !secrets.has(c) ? placeOf(kind,c.settings ?? {}) : undefined;
-            return place !== undefined && secrets.has({...c,place}) ? place : undefined;
-        };
-        if (settings.read().connections.some(placed)) settings.update(s => { for (const c of s.connections) c.place ??= placed(c); });
         contributed();
         // Their watches would otherwise rest until the pause after the last failure is over.
         for (const id of back) renew(id);
         if (back.length) look(true);
         changed();
+    }
+
+    /** An update of an extension may mark further settings. Its connections, their secrets and their issues follow, although no value changed.
+     *  While an issue is being started this waits for the next look. */
+    async function refreshLeads() {
+        const kinds = addedKinds(services.extensions);
+        let some = false;
+        for (const before of settings.read().connections) {
+            const kind = kinds.find(k => k.kind === before.kind);
+            if (!kind || ending.signal.aborted) continue;
+            const lead = leadOf(kind,before.settings);
+            if (sameLead(before,lead)) continue;
+            const told = {...before,...lead}, next = {...told,past:past(before,told)};
+            try {
+                await starter.move(before,next,() => settings.update(s => {
+                    const at = s.connections.findIndex(c => JSON.stringify(c) === JSON.stringify(before));
+                    if (at < 0) throw new IntegrationError("changed","연결이 그 사이 바뀌었습니다.");
+                    const token = secrets.read(before);
+                    if (token !== undefined) secrets.set(next,token);
+                    s.connections[at] = next;
+                }));
+                some = true;
+            } catch (error) { if (!(error instanceof IntegrationError)) report(error); }
+        }
+        if (some) changed();
     }
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
@@ -331,7 +388,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         asker.requestId,JSON.stringify(["merge-request",c.id,JSON.stringify([request.repository,request.source,request.target])]),
         () => translated(async () => {
             await check?.();
-            return creation.ensure(c,request,asker,ms => delay(ms));
+            return creation.ensure(c,request,asker,beforeLook());
         }),
         () => translated(async () => {
             const unknown = "병합 요청이 만들어졌는지 아직 알 수 없습니다. ";
@@ -345,14 +402,35 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
-        creation,pause,
+        creation,beforeLook,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
+        /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides.
+         *  The extension of today tells which earlier settings meant the same service. */
+        earlierEvents(c: Connection, me: string | undefined, issue: Issue) {
+            const kind = added(c);
+            if (!kind) return undefined;
+            const today = (id: string, values: Connection["settings"]) => issueId({id,kind:c.kind,...leadOf(kind,values)},issue.key);
+            const wanted = today(c.id,c.settings);
+            const same = (at: Connection, past: Past) => today(at.id,settingsThen(at,past,c)) === wanted;
+            const then = (at: Connection, {baseUrl,service}: Past) => assignmentId({...at,kind:c.kind,baseUrl,service},issue,me);
+            const ofKind = (at: Connection) => (at.past ?? []).filter(p => p.kind === c.kind);
+            const ids = new Set(ofKind(c).filter(p => same(c,p)).map(p => then(c,p)));
+            ids.delete(assignmentId(c,issue,me));
+            if (!ids.size) return undefined;
+            return {ids:[...ids],same(id: string, data: unknown) {
+                const from = (data as {connection?: unknown} | null)?.connection, at = settings.read().connections.find(x => x.id === from);
+                const present = at?.kind === c.kind ? [{kind:at.kind,baseUrl:at.baseUrl,service:at.service,settings:{}}] : [];
+                const meant = at ? [...ofKind(at),...present].filter(p => then(at,p) === id) : [];
+                // Nobody knows what a removed connection led to. Work that is done twice would be worse.
+                return !at || !meant.length || meant.some(p => same(at,p));
+            }};
+        },
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
             const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.extensions);
-            return {connections:connections.map(c => isExtension(c.kind) ? {...c,token:kinds.some(k => k.kind === c.kind),saved:Object.keys(ownSecrets(c)),tracks:tracks(c)} : {...c,token:secrets.has(c),tracks:true}),
+            return {connections:connections.map(shownConnection),
                 kinds:kinds.map(({kind,title,settings}) => ({kind,title,settings:settings.map(s => s.type === "secret" ? {...s,default:undefined} : s)})),limit,mapping,revision,
                 watches:watches.map(w => ({...w,status:status.get(w.id)})),records:(await starter.overview()).map(view)};
         },
@@ -360,26 +438,26 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()};
             const before = settings.read().connections.find(c => c.id === next.id);
-            let kept: string | undefined;
+            let kept: string | undefined, elsewhere = false;
             if (isExtension(next.kind)) {
                 const kind = added(next);
                 if (!kind) throw new IntegrationError("not-configured","이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켠 뒤 저장하세요.");
-                const values = readSettings(kind,entered ?? {});
-                next.settings = values.settings;
-                next.baseUrl = values.address;
-                next.place = values.place;
+                next.settings = readSettings(kind,entered ?? {});
+                Object.assign(next,leadOf(kind,next.settings));
                 // The extension may have marked further settings since the secrets were saved, so their binding does not tell
                 // whether something changed. They stay only while all values stay.
-                const unmoved = before?.kind === next.kind && before.baseUrl === next.baseUrl && placeOf(kind,before.settings ?? {}) === next.place;
-                if (unmoved) kept = secrets.read(before);
-                else if (secrets.has(next)) secrets.remove(next.id);
+                elsewhere = before?.kind !== next.kind || !sameLead(leadOf(kind,before.settings),next);
+                if (before && !elsewhere) kept = secrets.read(before);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
+            if (before) next.past = past(before,next);
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
+                // Nothing refuses the change any more, and nobody may use them with the new values.
+                if (elsewhere && secrets.has(next)) secrets.remove(next.id);
                 const at = s.connections.findIndex(c => c.id === next.id);
                 if (at < 0) s.connections.push(next); else s.connections[at] = next;
             });
@@ -393,7 +471,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             contributed();
             look(true);
             changed();
-            return next;
+            return shownConnection(next);
         },
         async removeConnection(id: string) {
             connection(id);
@@ -512,9 +590,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             // An earlier server may have ended in the middle of a change of an address.
             for (const c of settings.read().connections) starter.align(c);
             watchAll();
-            tick = setInterval(() => look(),options.tickMs ?? 30000);
+            tick = setInterval(() => {
+                look();
+                void refreshLeads().catch(report);
+            },options.tickMs ?? 30000);
             tick.unref();
-            starter.recover();
+            // A start under way would hold up the names that its issue and its events get now.
+            void leads.then(() => { if (!ending.signal.aborted) starter.recover(); }).catch(report);
         },
         stop() {
             ending.abort();
@@ -524,7 +606,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             watchAll();
         },
     };
-    /** Without the IDs that make a repetition safe. They are of no use to the page. */
-    function view({prepareId:_prepare,startId:_start,existing:_existing,...record}: IssueRecord & {main?: MainSession}) { return record; }
+    function view(record: IssueRecord & {main?: MainSession}): RecordView {
+        const shown = Object.fromEntries(recordFields.filter(f => record[f] !== undefined).map(f => [f,record[f]])) as unknown as RecordView;
+        return record.main === undefined ? shown : {...shown,main:record.main};
+    }
 }
 export type Integration = ReturnType<typeof createIntegration>;

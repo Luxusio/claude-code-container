@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CccError } from "../../failure/domain/index.js";
 import { DEFAULT_PROFILE_NAME, profileClaudeJsonFile, profilesDir } from "../../home-layout.js";
 import { selectHostMcpServers } from "../../mcp/domain/mcp-forward.js";
 import { profileOf } from "../domain/index.js";
@@ -17,8 +18,13 @@ export function separateFolder(hostDir: string, profile = DEFAULT_PROFILE_NAME):
     return homeFolders.includes(hostDir) && isSeparate(profile) ? join(profilesDir(),profile,"shared",hostDir) : undefined;
 }
 
-const parse = (file: string) => { try { return selectHostMcpServers(JSON.parse(readFileSync(file,"utf8"))); } catch { return {}; } };
-export const homeMcpServers = () => Object.keys(parse(join(homedir(),".claude.json"))).sort();
+/** Only a missing file has no servers. Those of a damaged one would be taken for the profile's own ones and stay in it. */
+function serversIn(file: string, name: string) {
+    if (!existsSync(file)) return {};
+    try { return selectHostMcpServers(JSON.parse(readFileSync(file,"utf8"))); }
+    catch { throw new CccError("state-unreadable",name + " 파일을 읽을 수 없어 MCP 서버를 확인하지 못했습니다. 아무것도 바꾸지 않았습니다. 올바른 JSON인지 확인한 뒤 다시 시도하세요."); }
+}
+export const homeMcpServers = () => Object.keys(serversIn(join(homedir(),".claude.json"),"홈 폴더의 .claude.json")).sort();
 /** A server that the user has removed at home since is still a copy in the profile. */
 export function rememberCopied(names: string[], profile = DEFAULT_PROFILE_NAME) {
     try {
@@ -29,7 +35,8 @@ export function rememberCopied(names: string[], profile = DEFAULT_PROFILE_NAME) 
 /** MCP servers of the profile that came from the home folder, and the others. Those that CCC manages are in neither list. */
 export function mcpServersOf(profile: string) {
     const copies = new Set([...homeMcpServers(),...(copiedStore.read()[profile] ?? [])]);
-    const names = Object.keys(parse(profileClaudeJsonFile(profile))).filter(name => name !== "chrome-devtools" && name !== "device-lab").sort();
+    const servers = serversIn(profileClaudeJsonFile(profile),"프로필 " + profile + "의 claude.json");
+    const names = Object.keys(servers).filter(name => name !== "chrome-devtools" && name !== "device-lab").sort();
     return {copied:names.filter(name => copies.has(name)),own:names.filter(name => !copies.has(name))};
 }
 /** Each start copies the home's servers into the profile. Take them out once, then the profile's own list counts. */

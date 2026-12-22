@@ -30,18 +30,16 @@ export interface AccountPorts {
     logins: {
         /** Places that can hold a login of this runtime. */
         sources(runtime: Runtime): string[];
-        /** Reads only. Causes no renewal and no request. */
-        find(runtime: Runtime, source: string): Promise<FoundLogin | undefined>;
+        /** Reads only. Causes no renewal and no request. Undefined: there is none. `unread`: the place gave no answer, so nobody knows. */
+        find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread">;
         /** Checks that a session can start now, and renews the login if it is about to expire. */
         usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
         hold(runtime: Runtime, source: string, identity: string): void;
         /** Puts such a login back into the profile, unless that has a sign-in to another account now. */
         giveBack(runtime: Runtime, source: string): void;
-        /** Profiles whose Codex login CCC holds outside their folder, also ones that were removed. */
+        /** Profiles whose Codex login CCC holds outside their folder, also ones whose folder is missing. */
         held(): string[];
-        /** Deletes such a login for good. Only for a profile that no longer exists, so there is no place to put it back. */
-        drop(runtime: Runtime, source: string): void;
         /** Account of the login in the profile folder itself, or without a profile that of this computer. Undefined if CCC cannot tell. */
         own(runtime: Runtime, profile?: string): string | undefined;
         /** Codex can be called in a shell of this profile. Renews its copy of the login, but does not wait long and never fails. */

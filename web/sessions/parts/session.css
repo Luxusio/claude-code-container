@@ -2,7 +2,7 @@
 button.work-line{height:var(--target);padding-top:0;padding-bottom:0}
 .gone-parent{height:28px}
 .work-waits,.work-state.waiting,.work-state.unknown{color:var(--yellow);font-weight:550}
-.work-state.ready{color:var(--focus)}.work-state.failed{color:var(--red)}
+.work-state.ready{color:var(--blue)}.work-state.failed{color:var(--red)}
 .work-strip{flex:none;display:flex;flex-direction:column;max-height:45%;border-bottom:1px solid var(--border);background:var(--bg-bar)}
 .work-toggle{flex:none;min-height:var(--target);padding:2px 12px;border-radius:0;font-size:var(--size-small);gap:8px}
 .work-list{margin:0;padding:0 8px 8px;list-style:none;overflow:auto;display:grid;gap:6px;min-height:0}

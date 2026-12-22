@@ -77,7 +77,7 @@ A failure inside a panel or dialog: `failure(app, error, {again, check, scope})`
 
 The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/main.ts`, what it imports, the notices and `web/app/questions.ts` take the parts of `web/ui` one by one, because the list `web/ui/index.ts` brings all of them; `web-parts.test.ts` checks it. The build puts everything that `main.ts` starts with into one file (`scripts/lib/first-view.mjs`). `web/app/attend.ts` loads the watch over agents (`attention.ts`) with the first agent, or if the user wants notices. `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `web/app/questions.ts` (`confirm`, `rename`) follows right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
@@ -87,7 +87,6 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | extensions | 13 | 4 | 8 | 13 | 15 | 14 | no |
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
-| integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
 | terminal | 4 | 0 | 1 | 3 | 10 | 0 | no; colors of the terminal itself |
 

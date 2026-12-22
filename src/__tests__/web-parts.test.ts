@@ -7,8 +7,8 @@ import { kindOf } from "../failure/domain/index.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["git","integrations"];
-const mostAreas = 2;
+const notMigrated = ["git"];
+const mostAreas = 1;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -93,8 +93,9 @@ function circles(files: Files): string[] {
 
 it("panels bring no parts, colors or texts for failures of their own", () => {
     const areas = new Map<string,string[]>();
+    const tokens = ["app/tokens.css","app/work-tokens.css"];
     // The editor library, the parts themselves and the page that shows them for development.
-    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && file !== "app/tokens.css") {
+    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && !tokens.includes(file)) {
         // The one place that interprets failures, and its texts.
         const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"]
             : [];
