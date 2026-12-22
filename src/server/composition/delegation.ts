@@ -1,5 +1,6 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -102,7 +103,7 @@ export function delegation(ports: DelegationPorts) {
             async terminal({parent,provider,environment:wanted,task,requestId}: TerminalRequest) {
                 const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
                 return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
-                    environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
+                    environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:delegatedLine + "\n" + task,mode:"terminal"}})).id;
             },
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),

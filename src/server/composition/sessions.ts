@@ -77,6 +77,9 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
     return about ? about + " · " + runtime : otherwise;
 }
 
+/** What a title of `named` says before the runtime and its number. */
+const aboutOf = (title = "") => title.includes(" · ") ? title.slice(0,title.lastIndexOf(" · ")) : undefined;
+
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
@@ -166,7 +169,7 @@ export function createSessions(ports: SessionPorts) {
                 && (own === undefined || [own,undefined].includes(accountOf(other))))) throw new ServerError("conversation-open","Another running session could have the last conversation open.");
             opening.set(request.requestId,last);
         } else opening.set(request.requestId,id);
-        return id ?? "";
+        return {id:id ?? "",about:aboutOf(earlier.title)};
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -191,7 +194,8 @@ export function createSessions(ports: SessionPorts) {
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
             environment,profile,runtime,...(parent ? {parent} : {})};
-        const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
+        let resumed: {id: string; about?: string} | undefined;
+        const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
         const start = (id: string, command: Command, title?: string) => owner.call("start",{project:project.id,client:request.client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},true);
 
@@ -225,15 +229,15 @@ export function createSessions(ports: SessionPorts) {
         const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
-        const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
+        resumed = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
         if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
         const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs));
         // A rule or an issue has named it already.
         if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
-        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,resumeOf);
+        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,resumeOf,resumed?.about !== undefined);
         let agent: StartingAgent | undefined;
         try {
-            agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
+            agent = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn});
             const session = await start(id,agent.command);
             agent.started(session.pid);
             host.watch(id);
