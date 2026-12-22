@@ -94,8 +94,10 @@ export class Changes {
     }
     private async stage(rows: Row[]) {
         const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict"), here = this.git.choices.now("folder");
+        // Of a file that is picked with both of its parts, the rest is staged too. Taking out the first part would change the second.
+        const whole = new Set(usable.filter(r => r.layer !== "staged").map(r => r.path));
         const steps = (["unstage","stage"] as const).flatMap(kind => {
-            const some = usable.filter(r => (r.layer === "staged") === (kind === "unstage"));
+            const some = usable.filter(r => kind === "unstage" ? r.layer === "staged" && !whole.has(r.path) : r.layer !== "staged");
             return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
         });
         if (steps.length && !await this.git.runAll(steps)) return;

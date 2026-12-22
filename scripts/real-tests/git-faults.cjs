@@ -1111,6 +1111,19 @@ sandbox(async t => {
             assert.equal(await v.page.getByText("저장소의 스테이징").count(),0);
             git("reset","-q","--hard");
         },
+        async "a partly staged file that is picked with both parts is staged as a whole"() {
+            const {git,put} = beside;
+            put("a.txt","staged\n"); git("add","a.txt"); put("a.txt","more\n"); put("c.txt","changed\n");
+            const v = await open({},"p:" + id("left"));
+            await v.panel.locator(".git-bar select").selectOption({label:await v.panel.locator(".git-bar option",{hasText:"beside —"}).textContent()});
+            await t.until(async () => await v.row("a.txt").count() === 2,"both parts");
+            for (const name of ["a.txt","a.txt","c.txt"].entries()) await v.row(name[1]).nth(name[0] === 1 ? 1 : 0).click({modifiers:["ControlOrMeta"]});
+            await v.panel.locator(".git-work .git-list").press("Space");
+            await t.until(() => git("diff","--cached","--name-only") === "a.txt\nc.txt" && !git("diff","--name-only"),"both files staged");
+            assert.equal(v.sent.filter(b => b.action === "gitRun").length,1);
+            git("reset","-q","--hard");
+            await v.context.close();
+        },
         async "a change of several steps stays in the folder where it began"() {
             const leave = {
                 "another project":v => v.show(sessions.two),

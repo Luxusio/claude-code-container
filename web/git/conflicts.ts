@@ -64,6 +64,8 @@ export class Conflicts {
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
                 action:"그대로 처리",danger:true}) && here()) return this.resolve(conflict,{...how,markers:true});
         }
+        // Another folder shows its own files, and only when the user asks.
+        if (!here()) return;
         await folder.poll();
         const next = folder.status?.changes.find(r => r.layer === "conflict");
         if (next && !compare.isOpen) compare.openRow(next);
