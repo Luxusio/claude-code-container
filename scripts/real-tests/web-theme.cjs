@@ -95,8 +95,10 @@ sandbox(async t => {
             .map(s => { const own = level(getComputedStyle(s).color); return [s.textContent.trim(),(Math.max(own,back) + .05) / (Math.min(own,back) + .05),back > .5]; });
     },center);
     const readable = async bright => {
-        const drawn = await t.until(async () => { const all = await words(); return all.length >= 4 && all.every(w => w[2] === bright) && all; },"terminal is " + (bright ? "light" : "dark"));
-        for (const [word,contrast] of drawn) assert(contrast >= 4.45,`${word} in the terminal: ${contrast.toFixed(2)}`);
+        // A terminal that comes to the front shows its earlier colors until its next frame. What counts is what stays.
+        let drawn = [];
+        await t.until(async () => { drawn = await words(); return drawn.length >= 4 && drawn.every(w => w[2] === bright && w[1] >= 4.45); },"readable text")
+            .catch(() => assert.fail(`terminal is to be ${bright ? "light" : "dark"} with a contrast of 4.45: ${JSON.stringify(drawn)}`));
     };
     await readable(true);
     await shot("light-terminal");
@@ -246,7 +248,7 @@ sandbox(async t => {
     await branch.hover();
     await branch.getByLabel("메뉴").click();
     await panel.getByRole("menuitem",{name:"삭제"}).click();
-    const remove = panel.locator(".git-sheet button.danger");
+    const remove = page.locator(".git-sheet button.danger");
     await t.until(() => remove.isEnabled(),"the branch can be deleted");
     await tabTo(remove);
     await visible("ring of delete",remove,"ring");
