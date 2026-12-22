@@ -431,6 +431,27 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         expect(readdirSync(f.installDir)).toEqual([]);
     });
 
+    it.skipIf(process.platform === "win32")("installs files that every user can read, whatever the umask and the checkout are", () => {
+        const f = fixture(false, "source"), target = join(f.installDir, "missing/parent/ccc-dist");
+        chmodSync(join(f.root, "dist/index.js"), 0o600);
+        writeFileSync(join(f.root, "dist/helper"), "#!/bin/sh\n", { mode: 0o700 });
+        const source = `process.umask(0o077);const m=await import(${JSON.stringify(pathToFileURL(join(f.root, "scripts/install.js")).href)});`
+            + `m.materializeUnixInstallPayload(${JSON.stringify(f.root)},${JSON.stringify(target)});`;
+        const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8", timeout: 20000 });
+        expect(result.status, result.stderr).toBe(0);
+        const modes = (path: string): string[] => {
+            const stat = lstatSync(path);
+            if (stat.isSymbolicLink()) return [];
+            const own = (stat.isDirectory() ? "d" : "f") + (stat.mode & 0o777).toString(8);
+            return [own, ...(stat.isDirectory() ? readdirSync(path).flatMap(name => modes(join(path, name))) : [])];
+        };
+        expect([...new Set(modes(target))].filter(mode => !["d755", "f755", "f644"].includes(mode))).toEqual([]);
+        expect(statSync(join(target, "dist/index.js")).mode & 0o777).toBe(0o644);
+        expect(statSync(join(target, "dist/helper")).mode & 0o777).toBe(0o755);
+        expect(statSync(dirname(target)).mode & 0o777).toBe(0o755);
+        expect(readdirSync(dirname(target))).toEqual(["ccc-dist"]);
+    });
+
     it.each(["dist", "Dockerfile", "package.json"] as const)("refuses materialization when source %s resolves inside the destination", input => {
         const f = fixture(false, "source"), owned = join(dirname(f.root), "owned"), payload = join(owned, "ccc-dist");
         const generated = join(payload, "generated"), sourceLink = join(f.root, input);

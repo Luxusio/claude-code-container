@@ -22,7 +22,7 @@ const explained: Record<AgentError["code"],string> = {
     limit:"동시에 실행할 수 있는 자식 세션이 가득 찼습니다. 하나가 끝난 뒤 다시 시도하세요.",
     "not-owner":"실행 중인 작업이 아닙니다.",
     unsupported:"Antigravity는 대화형 자식으로 작업을 받을 수 없습니다. ‘한 번 실행’을 선택하세요.",
-    unavailable:"메시지를 저장하지 못해 보내지 않았습니다. 디스크 공간을 확인하세요.",
+    unavailable:"저장하지 못해 보내거나 시작하지 않았습니다. 디스크 공간을 확인하세요.",
     uncertain:"지난 요청으로 자식 세션이 열렸는지 확인할 수 없습니다. 목록과 바뀐 파일을 확인하세요. 다시 만들면 새 자식이 시작됩니다.",
     "place-unknown":"이 세션이 일한 폴더를 알 수 없어 자식을 만들지 않았습니다. 다른 세션에서 만드세요.",
 };
@@ -64,7 +64,9 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
             return agents.send(undefined,id,body,requestId);
         })),
         messageLink:action(z.strictObject({...session,other:z.uuid(),enabled:z.boolean()}),({project,session:id,other,enabled}) => plain(() => { registry(project).link(id,other,enabled); })),
-        delegatePermit:action(z.strictObject({...session,create:createPermission}),({project,session:id,create}) => plain(() => { registry(project).permit(id,create); })),
+        /** `reduced`: the parent has less, so not everything was granted. */
+        delegatePermit:action(z.strictObject({...session,create:createPermission}),({project,session:id,create}) =>
+            plain(() => ({reduced:registry(project).permit(id,create)}))),
         /** The registry recognises a repeated request, also after a server change. A refusal is not recorded: nothing was started, and the reason may be gone. */
         delegateStart:action(z.strictObject({...session,requestId:z.uuid(),runtime:z.enum(["claude","codex","antigravity"]),mode:z.enum(["job","terminal"]),environment:z.enum(["local","docker"]).optional(),task:text}),
             ({project,session:parent,requestId,runtime,mode,environment,task}) => plain(async () => {

@@ -43,6 +43,11 @@ async function main() {
 
     /** Undefined unless clients can read who the owner is. */
     const published = () => { try { return existsSync(directory) ? readDescriptor(directory) : undefined; } catch { return undefined; } };
+    /** Clients can read the address, and it still leads to an owner. Deleting only the socket would hide every shell for good. */
+    const reachable = () => {
+        const owner = published();
+        return owner !== undefined && (owner.id !== id || process.platform === "win32" || existsSync(owner.socket));
+    };
     const journal = () => {
         // The end of a session counts as use, so its output stays readable for a while.
         lastUse = Date.now();
@@ -119,11 +124,13 @@ async function main() {
         void (async () => {
             if (!existsSync(homedir())) return shutdown();
             if (self) showLife("terminals",self);
-            if (!published()) {
+            if (!reachable()) {
                 // Removed or damaged. Nobody else can end or show these shells, so become reachable again.
                 preparePrivateDirectory(directory);
                 await withSharedMutationLockAsync(lockFile(directory),async () => {
-                    if (!published()) { await listen(manager); journal(); }
+                    if (reachable()) return;
+                    await listen(manager);
+                    journal();
                 },{waitMs:5000});
             }
             reported = "";

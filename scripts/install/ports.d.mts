@@ -41,9 +41,12 @@ export interface InstallerPorts {
     exists(path: string): boolean;
     removeFile(path: string): undefined;
     removeDirectory(path: string, force: boolean): undefined;
+    /** Missing parents are created so that everybody can pass through them, whatever the umask is. */
     ensureDirectory(path: string): undefined;
     copy(source: string, destination: string, recursive: boolean): undefined;
     writeUnixPackage(sourceRoot: string, targetDir: string): undefined;
+    /** Everybody may read these files, and run those that their owner can run. Follows no link. */
+    makeReadable(path: string): undefined;
     unixWrapperContent(targetDir: string): string;
     writeUnixLauncher(path: string, targetDir: string): undefined;
     observeUnixLauncherAliases(targetBin: string): readonly UnixLauncherAlias[];

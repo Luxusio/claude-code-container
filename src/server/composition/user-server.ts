@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { extendedCommand } from "../../extension/composition/session-command.js";
+import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { serverProcess } from "../../system/adapters/installation.js";
@@ -36,6 +37,7 @@ async function become(entry: string, folder?: string) {
     const startedAt = Date.now();
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
     const projects = nativeProjects();
+    projects.keep();
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
     const hosts = new Map<string,Host>();
@@ -118,7 +120,8 @@ async function become(entry: string, folder?: string) {
         if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
     }
-    const sessions = createSessions({projects,owner,entry,hosted,host:hosting,accounts:() => services.accounts,extended:request => extendedCommand(services.extensions,request),started(session) {
+    const sessions = createSessions({projects,owner,entry,report,hosted,host:hosting,accounts:() => services.accounts,
+        extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime,checkouts,parent} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);
@@ -130,7 +133,11 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
-        events,operations:nativeOperations(),services,origin:() => page.origin,report,beforeDisconnect:(project,checkout) => askBeforeDisconnect(features,project,checkout)};
+        events,operations:nativeOperations(),services,origin:() => page.origin,report,
+        async beforeDisconnect(project,checkout) {
+            if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
+            await askBeforeDisconnect(features,project,checkout);
+        }};
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
@@ -162,6 +169,10 @@ async function become(entry: string, folder?: string) {
     const {server} = page;
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
+    /** `ccc agent open` says goodbye, but a crash or SIGKILL gives it no chance to. Its session would accept messages for nobody. */
+    function closeEnded(agents: Host["coordinator"]) {
+        for (const [id,terminal] of agents.silent()) if (terminal && survivor(terminal) === "gone") agents.close(id);
+    }
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {
@@ -173,6 +184,7 @@ async function become(entry: string, folder?: string) {
     const republish = setInterval(() => {
         if (closing) return;
         repair();
+        for (const {coordinator:agents} of hosts.values()) closeEnded(agents);
         for (const {root,port,coordinator:agents} of hosts.values()) if (!closing && !coordinatorIsPublished(root,agents.admin)) {
             void folderIsServed(root).then(taken => {
                 if (closing || taken) return;

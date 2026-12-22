@@ -1,6 +1,7 @@
 // The messages panel inside the page of the built server, next to the other panels, whose styles are global.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-page.mjs [screenshot folder]
 import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { sandbox, terminals, until } from "./messages-support.mjs";
@@ -40,6 +41,22 @@ await sandbox(async ({serve,root,runs}) => {
         await panel.getByRole("button",{name:"결과"}).click();
         await shows("done:문서를 검토하세요");
         await shows("CCC가 작업이 끝났다고 알렸습니다.");
+
+        // A child is never allowed more than its parent, and the page says so.
+        await server.api("delegateStart",{project,session:claude.id,requestId:randomUUID(),runtime:"claude",mode:"terminal",task:"지켜보세요"});
+        const listed = (await server.api("sessionList",{project})).sessions, child = listed.find(s => s.parent === claude.id && s.mode === "pty");
+        const create = {enabled:false,depth:2,children:2,runtimes:["claude"],environments:["local"]};
+        await server.api("delegatePermit",{project,session:claude.id,create});
+        await select(child.id);
+        await until(() => panel.getByLabel("다른 세션을 만들 수 있음").isVisible(),"permissions of the child");
+        await until(async () => !await panel.getByLabel("다른 세션을 만들 수 있음").isChecked(),"narrowed child");
+        await panel.getByLabel("다른 세션을 만들 수 있음").check();
+        await panel.getByRole("button",{name:"권한 저장"}).click();
+        await page.getByText("부모 세션에 없는 권한은 줄여서 저장했습니다.").first().waitFor();
+        await until(async () => !await panel.getByLabel("다른 세션을 만들 수 있음").isChecked(),"the reduced permission");
+        await shot("messages-reduced");
+        await select(claude.id);
+        await shows("done:문서를 검토하세요").catch(() => shows("완료"));
 
         // Styles of other panels stay out, and nothing of this panel leaks into them.
         const measure = () => panel.evaluate(root => {

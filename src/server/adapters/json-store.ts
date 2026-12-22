@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome } from "../../home-layout.js";
+import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
 export const persistentDirectory = () => join(cccHome(),"server");
@@ -33,18 +34,15 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
     const path = () => join(persistentDirectory(),options.file);
     function read(): T {
         const file = path();
-        let stat;
-        try { stat = lstatSync(file); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return options.initial(); throw error; }
+        const found = readPrivateJson(file);
+        if (found.kind === "missing") return options.initial();
         const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file);
-        if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid()) || (process.platform !== "win32" && (stat.mode & 0o077))) throw damaged();
-        let value: {version?: unknown; content?: unknown};
-        try { value = JSON.parse(readFileSync(file,"utf8")) as typeof value; }
-        catch { throw damaged(); }
+        if (found.kind !== "value") throw damaged();
+        const value = found.value as {version?: unknown; content?: unknown} | null;
         const version = value?.version;
         if (typeof version !== "number") throw damaged();
         if (version > options.version) throw new ServerError("state-newer","This state was written by a newer CCC. Update CCC to use it.");
-        const content = version === options.version ? value.content : options.migrate?.(value.content,version);
+        const content = version === options.version ? value!.content : options.migrate?.(value!.content,version);
         const parsed = options.schema.safeParse(content);
         if (!parsed.success) throw damaged();
         return parsed.data;

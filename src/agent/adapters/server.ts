@@ -37,7 +37,10 @@ export type SavedCoordinator = z.infer<typeof savedState>;
 export const parseCoordinator = (value: unknown): SavedCoordinator => savedState.parse(value);
 export interface Continuity {
     saved?: SavedCoordinator;
+    /** Throws if the state could not be stored. */
     save(state: SavedCoordinator): void;
+    /** Told once per failure of `save`, which is then tried again. */
+    report?(error: unknown): void;
     /** Texts of messages that still wait. `keep` replaces them all and throws if it could not. */
     texts?: {read(): {id: string; text: string}[]; keep(texts: {id: string; text: string}[]): void};
     resume(id: string, provider: Provider, finish: Finish): () => void;
@@ -46,25 +49,42 @@ export interface Continuity {
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
 export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; place?(parent?: string, wanted?: string): Promise<string>; fact?(fact: AgentFact): void; conversation?(session: string, id: string): void }
 
+const saveRetryMs = 2000;
+
 export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,...around}: Surroundings = {}) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
+    /** The state that is stored for certain. */
     let previous = "";
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failing = false;
     let detached = false;
     let ready = false;
-    /** `again`: the stored copy is gone, so write it although nothing changed. */
-    function save(again = false) {
-        if (!ready) return;
+    /** `again`: the stored copy is gone, so write it although nothing changed. False: it could not be stored and is tried again soon. */
+    function save(again = false): boolean {
+        if (!ready) return true;
         const address = server.address();
-        if (!continuity || detached || !address || typeof address === "string") return;
+        if (!continuity || detached || !address || typeof address === "string") return true;
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external)};
         const text = JSON.stringify(state);
-        if (text === previous && !again) return;
+        if (text === previous && !again) return true;
+        clearTimeout(retry);
+        try { continuity.save(state); }
+        catch (error) {
+            // Whatever was stored before is no longer what this server knows.
+            previous = "";
+            if (!failing) continuity.report?.(new Error("Agent links not saved: " + (error as Error).message));
+            failing = true;
+            retry = setTimeout(save,saveRetryMs);
+            retry.unref();
+            return false;
+        }
+        failing = false;
         previous = text;
-        continuity.save(state);
+        return true;
     }
     function grant(id: string) {
         const key = secret();
@@ -201,10 +221,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     });
     function end() {
         clearInterval(housekeeping);
+        clearTimeout(retry);
         server.close();
         server.closeAllConnections();
     }
     return {server, admin, registry, external: () => Array.from(external), close, save,
+        /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
+        silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place) {
             const id = registry.open(provider, parent, environment, request, place);

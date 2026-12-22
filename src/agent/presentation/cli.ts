@@ -46,10 +46,25 @@ export async function agentCli(args: string[], entry: string) {
         console.error("CCC session " + id + " (bell signals pending inbox)");
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let ended = false;
+        const listeners: (() => void)[] = [];
         const subscribe = async () => { reader = (await post("notify", {}, key, true)).body!.getReader(); };
         try {
             await subscribe();
             const child = start(entry, data.port, key, target);
+            const closed = once(child, "close").then(([code]) => (code as number | null) ?? 1);
+            // The window was closed or this process was told to end. The CLI hears it as well and gets a moment to finish.
+            const signalled = new Promise<number>(done => {
+                for (const [signal,code] of [["SIGHUP",129],["SIGTERM",143]] as const) {
+                    const listener = () => {
+                        child.kill(signal);
+                        setTimeout(() => done(code),3000).unref();
+                    };
+                    process.on(signal,listener);
+                    listeners.push(() => { process.off(signal,listener); });
+                }
+            });
+            // Writing to a window that is gone fails. That must not keep the session from being closed.
+            for (const stream of [process.stdout,process.stderr]) stream.on("error",() => {});
             const listen = async () => {
                 let buffer = "";
                 for (;;) {
@@ -76,13 +91,14 @@ export async function agentCli(args: string[], entry: string) {
                     }
                 }
             })();
-            const [code] = await once(child, "close");
-            process.exitCode = code ?? 1;
+            process.exitCode = await Promise.race([closed,signalled]);
+            child.unref();
         } finally {
             ended = true;
             await reader?.cancel().catch(() => { /* A disconnected notification stream must not change the CLI exit code. */ });
             try { data = endpoint(file); } catch { /* The next server notices that this process ended. */ }
             await post("close", {key}).catch(() => undefined);
+            for (const remove of listeners) remove();
         }
         return;
     }

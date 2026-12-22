@@ -84,6 +84,9 @@ moment as the message counts as received, and this is stored first. An answer
 that was only fetched when its session ended is shown there as unclear, not as
 unread. The user can then send it again, and it carries `repeated: true`.
 
+If the state cannot be stored, a new message or job is refused with `unavailable`
+and the server tries to store everything else again every two seconds.
+
 The graph takes its lines between sessions from these stored messages, without
 those of the user and without CCC's own notices.
 
@@ -113,7 +116,9 @@ For one receiver, 8 messages of one session and 32 of all sessions can wait. One
 session can have 65,536 waiting characters, all sessions of a project 262,144.
 The user has separate room of 32 messages per receiver and 262,144 characters,
 so no session can block an answer. CCC's notice that a child ended always fits.
-Message IDs that start with `ended:` are reserved for it. The limit in
+Message IDs that start with `ended:` are reserved for it, and those that start with
+`answer:` for the answers to questions. An agent knows the ID of its own question,
+so the answer must not depend on nobody else using that ID. The limit in
 time is applied by a running server. States, IDs and a checksum stay in the
 coordinator state without the text. The page shows delivered texts only while
 the server that delivered them runs. Tasks and results are not stored.
@@ -134,12 +139,15 @@ Two separate permissions, both shown and changed in the panel:
 
 A child never gets more than its parent. Reducing a permission reduces all
 sessions below at once. Raising it again does not widen existing children.
+The user cannot give a child more than its parent has either: the rest is left
+out, and the panel says so.
 Running sessions continue. The user is not bound by
 these limits, only by eight active children per project.
 
 One session can start at most 10 sessions within a minute, so that short jobs in
 a loop stop early. The refusal says that nothing was started and when to try
-again. Repeating a request ID starts nothing and does not count. The count is in
+again. Repeating a request ID starts nothing and does not count. While a terminal is still
+being opened, the repetition waits for the same outcome. The count is in
 memory and begins anew with the server.
 
 A link gives no access to results or cancelling. Only the parent and the user
@@ -171,6 +179,10 @@ Other parts of CCC, such as a rule, start work without a parent through
 `context.services.delegation`. See `doc/architecture/GUIDE__feature-contract.md`.
 
 ## Limits
+
+A terminal of `ccc agent open` tells the server when it ends, also when its window
+is closed. If it could not, for example after SIGKILL, the server notices within
+seconds that nobody listens and the process is gone, and closes the session.
 
 The coordinator is loopback-only and per project, so sessions of different
 projects cannot exchange messages. There is no Agent Card or remote A2A

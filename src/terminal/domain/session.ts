@@ -35,7 +35,7 @@ export interface SessionRecord {
 }
 
 export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"
-    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent" | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "invalid";
+    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent" | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "state-unreadable" | "invalid";
 
 export class TerminalError extends Error {
     constructor(readonly code: TerminalErrorCode, message: string) {
@@ -43,6 +43,10 @@ export class TerminalError extends Error {
         this.name = "TerminalError";
     }
 }
+
+/** Whether a request that failed like this may have taken effect all the same: its answer was lost, or this server closed while it was on its way.
+ *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
+export const mayHaveHappened = (error: unknown) => error instanceof TerminalError && (error.code === "unconfirmed" || error.code === "closing");
 
 /** State of a journaled session once the owner that wrote it is gone. */
 export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {

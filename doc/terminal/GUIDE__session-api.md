@@ -9,7 +9,7 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
 | `sessionList` | `project` | Sessions with `parent`, `refs`, `state`, `pid`, `agent?` |
-| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was stopped or removed, the answer is `exited`, and nothing is started. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client` | `lease` |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
@@ -17,3 +17,14 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `sessionForget` | `project, id` | Drops an `unknown` session that cannot be reached. Ends nothing. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
+
+`checkoutDisconnect` answers `in-use` while a session works in the folder and also while one is being started in it.
+
+`sessionList` answers `state-unreadable` and names the file if no terminal owner runs and its list of sessions is damaged, not private or of another version. `sessionStart` still works: the new owner keeps that file as `sessions.json.<time>.unreadable` and begins an empty list.
+
+## In the server
+
+- `listSessions(owner, project)` is the one list. It includes what an owner that is gone left behind.
+- `mayHaveHappened(error)` says whether a failed request may have taken effect: its answer was lost (`unconfirmed`), or this server closed meanwhile (`closing`). Then release nothing and repeat nothing. The next server settles it from the list.
+- `prepareAgent` in `src/server/composition/agent-start.ts` is the one way to start an agent, for terminals and jobs. It checks, finds the container, takes the account, builds the command and undoes all of it.
+- `readPrivateJson` in `src/private-json.ts` is the one checked read of a private JSON file: missing, unsafe, damaged or a value.

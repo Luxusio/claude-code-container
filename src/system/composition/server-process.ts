@@ -18,7 +18,8 @@ async function owner(): Promise<Readiness["owner"]> {
         return kind === "live" ? "reachable" : kind === "absent" || kind === "incompatible" ? kind : "silent";
     } catch { return "incompatible"; } // an address this version cannot read
 }
-/** Data without which this version refuses to start or to carry out any request that writes. */
+/** Data without which this version refuses to start or to carry out any request that writes.
+ *  The list of terminal sessions is not among it: a living owner keeps it itself, and the next one sets a damaged file aside. */
 function state(): Readiness["state"] {
     try {
         nativeProjects().list(true);

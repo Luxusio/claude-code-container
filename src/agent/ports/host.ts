@@ -25,8 +25,8 @@ export interface AgentHost {
     terminal?(request: TerminalRequest): Promise<string>;
     /** Tells the user that something waits. Never types into the terminal. */
     notify(id: string): void;
-    /** Saves relations and message states. */
-    changed?(): void;
+    /** Saves relations and message states. `false`: that failed and is tried again later, so whoever asked must not hear yet that something was kept. */
+    changed?(): unknown;
     /** Replaces the stored texts by those that still wait. Throws if they could not be stored. */
     keep?(texts: {id: string; text: string}[]): void;
     fact?(fact: AgentFact): void;

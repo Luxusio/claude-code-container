@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import { ServerError } from "../adapters/errors.js";
@@ -46,8 +46,6 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
-    /** After the owner died, only claiming or closing a lost session may start a new one. */
-    const left = (project: string, id: string) => owner.leftovers(project).some(s => s.id === id);
     async function published<T>(value: T) { await ports.changed(); return value; }
 
     async function eventList({after,wait = 0}: Input["eventList"]) {
@@ -71,25 +69,25 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
         checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),
         async checkoutDisconnect({project,checkout}) {
-            const {sessions:open} = await sessions.list(project);
-            if (open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout)))
-                throw new ProjectError("in-use","End the sessions in this folder first.");
+            await sessions.checkUnused(project,checkout);
             await askBeforeDisconnect(features,project,checkout);
+            // Asking takes time, and a session may have started meanwhile.
+            await sessions.checkUnused(project,checkout);
             return published(projects.disconnect(project,checkout));
         },
         sessionList:({project}) => sessions.list(project),
         sessionStart:input => sessions.start(input),
         sessionRead:input => owner.call("read",input),
-        sessionClaim:input => owner.call("claim",input,left(input.project,input.id)),
+        sessionClaim:input => callAboutListed(owner,"claim",input),
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
-        sessionStop:input => owner.call("stop",input,left(input.project,input.id)),
-        sessionForget:input => owner.call("forget",input,left(input.project,input.id)),
+        sessionStop:input => callAboutListed(owner,"stop",input),
+        sessionForget:input => callAboutListed(owner,"forget",input),
         async sessionComplete(input) {
             const {project,id:session,completed} = input;
             const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
             const news = found && "completed" in found && !found.completed ? found.refs.runtime : undefined;
-            const value = await owner.call("complete",input,left(project,session));
+            const value = await callAboutListed(owner,"complete",input);
             // Confirming it twice is not a second completion.
             if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
             return value;

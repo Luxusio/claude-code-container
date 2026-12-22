@@ -11,7 +11,7 @@ const ports: InstallerPorts = {
     exists: () => false, pathKind: () => "missing", realPath: path => path,
     createExclusiveDirectory: () => undefined, createTemporaryDirectory: prefix => prefix + "owned",
     removeEmptyDirectory: () => undefined, renamePath: () => undefined,
-    removeFile: () => undefined, removeDirectory: () => undefined, ensureDirectory: () => undefined,
+    removeFile: () => undefined, removeDirectory: () => undefined, ensureDirectory: () => undefined, makeReadable: () => undefined,
     copy: () => undefined, writeUnixPackage: () => undefined, unixWrapperContent: () => "native Unix launcher",
     writeUnixLauncher: () => undefined, writeWindowsLauncher: () => undefined,
     observeUnixLauncherAliases: () => [], publishUnixLauncherAlias: () => undefined,

@@ -4,4 +4,4 @@ import { nativeFolders } from "../adapters/folders.js";
 import { nativeProjectStore } from "../adapters/store.js";
 
 const clock = {id:randomUUID as () => string,now:Date.now};
-export const nativeProjects = () => createProjects(nativeProjectStore(clock),nativeFolders,clock);
+export const nativeProjects = () => createProjects(nativeProjectStore(),nativeFolders,clock);

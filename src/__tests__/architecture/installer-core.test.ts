@@ -61,6 +61,7 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         ensureDirectory: value => { mutations.push(`ensure-directory:${value}`); directories.add(value); },
         copy: (_source, destination) => { mutations.push(`copy:${destination}`); files.set(destination, "copied payload"); },
         writeUnixPackage: (_source, target) => { mutations.push(`package:${target}`); files.set(paths.join(target, "package.json"), "native package bytes"); },
+        makeReadable: value => { mutations.push(`readable:${value}`); },
         unixWrapperContent: () => "native Unix launcher bytes",
         writeUnixLauncher: (value, target) => { mutations.push(`unix-launcher:${target}`); files.set(value, "native Unix launcher bytes"); },
         observeUnixLauncherAliases: () => [],

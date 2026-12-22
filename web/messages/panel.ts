@@ -71,7 +71,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const permitForm = h("fieldset",{},h("label",{},allowed,"다른 세션을 만들 수 있음"),
         h("div",{className:"msgs-row"},h("label",{},"아래로 ",depth,"단계"),h("label",{},"동시에 ",count,"개")),
         h("div",{className:"msgs-row"},...boxes(runtimeBoxes,runtimes)),h("div",{className:"msgs-row"},...boxes(placeBoxes,places)),
-        h("p",{className:"msgs-quiet"},"줄이면 이 세션의 자식에게도 바로 적용됩니다. 이미 실행 중인 세션은 계속됩니다. 다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다."),h("div",{className:"msgs-row"},save));
+        h("p",{className:"msgs-quiet"},"줄이면 이 세션의 자식에게도 바로 적용됩니다. 이미 실행 중인 세션은 계속됩니다. 다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다. 부모 세션보다 많이 허용할 수는 없습니다."),h("div",{className:"msgs-row"},save));
     const content = h("div",{className:"msgs"},
         h("section",{},title,channel,compose),
         h("section",{},h("h3",{},"메시지"),messages,h("p",{className:"msgs-quiet"},"본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
@@ -225,7 +225,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const id = key(), escapes = !!view && view.session.environment !== "local" && create.enabled && create.environments.includes("local") && !view.session.create?.environments.includes("local");
         if (escapes && !await app.confirm({title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
         if (id !== key()) return;
-        if (await act(target => app.request("delegatePermit",{...target,create})) && id === key()) { edited = false; void read(); }
+        const saved = await act(target => app.request<{reduced: boolean}>("delegatePermit",{...target,create}));
+        if (!saved) return;
+        if (saved.value.reduced) app.say("부모 세션에 없는 권한은 줄여서 저장했습니다. 더 허용하려면 부모 세션의 권한을 먼저 늘리세요.");
+        if (id !== key()) return;
+        edited = false;
+        void read();
     }
     const unwatch = app.onEvents(["message.changed","delegate.changed","session.started","session.ended"],(events,gap) => {
         if (gap || events.some(e => e.project === scope.project)) void read();

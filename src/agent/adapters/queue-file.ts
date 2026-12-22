@@ -1,7 +1,8 @@
-import { lstatSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { readPrivateJson } from "../../private-json.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 
 const content = z.object({version:z.literal(1),texts:z.array(z.object({id:z.string(),text:z.string().max(8192)}))});
@@ -13,14 +14,12 @@ export function queueFile(project: string, report: (error: unknown) => void) {
     return {
         read(): z.infer<typeof content>["texts"] {
             try {
-                const file = path(), stat = lstatSync(file);
-                if (!stat.isFile() || stat.size > 8 * 1024 * 1024 || (process.platform !== "win32" && stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) throw new Error("not a private file");
-                return content.parse(JSON.parse(readFileSync(file,"utf8"))).texts;
-            } catch (error) {
-                // Neither the cause nor the log may repeat a message text.
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(new Error("Waiting messages of one project could not be read."));
-                return [];
-            }
+                const found = readPrivateJson(path(),8 * 1024 * 1024);
+                if (found.kind === "missing") return [];
+                if (found.kind === "value") return content.parse(found.value).texts;
+            } catch { /* Told below. Neither the cause nor the log may repeat a message text. */ }
+            report(new Error("Waiting messages of one project could not be read."));
+            return [];
         },
         keep(texts: {id: string; text: string}[]) {
             if (texts.length) writeJsonFileAtomically(path(),{version:1,texts});

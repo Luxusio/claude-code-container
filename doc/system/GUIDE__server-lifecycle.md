@@ -55,7 +55,7 @@ The login item serves the projects that are already connected and adds no folder
 ## Installation
 
 - The package contains all of `dist`. A helper process or page file needs no list entry.
-- `npm run install:global` also copies the run-time dependencies of `package.json`, because `/usr/local/bin/ccc-dist` has no `node_modules` of its own.
+- `npm run install:global` also copies the run-time dependencies of `package.json`, because `/usr/local/bin/ccc-dist` has no `node_modules` of its own. Every user can read the installed files, whatever the umask of the installing user is.
 - Nothing depends on the npm lifecycle scripts. npm unpacks `spawn-helper` of node-pty without its executable bit, and the terminal owner makes its own copy executable in `~/.ccc/server/pty`.
 
 ## Checks

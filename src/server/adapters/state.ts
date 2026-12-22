@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
@@ -8,6 +8,7 @@ import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
 import { cccHome, runDir } from "../../home-layout.js";
+import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
 // Not in run/: that folder may be deleted while this server works, and must not hide it.
@@ -24,14 +25,8 @@ const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1
     identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string(),stable:z.string().optional()})});
 export type ServerDescriptor = z.infer<typeof descriptor>;
 
-function readPrivate(path: string): unknown {
-    let stat;
-    try { stat = lstatSync(path); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
-    if (!stat.isFile() || stat.size > 4 * 1024 * 1024 || (stat.mode & 0o077) && process.platform !== "win32" || (process.getuid && stat.uid !== process.getuid()))
-        throw new Error("Unsafe server state file: " + path);
-    return JSON.parse(readFileSync(path,"utf8"));
-}
+const stored = (path: string) => readPrivateJson(path,4 * 1024 * 1024);
+const unsafe = (path: string) => new ServerError("state-unreadable","This file of the server must be a regular file that only you can read: " + path);
 
 async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object) {
     const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
@@ -42,8 +37,9 @@ async function control(target: Pick<ServerDescriptor,"port" | "key">, action: st
 }
 
 function readServer() {
-    try { return descriptor.safeParse(readPrivate(file())).data; }
-    catch (error) { if (error instanceof SyntaxError) return undefined; throw error; }
+    const found = stored(file());
+    if (found.kind === "unsafe") throw unsafe(file());
+    return found.kind === "value" ? descriptor.safeParse(found.value).data : undefined;
 }
 /** The server of this user, if one runs. A silent but living server is never replaced. */
 export async function runningServer(): Promise<ServerDescriptor | undefined> {
@@ -78,7 +74,7 @@ export function republishServer(value: Omit<ServerDescriptor,"version" | "identi
     } else showLife("server",current.identity);
 }
 export function withdrawServer(id: string) {
-    try { if ((readPrivate(file()) as {id?: string} | undefined)?.id === id) rmSync(file()); }
+    try { if (readServer()?.id === id) rmSync(file()); }
     catch { /* Not ours, or already gone. */ }
     endLife("server",process.pid);
 }
@@ -86,8 +82,10 @@ export function withdrawServer(id: string) {
 /** Relations and key hashes of a project. A damaged file only costs messaging, never a process. */
 export function readCoordinator(project: string): SavedCoordinator | undefined {
     try {
-        const value = readPrivate(savedFile(project));
-        return value === undefined ? undefined : parseCoordinator(value);
+        const found = stored(savedFile(project));
+        if (found.kind === "missing") return undefined;
+        if (found.kind !== "value") throw new Error("The file is " + found.kind + ": " + savedFile(project));
+        return parseCoordinator(found.value);
     } catch (error) {
         console.error("Agent links of one project could not be restored: " + (error as Error).message.split("\n")[0]);
         return undefined;

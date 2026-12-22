@@ -30,6 +30,9 @@ export const operator = "operator";
 /** CCC's own notice that a child ended. Its ID is that of the child, so the same end is told once. Senders cannot choose such an ID. */
 export const endOf = (child: string) => "ended:" + child;
 export const isEnd = (id: string) => id.startsWith("ended:");
+/** The user's answer to a question. The agent knows the ID of its question, so that alone must not be the ID of the answer. Reserved like the above. */
+export const answerTo = (question: string) => "answer:" + question;
+export const isReserved = (id: string) => isEnd(id) || id.startsWith("answer:");
 
 export const maximumText = 8192;
 /** First input of a session or of work that another part of CCC starts. */

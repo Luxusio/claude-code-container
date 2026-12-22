@@ -159,3 +159,19 @@ it.skipIf(process.platform === "win32")("loses no project when processes registe
     expect(new Set(paths).size).toBe(16);
     expect(readdirSync(join(home,".ccc/server")).filter(f => f.endsWith(".lock"))).toEqual([]);
 });
+
+it("gives the projects of an earlier version the same IDs at every reading, and stores them on request", () => {
+    const agents = folder(".ccc/run/agents"), old = join(agents,"a".repeat(24) + ".json");
+    writeFileSync(old,JSON.stringify({port:1,admin:"x",pid:1,project:folder("app")}),{mode:0o600});
+    const read = () => nativeProjects().list(true);
+    const [first] = read();
+    expect(first).toMatchObject({name:"app",checkouts:[{state:"ready"}]});
+    expect(first.id).not.toBe(first.checkouts[0].id);
+    expect(read()).toEqual([first]);
+    expect(nativeProjects().resolve(first.id,first.checkouts[0].id).cwd).toBe(join(home,"app"));
+    // Reading writes nothing. The server stores the list, because it removes such files itself when it ends.
+    expect(existsSync(file)).toBe(false);
+    nativeProjects().keep();
+    rmSync(old);
+    expect(read()).toEqual([first]);
+});

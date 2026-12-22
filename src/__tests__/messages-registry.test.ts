@@ -149,15 +149,15 @@ it("records the answer of the user before the agent gets it, also after a server
     first.registry.respond(other,"내일",recorded);
     expect(first.registry.inbox(a,true).messages.map(m => m.text)).toEqual(["왼쪽","내일"]);
     expect([failing.mock.calls.length,recorded.mock.calls.length]).toEqual([1,0]);
-    first.registry.received(a,[question,other]);
-    first.registry.received(a,[other]);
+    first.registry.received(a,["answer:" + question,"answer:" + other]);
+    first.registry.received(a,["answer:" + other]);
     expect(recorded).toHaveBeenCalledOnce();
     expect([question,other].map(first.registry.delivery)).toEqual(["queued","received"]);
     const next = setup({},first.registry.saved(),{records:first.registry.savedMessages(),texts:first.disk.texts});
     const picked = vi.fn();
     next.registry.restore([{id:question,session:a,kind:"input",text:"",at:1}]);
     next.registry.respond(question,"왼쪽",picked);
-    expect(next.registry.inbox(a).messages).toEqual([{id:question,from:"operator",text:"왼쪽",repeated:true}]);
+    expect(next.registry.inbox(a).messages).toEqual([{id:"answer:" + question,from:"operator",text:"왼쪽",repeated:true}]);
     expect(picked).toHaveBeenCalledOnce();
 });
 
@@ -241,7 +241,7 @@ it("keeps room for the user and other sessions when one session writes a lot", a
     finish[0](true,"ok");
     const {messages} = registry.inbox(parent);
     expect(messages.at(-1)).toMatchObject({id:"ended:" + chatty,from:chatty});
-    expect(messages[0]).toMatchObject({id:question,from:"operator"});
+    expect(messages[0]).toMatchObject({id:"answer:" + question,from:"operator"});
 });
 
 it("stores the real environment of a child and allows none that is unknown", async () => {
@@ -386,7 +386,7 @@ it("sends an answer again only when the user or a lost text asks for it, and cou
     first.registry.expire();
     expect(first.registry.delivery(one)).toBe("unconfirmed");
     first.registry.respond(one,"answer one");
-    expect(first.registry.inbox(a).messages).toEqual([{id:one,from:"operator",text:"answer one",repeated:true}]);
+    expect(first.registry.inbox(a).messages).toEqual([{id:"answer:" + one,from:"operator",text:"answer one",repeated:true}]);
     expect(() => first.registry.respond(one,"answer one")).toThrow(code("conflict"));
 
     first.registry.send(undefined,a,"text","m");
@@ -395,4 +395,98 @@ it("sends an answer again only when the user or a lost text asks for it, and cou
     next.registry.send(undefined,a,"text","m");
     expect(next.registry.list()[0]).not.toHaveProperty("lost");
     expect(two).toBeDefined();
+});
+
+it("delivers the answer to a question whatever messages the agent sent under the ID of that question", () => {
+    const {registry} = setup();
+    const a = registry.open("claude"), b = registry.open("codex");
+    registry.link(a,b,true);
+    const question = registry.attention(a,"input","A or B?");
+    registry.send(a,b,"I asked the user",question);
+    expect(() => registry.send(a,b,"x","answer:" + question)).toThrow(code("invalid"));
+    expect(registry.respond(question,"A")).toEqual({status:"queued"});
+    expect(registry.delivery(question)).toBe("queued");
+    expect(registry.inbox(a).messages).toMatchObject([{from:"operator",text:"A"}]);
+    expect(registry.delivery(question)).toBe("received");
+});
+
+it("recognises an answer that an earlier version stored under the ID of the question", () => {
+    const first = setup(), a = first.registry.open("claude"), id = randomUUID();
+    first.registry.send(undefined,a,"A",id);
+    const next = setup({},first.registry.saved(),{records:first.registry.savedMessages(),texts:first.disk.texts}).registry;
+    next.restore([{id,session:a,kind:"input",text:"",at:1}]);
+    next.respond(id,"A");
+    expect(next.inbox(a).messages).toHaveLength(1);
+    expect(next.delivery(id)).toBe("received");
+});
+
+it("claims neither a message nor a child whose record could not be stored", async () => {
+    let stored = true;
+    const {registry,host,disk} = setup({changed:() => stored});
+    const a = registry.open("claude",undefined,"local");
+    stored = false;
+    expect(() => registry.send(undefined,a,"x","m1")).toThrow(code("unavailable"));
+    expect([registry.messages(),disk.texts]).toEqual([[],[]]);
+    await expect(registry.delegate(a,{provider:"codex",task:"x"})).rejects.toThrow(code("unavailable"));
+    expect(host.launch).not.toHaveBeenCalled();
+    expect(registry.list()).toHaveLength(1);
+    stored = true;
+    expect(registry.send(undefined,a,"x","m1").state).toBe("queued");
+});
+
+it("tries to save again until it works", async () => {
+    vi.useFakeTimers();
+    let broken = true, saved: SavedCoordinator | undefined;
+    const report = vi.fn();
+    const host = coordinator(() => vi.fn(),20000,{save(value) { if (broken) throw new Error("disk full"); saved = value; },report,resume:() => vi.fn()});
+    try {
+        vi.spyOn(host.server,"address").mockReturnValue({address:"127.0.0.1",family:"IPv4",port:1});
+        const {id} = host.open("claude");
+        expect(() => host.registry.send(undefined,id,"x","m1")).toThrow(code("unavailable"));
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(report).toHaveBeenCalledOnce();
+        broken = false;
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(saved).toMatchObject({sessions:[{id}],messages:[],keys:[{id}]});
+        host.registry.send(undefined,id,"x","m1");
+        expect(saved).toMatchObject({messages:[{id:"m1",state:"queued"}]});
+    } finally { host.shutdown(); vi.useRealTimers(); }
+});
+
+it("answers a repeated request only once the terminal is open", async () => {
+    let fail!: (error: Error) => void;
+    const made = setup({terminal:({provider,parent,requestId}) => {
+        const id = made.registry.open(provider,parent,"local",requestId);
+        return new Promise((_done,refuse) => { fail = error => { made.registry.close(id,"never"); refuse(error); }; });
+    }});
+    const root = made.registry.open("claude",undefined,"local"), ask = {provider:"codex",task:"x",mode:"terminal" as const,request:randomUUID()};
+    const first = made.registry.delegate(root,ask);
+    await vi.waitFor(() => expect(made.registry.list()).toHaveLength(2));
+    const second = made.registry.delegate(root,ask);
+    await new Promise(next => setTimeout(next,10));
+    fail(new Error("no container"));
+    for (const one of await Promise.allSettled([first,second])) expect(one).toMatchObject({status:"rejected",reason:{message:"no container"}});
+    expect(made.registry.list()).toHaveLength(1);
+});
+
+it("reduces what the user allows a child to what its parent has, and says so", async () => {
+    const {registry} = setup();
+    const parent = registry.open("claude",undefined,"local"), wide = registry.list()[0].create!;
+    const child = await registry.adopt(parent,{provider:"codex",task:"x"}), of = (id: string) => registry.list().find(s => s.id === id)!.create!;
+    expect(registry.permit(child,{...wide,depth:1})).toBe(false);
+    registry.permit(parent,{...wide,enabled:false,depth:0});
+    expect(registry.permit(child,{...wide,environments:["local","docker"],children:8})).toBe(true);
+    expect(of(child)).toMatchObject({enabled:false,depth:0,children:3,environments:["local"]});
+});
+
+it("does not forget the parent of a new child, nor its limits", async () => {
+    const {registry} = setup();
+    const parent = registry.open("claude",undefined,"local"), {create} = registry.list()[0];
+    registry.permit(parent,{...create!,enabled:false});
+    registry.close(parent);
+    for (let i = 1; i < 256; i++) registry.close(registry.open("claude"));
+    const child = await registry.adopt(parent,{provider:"codex",task:"x"});
+    expect(registry.list()).toHaveLength(256);
+    expect(registry.list().find(s => s.id === child)).toMatchObject({parent,create:{enabled:false}});
+    expect(registry.list().some(s => s.id === parent)).toBe(true);
 });

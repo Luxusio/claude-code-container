@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import { installation, readiness, serverProcess } from "../adapters/installation.js";
 import { loginItem } from "../adapters/login-item.js";
 import { createUpdate } from "../application/update.js";
@@ -68,7 +68,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             try { await owner.call("retire",{}); }
             catch (error) {
                 if (terminal(error,"owner-absent")) return true;
-                if (!terminal(error,"unconfirmed")) return false; // busy, or an owner that does not know this request
+                if (!mayHaveHappened(error)) return false; // busy, or an owner that does not know this request
             }
             for (let waited = 0; waited < 10000; waited += 100) {
                 if (await ownerFacts() === "absent") return true;

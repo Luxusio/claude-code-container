@@ -239,6 +239,8 @@ export function createInstallerApplication(ports) {
                     ports.copy(ports.joinPath(resolvedSourceRoot, entry.path), ports.joinPath(payload, entry.path), entry.recursive);
                 }
                 ports.writeUnixPackage(resolvedSourceRoot, payload);
+                // The umask of the installing user, or a private checkout, must not keep other users from running it.
+                ports.makeReadable(payload);
                 if (targetBin !== undefined) ports.writeUnixLauncher(launcher, resolvedTargetDir);
 
                 let previousMoved = false;

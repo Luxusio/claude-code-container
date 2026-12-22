@@ -503,7 +503,11 @@ function installerApplication() {
             if (force) rmSync(path, { recursive: true, force: true });
             else rmSync(path, { recursive: true });
         },
-        ensureDirectory: path => { mkdirSync(path, { recursive: true }); },
+        ensureDirectory: path => {
+            const previous = process.umask(0o022);
+            try { mkdirSync(path, { recursive: true }); }
+            finally { process.umask(previous); }
+        },
         copy: (source, target, recursive) => {
             if (recursive) cpSync(source, target, { recursive: true });
             else cpSync(source, target);
@@ -513,6 +517,7 @@ function installerApplication() {
             writeFileSync(join(targetDir, "package.json"), JSON.stringify({ type: "module", version: source.version, imports: source.imports }, null, 2));
             copyRuntimePackages(sourceRoot, targetDir);
         },
+        makeReadable: path => { makeReadable(path); },
         unixWrapperContent,
         writeUnixLauncher: (path, targetDir) => {
             writeFileSync(path, unixWrapperContent(targetDir));
@@ -526,6 +531,18 @@ function installerApplication() {
         present,
         terminate: code => process.exit(code),
     });
+}
+
+/** @param {string} path */
+function makeReadable(path) {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+        chmodSync(path, 0o755);
+        for (const name of readdirSync(path)) makeReadable(join(path, name));
+        return;
+    }
+    chmodSync(path, stat.mode & 0o100 ? 0o755 : 0o644);
 }
 
 /** @param {string} sourceRoot @param {string} targetDir */

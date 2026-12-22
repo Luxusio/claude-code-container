@@ -4,13 +4,13 @@ import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { requireHelper } from "../../system/adapters/helpers.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountAssignment, AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
-import { agentCommand, agentContainer, agentProfile, checkAgentFolder, labels, named, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
+import { agentProfile, checkAgentFolder, prepareAgent, type StartingAgent } from "./agent-start.js";
+import { labels, named, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
     projects: Projects;
@@ -18,7 +18,7 @@ export interface DelegationPorts {
     entry: string;
     client: string;
     /** Read when work starts, because they are created later. */
-    sessions(): Pick<Sessions, "list" | "start">;
+    sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
     /** Watches a session that was started here and reports its end. */
     observe(project: string, session: string, runtime: string): void;
@@ -29,7 +29,7 @@ interface Beginning { task: Promise<void>; done(): void; fail(error: Error): voi
 
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
-    const {projects,events,entry,client,observe,report} = ports;
+    const {projects,events,client,observe,report} = ports;
     /** Work of `start` below whose process does not exist yet. */
     const beginnings = new Map<string,Beginning>();
 
@@ -62,24 +62,27 @@ export function delegation(ports: DelegationPorts) {
     function coordinate(project: string, jobs: ReturnType<typeof delegatedJobs>, saved: SavedCoordinator | undefined, port: () => number) {
         const agents = coordinator((key,provider,task,finish,session,parent,wanted,request) => {
             const work = request?.work;
-            let account: AccountAssignment | undefined, checkouts: string[] = [];
+            let agent: StartingAgent | undefined;
+            let checkouts: string[] = [];
+            let release = () => {};
             const beginning = work && begin(session);
             return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
-                const {environment,profile,checkout,cwd,folder,others,inherited} = await place(project,parent,wanted,work);
-                if (work?.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
+                const {inherited,...at} = await place(project,parent,wanted,work);
+                checkouts = [at.checkout.id,...at.others.map(o => o.checkout.id)];
+                release = ports.sessions().reserve(project,checkouts);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
-                const joins = environment === "docker" && (inherited || work !== undefined);
-                if (environment === "docker") await requireHelper("session");
-                const prepared = joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
-                if (environment === "docker") account = await ports.accounts()?.assign({session,profile,runtime:provider,account:work?.account});
-                const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
-                checkouts = [checkout.id,...others.map(o => o.checkout.id)];
-                const refs = {checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})};
+                const joins = inherited || work !== undefined;
+                const prompt = work ? {text:task,mode:"job" as const} : undefined;
+                const prepared = await prepareAgent(ports,{provider,...at,parent,account:work?.account,prompt,joins});
+                const {refs} = prepared;
                 agents.registry.placed(session,placeOf(refs));
-                return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),refs,
-                    command:agentCommand({environment,provider,cwd,profile,port:port(),key,...(work ? {prompt:{text:task,mode:"job"}} : {task}),folders:others.map(o => o.cwd),entry,account,container})};
+                agent = await prepared.begin({session,key,port:port(),...(work ? {} : {task})});
+                return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
+                    refs,command:agent.command};
             },(pid,error) => {
-                try { if (pid === undefined) account?.failed(); else account?.started(pid); } catch (failure) { report(failure); }
+                release();
+                if (pid === undefined) agent?.failed();
+                else agent?.started(pid);
                 if (pid !== undefined) {
                     // The same facts as for a session of the page. Rules recognise by them what they caused themselves.
                     events.publish({type:"session.started",project,session,data:{runtime:provider,checkouts,...(request?.id ? {requestId:request.id} : {}),...(parent ? {parent} : {})}});
@@ -91,7 +94,7 @@ export function delegation(ports: DelegationPorts) {
                     beginning.fail(error);
                 }
             });
-        },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
+        },undefined,{saved,save:value => saveCoordinator(project,value),report,
             resume:(session,provider,finish) => jobs.resume(session,provider,finish),texts:queueFile(project,report)},{
             async terminal({parent,provider,environment:wanted,task,requestId}: TerminalRequest) {
                 const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);

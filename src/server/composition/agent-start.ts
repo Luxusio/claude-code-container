@@ -1,0 +1,183 @@
+import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
+import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
+import { maximumPrompt } from "../../agent/domain/message.js";
+import type { Provider } from "../../agent/domain/session.js";
+import { accountEnvironment, sessionPool } from "../../credentials/domain/session-account.js";
+import { preparedContainerVariable } from "../../environment/domain/environment.js";
+import type { PreparedDocker } from "../../execution/adapters/docker.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
+import { terminalEnvironment } from "../../terminal/adapters/shell.js";
+import type { SessionReferences } from "../../terminal/domain/session.js";
+import type { Command } from "../../terminal/ports/host.js";
+import { executable, preparedContainer } from "../adapters/environments.js";
+import { ServerError } from "../adapters/errors.js";
+import type { AccountAssignment, AccountService } from "../presentation/services.js";
+
+export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker;
+
+export function profileId(value = process.env.CCC_PROFILE || "default") {
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) throw new ServerError("invalid","Select an existing profile.");
+    return value;
+}
+/** An agent on this computer uses its own login, so the profile that the server was started with does not count there. */
+export const agentProfile = (profile: string | undefined, environment: string) =>
+    profile === undefined && environment === "local" ? "default" : profileId(profile);
+
+/** What `ccc` in this session uses must be what the session says. */
+export function withProfile(env: Record<string,string>, profile: string) {
+    const {CCC_PROFILE:_server, ...rest} = env;
+    return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
+}
+
+/** Every session of a folder shares its container, and `ccc` in a terminal accepts no container with further mounts. */
+export const oneFolder = "Docker 세션은 연결한 폴더 하나만 쓸 수 있습니다. 이 컴퓨터에서 직접 실행하거나, "
+    + "필요한 저장소가 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요. 원본 저장소와 작업 사본이 섞인 상위 폴더는 쓸 수 없습니다.";
+
+/** `ccc` would look for a container of the subfolder, which nobody can prepare. */
+export function checkAgentFolder(root: string, cwd: string) {
+    if (cwd === root) return;
+    throw new ServerError("unsupported","Docker 에이전트는 연결한 폴더에서만 시작합니다. "
+        + "하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
+}
+
+/** Antigravity reports no conversation. It opens the last one of the account. */
+function resumeArguments(provider: Provider, id: string) {
+    if (provider === "antigravity") return ["--continue"];
+    return [provider === "claude" ? "--resume" : "resume",id];
+}
+
+/** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
+export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: FindContainer = preparedContainer) {
+    const {provider,cwd,profile,account} = request;
+    const named = profile === "default" ? undefined : profile;
+    const tool = provider === "antigravity" ? "agy" : provider;
+    // `ccc` itself chooses the account and with it the container.
+    const routed = !account && !named && sessionPool(tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
+    return routed ? "routed" : find(cwd,cwd,named).containerId;
+}
+function checkPrompt(provider: Provider, {text,mode}: Prompt) {
+    // Antigravity takes a first input only for work that ends with its answer.
+    const refused = provider === "antigravity" && mode === "terminal";
+    const looksLikeOption = text.startsWith("-") || text.includes("\0");
+    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt)
+        throw new ServerError("unsupported","This CLI cannot start with this input.");
+}
+
+export interface AgentCommand {
+    environment: string;
+    provider: Provider;
+    cwd: string;
+    profile: string;
+    port: number;
+    key: string;
+    task?: string;
+    prompt?: Prompt;
+    resume?: string;
+    folders?: string[];
+    entry: string;
+    account?: AccountAssignment;
+    container?: string;
+}
+/** Turns the choice of environment and runtime into one command. The account was decided before. */
+export function agentCommand(request: AgentCommand): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,folders = [],entry,account,container} = request;
+    if (prompt) checkPrompt(provider,prompt);
+    const conversation = resume === undefined ? [] : resumeArguments(provider,resume);
+    // A container sees only the folder it was created with.
+    if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
+    const env = terminalEnvironment(cwd);
+    const mode = task === undefined && prompt?.mode !== "job" ? "pty" as const : "pipe" as const;
+    if (environment === "local") {
+        // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
+        if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
+        const url = hostUrl(port);
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders);
+        return {file:executable(name,env),args:[...args,...conversation],cwd,mode,env:{...env,...agentIdentity(key,url)}};
+    }
+    const command = containerAgent(entry,provider,port,key,task,prompt);
+    const own = withProfile(env,profile);
+    // A key of the host environment would silently replace the chosen account.
+    const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
+    const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
+    return {...command,args:[...command.args,...conversation],cwd,mode,env:{...login,...command.env,...joined}};
+}
+
+export interface AgentStartPorts {
+    entry: string;
+    container?: FindContainer;
+    /** Read when an agent starts, because features are created later. */
+    accounts?(): AccountService | undefined;
+    report?(error: unknown): void;
+}
+/** Who works where. The folders were resolved from their IDs before. */
+export interface AgentWork {
+    provider: Provider;
+    environment: string;
+    profile: string;
+    checkout: {id: string; path: string};
+    cwd: string;
+    folder?: string;
+    others: {checkout: {id: string}; cwd: string}[];
+    parent?: string;
+    /** A connected account. Docker only. */
+    account?: string;
+    prompt?: Prompt;
+    /** False: no container was agreed on, so the ordinary `ccc` command finds or creates it. */
+    joins?: boolean;
+}
+export interface AgentIdentity {
+    session: string;
+    key: string;
+    port: number;
+    task?: string;
+    /** The conversation to continue, and the session that had it. */
+    resume?: string;
+    resumeOf?: string;
+    signIn?: boolean;
+}
+/** Exactly one of `started` and `failed` is called, once it is certain. Neither throws: what became of the process does not depend on it. */
+export interface StartingAgent { command: Command; started(pid: number): void; failed(): void }
+export interface PreparedAgent {
+    refs: SessionReferences;
+    /** Takes an account and builds the command. If this throws, everything it took is given back. */
+    begin(identity: AgentIdentity): Promise<StartingAgent>;
+}
+
+/** The common way to every agent, in a terminal or as a job. Refuses before anything is registered or reserved. The caller opens the process. */
+export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Promise<PreparedAgent> {
+    const {provider,environment,profile,checkout,cwd,folder,others,parent,prompt,joins = true} = work;
+    const docker = environment === "docker";
+    if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
+    if (prompt) checkPrompt(provider,prompt);
+    if (docker) {
+        checkAgentFolder(checkout.path,cwd);
+        // Agents in Docker are started by the installed `ccc` command.
+        await requireHelper("session");
+    }
+    // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
+    const prepared = docker && joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
+    const refs: SessionReferences = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(folder ? {folder} : {}),
+        environment,profile,runtime:provider,...(parent ? {parent} : {})};
+
+    async function begin({session,key,port,task,resume,resumeOf,signIn}: AgentIdentity): Promise<StartingAgent> {
+        const accounts = ports.accounts?.();
+        const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
+        function settle(tell: () => void) {
+            try { tell(); }
+            catch (error) { ports.report?.(error); }
+        }
+        const failed = () => settle(() => account?.failed());
+        try {
+            const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
+            // Until its CLI reports, the new session shows the conversation it was opened with.
+            if (resume) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
+            const command = agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,folders:others.map(o => o.cwd),
+                entry:ports.entry,account,container});
+            return {command,started:pid => settle(() => account?.started(pid)),failed};
+        } catch (error) {
+            failed();
+            throw error;
+        }
+    }
+    return {refs,begin};
+}

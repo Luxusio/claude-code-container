@@ -34,12 +34,14 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - Only an explicit start opens a shell. Listing, reading and server starts never do.
 - One client may type. A claim gives a new lease, and input from an older lease is refused. Numbered input that is repeated is acknowledged without typing it again.
-- After a lost connection nothing is resent. The answer is `unconfirmed`.
+- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts and extension versions of that session stay reserved until the list shows whether it runs.
+- Repeating the request of a session that was stopped or removed is refused with `exited`. The owner and the server each remember recent request IDs in memory.
+- Projects of an earlier version are read from its coordinator files with IDs made from the path, and stored when the server starts.
 - Output is kept up to 256 Ki characters per session. A reader that is behind gets `gap` and the exact `missing` range.
 - Every request names a project. A session of another project answers `not-found`.
 - Limits: 8 running and 16 listed sessions per project and kind, 64 running in total.
 - Stored: IDs, folders, sizes, PIDs, relations and hashes of agent keys. Not stored: environment, commands, input, output, messages, tasks, results, usable agent keys. Messages still queued when the server ends are lost and counted as `lost`.
-- Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
+- Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds, also if only the socket is gone. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.
 - An earlier CCC version that still serves a folder keeps its agents. Shells work there, agent sessions answer `older-server`.
 - A Docker session needs the project's container to run already. CCC claims it so that other commands do not stop it. No socket is added.
@@ -48,7 +50,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - A home folder path longer than about 78 characters cannot hold the local socket.
 - An owner keeps the version it was started with until its shells end.
-- Shells inherit the environment of the web server that started them.
+- Shells inherit the environment of the web server that started them, without the variables that name its terminal (`TERM_PROGRAM`, `TERM_SESSION_ID` and others) or its agent (`CLAUDECODE` and others). Otherwise zsh on macOS would share one history file between all of them.
 - Windows uses a named pipe and was not tested.
 
 ## Going back

@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, runDir } from "../../home-layout.js";
+import { readPrivateJson } from "../../private-json.js";
 import { open, ProjectError, type Registry } from "../domain/registry.js";
-import type { Clock, ProjectStore } from "../ports/store.js";
+import type { ProjectStore } from "../ports/store.js";
 import { nativeFolders } from "./folders.js";
 
 const text = z.string().min(1).max(4096);
@@ -16,38 +18,40 @@ const registry = z.object({version:z.literal(1), projects:z.array(z.object({
 // Kept outside run/, which may be deleted at any time.
 export const projectsFile = () => join(cccHome(),"server","projects.json");
 
-/** Earlier versions left the project path in one coordinator file per project. */
-function fromCoordinators(clock: Clock): Registry {
+/** The same text always gives the same ID (UUID version 8, made from a hash). */
+function idOf(text: string) {
+    const hash = createHash("sha256").update("ccc project\0" + text).digest("hex");
+    return [hash.slice(0,8),hash.slice(8,12),"8" + hash.slice(13,16),"8" + hash.slice(17,20),hash.slice(20,32)].join("-");
+}
+/** Earlier versions left the project path in one coordinator file per project. Every reading gives the same IDs and dates,
+ *  because this is not stored before the first change and the IDs are used in the meantime. */
+function fromCoordinators(): Registry {
     const result: Registry = {version:1,projects:[]};
     const directory = join(runDir(),"agents");
     if (!existsSync(directory)) return result;
     for (const name of readdirSync(directory).filter(f => /^[a-f0-9]{24}\.json$/.test(f)).sort()) {
         try {
             const path = join(directory,name);
-            if (!lstatSync(path).isFile()) continue;
+            const stat = lstatSync(path);
+            if (!stat.isFile()) continue;
             const {project} = JSON.parse(readFileSync(path,"utf8")) as {project?: unknown};
-            if (typeof project === "string") open(result,nativeFolders.canonical(project),nativeFolders.observe,clock.id,clock.now());
+            if (typeof project !== "string") continue;
+            const folder = nativeFolders.canonical(project);
+            let made = 0;
+            open(result,folder,nativeFolders.observe,() => idOf(made++ + "\0" + folder.path),Math.floor(stat.mtimeMs));
         } catch { /* A deleted folder or damaged file is not a project. */ }
     }
     return result;
 }
 
-export function nativeProjectStore(clock: Clock, file = projectsFile()): ProjectStore {
+export function nativeProjectStore(file = projectsFile()): ProjectStore {
     function read(): Registry {
-        let source: string;
-        try {
-            const stat = lstatSync(file);
-            if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid()) || (process.platform !== "win32" && (stat.mode & 0o077)))
-                throw new ProjectError("state-unreadable","Unsafe project list: " + file);
-            source = readFileSync(file,"utf8");
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return fromCoordinators(clock);
-            throw error;
-        }
+        const found = readPrivateJson(file);
+        if (found.kind === "missing") return fromCoordinators();
         // Refuse rather than guess. The file stays exactly as it is.
-        let value: unknown;
-        try { value = JSON.parse(source); }
-        catch { throw new ProjectError("state-unreadable","The project list is damaged: " + file); }
+        if (found.kind === "unsafe") throw new ProjectError("state-unreadable","Unsafe project list: " + file);
+        if (found.kind !== "value") throw new ProjectError("state-unreadable","The project list is damaged: " + file);
+        const {value} = found;
         const version = (value as {version?: unknown} | null)?.version;
         if (typeof version === "number" && version > 1) throw new ProjectError("state-newer","The project list was written by a newer CCC. Update CCC.");
         const parsed = registry.safeParse(value);

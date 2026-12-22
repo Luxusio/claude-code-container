@@ -83,7 +83,8 @@ export async function ownerStatus(directory: string): Promise<Status> {
     } catch { /* Decide from the process below. */ }
     // A silent owner may still hold running shells. Only a dead one is replaced.
     const status = ownerProcess(owner);
-    return {kind:status === "exited" || status === "mismatch" ? "absent" : "unresponsive"};
+    if (status === "exited" || status === "mismatch") return {kind:"absent"};
+    return {kind:process.platform !== "win32" && !existsSync(owner.socket) ? "hidden" : "unresponsive"};
 }
 
 export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
@@ -180,3 +181,28 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     return {call, leftovers, current, close: () => closed.abort()};
 }
 export type OwnerClient = ReturnType<typeof ownerClient>;
+
+/** What the functions below need, so that they also work with a stand-in. */
+type Listed = Pick<OwnerClient,"call" | "leftovers">;
+const ownerIsAbsent = (error: unknown) => error instanceof TerminalError && error.code === "owner-absent";
+
+/** Every session of a project, also those that an owner which is gone left behind. Starts nothing.
+ *  Refuses with `state-unreadable` if nobody can tell what was left behind. */
+export async function listSessions(owner: Listed, project: string): Promise<TerminalSummary[]> {
+    try { return (await owner.call("list",{project})).sessions; }
+    catch (error) {
+        if (!ownerIsAbsent(error)) throw error;
+        return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
+    }
+}
+/** Without an owner, only a request about a session that was left behind may start a new one. */
+export async function callAboutListed<K extends "claim" | "stop" | "forget" | "complete">(
+    owner: Listed, method: K, params: OwnerRequests[K]): Promise<OwnerReplies[K]> {
+    try { return await owner.call(method,params); }
+    catch (error) {
+        const {project,id} = params;
+        // Nobody received the request, so sending it to a new owner repeats nothing.
+        if (!ownerIsAbsent(error) || !owner.leftovers(project).some(s => s.id === id)) throw error;
+        return owner.call(method,params,true);
+    }
+}

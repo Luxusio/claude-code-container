@@ -7,6 +7,8 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** Project of an exact, already canonical folder. Registers nothing. */
         find: (path: string) => locate(store.read(),path,folders.observe),
+        /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
+        keep: () => store.update(() => undefined),
         open(path: string) {
             const folder = folders.canonical(path);
             return store.update(registry => open(registry,folder,folders.observe,clock.id,clock.now()));

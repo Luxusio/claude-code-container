@@ -1,11 +1,12 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { inspectDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { cccHome, runDir } from "../../home-layout.js";
-import type { SessionRecord } from "../domain/session.js";
+import { readPrivateJson } from "../../private-json.js";
+import { TerminalError, type SessionRecord } from "../domain/session.js";
 
 export const protocol = 1;
 // Not in run/: that folder may be deleted, and a second owner would then be started.
@@ -34,7 +35,7 @@ const mine = (uid: number) => !process.getuid || uid === process.getuid();
 export function assertPrivateDirectory(directory: string) {
     const stat = lstatSync(directory);
     if (!stat.isDirectory() || !mine(stat.uid) || (process.platform !== "win32" && (stat.mode & 0o077)))
-        throw new Error("Expected a private directory owned by this user: " + directory);
+        throw new TerminalError("state-unreadable","Expected a private directory owned by this user: " + directory);
 }
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
@@ -45,16 +46,12 @@ export function preparePrivateDirectory(directory: string) {
     }
     assertPrivateDirectory(directory);
 }
+/** Undefined if there is no such file. */
 function readPrivate(path: string, limit: number): unknown {
-    let stat;
-    try { stat = lstatSync(path); }
-    catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw error;
-    }
-    if (!stat.isFile() || stat.size > limit || !mine(stat.uid) || (process.platform !== "win32" && (stat.mode & 0o077)))
-        throw new Error("Unsafe terminal state file: " + path);
-    return JSON.parse(readFileSync(path,"utf8"));
+    const found = readPrivateJson(path,limit);
+    if (found.kind === "missing") return undefined;
+    if (found.kind !== "value") throw new TerminalError("state-unreadable","This terminal state file is " + found.kind + ": " + path);
+    return found.value;
 }
 
 export function readDescriptor(directory: string): OwnerDescriptor | undefined {
@@ -74,16 +71,23 @@ export function removeStaleSockets(directory: string) {
     for (const name of readdirSync(directory)) if (/^[a-f0-9]{6}\.s$/.test(name)) rmSync(join(directory,name),{force:true});
 }
 
-/** The owner that wrote the journal last. */
+const journalLimit = 8 * 1024 * 1024;
+/** The owner that wrote the journal last. Undefined if nobody can tell. */
 export function journalOwner(directory: string): string | undefined {
-    const value = readPrivate(journalFile(directory),8 * 1024 * 1024) as {owner?: string} | undefined;
-    return value?.owner;
+    const found = readPrivateJson(journalFile(directory),journalLimit);
+    return found.kind === "value" ? (found.value as {owner?: string} | null)?.owner : undefined;
 }
+/** Refuses with `state-unreadable`. The next owner sets such a file aside, see owner-process.ts. */
 export function readJournal(directory: string): SessionRecord[] {
     if (!existsSync(directory)) return [];
     assertPrivateDirectory(directory);
-    const value = readPrivate(journalFile(directory),8 * 1024 * 1024);
-    return value === undefined ? [] : journal.parse(value).sessions;
+    const file = journalFile(directory);
+    const found = readPrivateJson(file,journalLimit);
+    if (found.kind === "missing") return [];
+    const known = found.kind === "value" ? journal.safeParse(found.value) : undefined;
+    if (known?.success) return known.data.sessions;
+    throw new TerminalError("state-unreadable","이전 세션 목록(" + file + ")을 읽을 수 없습니다."
+        + " 새 세션을 열면 CCC가 이 파일을 다른 이름으로 보관하고 계속합니다. 이전 세션의 프로그램은 아직 실행 중일 수 있습니다.");
 }
 export function writeJournal(directory: string, owner: string, sessions: SessionRecord[]) {
     writeJsonFileAtomically(journalFile(directory),{version:1,owner,sessions});

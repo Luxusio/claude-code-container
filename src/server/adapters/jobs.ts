@@ -1,8 +1,8 @@
 import { finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
-import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { callAboutListed, listSessions, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
 const missing = "No confirmed final provider output. Check the CLI login and project setup.";
@@ -14,12 +14,11 @@ export async function settleStart(owner: Pick<OwnerClient,"call" | "leftovers">,
     // A slow owner may still be busy with the start, so one look is not enough.
     for (let absent = 0; absent < 5;) {
         try {
-            const found = (await owner.call("list",{project})).sessions.find(s => s.id === id);
+            const found = (await listSessions(owner,project)).find(s => s.id === id);
             if (found) return opened(found.pid);
             absent++;
         } catch (error) {
             if (code(error) === "closing") return;
-            if (code(error) === "owner-absent") return opened(owner.leftovers(project).find(s => s.id === id)?.pid);
         }
         await pause(1000);
     }
@@ -67,13 +66,12 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {
-        const lost = () => owner.leftovers(project).find(s => s.id === id);
         try {
-            await owner.call("claim",{project,id,client},lost()?.state === "unknown");
-            await owner.call("stop",{project,id,client});
+            await callAboutListed(owner,"claim",{project,id,client});
+            await callAboutListed(owner,"stop",{project,id,client});
         } catch (error) {
             // Only a session whose end was confirmed is ever removed.
-            if (code(error) !== "not-found" && (code(error) !== "owner-absent" || lost())) throw error;
+            if (code(error) !== "not-found" && code(error) !== "owner-absent") throw error;
         }
     }
     function handle(id: string, ready: Promise<unknown>): Handle {
@@ -86,9 +84,8 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
             /** Gets the process, or nothing but the reason if none was started. Called later if that is unknown at first. */
             opened?: (pid?: number, error?: Error) => void) {
-            const unclear = (error: unknown) => ["unconfirmed","closing"].includes(code(error) ?? "");
             const started = prepare().then(request => owner.call("start",{...request,project,client,id},true)).then(({pid}) => pid,async error => {
-                if (!unclear(error)) throw error;
+                if (!mayHaveHappened(error)) throw error;
                 // The process may exist all the same. Then it is followed and can be stopped like any other.
                 let found: number | undefined;
                 await settleStart(owner,project,id,pid => { found = pid; if (pid === undefined) opened?.(); });
@@ -97,8 +94,8 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             });
             const job = handle(id,started);
             void started.then(pid => { opened?.(pid); return follow(id,provider,finish,job); },error => {
-                if (!unclear(error)) opened?.(undefined,error as Error);
-                finish(unclear(error) ? undefined : false,(error as Error).message);
+                if (!mayHaveHappened(error)) opened?.(undefined,error as Error);
+                finish(mayHaveHappened(error) ? undefined : false,(error as Error).message);
             });
             return job.cancel;
         },

@@ -15,6 +15,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     const open = (m: Message) => m.state === "queued" || m.state === "unconfirmed";
     const keep = () => host.keep?.(waiting().map(m => ({id:m.id,text:m.text!})));
 
+    function stored() {
+        try { keep(); } catch { return false; }
+        return host.changed?.() !== false;
+    }
     function settle(list: Message[], state: MessageState, reason?: Undeliverable) {
         if (!list.length) return;
         const queued = list.some(m => m.state === "queued");
@@ -77,17 +81,18 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             if (full(id,from,to,text)) throw new AgentError("inbox-full","Too many messages are waiting. Send again after the receiver has read some.");
             const at = host.now();
             const message: Message = {id,from,to,state:"queued",at,changed:at,meaning:fingerprint(id,text),...(earlier?.handed ? {handed:true} : {}),text};
+            const before = records.slice(), found = earlier?.reason === "lost";
             if (earlier) records.splice(records.indexOf(earlier),1);
             records.push(message);
-            try { keep(); }
-            catch {
-                records.pop();
-                if (earlier) records.push(earlier);
+            for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
+            if (found) lost(to,-1);
+            // The text first, then its record: a text without a record is dropped by the next server.
+            if (!stored()) {
+                records.splice(0,records.length,...before);
+                if (found) lost(to,1);
+                try { keep(); } catch { /* Without a record the text is dropped later. */ }
                 throw new AgentError("unavailable","CCC could not store this message, so it was not sent.");
             }
-            if (earlier?.reason === "lost") lost(to,-1);
-            for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
-            host.changed?.();
             host.fact?.({kind:"message",id,from,to,state:"queued"});
             return message;
         },
