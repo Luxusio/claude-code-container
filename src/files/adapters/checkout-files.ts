@@ -10,6 +10,14 @@ export interface Entry { name: string; kind: "folder" | "file" | "link" }
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const missing = () => new ServerError("file-missing","The file no longer exists. Refresh the list.");
+/** Another program may delete what was found a moment ago. */
+function present<T>(look: () => T): T {
+    try { return look(); }
+    catch (error) {
+        const {code} = error as NodeJS.ErrnoException;
+        throw code === "ENOENT" || code === "ENOTDIR" ? missing() : error;
+    }
+}
 const linked = () => new ServerError("file-link","CCC does not follow links here. Open the target through its own project.");
 
 function partsOf(path: string) {
@@ -66,7 +74,7 @@ function read(at: string, name: string, verify: () => void) {
     try { fd = openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
     catch { throw missing(); }
     try {
-        const stat = fstatSync(fd), now = lstatSync(target);
+        const stat = fstatSync(fd), now = present(() => lstatSync(target));
         if (!stat.isFile()) throw new ServerError("file-refused","Only ordinary files can be opened.");
         // The path was checked before it was opened. Make sure both saw the same file.
         if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
@@ -82,8 +90,14 @@ function open(root: string, path: string) {
 }
 
 export function listFolder(root: string, folder: string): {entries: Entry[]; truncated: boolean} {
-    if (!lstatSync(locate(root,folder)).isDirectory()) throw missing();
-    const all = within(root,folder,(at,verify) => { const found = readdirSync(at,{withFileTypes:true}); verify(); return found; }).filter(e => e.name.toLowerCase() !== ".git");
+    const target = locate(root,folder);
+    if (!present(() => lstatSync(target)).isDirectory()) throw missing();
+    const found = within(root,folder,(at,verify) => {
+        const names = present(() => readdirSync(at,{withFileTypes:true}));
+        verify();
+        return names;
+    });
+    const all = found.filter(e => e.name.toLowerCase() !== ".git");
     const entries = all.flatMap((e): Entry[] => {
         const kind = e.isDirectory() ? "folder" : e.isFile() ? "file" : e.isSymbolicLink() ? "link" : undefined;
         return kind ? [{name:e.name,kind}] : [];
