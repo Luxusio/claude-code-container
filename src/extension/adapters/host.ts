@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import { ExtensionError, restartDelay, type Described } from "../domain/index.js";
 import type { Host, HostEvents, Invocation, Stored } from "../ports/index.js";
 import { AnsweredError, extensionProcess, type ExtensionProcess, type Launcher, type Limits } from "./process.js";
@@ -15,6 +16,10 @@ export interface HostOptions {
     prepare(): Promise<void>;
     admit(items: Described[]): Described[];
     call(operation: string, input: unknown): Promise<unknown>;
+    /** How an exception is shown. One that is no CccError arose in CCC itself. */
+    failure(error: unknown): {code: string; message: string};
+    /** For such an exception that no caller hears about. */
+    report(error: unknown): void;
     events: HostEvents;
     launcher?: Launcher;
     limits: Limits;
@@ -58,7 +63,7 @@ export function extensionHost(options: HostOptions): Host {
             problem:message => events.problem("extension-error",clean(message)),
             contributions(list) { items = latest = list; events.contributions(list); },
             printed(text) { output = mask(output + text).slice(-printedLimit); },
-            exited(why) { if (ready) crashed(why.code,clean(why.message)); },
+            exited({code,message}) { if (ready) crashed({code,message:clean(message)}); },
         });
         current = process;
         // Something registered right after the start may have arrived before this continues.
@@ -66,7 +71,9 @@ export function extensionHost(options: HostOptions): Host {
         catch (error) {
             current = undefined;
             await process.drained;
-            throw new ExtensionError((error as ExtensionError).code,clean((error as Error).message));
+            // The process did not even begin.
+            if (!(error instanceof CccError)) throw error;
+            throw new ExtensionError(error.code,clean(error.message));
         }
         ready = true;
         for (const watch of watches) watch.off = process.watch(watch.trigger,watch.settings,watch.emit);
@@ -74,7 +81,8 @@ export function extensionHost(options: HostOptions): Host {
     }
     const running = (delay = 0): Promise<ExtensionProcess> => given ? Promise.reject(new ExtensionError("extension-stopped","여러 번 실패해 실행을 멈췄습니다. 확장을 껐다가 다시 켜세요."))
         : launching ?? (current ? Promise.resolve(current) : launching = launch(delay).finally(() => { launching = undefined; }));
-    function crashed(code: string, message: string) {
+    const unheard = (error: unknown) => { if (!(error instanceof CccError)) options.report(error); };
+    function crashed({code,message}: {code: string; message: string}) {
         current = undefined;
         if (stopped) return;
         // Trying again helps only after the server was restarted.
@@ -92,11 +100,13 @@ export function extensionHost(options: HostOptions): Host {
         // What the crashed process offered may not be there yet, or never again. A failing restart counts like another crash.
         if (!again) return;
         running(delay).then(() => events.contributions(items)).catch(error => {
-            if (!stopped) crashed((error as ExtensionError).code,(error as Error).message);
+            if (stopped) return;
+            unheard(error);
+            crashed(options.failure(error));
         });
     }
     /** A start that only this use asked for. Failing counts like a crash, so that a queue of events cannot repeat it forever. */
-    const used = () => given || launching || current ? running() : running().catch((error: ExtensionError) => { crashed(error.code,error.message); throw error; });
+    const used = () => given || launching || current ? running() : running().catch((error: unknown) => { crashed(options.failure(error)); throw error; });
     async function invoke({kind,id,method,args,signal,timeout = 30000,write}: Invocation, lenient = false) {
         const lost = (error: ExtensionError) => write ? new ExtensionError("unconfirmed","확장의 응답을 받지 못했습니다. 실제 결과를 확인한 뒤 다시 시도하세요. " + error.message) : error;
         const own = new AbortController();
@@ -112,6 +122,8 @@ export function extensionHost(options: HostOptions): Host {
             sent = true;
             return await process.invoke(kind,id,method,args.map(portable),own.signal,lenient);
         } catch (error) {
+            // Nothing reached the extension, so this is no failure of its code.
+            if (!sent && !(error instanceof ExtensionError)) throw error;
             // An error the code itself answered is an outcome. Losing the process, or the wait for it, is not.
             const unknown = sent && !(error instanceof AnsweredError) && !["busy","extension-stopped","too-large"].includes((error as ExtensionError).code);
             const known = error instanceof ExtensionError ? new ExtensionError(error.code,clean(error.message)) : new ExtensionError("extension-error",clean((error as Error).message));
@@ -130,7 +142,12 @@ export function extensionHost(options: HostOptions): Host {
         try {
             for (let next; !stopped && (next = queue.shift());)
                 await invoke({kind:"sessionListeners",id:next.listener,method:"handle",args:[next.event,signalMark],timeout:options.limits.event},true)
-                    .catch((error: ExtensionError) => { if (!stopped && !given) events.problem(error.code,"세션 이벤트를 처리하지 못했습니다. " + error.message); });
+                    .catch((error: unknown) => {
+                        if (stopped) return;
+                        unheard(error);
+                        const {code,message} = options.failure(error);
+                        if (!given) events.problem(code,"세션 이벤트를 처리하지 못했습니다. " + message);
+                    });
         } finally { delivering = false; }
         settle();
     }
