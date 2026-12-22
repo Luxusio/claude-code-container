@@ -406,6 +406,8 @@ async function page({connection,project,close}) {
 
         // Sessions that the user archived are never removed by CCC, so there is no room for another one.
         const list = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.source !== "external");
+        // The watch looks every 30 seconds. Its last new issue would otherwise start a session between the shells.
+        await until(async () => (await server.api("integrationState")).records.some(r => r.key === "AB-21" && r.state === "started"),"start by the watch");
         for (const s of await list()) await close(s.id);
         const client = randomUUID();
         async function fill() {
