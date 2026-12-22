@@ -339,15 +339,22 @@ export const nativeGit: Git = {
             const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
             include(held,work);
             const ignored = [...await ignoredIn(git),...held.ignored];
-            const nested: string[] = [], users = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
+            const nested: string[] = [], using = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
                 const found = await workIn(folder,relative(path,folder),[],true);
                 nested.push(...found.work);
-                users.push(...found.users);
+                using.push(...found.users);
                 lost.push(...found.lost);
                 unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git.read,path,rows),nested};
+            // Git names real paths. One inside this folder does not stay.
+            const place = real(path) ?? path, users: string[] = [];
+            for (const user of using) {
+                const name = below(place,user);
+                if (name === undefined) users.push(user); else nested.push(name);
+            }
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,
+                hidden:await hiddenEdits(git.read,path,rows),nested:[...new Set(nested)]};
         });
     },
     registeredWork,

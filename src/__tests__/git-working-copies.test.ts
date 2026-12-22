@@ -7,6 +7,7 @@ import type { Surroundings } from "../git/adapters/plan.js";
 import { openRepository } from "../git/adapters/repository.js";
 import { addedWorktree } from "../git/adapters/worktrees.js";
 import type { References } from "../git/domain/model.js";
+import { nativeGit } from "../repository/adapters/git.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -232,6 +233,23 @@ it("removes an untouched copy although its library has releases outside of every
     expect(existsSync(two.path)).toBe(false);
 },180000);
 
+it.skipIf(process.platform === "win32")("keeps a copy with a hidden edit of a file whose name Git would read differently from a list", async () => {
+    const twins = ["Icon","Icon\r","a","\"a\"","\"q","two\nlines"];
+    for (const name of twins) box.put(name,"same\n");
+    box.git("add",".");
+    box.git("commit","-qm","twins");
+    const path = await copy("twins",box.git("rev-parse","HEAD")), remove = await removal(path);
+    at(path)("update-index","--assume-unchanged","--",...twins);
+    expect((await f.preview(remove)).blocked).toBeUndefined();
+    for (const name of twins) {
+        writeFileSync(join(path,name),"mine\n");
+        expect((await nativeGit.leftovers(path)).hidden).toEqual([name]);
+        expect(await code(f.go(remove))).toBe("hidden");
+        writeFileSync(join(path,name),"same\n");
+    }
+    expect((await nativeGit.leftovers(path)).hidden).toEqual([]);
+},180000);
+
 it("names the tag of a clone in an ignored folder, and keeps the clone for a further worktree of it", async () => {
     const {path} = await copyWithSubmodule(), own = join(path,"vendor/own"), inOwn = at(own), away = join(box.home,"away");
     writeFileSync(join(box.root,".git/info/exclude"),"vendor/\n");
@@ -244,6 +262,14 @@ it("names the tag of a clone in an ignored folder, and keeps the clone for a fur
     inOwn("tag","-d","keep");
     inOwn("worktree","add","-q","--detach",away);
     expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    // One inside the copy does not stay. It goes with the copy.
+    const beside = join(path,"vendor/beside");
+    inOwn("worktree","add","-q","--detach",beside);
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    inOwn("worktree","remove",away);
+    expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(/: vendor\/beside$/)});
+    inOwn("worktree","remove",beside);
+    inOwn("worktree","add","-q","--detach",away);
     // Its folder is gone, its commit is not.
     at(away)("commit","-q","--allow-empty","-m","only here");
     rmSync(away,{recursive:true});
