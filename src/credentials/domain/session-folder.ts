@@ -1,17 +1,19 @@
 /** What the folder of one session shares with the profile. A name in no list is shared if the profile has it. What the session created
- *  itself moves there at the end, under a second name in `ccc-kept` if its own is taken. */
+ *  itself moves there at the end, under a second name in `ccc-kept` if its own is taken. For Antigravity it is the home of one account:
+ *  nothing moves or ends with a session there. */
 export interface SessionFolder {
     /** Created in the profile before the session starts, so that a CLI which writes them for the first time writes there. */
     folders: readonly string[];
     files: readonly string[];
     /** Files that the CLI itself writes again and again. Of those whose name is taken only the newest version is kept. */
     rewritten: readonly string[];
-    /** Shell patterns of names that belong to one account or one process. They end with the session. */
+    /** Shell patterns of names that belong to one account or one process. They are not shared and end with the session. */
     ended: readonly string[];
 }
 
 const ofProcess = ["*daemon*","app-server*","*.sock","*.socket","*.pid","*.lock","*.log"];
 const ofAccount = ["*auth*","*credential*","*token*","*cache*"];
+export const antigravityLogins = [...ofAccount,"*cred*","*account*"];
 export const sessionFolders: Record<"claude" | "codex" | "agy", SessionFolder> = {
     claude:{
         folders:["projects","plugins","skills","agents","commands","rules","output-styles","plans","file-history","todos","tasks"],
@@ -30,8 +32,8 @@ export const sessionFolders: Record<"claude" | "codex" | "agy", SessionFolder> =
     agy:{
         folders:["conversations","brain","media_cas"],
         files:[],
-        rewritten:["settings.json"],
-        ended:[...ofProcess,...ofAccount,"*cred*","*account*","log","logs","tmp","history","installation_id",
+        rewritten:[],
+        ended:[...ofProcess,...antigravityLogins,"log","logs","tmp","history","installation_id",
             "user_id","antigravity-cli","conversations","brain","media_cas"],
     },
 };

@@ -25,7 +25,7 @@ interface Project { id: string; name: string; checkouts: {id: string; path: stri
 interface Consent { container?: string; accepted: string[]; requestId: string }
 type Ending = "stop" | "replace";
 
-/** Antigravity keeps the conversations of a connected account there, also of sessions that ended. The rest of the name is a hash. */
+/** Antigravity keeps the conversations and files of a connected account there. CCC moves them out before it removes the container. */
 const accountFolder = "/home/ccc/.ccc-mac-";
 const places: Record<string,string> = {docker:"Docker 컨테이너",local:"이 컴퓨터"};
 const tools: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
@@ -38,11 +38,14 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
     const lines = (items: string[]) => h("ul",{},...items.map(text => h("li",{},text)));
     const ends = sessions.map(s => [s.title ?? tools[s.tool ?? ""] ?? s.tool ?? "알 수 없는 세션",s.from === "page" ? "웹" : "터미널",
         conversations[s.conversation]].join(" · "));
-    const lost = (path: string) => path.startsWith(accountFolder) ? "Antigravity 대화 기록과 작업 파일" : path;
+    const groups = files?.groups ?? [], moved = groups.filter(g => g.path.startsWith(accountFolder)), lost = groups.filter(g => !moved.includes(g));
+    const count = (of: typeof groups) => of.reduce((sum,g) => sum + g.count,0), ending = (files?.total ?? 0) - count(moved);
     const about = purpose === "stop" ? [h("p",{},"컨테이너 안의 파일은 남습니다. 다시 시작하면 그대로 쓸 수 있습니다.")] : [
         !files ? notice({kind:"state",text:"사라질 임시 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다."})
-            : files.total ? h("div",{},h("strong",{},"사라지는 임시 파일 " + files.total + "개"),lines(files.groups.map(g => lost(g.path) + " · " + g.count + "개")))
+            : ending ? h("div",{},h("strong",{},"사라지는 임시 파일 " + ending + "개"),lines(lost.map(g => g.path + " · " + g.count + "개")))
                 : h("p",{},"사라지는 임시 파일이 없습니다."),
+        ...(moved.length ? [h("p",{},"Antigravity 대화 기록과 작업 파일 " + count(moved) + "개는 먼저 ~/.gemini/ccc-kept로 옮깁니다. "
+            + "파일은 남지만 대화를 이어갈 수는 없습니다. 옮기지 못한 파일은 컨테이너와 함께 사라집니다.")] : []),
         h("p",{},"프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.")];
     return [ends.length ? h("div",{},h("strong",{},"끝나는 세션 " + ends.length + "개"),lines(ends)) : h("p",{},"실행 중인 CCC 세션이 없습니다."),
         ...about,h("p",{class:"ui-quiet"},"CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.")];

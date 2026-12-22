@@ -144,41 +144,90 @@ it("gives Antigravity the settings of the profile and its own login", async () =
     for (const name of [".gemini/oauth_creds.json",".gemini/google_accounts.json"]) expect(existsSync(join(session,name)),name).toBe(false);
     expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).toContain("access-agy");
     expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).not.toContain("refresh-agy");
-    // Settings written for the first time. The conversation stays with the account, and the login goes.
+    // Settings of its own stay with the account, and so does the conversation. The login goes.
     writeFileSync(join(session,".gemini/antigravity-cli/keybindings.json"),"keys");
-    writeFileSync(join(session,".gemini/trusted.json"),"trust");
     writeFileSync(join(session,".gemini/antigravity-cli/conversations/1"),"turn");
     staged.dispose();
-    expect(readdirSync(box.path("/home/ccc")).sort()).toEqual([".agents",".ccc-mac-" + loginIdentity("a@example.invalid","agy"),".gemini"]);
-    expect(existsSync(session)).toBe(false);
-    expect([readFileSync(join(gemini,"antigravity-cli/keybindings.json"),"utf8"),readFileSync(join(gemini,"trusted.json"),"utf8")]).toEqual(["keys","trust"]);
-    expect(existsSync(join(gemini,"antigravity-cli/conversations"))).toBe(false);
+    expect(readdirSync(join(gemini,"antigravity-cli")).sort()).toEqual(["antigravity-oauth-token","settings.json"]);
+    expect(readFileSync(join(session,".gemini/antigravity-cli/keybindings.json"),"utf8")).toBe("keys");
     expect(readFileSync(box.path("/home/ccc/.ccc-mac-" + loginIdentity("a@example.invalid","agy") + "/conversations/1"),"utf8")).toBe("turn");
+    expect(existsSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"))).toBe(false);
+    expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]);
 });
 
-it("gives what an Antigravity session left in its home to the next one of the account, and copies nothing to this computer", async () => {
-    const warn = vi.spyOn(console,"error").mockImplementation(() => {}), host = {...logins.host,security:antigravityLogin()};
-    const identity = loginIdentity("a@example.invalid","agy"), gemini = box.path("/home/ccc/.gemini"), store = box.path("/home/ccc/.ccc-mac-" + identity);
-    const start = () => stageLogin({tool:"agy",identity,shared:true},"container",box.runner,host);
-    const cached = "go/pkg/mod/lib/a.go", found: boolean[] = [];
-    for (let n = 0; n < 3; n++) {
-        const staged = await start(), session = folder(staged);
-        found.push(existsSync(join(session,cached)));
-        mkdirSync(join(session,cached,".."),{recursive:true});
-        writeFileSync(join(session,cached),"package");
+function antigravity() {
+    const host = {...logins.host,security:antigravityLogin()}, identity = loginIdentity("a@example.invalid","agy");
+    return {store:box.path("/home/ccc/.ccc-mac-" + identity),gemini:box.path("/home/ccc/.gemini"),
+        start:(runner = box.runner) => stageLogin({tool:"agy",identity,shared:true},"container",runner,host)};
+}
+const shell = (cwd: string,script: string) => execFileSync("/bin/sh",["-c",script],{cwd,encoding:"utf8"});
+
+it("keeps edits, deletions and new names in the home of Antigravity from one session to the next", async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {}), {start,store,gemini} = antigravity(), seen: string[] = [];
+    mkdirSync(join(gemini,"antigravity-cli"),{recursive:true});
+    writeFileSync(join(gemini,"antigravity-cli/settings.json"),"profile");
+    for (const script of [
+        "echo v > notes.md; echo a > a.md; mkdir app; echo code > app/main.go",
+        "sed 's/$/+/' notes.md > .t && mv -f .t notes.md; rm a.md; mkfifo app/s.pipe",
+        "sed 's/$/+/' notes.md > .t && mv -f .t notes.md; mv app app2; cd .gemini/antigravity-cli; echo own > .t && mv -f .t settings.json",
+        "cat notes.md app2/main.go .gemini/antigravity-cli/settings.json; ls",
+    ]) {
+        const staged = await start();
+        seen.push(shell(folder(staged),script));
         staged.dispose();
-        expect(existsSync(session)).toBe(false);
     }
-    expect(found).toEqual([false,true,true]);
+    expect(seen.at(-1)).toBe("v++\ncode\nown\napp2\nnotes.md\n");
     expect([existsSync(join(gemini,"ccc-kept")),warn.mock.calls]).toEqual([false,[]]);
-    expect(filesOf(join(store,"home"))).toEqual({[cached]:"package"});
-    // Two at the same time that both create a name. Only the second one needs another place.
-    const both = [await start(),await start()];
-    for (const [n,staged] of both.entries()) writeFileSync(join(folder(staged),"report.md"),"report " + n);
-    for (const staged of both) staged.dispose();
-    expect(readFileSync(join(store,"home/report.md"),"utf8")).toBe("report 0");
-    expect(filesOf(join(gemini,"ccc-kept"))).toEqual({[join(second(folder(both[1])).slice("ccc-kept/".length),"report.md")]:"report 1"});
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("report.md of this session did not get its own name in the profile."));
+    expect(readFileSync(join(gemini,"antigravity-cli/settings.json"),"utf8")).toBe("profile");
+    expect(readFileSync(join(store,"home/notes.md"),"utf8")).toBe("v++\n");
+});
+
+it("shares one home and one login among the Antigravity sessions of an account until the last one ends", async () => {
+    const {start} = antigravity(), [first,second] = await Promise.all([start(),start()]), at = folder(first);
+    const login = join(at,".gemini/antigravity-cli/antigravity-oauth-token");
+    expect(folder(second)).toBe(at);
+    writeFileSync(join(at,"report.md"),"report");
+    // A CLI that saves a login of its own. The next start uses the one of the account again.
+    rmSync(login); writeFileSync(login,"other");
+    const third = await start();
+    first.dispose(); third.dispose();
+    expect(readFileSync(login,"utf8")).toContain("access-agy");
+    rmSync(login); writeFileSync(login,"other");
+    second.dispose();
+    expect([existsSync(login),readdirSync(join(home,"box/dev/shm"))]).toEqual([false,[]]);
+    expect(readFileSync(join(at,"report.md"),"utf8")).toBe("report");
+});
+
+it("does not count an Antigravity session that could not start", async () => {
+    const {start,store} = antigravity();
+    mkdirSync(join(store,"home/.gemini"),{recursive:true});
+    writeFileSync(join(store,"home/.gemini/antigravity-cli"),"not a folder");
+    await expect(start()).rejects.toThrow(/^Could not stage the login/);
+    rmSync(join(store,"home/.gemini/antigravity-cli"));
+    (await start()).dispose();
+    expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]);
+});
+
+it("follows the settings of the profile for which an Antigravity account has no file, and names its home shortly", async () => {
+    const {start,gemini} = antigravity(), names = (at: string) => readdirSync(join(at,".gemini")).sort();
+    mkdirSync(gemini,{recursive:true});
+    writeFileSync(join(gemini,"GEMINI.md"),"one");
+    const first = await start(), at = folder(first);
+    expect(names(at)).toEqual(["GEMINI.md","antigravity-cli"]);
+    first.dispose();
+    rmSync(join(gemini,"GEMINI.md")); writeFileSync(join(gemini,"policy.md"),"two");
+    (await start()).dispose();
+    expect(names(at)).toEqual(["antigravity-cli","policy.md"]);
+    // The address of a socket has room for 107 bytes on Linux.
+    expect((first.environment[0][1] + "/.gemini/antigravity-cli/").length).toBeLessThan(70);
+});
+
+it("removes a login that an Antigravity CLI saved itself from a container that was stopped", async () => {
+    const {store} = antigravity(), login = join(store,"home/.gemini/antigravity-cli/antigravity-oauth-token");
+    mkdirSync(join(login,".."),{recursive:true});
+    writeFileSync(login,"own");
+    box.runner.spawnSync(["exec","c","/bin/sh","-c",retryEarlier]);
+    expect([existsSync(login),existsSync(join(login,".."))]).toEqual([false,true]);
 });
 
 it("keeps only the login in shared memory and removes what a stopped container left behind", async () => {
@@ -497,6 +546,21 @@ it("moves what a container keeps per account into the profile before the contain
         expect(filesOf(box.path("/home/ccc"))).toEqual({".gemini/ccc-kept/day-container/account-one/conversations/1":"turn"});
         expect(readdirSync(box.path("/home/ccc"))).toEqual([".gemini"]);
     }
+});
+
+it("moves the home of an Antigravity account without its logins, sockets and links to the profile", () => {
+    const at = box.path("/home/ccc/.ccc-mac-one/home"), cli = join(at,".gemini/antigravity-cli"), gemini = box.path("/home/ccc/.gemini");
+    mkdirSync(cli,{recursive:true}); mkdirSync(join(at,"app/run"),{recursive:true}); mkdirSync(box.path("/home/ccc/.ccc-mac-one/conversations"));
+    mkdirSync(gemini); writeFileSync(join(gemini,"GEMINI.md"),"profile"); symlinkSync(join(gemini,"GEMINI.md"),join(at,".gemini/GEMINI.md"));
+    symlinkSync("main.go",join(at,"app/own-link"));
+    for (const file of ["antigravity-oauth-token","oauth_creds.json","settings.json"]) writeFileSync(join(cli,file),file);
+    writeFileSync(join(at,"app/main.go"),"code");
+    execFileSync("/usr/bin/mkfifo",[join(at,"app/run/control")]);
+    box.runner.spawnSync(["exec","c","/bin/sh","-c",emptyContainer,"x","day-container"]);
+    const kept = join(gemini,"ccc-kept/day-container/account-one/home");
+    expect(readdirSync(kept,{recursive:true,encoding:"utf8"}).sort()).toEqual([".gemini",".gemini/antigravity-cli",
+        ".gemini/antigravity-cli/settings.json","app","app/main.go","app/own-link","app/run"]);
+    expect(existsSync(box.path("/home/ccc/.ccc-mac-one"))).toBe(false);
 });
 
 it("starts and ends a session while work of an earlier one is still being copied", {timeout:30000}, async () => {

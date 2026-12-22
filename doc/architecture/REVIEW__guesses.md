@@ -191,3 +191,26 @@ The outside program offers nothing better. "Shown as" was checked in the code.
 - `src/agent/domain/activity.ts`: hook events that arrive late can show the wrong activity until the next one.
 
 Unknown results of messages, jobs, inbox answers, automation steps and merge requests already have a state of their own.
+
+## 5. Proposal: one folder per account for Claude and Codex too
+
+Not done. It follows from reading the code only. Antigravity sessions of one account now share one home (see
+[the guide](../account/GUIDE__profiles-and-accounts.md)). Claude and Codex still get a folder per session, put together from links
+and taken apart at the end by `keep` and `save` in `src/credentials/adapters/session-folder.ts`.
+
+- What would change: `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name one folder per profile and account in the container, with the same
+  links to the profile. The login is one file per account in shared memory. `keep`, the second names in `ccc-kept`, `latest`
+  and the cleanup of earlier sessions go away. Only the rescue before the removal of a container stays.
+- What it would solve: a replaced `settings.json` or `config.toml` holds in the next session of the account. Today it goes to
+  `ccc-kept/latest` and the next session starts with the old one.
+- Why it is not the same case: here the profile is meant to be the common place of all accounts and of plain sessions.
+
+| Risk | Consequence |
+|---|---|
+| A file that a CLI creates or replaces stays in the container, not in the profile. | Other accounts, plain sessions and other containers do not see it. Today a new name reaches the profile at the end of the session. |
+| More work exists only in the container. | It is lost if somebody removes the container without CCC, for example with `docker system prune`. |
+| `.claude.json` is made for each session from the MCP servers of the profile. | A shared one needs a rule for servers that the profile changed or removed meanwhile. |
+| Codex keeps databases, a daemon and its socket in `CODEX_HOME`. | Sessions of one account would share them. This must be tried with the real CLI, also with two versions of it. |
+| `/login` or `/logout` in one session. | It reaches the other sessions of the account until the next renewal. |
+
+A smaller step with less risk: keep the folder per session, and only decide where a replaced settings file belongs.

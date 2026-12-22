@@ -101,7 +101,7 @@ export function affected(claims: Claim[], sessions: PageSession[], action: "stop
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
 
 /** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
-const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.ccc-agy-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
 /** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */
 export function changedFiles(output: string, mounts: string[], copied: string[] = [], shown = 12): Files {
     const paths = output.split("\n").filter(line => /^[AC] \//.test(line)).map(line => line.slice(2));

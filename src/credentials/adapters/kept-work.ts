@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { posix } from "node:path";
+import { existsSync, rmdirSync } from "node:fs";
+import { dirname, posix } from "node:path";
 import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
@@ -10,7 +10,7 @@ export function reportUnsaved(whose: string) {
         + "They are still in the container, and the next session with an account of its own tries again.");
 }
 
-interface Mount { Destination: string; Source: string }
+interface Mount { Destination: string; Source: string; Type?: string }
 /** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
 function inspect<T>(spawnSync: BoundNativeSpawnSync, container: string, field: ".Mounts" | ".Config.Labels"): T | undefined {
     try {
@@ -27,14 +27,23 @@ function removal(spawnSync: BoundNativeSpawnSync, container: string, runtime: Ru
     if (!workspacePath || profile === undefined || !existsSync(workspacePath)) return `remove it with \`${runtime} rm ${container}\`.`;
     return `run in ${formatContainerLifecycleCommandHint({ workspacePath, runtime, profile, operation: "rm", force: true })}`;
 }
+/** Docker Desktop can put the folder of its virtual machine first. */
+const onThisComputer = (source: string) => process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/, "") : source;
+/** Folders of this computer that the container mounts but nobody has any more, inner ones first. Docker creates them when it starts. */
+function goneFolders(mounts: Mount[]): string[] {
+    const gone = new Set<string>();
+    for (const { Type, Source } of mounts) {
+        if (Type !== "bind") continue;
+        for (let folder = onThisComputer(Source); !existsSync(folder) && folder !== dirname(folder); folder = dirname(folder)) gone.add(folder);
+    }
+    return [...gone].sort((a, b) => b.length - a.length);
+}
 /** Undefined: only the container has this folder. */
 function hostPlace(folder: string, mounts: Mount[]): string | undefined {
     const mount = mounts.filter(({Destination}) => folder.startsWith(Destination + "/"))
         .sort((a, b) => b.Destination.length - a.Destination.length)[0];
     if (!mount) return undefined;
-    // Docker Desktop can put the folder of its virtual machine first.
-    const source = process.platform === "darwin" ? mount.Source.replace(/^\/host_mnt(?=\/)/, "") : mount.Source;
-    return source + folder.slice(mount.Destination.length);
+    return onThisComputer(mount.Source) + folder.slice(mount.Destination.length);
 }
 
 /** Tells where work is that has no name of its own in the profile. The names come from the container. They are only shown.
@@ -74,12 +83,17 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     let paths = left();
     // Without an answer, a container that will be removed in any case may still have work.
     const worthMoving = paths ? paths.length > 0 : force;
+    const gone = worthMoving ? goneFolders(inspect<Mount[]>(spawnSync, container, ".Mounts") ?? []) : [];
     if (worthMoving && run(["start", container]).ok) {
         const day = new Date().toISOString().slice(0, 10);
         const moved = run(["exec", container, "/bin/sh", "-c", emptyContainer, "ccc-login", `${day}-${container.slice(0, 12)}`], 600_000);
         const stopped = run(["stop", container]);
         reportKept(moved.output.split("\n").filter(line => line.startsWith("/home/")), "an earlier session", spawnSync, container, true);
         paths = stopped.ok ? left() : undefined;
+    }
+    for (const folder of gone) {
+        try { rmdirSync(folder); }
+        catch { /* It is not there, or somebody put something in it. */ }
     }
     if (paths?.length === 0) return;
     const found = paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `

@@ -8,7 +8,8 @@ import { sessionClaudeState } from "../domain/session-account.js";
 import { reportKept, reportUnsaved } from "./kept-work.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
 import { readProfileJson } from "./private-file.js";
-import { endFolder, loginFiles, loginRemoved, prepareFolder, retryEarlier, secret, stillUnsaved, unsaved } from "./session-folder.js";
+import { accountMemory, endFolder, endHome, loginFiles, loginRemoved, prepareFolder, prepareHome, retryEarlier, secret, stillUnsaved,
+    unsaved } from "./session-folder.js";
 
 export interface StagedLogin {
     tool: Tool;
@@ -92,15 +93,19 @@ function retry(runner: BoundNativeRuntimeRunner, target: string) {
 }
 
 /**
- * Gives one session its own login folder. Only the short-lived access token goes into the container's memory, which is small
- * and shared by everything in it. Settings and conversations are links, so a credential write cannot reach the shared profile.
+ * Gives one session its own login folder, or the home of its account for Antigravity. Only the short-lived access token goes
+ * into the container's memory, which is small and shared by everything in it. Settings and conversations are links, so a
+ * credential write cannot reach the shared profile.
  */
 export async function stageLogin(request: StagedLogin, target: string, runner: BoundNativeRuntimeRunner, host: LoginHost = nativeLoginHost()) {
     const { tool, identity, sources = ["mac"], shared = false, profile } = request;
-    const layout = layouts[tool], id = sessionName(), memory = "/dev/shm/ccc-login-" + id;
-    const directory = "/home/ccc/.ccc-session-" + id;
+    const layout = layouts[tool], id = sessionName(), ofAccount = tool === "agy";
+    const memory = accountMemory + (ofAccount ? identity : id);
+    const directory = ofAccount ? "/home/ccc/.ccc-agy-" + identity.slice(0, 16) : "/home/ccc/.ccc-session-" + id;
     // Antigravity keeps conversations per account. How it would treat those of another account was never checked.
     const store = shared && layout.home ? layout.home : "/home/ccc/.ccc-mac-" + identity;
+    const [prepare, end, places] = ofAccount ? [prepareHome(shared), endHome, [memory, `${memory}/session-${id}`, store, directory]]
+        : [prepareFolder(tool), endFolder(tool), [memory, directory, store]];
     const environment: [string, string][] = [[layout.variable, directory]];
     const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unreadable"}));
     // Stage with exclusive creation and an atomic rename. Never forward token
@@ -118,7 +123,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     const first = opened.login;
     // Contains MCP servers, never the account.
     const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
-    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool), [memory, directory, store])
+    const release = await hold(runner, target, prepare, end, places)
         .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
     retry(runner, target);
     const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
@@ -156,7 +161,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
             clearInterval(timer);
             let lines: string[] = [], status: number | null = null;
             try {
-                const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", endFolder(tool), "ccc-login", memory, directory, store],
+                const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", end, "ccc-login", ...places],
                     { timeout: 30000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
                 status = ended.status;
                 lines = ended.stdout.split("\n");

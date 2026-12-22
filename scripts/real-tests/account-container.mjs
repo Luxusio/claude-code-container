@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const image = process.argv[2] ?? "ccc:latest";
@@ -28,21 +28,28 @@ if (child) {
     const {standinLogins} = await import("../../src/__tests__/helpers/login-standin.ts");
     const {loginIdentity} = await import("../../src/credentials/adapters/login.ts");
     const logins = await standinLogins(home,200);
-    const containers = [];
+    const containers = [], sessions = [];
     const docker = (...args) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
     const profile = join(home,".ccc/profiles/work/codex");
-    const gemini = join(home,".gemini");
-    mkdirSync(gemini);
+    const gemini = join(home,".gemini"), project = join(home,"gone/project"), security = join(home,"bin/agy-login");
+    mkdirSync(join(gemini,"antigravity-cli"),{recursive:true});
+    writeFileSync(join(gemini,"antigravity-cli/settings.json"),"shared");
+    mkdirSync(project,{recursive:true});
+    writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",
+        expiry:new Date(Date.now() + 3600_000).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});
     const start = () => {
         const name = "ccc-account-test-" + randomUUID().slice(0,8);
         containers.push(name);
-        docker("run","-d","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","-v",gemini + ":/home/ccc/.gemini","--entrypoint","sleep",image,"600");
+        docker("run","-d","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","-v",gemini + ":/home/ccc/.gemini",
+            "-v",project + ":/project","--entrypoint","sleep",image,"600");
         return name;
     };
     const inside = (name,script) => docker("exec",name,"sh","-c",script);
-    const session = async (container,account,sources) => {
-        const process_ = spawn(process.execPath,["--import","tsx",new URL(import.meta.url).pathname,image,"session",JSON.stringify({container,host:logins.host,
+    const session = async (container,account,sources,given) => {
+        const process_ = spawn(process.execPath,["--import","tsx",new URL(import.meta.url).pathname,image,"session",
+            JSON.stringify(given ?? {container,host:logins.host,
             request:{tool:"codex",identity:loginIdentity(account,account),sources,shared:true,profile:"work"}})],{stdio:["ignore","pipe","inherit"]});
+        sessions.push(process_);
         return {process:process_,folder:String((await once(process_.stdout,"data"))[0]).trim()};
     };
     const eventually = async check => {
@@ -145,24 +152,57 @@ if (child) {
         await eventually(() => inside(first,"ls /dev/shm") === "");
         console.log("ok work whose name is taken is in ccc-kept, also after the container stopped in the middle of the move");
 
-        // The container is about to be removed and still has work, also of an account of Antigravity.
+        // Antigravity: all sessions of the account work in one home, at the same time and one after another.
+        const identity = loginIdentity("a@example.invalid","agy"), token = ".gemini/antigravity-cli/antigravity-oauth-token";
+        const antigravity = () => session(first,"","",{container:first,host:{...logins.host,security},
+            request:{tool:"agy",identity,shared:true,profile:"work"}});
+        const python = (at,code) => docker("exec","-w",at,first,"/usr/bin/python3","-c",code);
+        const [one,two] = await Promise.all([antigravity(),antigravity()]), at = one.folder;
+        assert.equal(two.folder,at);
+        assert.match(inside(first,`cat ${at}/${token}; stat -Lc %a ${at}/${token}`),/access-agy.*600$/);
+        assert.equal(inside(first,`grep -rl refresh-agy /dev/shm ${at}/ || true`),"");
+        inside(first,`cd ${at}; echo v > notes.md; echo a > a.md; mkdir app; echo code > app/main.go`);
+        one.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm/ccc-login-*") .split("\n").length === 2);
+        assert.match(inside(first,`cat ${at}/${token}`),/access-agy/);
+        inside(first,`cd ${at}; sed -i s/v/v2/ notes.md; rm a.md; mv app app2; echo turn > .gemini/antigravity-cli/conversations/2; `
+            + "cd .gemini/antigravity-cli; echo own > t; mv t settings.json");
+        python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('" + at + "/.gemini/antigravity-cli/a-long-name-of-a-server.sock')");
+        python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('s.sock')");
+        two.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm") === "");
+        assert.equal(inside(first,`ls ${at}/${token} 2>/dev/null || true`),"");
+        docker("restart","-t","0",first);
+        const third = await antigravity();
+        assert.equal(inside(first,`cd ${at}; ls; cat notes.md app2/main.go .gemini/antigravity-cli/settings.json .gemini/antigravity-cli/conversations/2`),
+            "app2\nnotes.md\nv2\ncode\nown\nturn");
+        third.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm") === "");
+        assert.deepEqual([readdirSync(gemini),readFileSync(join(gemini,"antigravity-cli/settings.json"),"utf8")],[["antigravity-cli"],"shared"]);
+        console.log("ok the sessions of an Antigravity account share one home, in which edits and deletions hold, and one login until the last one ends");
+
+        // The container is about to be removed and still has work, also of an account of Antigravity. Its project folder is gone.
         inside(first,`mkdir ${left} /home/ccc/.ccc-mac-one /home/ccc/.ccc-mac-one/conversations; ln -s /home/ccc/.codex/sessions ${left}/sessions; `
             + `echo last > ${left}/last.md; echo turn > /home/ccc/.ccc-mac-one/conversations/1; `
-            // An Antigravity session with a file in its home, and more changed paths than Node reads by default.
-            + `mkdir -p ${left}0/.gemini/antigravity-cli; ln -s /home/ccc/.ccc-mac-one/conversations ${left}0/.gemini/antigravity-cli/conversations; `
-            + `echo report > ${left}0/report.md; mkdir /home/ccc/many; cd /home/ccc/many; seq -f 'file-with-a-long-name-as-in-a-cache-of-packages-%06g' 20000 | xargs touch`);
+            // More changed paths than Node reads by default.
+            + `mkdir /home/ccc/many; cd /home/ccc/many; seq -f 'file-with-a-long-name-as-in-a-cache-of-packages-%06g' 20000 | xargs touch`);
         docker("stop","-t","0",first);
+        rmSync(join(home,"gone"),{recursive:true});
         const said = [], {error} = console;
         console.error = line => { said.push(line); };
         try { rescueWork(runner().spawnSync,first,"docker"); } finally { console.error = error; }
-        const [saved] = readdirSync(join(gemini,"ccc-kept"));
-        assert.equal(readFileSync(join(gemini,"ccc-kept",saved,"account-one/home/report.md"),"utf8"),"report\n");
+        assert.equal(existsSync(join(home,"gone")),false);
+        const [saved] = readdirSync(join(gemini,"ccc-kept")), account_ = join(gemini,"ccc-kept",saved,"account-" + identity);
+        assert.equal(readFileSync(join(account_,"home/notes.md"),"utf8"),"v2\n");
+        assert.equal(readFileSync(join(account_,"conversations/2"),"utf8"),"turn\n");
+        assert.deepEqual(readdirSync(join(account_,"home")).sort(),[".gemini","app2","notes.md"]);
+        assert.deepEqual(readdirSync(join(account_,"home/.gemini/antigravity-cli")),["settings.json"]);
         assert.equal(said.length,1);
         for (const line of said) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
         assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
         assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
         docker("start",first);
-        assert.equal(inside(first,"cat /home/ccc/.gemini/ccc-kept/*/account-one/conversations/1; ls -d /home/ccc/.ccc-* 2>/dev/null || true"),"turn");
+        assert.equal(inside(first,"cat /home/ccc/.gemini/ccc-kept/*/account-one/conversations/1; ls -d /home/ccc/.ccc-[ms]* 2>/dev/null || true"),"turn");
         docker("stop","-t","0",first);
         rescueWork(runner().spawnSync,first,"docker");
         console.log("ok a container that is about to be removed gives its work to the profile first");
@@ -176,6 +216,7 @@ if (child) {
         await eventually(() => inside(second,"ls /dev/shm") === "");
         console.log("ok new container: settings and conversation files are back, the profile holds no other login");
     } finally {
+        for (const process_ of sessions) process_.kill("SIGKILL");
         for (const name of containers) try { docker("rm","-f",name); } catch { /* already gone */ }
         logins.close();
         rmSync(home,{recursive:true,force:true});

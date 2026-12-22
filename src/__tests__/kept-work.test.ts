@@ -96,11 +96,10 @@ it("still moves the work if the container is removed in any case and the check f
 });
 
 it("moves what an Antigravity session left in its home out of the container, and says where", () => {
-    mkdirSync(inside(".ccc-session-1/.gemini/antigravity-cli"),{recursive:true});
-    mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
+    mkdirSync(inside(".ccc-mac-one/home"),{recursive:true});
+    mkdirSync(inside(".ccc-mac-one/conversations"));
     writeFileSync(inside(".ccc-mac-one/conversations/1"),"turn");
-    symlinkSync(inside(".ccc-mac-one/conversations"),inside(".ccc-session-1/.gemini/antigravity-cli/conversations"));
-    writeFileSync(inside(".ccc-session-1/report.md"),"only copy");
+    writeFileSync(inside(".ccc-mac-one/home/report.md"),"only copy");
     rescueWork(docker,"0123456789abcdef","docker");
     expect(readdirSync(inside(""))).toEqual([".gemini"]);
     const [folder] = readdirSync(inside(".gemini/ccc-kept"));
@@ -108,6 +107,20 @@ it("moves what an Antigravity session left in its home out of the container, and
     expect(warn.mock.calls.flat()).toEqual([
         expect.stringMatching(/account-one of an earlier session .* It is kept in \/Users\/me\/\.gemini\/ccc-kept\/[\d-]+-0123456789ab\.$/),
     ]);
+});
+
+it("leaves no folder behind that Docker created again for a project that is gone", () => {
+    stoppedSession();
+    const project = join(home,"gone/project"), there = join(home,"there");
+    mkdirSync(there);
+    mounts.push(...[project,there].map(Source => ({Type:"bind",Source,Destination:"/project" + Source})));
+    const starting = ((args: string[],options: object) => {
+        if (args[0] === "start") mkdirSync(project,{recursive:true});
+        return docker(args,options);
+    }) as unknown as BoundNativeSpawnSync;
+    rescueWork(starting,"0123456789abcdef","docker");
+    expect([existsSync(join(home,"gone")),existsSync(there)]).toEqual([false,true]);
+    expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
 });
 
 it("names the project folder and the profile of the container that stays, not those of the caller", () => {

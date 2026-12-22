@@ -727,7 +727,7 @@ function handleWorktreeRemove(cwd: string, branch: string, force: boolean): void
         selectContainerName: () => getContainerName,
         selectManagedIdentity: () => getManagedProjectContainerIdentity,
         selectExists: () => isContainerExists,
-        selectContainerRuntime: () => createNativeWorkspaceCliContainerRuntime(),
+        selectContainerRuntime: () => createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
         selectRemoveWorkspace: () => removeWorkspace,
         publish: (event) => workspaceRemovalPresentation.renderWorkspaceRemovalProgress(event, force, log, error),
         selectStrandedRegistrations: () => strandedBranchRegistrations,

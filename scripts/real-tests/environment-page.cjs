@@ -193,7 +193,7 @@ sandbox(async t => {
     await button("교체").click();
     await question.getByText("컨테이너를 교체할까요?").waitFor();
     await question.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
-    await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
+    await question.getByText("Antigravity 대화 기록과 작업 파일 4개는 먼저 ~/.gemini/ccc-kept로 옮깁니다.").waitFor();
     assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace","dialog");
     // Nobody chose a profile here. "work" is the one of the project in Docker, also while its sessions start on this computer.

@@ -55,7 +55,7 @@ Logins, caches, databases, logs and everything of a running process are left out
 `src/credentials/domain/session-folder.ts`). So a session never reaches the Codex daemon of the profile or of another session. Only the access
 token is in shared memory, which has 64 MB for the whole container. The token exists as
 long as CCC holds a pipe to its helper, so it also disappears when CCC is killed.
-Antigravity gets the settings of its folder too, but keeps its conversations per account.
+Antigravity works differently, see "The home of an Antigravity account".
 
 Sessions of one profile are not separated from each other. They run in one container as
 the same user, so one session can read the access token and the CCC key of another
@@ -77,10 +77,8 @@ ends. CCC never deletes work of a session because its name is taken:
 | Files that the CLI itself writes again and again: `settings.json`, `config.toml`, histories (`rewritten` in the table) | Only the newest version, in `ccc-kept/latest/`, so they do not pile up |
 | A folder in which a program had a socket or pipe | Moves to `ccc-kept/<day>-<session ID>/`, so later sessions do not share it |
 | Logins, caches, databases, logs and process state (`ended` in the table), names with a leading dot | Ends with the session |
-| Files in the home folder of Antigravity (`~`), also caches such as `~/go` | Stay in the container, in `~/.ccc-mac-<login hash>/home/`. The next session of this account in this container has them in its `~` again. If two sessions at the same time created the same name, the later one goes to `ccc-kept/<day>-<session ID>/` in `~/.gemini` |
 
-The profile folder is `~/.ccc/profiles/<name>/claude` or `codex`, for Antigravity `~/.gemini` and
-`~/.gemini/antigravity-cli`. CCC names the place when it uses `ccc-kept`. This message is only information: it can come late or be
+The table is about Claude and Codex. The profile folder is `~/.ccc/profiles/<name>/claude` or `codex`. CCC names the place when it uses `ccc-kept`. This message is only information: it can come late or be
 missed. CCC never empties `ccc-kept` apart from replacing a file in `latest` by a newer one. Delete there what you do not need.
 
 This also happens after CCC was killed, and at the next start with an account after the container was
@@ -89,14 +87,39 @@ on from there. If a file cannot be copied, for example because the disk is full 
 read-only, it stays in the session folder in the container. CCC says so, and the next start with an account
 in this container tries again. The session does not wait for that. The login is removed from that folder in any case.
 
-Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean`, the environment page), it looks in the
-container for work of sessions. If there is any, it starts the container once and moves it, also the conversations that
-Antigravity keeps per account and the files of its home folder: to `ccc-kept/<day>-<container ID>/account-<login hash>/`.
+### The home of an Antigravity account
+
+Antigravity has no variable for its folder. It uses `~/.gemini`, so CCC has to give it another `HOME`. All sessions of
+one account in one container use the same one, `/home/ccc/.ccc-mac-<login hash>/home`, at the same time and one after
+another, like the terminals of one user. Edits, deletions, new files, caches such as `~/go` and conversations simply stay
+there. Nothing moves when a session ends. `HOME` names this folder by the link `/home/ccc/.ccc-agy-<16 characters>`, because the
+path of a socket can have 107 bytes on Linux.
+
+An earlier version made a home per session. The only reason was the login, and sessions of one account use the same access
+token anyway. The home was put together from links and taken apart at the end, which lost edits and deletions of linked files.
+
+- The login is one file in shared memory for all sessions of the account. It is removed when the last of them ends. Each
+  session has a mark beside it, and starts and ends take turns with a lock on the folder of the account.
+- If somebody signs in to another account inside the CLI, the other sessions of this home can see that login until the next
+  start or renewal, which puts the login of the account back.
+- `~/.gemini` and `~/.gemini/antigravity-cli` have links to the settings of the profile (`~/.gemini` on this computer), except
+  logins, caches and process state. If the CLI replaces such a link with a file, or creates a new one, it belongs to
+  this account from then on. The profile and other accounts do not get it, and the account no longer follows the file of the
+  profile. Delete it in the session to follow the profile again from the next start.
+- The files that other programs left in `/home/ccc` are not in this `~`. They are still reachable by their full path.
+
+### Before a container is removed
+
+Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean`, `ccc @<branch> rm`, the environment page), it looks in the
+container for work of sessions. If there is any, it starts the container once and moves it. The conversations and the home of an
+Antigravity account go to `~/.gemini/ccc-kept/<day>-<container ID>/account-<login hash>/`, without logins, caches of `.gemini`,
+sockets and the links of CCC.
 They are not lost then, but CCC cannot continue the conversations, and sessions in a new container do not see the files. CCC cannot
 tell a cache from work, so this copy also has caches such as `~/go`. If something is left or CCC cannot tell, the container stays and
 the message names the folders and the command that removes exactly this container. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed
 replacement on the page also try to move the work first, then remove the container in any case and say what was still in it.
-`ccc @<branch> rm` does not look for work yet.
+`ccc @<branch> rm` removes the workspace first. If work is left then, only its container stays; `-f` removes it in any case. Docker creates
+the missing project folder again when it starts such a container. CCC removes it afterwards if it is empty.
 
 While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
 broken off, the next cleanup of the same session removes it and copies again. If the container was

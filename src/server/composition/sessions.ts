@@ -99,7 +99,7 @@ const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvid
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
 const forks = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].forks;
 
-/** Its conversations are deleted with the container. */
+/** Its conversations cannot be continued without the container. */
 const inContainer = ({runtime,environment}: {runtime: string; environment: string}) =>
     environment === "docker" && isProvider(runtime) && !runtimeFacts[runtime].survivesContainer;
 
