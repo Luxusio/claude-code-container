@@ -84,7 +84,6 @@ async function foreground(pid: number) {
 async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
     const job = windows ? undefined : await foreground(pid);
     hangup();
-    if (windows) return true;
     const jobAlive = () => job !== undefined && signal(-job,0 as unknown as NodeJS.Signals);
     for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 50) await new Promise(next => setTimeout(next,50));
     if (!exited()) signal(pid,"SIGKILL");
@@ -155,7 +154,9 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 resize:(width,height) => pty.resize(width,height),
                 async kill() {
                     const cleaning = clean(command);
-                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },() => ended);
+                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
+                        // Closing the console there does not always report the end of its process.
+                        () => ended || windows && probeDeviceRuntimeProcessLiveness(pty.pid) === "exited");
                     return await cleaning && done;
                 },
             };

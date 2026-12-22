@@ -1,0 +1,123 @@
+// What became of a start whose answer was lost. Real owner processes and shells in a temporary HOME, unless a stand-in is named.
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { delegatedJobs } from "../server/adapters/jobs.js";
+import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { localShell } from "../terminal/adapters/shell.js";
+import { Hold } from "../terminal/application/hold.js";
+import { TerminalError } from "../terminal/domain/session.js";
+import { launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+
+const local = it.skipIf(process.platform === "win32");
+const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
+const project = "a", me = randomUUID();
+let home: string, clients: OwnerClient[];
+beforeEach(() => {
+    home = temporaryHome();
+    clients = [];
+    vi.stubEnv("HOME",home);
+    vi.stubEnv("SHELL","/bin/sh");
+    vi.stubEnv("ENV","");
+});
+afterEach(async () => {
+    for (const client of clients) client.close();
+    await stopOwner(home);
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+function connect() {
+    const client = ownerClient({launcher});
+    clients.push(client);
+    return client;
+}
+const request = (id: string = randomUUID(), requestId: string = randomUUID()) =>
+    ({project,id,requestId,client:me,size:{cols:80,rows:24},label:"Shell",refs,command:localShell(home)});
+const open = (client: OwnerClient, asked = request()) => Hold.during(hold => openTerminal(client,asked,hold));
+const listed = async (client: OwnerClient) => (await client.call("list",{project})).sessions.map(s => s.id);
+
+local("lets no start happen any more once it said that it never happened", {timeout:30000}, async () => {
+    const client = connect(), {id} = await open(client), owner = (await client.current())!.id, late = request();
+    expect(await fateOfStart(client,{project,id},owner)).toMatchObject({kind:"opened",session:{id,state:"running"}});
+    expect(await fateOfStart(client,late,owner)).toEqual({kind:"never"});
+    await expect(open(client,late)).rejects.toMatchObject({code:"conflict"});
+    // The request itself may be repeated. That is another start.
+    const again = await open(client,request(randomUUID(),late.requestId));
+    expect(await listed(client)).toEqual([id,again.id]);
+    // It did happen, although nobody has it any more.
+    await client.call("claim",{project,id:again.id,client:me});
+    await client.call("stop",{project,id:again.id,client:me});
+    await client.call("forget",{project,id:again.id});
+    expect(await fateOfStart(client,again,owner)).toEqual({kind:"gone"});
+    await expect(open(client,request(randomUUID(),late.requestId))).rejects.toMatchObject({code:"exited"});
+});
+
+local("speaks only for itself about a start that another owner may have carried out", {timeout:30000}, async () => {
+    const client = connect(), {id} = await open(client), before = (await client.current())!.id;
+    await stopOwner(home);
+    // No owner runs. What the last one left behind counts.
+    expect(await fateOfStart(client,{project,id},before)).toMatchObject({kind:"opened",session:{state:"lost"}});
+    expect(await fateOfStart(client,request(),before)).toEqual({kind:"gone"});
+    await open(client);
+    expect(await fateOfStart(client,request(),before)).toEqual({kind:"gone"});
+});
+
+local("agrees with what a suspended owner does after all", {timeout:90000}, async () => {
+    const client = connect();
+    await open(client);
+    const pid = ownerPid(home)!, asked = request(), opened = vi.fn(), never = vi.fn(), gone = vi.fn();
+    process.kill(pid,"SIGSTOP");
+    try {
+        // Fails only when the request has waited its full time.
+        await expect(Hold.during(async hold => {
+            hold.take({opened,never,gone});
+            return openTerminal(client,asked,hold);
+        })).rejects.toMatchObject({code:"unconfirmed"});
+        expect([opened,never,gone].flatMap(f => f.mock.calls)).toEqual([]);
+    } finally { process.kill(pid,"SIGCONT"); }
+    await vi.waitFor(() => expect(opened.mock.calls.length + never.mock.calls.length).toBe(1),{timeout:40000,interval:100});
+    await new Promise(next => setTimeout(next,1500));
+    expect(gone).not.toHaveBeenCalled();
+    expect((await listed(client)).includes(asked.id)).toBe(opened.mock.calls.length === 1);
+});
+
+it("asks an owner of an earlier version once, and concludes nothing from its list", async () => {
+    // A stand-in for the owner.
+    let sessions: {id: string}[] = [];
+    const id = randomUUID(), owner = {leftovers:() => [],call:async (method: string) => {
+        if (method === "opened") throw new TerminalError("bad-request","Unknown terminal request.");
+        return {sessions};
+    }} as unknown as OwnerClient;
+    expect(await fateOfStart(owner,{project,id},"o")).toBeUndefined();
+    sessions = [{id}];
+    expect(await fateOfStart(owner,{project,id},"o")).toEqual({kind:"opened",session:{id}});
+});
+
+it("hears at once that the owner has a terminal, also after a question that failed", {timeout:10000}, async () => {
+    // A stand-in for an owner that answers a question about a running terminal when its time is over.
+    const waits: number[] = [], call = async (_method: string, {wait}: {wait: number}) => {
+        waits.push(wait);
+        if (waits.length === 1) throw new TerminalError("owner-unresponsive","busy");
+        if (wait) return new Promise(() => {});
+        return {state:"running"};
+    };
+    const runs = vi.fn();
+    void delegatedJobs({leftovers:() => [],call} as unknown as OwnerClient,project,me).ended(randomUUID(),runs);
+    await vi.waitFor(() => expect(waits).toEqual([0,0,20000]),{timeout:3000});
+    expect(runs).toHaveBeenCalledOnce();
+});
+
+local("prints only the reason of a refused agent command", {timeout:60000}, () => {
+    const entry = fileURLToPath(new URL("../index.ts",import.meta.url)), folder = join(home,"app"), bin = join(home,"bin");
+    mkdirSync(folder);
+    mkdirSync(bin);
+    writeFileSync(join(bin,"docker"),"#!/bin/sh\nexit 1\n",{mode:0o755});
+    execFileSync("git",["init","-q",folder]);
+    const {stderr,status} = spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),entry,"agent","spawn","claude","task"],
+        {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + ":/usr/bin:/bin",DOCKER_HOST:"unix:///nonexistent"}});
+    expect(status).toBe(1);
+    expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
+});

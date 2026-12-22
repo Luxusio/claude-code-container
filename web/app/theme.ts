@@ -3,12 +3,8 @@
 export type Theme = "dark" | "light";
 export type Choice = "system" | Theme;
 
-/** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.
- *  `src/__tests__/web-theme.test.ts` says when one has to leave the list. */
-export const staysDark: ReadonlySet<string> = new Set([]);
-
 const name = "ccc-theme";
-const root = document.documentElement, bright = matchMedia("(prefers-color-scheme:light)");
+const root = () => document.documentElement, bright = () => matchMedia("(prefers-color-scheme:light)");
 const listeners = new Set<() => void>();
 const known = (value: string | null): Choice => value === "dark" || value === "light" ? value : "system";
 function saved(): Choice {
@@ -16,19 +12,19 @@ function saved(): Choice {
     try { return known(localStorage.getItem(name)); }
     catch { return "system"; }
 }
-let chosen = saved();
+let chosen: Choice = "system";
 
 export const themeChoice = () => chosen;
-export const theme = (): Theme => root.dataset.theme === "light" ? "light" : "dark";
+export const theme = (): Theme => root().dataset.theme === "light" ? "light" : "dark";
 /** The value of a color of tokens.css, for libraries that do not read CSS. */
-export const token = (color: `--${string}`) => getComputedStyle(root).getPropertyValue(color).trim();
+export const token = (color: `--${string}`) => getComputedStyle(root()).getPropertyValue(color).trim();
 /** Called after the page has the other colors, and after the choice changed in another tab. Returns the removal. */
 export function onTheme(listener: () => void) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
 }
 function apply() {
-    root.dataset.theme = chosen !== "system" ? chosen : bright.matches ? "light" : "dark";
+    root().dataset.theme = chosen !== "system" ? chosen : bright().matches ? "light" : "dark";
     for (const listener of [...listeners]) listener();
 }
 /** Whether the page would open with this choice again. If not, the browser refused to save it and it holds until the page is closed. */
@@ -41,11 +37,15 @@ export function chooseTheme(choice: Choice) {
     } catch { /* It still holds for this page, see `themeKept`. */ }
     apply();
 }
-apply();
-bright.addEventListener("change",apply);
-// Another tab of this browser. `key` is null when everything was removed.
-window.addEventListener("storage",event => {
-    if (event.key !== name && event.key !== null) return;
+/** Once for a page, before anything is drawn. Only importing this file changes nothing. */
+export function startTheme() {
     chosen = saved();
     apply();
-});
+    bright().addEventListener("change",apply);
+    // Another tab of this browser. `key` is null when everything was removed.
+    window.addEventListener("storage",event => {
+        if (event.key !== name && event.key !== null) return;
+        chosen = saved();
+        apply();
+    });
+}
