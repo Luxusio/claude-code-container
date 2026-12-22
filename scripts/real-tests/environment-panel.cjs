@@ -20,7 +20,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.evaluate(({projects})=>{
    const w=window,handlers=new Set();w.log=[];w.emit=(events,gap)=>{for(const {types,handle} of [...handlers]){const own=events.filter(e=>types.includes(e.type));if(gap||own.length)handle(own,gap);}};w.listeners=()=>handlers.size;w.said=[];w.failures=[];
    const id="a".repeat(64);
-   w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
+   w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,moved:false,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    // As in the server: a profile that the user did not pick stays open, and one that was picked stays.
    let own=null,standard={environment:"docker"};
    const saved=(choice,before)=>{if(!choice)return null;const {profile,...rest}={...before,...choice};return profile==null?rest:{...rest,profile};};

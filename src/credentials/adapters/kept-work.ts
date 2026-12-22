@@ -3,7 +3,7 @@ import { dirname, posix } from "node:path";
 import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
-import { emptyContainer } from "./session-folder.js";
+import { emptyContainer, leftOut } from "./session-folder.js";
 
 export function reportUnsaved(whose: string) {
     console.error(`[ccc] Files of ${whose} could not be copied into the profile. Check the free disk space and the permissions of the profile folder. `
@@ -46,21 +46,33 @@ function hostPlace(folder: string, mounts: Mount[]): string | undefined {
     return onThisComputer(mount.Source) + folder.slice(mount.Destination.length);
 }
 
-/** Tells where work is that has no name of its own in the profile. The names come from the container. They are only shown.
- *  `removed`: the container goes away, so a place inside it is none where work is kept. */
-export function reportKept(lines: string[], whose: string, spawnSync: BoundNativeSpawnSync, container: string, removed = false) {
+/** The names come from the container. They are only shown. */
+function byFolder(paths: string[]) {
     const folders = new Map<string, string[]>();
-    for (const line of lines.filter(line => line.startsWith("/"))) {
+    for (const line of paths.filter(line => line.startsWith("/"))) {
         const path = line.replace(/[^\w.@+ /-]/g, "?"), folder = posix.dirname(path);
         folders.set(folder, [...folders.get(folder) ?? [], path.slice(folder.length + 1).slice(0, 80)]);
     }
+    return folders;
+}
+const short = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+
+/** Tells which files of an Antigravity home were not copied to this computer. */
+function reportLeftOut(paths: string[]) {
+    for (const [folder, names] of byFolder(paths)) console.error(`[ccc] ${short(names)} of an earlier session can hold logins, so CCC did not `
+        + `copy them to this computer. They are in ${folder} of the container and are removed with it.`);
+}
+
+/** Tells where work is that has no name of its own in the profile.
+ *  `removed`: the container goes away, so a place inside it is none where work is kept. */
+export function reportKept(lines: string[], whose: string, spawnSync: BoundNativeSpawnSync, container: string, removed = false) {
+    const folders = byFolder(lines);
     if (!folders.size) return;
     const mounts = inspect<Mount[]>(spawnSync, container, ".Mounts") ?? [];
     for (const [folder, names] of folders) {
         const place = hostPlace(folder, mounts);
         if (removed && !place) continue;
-        const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
-        console.error(`[ccc] ${shown} of ${whose} did not get its own name in the profile. It is kept in ${place ?? `${folder} in the container`}.`);
+        console.error(`[ccc] ${short(names)} of ${whose} did not get its own name in the profile. It is kept in ${place ?? `${folder} in the container`}.`);
     }
 }
 
@@ -88,7 +100,9 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
         const day = new Date().toISOString().slice(0, 10);
         const moved = run(["exec", container, "/bin/sh", "-c", emptyContainer, "ccc-login", `${day}-${container.slice(0, 12)}`], 600_000);
         const stopped = run(["stop", container]);
-        reportKept(moved.output.split("\n").filter(line => line.startsWith("/home/")), "an earlier session", spawnSync, container, true);
+        const lines = moved.output.split("\n");
+        reportKept(lines.filter(line => line.startsWith("/home/")), "an earlier session", spawnSync, container, true);
+        reportLeftOut(lines.filter(line => line.startsWith(leftOut)).map(line => line.slice(leftOut.length)));
         paths = stopped.ok ? left() : undefined;
     }
     for (const folder of gone) {

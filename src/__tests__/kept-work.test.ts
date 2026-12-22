@@ -109,6 +109,23 @@ it("moves what an Antigravity session left in its home out of the container, and
     ]);
 });
 
+it("leaves hidden files of an Antigravity home in the container, and names them", () => {
+    const at = inside(".ccc-mac-one/home");
+    mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
+    for (const file of [".netrc",".config/gh/hosts.yml",".gemini/.env",".gemini/.credentials.json","app/.git/HEAD"]) {
+        mkdirSync(join(at,file,".."),{recursive:true});
+        writeFileSync(join(at,file),file);
+    }
+    rescueWork(docker,"0123456789abcdef","docker");
+    const [folder] = readdirSync(inside(".gemini/ccc-kept")), kept = inside(`.gemini/ccc-kept/${folder}/account-one/home`);
+    const files = (root: string) => readdirSync(root,{recursive:true,withFileTypes:true}).filter(f => f.isFile()).map(f => f.name).sort();
+    expect([readdirSync(kept).sort(),files(kept)]).toEqual([[".gemini","app"],["HEAD"]]);
+    const [hidden] = readdirSync(inside("")).filter(name => name.startsWith(".ccc-hidden-"));
+    expect(files(inside(hidden))).toEqual([".env",".netrc","hosts.yml"]);
+    expect(said()).toContain(".config, .netrc of an earlier session can hold logins, so CCC did not copy them to this computer. "
+        + `They are in /home/ccc/${hidden} of`);
+});
+
 it("leaves no folder behind that Docker created again for a project that is gone", () => {
     stoppedSession();
     const project = join(home,"gone/project"), there = join(home,"there");

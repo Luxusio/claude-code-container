@@ -166,7 +166,7 @@ if (child) {
         await eventually(() => inside(first,"ls /dev/shm/ccc-login-*") .split("\n").length === 2);
         assert.match(inside(first,`cat ${at}/${token}`),/access-agy/);
         inside(first,`cd ${at}; sed -i s/v/v2/ notes.md; rm a.md; mv app app2; echo turn > .gemini/antigravity-cli/conversations/2; `
-            + "cd .gemini/antigravity-cli; echo own > t; mv t settings.json");
+            + `cd .gemini/antigravity-cli; echo own > t; mv t settings.json; echo secret > ../oauth_creds.json; echo secret > ${at}/.netrc`);
         python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('" + at + "/.gemini/antigravity-cli/a-long-name-of-a-server.sock')");
         python(at + "/app2","import socket;socket.socket(socket.AF_UNIX).bind('s.sock')");
         two.process.kill("SIGKILL");
@@ -178,7 +178,9 @@ if (child) {
             "app2\nnotes.md\nv2\ncode\nown\nturn");
         third.process.kill("SIGKILL");
         await eventually(() => inside(first,"ls /dev/shm") === "");
-        assert.deepEqual([readdirSync(gemini),readFileSync(join(gemini,"antigravity-cli/settings.json"),"utf8")],[["antigravity-cli"],"shared"]);
+        assert.deepEqual([readdirSync(gemini),readFileSync(join(gemini,"antigravity-cli/settings.json"),"utf8")],[["antigravity-cli"],"own\n"]);
+        assert.equal(inside(first,`cd ${at}; readlink .gemini/antigravity-cli/settings.json; ls .gemini`),
+            "/home/ccc/.gemini/antigravity-cli/settings.json\nantigravity-cli");
         console.log("ok the sessions of an Antigravity account share one home, in which edits and deletions hold, and one login until the last one ends");
 
         // The container is about to be removed and still has work, also of an account of Antigravity. Its project folder is gone.
@@ -196,9 +198,10 @@ if (child) {
         assert.equal(readFileSync(join(account_,"home/notes.md"),"utf8"),"v2\n");
         assert.equal(readFileSync(join(account_,"conversations/2"),"utf8"),"turn\n");
         assert.deepEqual(readdirSync(join(account_,"home")).sort(),[".gemini","app2","notes.md"]);
-        assert.deepEqual(readdirSync(join(account_,"home/.gemini/antigravity-cli")),["settings.json"]);
-        assert.equal(said.length,1);
-        for (const line of said) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
+        assert.deepEqual(readdirSync(join(account_,"home/.gemini/antigravity-cli")),[]);
+        assert.equal(said.length,2);
+        assert.match(said[1],/^\[ccc\] \.netrc of .* are in \/home\/ccc\/\.ccc-hidden-\w+ of the container/);
+        for (const line of said.slice(0,1)) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
         assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
         assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
         docker("start",first);

@@ -1,6 +1,6 @@
 /** What the folder of one session shares with the profile. A name in no list is shared if the profile has it. What the session created
  *  itself moves there at the end, under a second name in `ccc-kept` if its own is taken. For Antigravity it is the home of one account:
- *  nothing moves or ends with a session there. */
+ *  work does not move or end with a session there. */
 export interface SessionFolder {
     /** Created in the profile before the session starts, so that a CLI which writes them for the first time writes there. */
     folders: readonly string[];
@@ -31,7 +31,8 @@ export const sessionFolders: Record<"claude" | "codex" | "agy", SessionFolder> =
     // Conversations are kept per account. How this CLI would treat those of another account was never checked.
     agy:{
         folders:["conversations","brain","media_cas"],
-        files:[],
+        // Below ~/.gemini. The only ones that go from an account to the profile, and so into new containers.
+        files:["antigravity-cli/settings.json","antigravity-cli/keybindings.json"],
         rewritten:[],
         ended:[...ofProcess,...antigravityLogins,"log","logs","tmp","history","installation_id",
             "user_id","antigravity-cli","conversations","brain","media_cas"],

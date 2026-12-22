@@ -36,6 +36,8 @@ function sessionName() {
 
 /** Exit code of a script that could not write. */
 const full = 28;
+/** Exit code of a look for a file that is not there. */
+const missing = 27;
 /** Runs a script in the container and returns its exit code. The credential travels through stdin only. */
 function execute(runner: BoundNativeRuntimeRunner, target: string, script: string, args: string[], input?: string): Promise<number | null> {
     return new Promise(resolve => {
@@ -132,9 +134,13 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
         throw new Error("Could not stage the login. " + (written === full ? noRoom : "Check the container and restart CCC."));
     }
     let current = first, warned = false, advisedResume = false, busy = false;
+    /** All sessions of an Antigravity account share one login file, so a sign-out in one of them removes it for all. */
+    const signedOut = async () => ofAccount
+        && await execute(runner, target, `[ -e "$1" ] || exit ${missing}`, [directory + "/" + loginFiles[tool]]) === missing;
     async function follow() {
         const next = await read();
-        const written = next.state === "ready" && next.login.payload !== current.payload ? await putLogin(next.login.payload) : 0;
+        const stale = next.state === "ready" && (next.login.payload !== current.payload || await signedOut());
+        const written = stale ? await putLogin(next.login.payload) : 0;
         if (next.state !== "ready" || written !== 0) {
             if (!warned) console.error("[ccc] Cannot renew the login of this session. " + (written === full ? noRoom : "Check the original account.") + " No account switch was attempted.");
             warned = true;
