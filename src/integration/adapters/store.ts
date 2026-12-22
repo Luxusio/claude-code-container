@@ -26,8 +26,8 @@ export const kinds = z.union([z.enum(["jira-cloud","jira-server","github","gitla
 export const connectionInput = {kind:kinds,name:short,baseUrl:z.string().max(8000),email:z.string().trim().max(200).optional(),
     settings:z.record(z.string().max(100),z.union([z.string().max(8000),z.number(),z.boolean()])).optional()};
 const {kind,baseUrl,settings} = connectionInput, service = z.string().optional();
-const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service,
-    past:z.array(z.object({kind,baseUrl,service,settings:settings.unwrap(),unknown:z.array(z.string()).optional()})).optional(),
+const connection = z.object({id:z.uuid(),...connectionInput,shown:settings,place:z.string().optional(),service,
+    past:z.array(z.object({kind,baseUrl,service,settings:settings.unwrap(),unknown:z.array(z.string()).optional(),name:z.string().optional()})).optional(),
     repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
 export const watchInput = {connection:z.uuid(),query:z.string().max(4000),everySeconds:z.int().min(30).max(86400),enabled:z.boolean(),autoStart:z.boolean()};
 const watch = z.object({id:z.uuid(),...watchInput}) satisfies z.ZodType<Watch>;

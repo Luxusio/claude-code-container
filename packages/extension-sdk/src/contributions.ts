@@ -49,7 +49,12 @@ export interface AutomationStep {
      *  Leave alone what has already started. May be called while `execute` still works, and again. After a pause the step runs again. */
     cancel?(input: unknown, context: StepContext): Promise<void>;
 }
-export interface EarlierEvents { ids: string[]; same(id: string, data: unknown): boolean }
+export interface EarlierEvents {
+    ids: string[];
+    same(id: string, data: unknown): boolean;
+    /** For IDs that cannot be told any more, because they held a login or a secret: whether this ID and data of a run mean this event. */
+    was?(id: string, data: unknown): boolean;
+}
 export interface AutomationTrigger {
     id: string;
     title: string;

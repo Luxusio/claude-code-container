@@ -1,5 +1,5 @@
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
-import { leadingValues, leadsElsewhere } from "../../automation/domain/index.js";
+import { leadingValues, leadsElsewhere, webAddress, withoutLogin } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
@@ -32,15 +32,13 @@ export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
-const isWebAddress = ({type}: Setting, value: unknown) =>
-    (type === "text" || type === "choice") && typeof value === "string" && /^\s*https?:\/\//i.test(value);
 /** Where these settings lead, as far as the extension tells now: its web addresses, and what else decides it, such as a host name
- *  or a marked site. The secrets are bound to both. */
+ *  or a marked site. The secrets are bound to both. A login in an address is no part of it. */
 export function leadOf({settings}: AddedKind, entered: Record<string,Value> = {}): Pick<Connection,"baseUrl" | "place" | "service"> {
-    const web = settings.filter(s => isWebAddress(s,entered[s.key])), others = settings.filter(s => !web.includes(s));
+    const web = settings.filter(s => webAddress(s,entered[s.key]) !== undefined), others = settings.filter(s => !web.includes(s));
     const text = (values: [string,string][]) => values.length ? JSON.stringify(values) : undefined;
     return {
-        baseUrl:web.map(s => String(entered[s.key]).trim().replace(/\/+$/,"")).join(" "),
+        baseUrl:web.map(s => webAddress(s,entered[s.key])).join(" "),
         place:text(leadingValues(others,entered)),
         service:text(leadingValues(others,entered,true)),
     };
@@ -53,17 +51,6 @@ export function tellingSettings(kind: AddedKind | undefined, {settings = {},serv
     const then = service === undefined ? [] : JSON.parse(service) as [string,string][];
     return [...then,...leadingValues(declared,settings,true)].map(([key]) => key);
 }
-/** Such an address would be shown and stored like any other one, with the password in it. */
-function hasLogin({address}: Setting, value: Value) {
-    if (typeof value !== "string") return false;
-    // An address may leave out how to connect.
-    return [value.trim(),...(address ? ["any://" + value.trim()] : [])].some(text => {
-        if (!URL.canParse(text)) return false;
-        const {protocol,username,password} = new URL(text);
-        // `git@` in the address of a repository is no secret.
-        return password !== "" || username !== "" && ["https:","http:"].includes(protocol);
-    });
-}
 /** The values that the user entered, checked. */
 export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
     const kept: Record<string,Value> = {};
@@ -72,7 +59,7 @@ export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
         if (value === undefined || setting.type === "secret") continue;
         const refused = (message: string) => new IntegrationError("invalid",message,undefined,"settings." + setting.key);
         if (!fits(setting,value)) throw refused(setting.title + " 값을 확인하세요.");
-        if (hasLogin(setting,value)) throw refused("주소에 로그인 정보를 넣지 마세요.");
+        if (withoutLogin(setting,value) !== undefined) throw refused("주소에 로그인 정보를 넣지 마세요.");
         kept[setting.key] = value;
     }
     return kept;
@@ -123,7 +110,8 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
         if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
         const secrets = ports.secrets();
         const {values:shared,withheld} = sharedWith(connection,kind,ports.shared(kind.extension));
-        const settings = given(kind.settings,{...connection.settings,...secrets},shared);
+        const own = Object.fromEntries(kind.settings.map(({key,type}) => [key,type === "secret" ? secrets[key] : connection.settings?.[key]]));
+        const settings = given(kind.settings,own,shared);
         const missing = kind.settings.filter(s => withheld.includes(s.key) && !secrets[s.key]).map(s => s.title);
         const hint = !missing.length ? "" : " 연결의 주소가 확장 설정과 달라 확장에 저장한 비밀 값을 쓰지 않았습니다. 이 연결에 저장하세요: " + missing.join(", ");
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }

@@ -11,9 +11,14 @@ export interface Past { kind: ConnectionKind; baseUrl: string; service?: string;
     /** The values of that time which told the service. Empty for one that was missing. */
     settings: Record<string, Value>;
     /** Settings that had another value. Whether it named a service was not known, so only their names are kept. */
-    unknown?: string[] }
+    unknown?: string[];
+    /** Hash of `serviceName`, for an address that must not be kept because it held a login or a value that is a secret now. The addresses are left out then. */
+    name?: string }
 /** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
 export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, Value>;
+    /** What the page gets of `settings`: no value that the extension calls a secret, and an address without the login in it.
+     *  Decided once, when the values are stored or declared anew. Absent when nobody has decided yet: then nothing is sent. */
+    shown?: Record<string, Value>;
     /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
     place?: string;
     /** The part of `place` that certainly names the service, such as a marked tenant. Tells apart the issues of two services at one address. */
@@ -67,14 +72,24 @@ export function issueUrl(connection: Connection, key: string) {
  *  An extension whose settings name no service tells nothing, so there each connection counts for itself. */
 export function issueId({id,kind,baseUrl,service}: Pick<Connection,"id" | "kind" | "baseUrl" | "service">, key: string) {
     if (!isExtension(kind)) return baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
-    return [kind,[baseUrl,service].filter(Boolean).join(" ") || id,key].join(" ");
+    return [kind,serviceName({baseUrl,service}) || id,key].join(" ");
 }
+/** How the issues of an extension name their service. */
+export const serviceName = ({baseUrl,service}: Pick<Connection,"baseUrl" | "service">) => [baseUrl,service].filter(Boolean).join(" ");
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {
+    return "issue-assigned:" + issueId(connection,issue.key) + ":" + assignee(issue,me);
+}
+function assignee(issue: Issue, me: string | undefined) {
     const people = issue.fields.assignee ?? [];
-    const who = me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
-    return "issue-assigned:" + issueId(connection,issue.key) + ":" + who;
+    return me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
+}
+/** `serviceName` in the ID that this assignment had at a service of an extension, or nothing if the ID is another one. */
+export function serviceNameIn(id: string, kind: ConnectionKind, issue: Issue, me: string | undefined) {
+    const start = "issue-assigned:" + kind + " ", end = " " + issue.key + ":" + assignee(issue,me);
+    const fits = id.length > start.length + end.length && id.startsWith(start) && id.endsWith(end);
+    return fits ? id.slice(start.length,-end.length) : undefined;
 }
 /** Which of the settings tell the service of a connection of this kind, as far as anybody knows now. */
 export type Telling = (connection: Connection) => string[];
@@ -86,11 +101,11 @@ export function pastOf(before: Connection, next: Connection, telling: Telling): 
     const kept = new Map<string,Past>();
     for (const past of all) {
         const entry = replaced(past,before,next,told);
-        const same = JSON.stringify([entry.kind,entry.baseUrl,entry.service,Object.entries(entry.settings).sort(([a],[b]) => a < b ? -1 : 1)]);
+        const same = JSON.stringify([entry.kind,entry.baseUrl,entry.service,entry.name,Object.entries(entry.settings).sort(([a],[b]) => a < b ? -1 : 1)]);
         const unknown = [...new Set([...kept.get(same)?.unknown ?? [],...entry.unknown ?? []])];
         kept.set(same,{...entry,unknown});
     }
-    const isNext = (p: Past) => p.kind === next.kind && p.baseUrl === next.baseUrl && p.service === next.service;
+    const isNext = (p: Past) => p.name === undefined && p.kind === next.kind && p.baseUrl === next.baseUrl && p.service === next.service;
     const past = [...kept.values()].filter(p => !isNext(p) || Object.keys(p.settings).length > 0 || p.unknown!.length > 0);
     return past.length ? past : undefined;
 }

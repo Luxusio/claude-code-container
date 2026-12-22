@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 import { action, reading, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
-import { checkMapping, decide, issueId, type Issue } from "../domain/index.js";
+import { checkMapping, decide, type Issue } from "../domain/index.js";
 import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
@@ -21,7 +21,8 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
     async function find(connection: string, query: string, mapping = integration.config().mapping) {
         const c = integration.connection(connection);
         const page = await integration.open(c).search(query,integration.wanted(c.id,mapping),200);
-        return {complete:page.complete,issues:page.issues.map((issue: Issue) => ({...issue,id:issueId(c,issue.key),decision:decide(mapping,issue,c.id)}))};
+        const issues = page.issues.map((issue: Issue) => ({...issue,id:integration.issueIdOf(c,issue.key),decision:decide(mapping,issue,c.id)}));
+        return {complete:page.complete,issues};
     }
     return {
         actions:{
@@ -50,7 +51,7 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
                 if (!record) task.catch(context.report);
                 return record ? integration.view(record) : {state:"starting"};
             }),
-            integrationIssueCancel:guarded(input.byRecord,async ({id}) => integration.view(await starter.dismiss(id))),
+            integrationIssueCancel:guarded(input.byRecord,({id}) => integration.dismiss(id)),
             integrationMergeRequests:asked(input.byRecord,async ({id}) => ({repositories:await integration.links(id)})),
             integrationMergeCreate:guarded(input.mergeCreate,value => integration.createMerge(value)),
         },

@@ -277,10 +277,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         }
     }
     /** Whether the rule has a run of this event under an ID that it had before. */
-    const repeated = (rule: string, type: string, {ids,same}: EarlierEvents) => ids.some(id => {
-        const run = rules.runOf(rule,type + ":" + id), known = runs.read(run);
-        return known ? same(id,known.event.data) : runs.wasRemoved(run);
-    });
+    function repeated(rule: string, type: string, {ids,same,was}: EarlierEvents) {
+        const start = type + ":";
+        const named = ids.some(id => {
+            const run = rules.runOf(rule,start + id), known = runs.read(run);
+            return known ? same(id,known.event.data) : runs.wasRemoved(run);
+        });
+        return named || was !== undefined && runs.list().some(({rule:of,event}) =>
+            of === rule && event.type === type && event.id.startsWith(start) && was(event.id.slice(start.length),event.data));
+    }
     function offer(rule: Rule, event: Incoming, earlier?: EarlierEvents) {
         try {
             if (earlier && repeated(rule.id,event.type,earlier)) return;

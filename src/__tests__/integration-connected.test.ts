@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -80,7 +80,7 @@ const faults = (value: {away?: boolean; refused?: boolean; /** An error without 
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 const settingsFile = () => join(home,".ccc/server/integration/settings.json");
-type Stored = {service?: string; place?: string; past?: object[]; settings: Record<string,unknown>};
+type Stored = {baseUrl: string; service?: string; place?: string; past?: object[]; settings: Record<string,unknown>; shown?: object};
 /** As CCC stored them. The page gets less. */
 const connections = () => JSON.parse(readFileSync(settingsFile(),"utf8")).content.connections as Stored[];
 /** While CCC is stopped, for example as an earlier version wrote them. */
@@ -511,7 +511,8 @@ it("keeps values that were corrected or became secret out of the answers and out
     };
     await approve("text","1.0.0");
     const base = {kind:"test.typed/work",name:"Typed"}, address = "https://one.example";
-    for (const [key,value] of [["address","https://bob:pa55word@one.example"],["address","https://bob@one.example"],["host","bob:pa55word@one.example"]])
+    for (const [key,value] of [["address","https://bob:pa55word@one.example"],["address","https://bob@one.example"],["host","bob:pa55word@one.example"],
+        ["token","//bob:pa55word@one.example"],["token","bob:pa55word@one.example"]])
         await expect(w.call("integrationConnectionSave",{...base,settings:{address,[key]:value}}),value)
             .rejects.toMatchObject({code:"invalid",kind:"input",details:{field:"settings." + key},message:expect.not.stringContaining("pa55word")});
     await expect(w.call("integrationConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:"https://bob:pa55word@one.example"}))
@@ -529,6 +530,87 @@ it("keeps values that were corrected or became secret out of the answers and out
     answers.push(await w.call("integrationState"));
     expect(JSON.stringify(answers)).not.toMatch(/OLD-token|"past"|"service"/);
     for (const c of answers.flatMap(a => a.connections ?? [a])) expect(shown).toEqual(expect.arrayContaining(Object.keys(c)));
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("moves a value that became secret to the secrets at once, and never sends it again", async () => {
+    let w = await serve([]);
+    const folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]}, asked = join(home,"asked.json");
+    const main = (type: string) => `import { writeFileSync } from "node:fs";
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"${type}"}];
+        const search = async s => { writeFileSync(${JSON.stringify(asked)},JSON.stringify(s)); return []; };
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search});`;
+    const approve = async (type: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
+    };
+    const shown = async () => (await w.call("integrationState")).connections[0], text = () => readFileSync(settingsFile(),"utf8");
+    const turn = (enabled: boolean) => w.call("extensionEnable",{extension:id.id,enabled});
+    await approve("text","1.0.0");
+    const c = await w.call("integrationConnectionSave",{kind:"test.typed/work",name:"Typed",settings:{address:"https://one.example",token:"OLD-token"}});
+    expect(c.settings.token).toBe("OLD-token");
+    // An earlier CCC did not say what may be sent. Without the extension nobody knows it.
+    await turn(false);
+    await w.stop();
+    changeConnections(([only]) => { delete only.shown; });
+    w = await serve([]);
+    expect(await shown()).toMatchObject({baseUrl:"",settings:{},token:false});
+    await turn(true);
+    await until(async () => (await shown()).settings.token === "OLD-token","known again");
+
+    await approve("secret","1.1.0");
+    expect(text()).not.toContain("OLD-token");
+    expect(await shown()).toMatchObject({settings:{address:"https://one.example"},saved:["token"]});
+    await w.call("integrationConnectionTest",{id:c.id});
+    expect(JSON.parse(readFileSync(asked,"utf8"))).toEqual({address:"https://one.example",token:"OLD-token"});
+    await turn(false);
+    expect(JSON.stringify(await w.call("integrationState"))).not.toContain("OLD-token");
+    expect(await shown()).toMatchObject({settings:{address:"https://one.example"},token:false});
+    await turn(true);
+    // What was a secret once does not become a text again.
+    await approve("text","1.2.0");
+    expect(JSON.stringify(await w.call("integrationState"))).not.toContain("OLD-token");
+    await w.call("integrationConnectionTest",{id:c.id});
+    expect(JSON.parse(readFileSync(asked,"utf8"))).toEqual({address:"https://one.example"});
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("names a stored address with a login without showing it, and forgets it when the user corrects it, without a second run", async () => {
+    const {list,approve,draft,events,rounds} = marks(), secretAddress = "https://bob:pa55word@api.example";
+    list("P-1");
+    let w = await serve([]);
+    await approve(w,"","1.0.0");
+    const c = await w.call("integrationConnectionSave",{kind:"test.marks/work",name:"One",settings:{address:"https://api.example",tenant:1}});
+    await w.stop();
+    // As a CCC before the rule stored it, with a run that was named after it.
+    changeConnections(([only]) => { delete only.shown; only.baseUrl = secretAddress; only.settings.address = secretAddress; });
+    w = await serve([]);
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft:draft("One")});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    await until(async () => await events(w,made.id) === 1,"first run");
+    await w.stop();
+    const folder = join(home,".ccc/server/automation-runs"), runs = readdirSync(folder).filter(name => name.endsWith(".json"));
+    expect(runs).toHaveLength(1);
+    const run = readFileSync(join(folder,runs[0]),"utf8"), clean = "issue-assigned:test.marks/work https://api.example ";
+    expect(run).toContain(clean);
+    writeFileSync(join(folder,runs[0]),run.replaceAll(clean,"issue-assigned:test.marks/work " + secretAddress + " "),{mode:0o600});
+    changeConnections(([only]) => { delete only.shown; delete only.past; only.baseUrl = secretAddress; });
+    w = await serve([]);
+
+    const state = () => w.call("integrationState");
+    expect((await state()).connections).toMatchObject([{baseUrl:"https://api.example",login:["settings.address"],settings:{address:"https://api.example"}}]);
+    expect(JSON.stringify([await state(),await w.call("integrationIssues",{connection:c.id,query:""})])).not.toContain("pa55word");
+    await rounds();
+    expect(await events(w,made.id),"under the name without the login").toBe(1);
+    const fixed = await w.call("integrationConnectionSave",{id:c.id,kind:c.kind,name:"One",settings:{address:"https://api.example",tenant:1}});
+    expect(fixed.login).toBeUndefined();
+    for (const name of readdirSync(join(home,".ccc/server/integration")).filter(n => n.endsWith(".json")))
+        expect(readFileSync(join(home,".ccc/server/integration",name),"utf8"),name).not.toContain("pa55word");
+    expect(connections()[0].past).toMatchObject([{baseUrl:"",name:expect.stringMatching(/^[a-f0-9]{64}$/)}]);
+    await rounds();
+    expect(await events(w,made.id),"after the correction").toBe(1);
+    list("P-1","P-2");
+    await until(async () => await events(w,made.id) === 2,"a new issue");
     expect(w.report.mock.calls).toEqual([]);
 });
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
