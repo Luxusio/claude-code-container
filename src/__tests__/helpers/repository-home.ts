@@ -26,7 +26,7 @@ export function useRepositoryHome() {
         writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
         // The real Git behind a log. A file named after a command makes that command slow.
         mkdirSync(at("bin"));
-        writeFileSync(at("bin/git"),`#!/bin/sh\necho " $* " >> "${home}/calls"\nfor a in "$@"; do if [ -f "${home}/slow-$a" ]; then : > "${home}/reached"; sleep 1.5; fi; done\nexec "${real}" "$@"\n`);
+        writeFileSync(at("bin/git"),`#!/bin/sh\necho " $* " >> "${home}/calls"\nfor a in "$@"; do if [ -f "${home}/slow-$a" ]; then echo $$ > "${home}/reached"; sleep 1.5; fi; done\nexec "${real}" "$@"\n`);
         chmodSync(at("bin/git"),0o755);
         vi.stubEnv("PATH",at("bin") + ":" + process.env.PATH);
     });

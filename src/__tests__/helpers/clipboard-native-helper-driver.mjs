@@ -130,7 +130,11 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         fact.ready = ready;
         if (compilerCases) {
             await eventually(() => events().some(event => event.kind === "compiler" && event.event === "close"),
-                limit, "Real compiler completion was not observed");
+                limit, "Real compiler completion was not observed").catch(error => {
+                const compiler = events().find(event => event.kind === "compiler" && event.event === "spawn");
+                const runs = compiler?.startToken && startToken(compiler.pid) === compiler.startToken;
+                throw new Error(`${error.message}: ${!compiler ? "it was not started" : runs ? "it still runs" : "it has ended, but the daemon was not told"}`);
+            });
             // Compiler close listeners run synchronously; observe the product's
             // publication/cleanup effect, not just the probe's preceding log.
             if (kind === "safe-missing-helper") {

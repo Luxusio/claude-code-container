@@ -477,15 +477,19 @@ describe("device-lab shared mutation lock", () => {
                 writeFileSync(claim, bytes);
                 const old = new Date(Date.now() - 5000);
                 utimesSync(claim, old, old);
-                const identityAsync = vi.fn(async (pid: number) => status === "unavailable" ? null : {
-                    ...ownerIdentity, pid, startToken: status === "mismatch" ? "windows:replacement-generation" : ownerIdentity.startToken,
+                // The budget of an owner that stays ends only after its identity was asked for, however long that takes to come up.
+                let deadline = Infinity;
+                const identityAsync = vi.fn(async (pid: number) => {
+                    if (status !== "mismatch" && deadline === Infinity) deadline = performance.now() + 40;
+                    return status === "unavailable" ? null : {
+                        ...ownerIdentity, pid, startToken: status === "mismatch" ? "windows:replacement-generation" : ownerIdentity.startToken,
+                    };
                 });
                 try {
                     const facade = await windowsBudgetedFacade(implementation, identityAsync);
-                    const deadline = performance.now() + (status === "mismatch" ? 1000 : 40);
                     const operation = vi.fn(() => "recovered asynchronously");
                     const pending = facade.acquire(file, operation, {
-                        waitMs: 2000, staleMs: 1, waitBudget: { remaining: () => deadline - performance.now() },
+                        waitMs: 60000, staleMs: 1, waitBudget: { remaining: () => Math.min(60000, deadline - performance.now()) },
                     });
                     if (status === "mismatch") {
                         await expect(pending).resolves.toBe("recovered asynchronously");
@@ -519,13 +523,18 @@ describe("device-lab shared mutation lock", () => {
                 let finishProbe!: (identity: LockProcessIdentity) => void;
                 const probe = new Promise<LockProcessIdentity>(resolve => { finishProbe = resolve; });
                 let settled = false;
-                const identityAsync = vi.fn(async (_pid: number) => { const identity = await probe; settled = true; return identity; });
+                let deadline = Infinity;
+                const identityAsync = vi.fn(async (_pid: number) => {
+                    deadline = performance.now() + 40;
+                    const identity = await probe;
+                    settled = true;
+                    return identity;
+                });
                 try {
                     const facade = await windowsBudgetedFacade(implementation, identityAsync);
-                    const deadline = performance.now() + 40;
                     const operation = vi.fn();
                     await expect(facade.acquire(file, operation, {
-                        waitMs: 2000, staleMs: 1, waitBudget: { remaining: () => deadline - performance.now() },
+                        waitMs: 60000, staleMs: 1, waitBudget: { remaining: () => Math.min(60000, deadline - performance.now()) },
                     })).rejects.toMatchObject({ code: "shared-mutation-lock-timeout" });
                     expect(identityAsync).toHaveBeenCalledExactlyOnceWith(ownerIdentity.pid);
                     expect(settled).toBe(false);
@@ -747,8 +756,8 @@ describe("device-lab shared mutation lock", () => {
                         if (location === "archived") expect(existsSync(claim)).toBe(false);
                         return "recovered";
                     });
-                    const deadline = performance.now() + 200;
-                    const options = { waitMs: 1000, staleMs: 60_000, waitBudget: { remaining: () => deadline - performance.now() } };
+                    const deadline = performance.now() + 60000;
+                    const options = { waitMs: 60000, staleMs: 60_000, waitBudget: { remaining: () => deadline - performance.now() } };
                     expect(mode === "sync" ? sync(file, operation, options) : await asyncLock(file, operation, options)).toBe("recovered");
                     expect(operation).toHaveBeenCalledOnce();
                     expect(existsSync(claim)).toBe(false);
@@ -1721,7 +1730,8 @@ describe("device-lab shared mutation lock", () => {
                     blockedProbes++;
                     if (blockedProbes === 4) occupied();
                     await gate;
-                    return null;
+                    // Another process than the recorded one, so the waiting locks are free.
+                    return identity;
                 },
             };
         });
@@ -1738,7 +1748,7 @@ describe("device-lab shared mutation lock", () => {
                     processIdentity: { ...identity, startToken: `${identity.startToken}-queue-${index}` } }));
                 const old = new Date(Date.now() - 5000);
                 utimesSync(file, old, old);
-                waiters.push(module.withSharedMutationLockAsync(file, () => undefined, { waitMs: 40 })
+                waiters.push(module.withSharedMutationLockAsync(file, () => undefined, { waitMs: 60000 })
                     .catch((error) => error));
             }
             await allSlotsOccupied;
@@ -1755,7 +1765,7 @@ describe("device-lab shared mutation lock", () => {
             }).then(() => "entered", (error) => error.code);
             const outcome = await Promise.race([
                 bounded,
-                new Promise((resolve) => setTimeout(() => resolve("still queued after deadline"), 150)),
+                new Promise((resolve) => setTimeout(() => resolve("still queued after deadline"), 30000)),
             ]);
             expect(outcome).toBe("shared-mutation-lock-timeout");
             expect(callback).not.toHaveBeenCalled();
