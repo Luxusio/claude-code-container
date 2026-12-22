@@ -53,6 +53,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         reading.set(repo.cwd,task);
         return task;
     };
+    /** For what changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
+    async function asked<P extends Place, T>(place: P, run: (place: P) => Promise<T>): Promise<T> {
+        try { return await run(place); }
+        catch (error) {
+            projects.resolve(place.project,place.checkout);
+            throw error;
+        }
+    }
     /** Sessions that may still run, by checkout. */
     async function active(project: string) {
         const map = new Map<string,{id: string; title: string; project: string}[]>();
@@ -122,7 +130,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {repositories:await Promise.all((found?.checkouts ?? []).map(async c => {
             const base = {checkout:c.id,name:basename(c.path),path:c.path,sessions:(used.get(c.id) ?? []).length};
             try {
-                const {repo} = await locate({project,checkout:c.id}), now = await look(repo);
+                const {repo,now} = await asked({project,checkout:c.id},async place => {
+                    const {repo} = await locate(place);
+                    return {repo,now:await look(repo)};
+                });
                 return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated,
                     ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
             } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
@@ -202,14 +213,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
-    /** Changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
-    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => action(schema,async input => {
-        try { return await run(input); }
-        catch (error) {
-            projects.resolve(input.project,input.checkout);
-            throw error;
-        }
-    });
+    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => action(schema,input => asked(input,run));
     return {
         actions:{
             gitStatus:question(schemas.gitStatus,gitStatus),
@@ -232,7 +236,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
-            gitPreview:action(schemas.gitPreview,gitPreview),
+            gitPreview:question(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
             gitPointList:action(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
