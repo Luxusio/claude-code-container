@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DiffResult, Request } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -327,8 +327,10 @@ it("applies a revert again that was started without an editor", async () => {
 const withMerge = () => {
     save("base","1\n"); box.git("switch","-qc","side"); save("a","1\n"); box.git("switch","-qc","topic","main"); save("n","1\n"); box.git("switch","-q","side"); box.git("merge","-q","--no-ff","-m","M","topic"); save("c","1\n"); save("d","1\n"); box.git("switch","-q","main");
 };
-it.each(["cherry-pick","revert"])("does not call a merge commit in a %s empty, and names the command for it", async command => {
-    withMerge(); const pick = command === "cherry-pick", [d,c,M] = ["side","side~1","side~2"].map(name => box.git("rev-parse",name)); if (!pick) box.git("switch","-q","side");
+// In one second, as a script makes them, the merge and the commit that it brings also have the same author and change.
+it.each([["cherry-pick",false],["cherry-pick",true],["revert",false]] as const)("does not call a merge commit in a %s empty, and names the command for it (one second: %s)", async (command,atOnce) => {
+    if (atOnce) vi.stubEnv("GIT_AUTHOR_DATE","2024-01-01T09:00:00Z");
+    withMerge(); vi.unstubAllEnvs(); const pick = command === "cherry-pick", [d,c,M] = ["side","side~1","side~2"].map(name => box.git("rev-parse",name)); if (!pick) box.git("switch","-q","side");
     const start = box.git("rev-parse","HEAD"), all = pick ? [c,M,d] : [d,M,c], way = new RegExp(`git ${command} -m 1 ${M.slice(0,8)}을 .*git ${command} --continue`);
     for (const parent of ["1","2"]) {
         box.git("reset","-q","--hard",start); expect(() => box.git(command,...all)).toThrow();

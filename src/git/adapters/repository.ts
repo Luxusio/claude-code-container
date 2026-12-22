@@ -133,13 +133,15 @@ async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: s
         return {id,author:[name,email,at].join("\n"),subject};
     });
     // A cherry-pick keeps the author and the time. Commits of a script share their second, so only the same change proves
-    // that it is this one, and only if none before it in the source made that change too.
+    // that it is this one, and only if it cannot be the copy of one before it in the source that made that change too.
     const like = made.filter(commit => commit.author === wanted.author && !marked.has(commit.id));
     if (!like.length) return otherwise;
     const twins = earlier.filter(commit => commit.author === wanted.author);
     const ids = await patchIds(repo,[sha,...like.map(commit => commit.id),...twins.map(commit => commit.id)]), change = ids.get(sha);
     const has = (commit: {id: string}) => change !== undefined && ids.get(commit.id) === change;
-    if (like.some(has)) return twins.some(has) ? "unknown" : "yes";
+    const proves = (commit: {id: string; subject: string}) => has(commit)
+        && !twins.some(twin => has(twin) && (twin.subject === commit.subject || commit.subject !== wanted.subject));
+    if (like.some(proves)) return "yes";
     const copyOfEarlier = ({subject}: {subject: string}) => subject !== wanted.subject && twins.some(twin => twin.subject === subject);
     return like.every(copyOfEarlier) ? otherwise : "unknown";
 }
