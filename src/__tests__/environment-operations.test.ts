@@ -13,6 +13,9 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 const id = "a".repeat(64), other = "b".repeat(64);
 let home: string, project: string, features: Feature[] = [], pageSessions: object[];
@@ -25,9 +28,6 @@ beforeEach(() => {
     // Stands in for the separate process. The real one is measured by scripts/real-tests/environment-container.mjs.
     writeFileSync(join(home,"worker.mjs"),`
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
-import { startsManyProcesses } from "./helpers/limits.js";
-
-startsManyProcesses();
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
 else if(mode==="files") console.log(JSON.stringify({total:1,groups:[{path:"/tmp",count:1}]}));
