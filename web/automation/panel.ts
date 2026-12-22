@@ -2,7 +2,7 @@ import "./panel.css";
 import { questions } from "../accounts/parts/question";
 import type { App, PanelModule } from "../app/contract";
 import { explain } from "../app/errors";
-import { h, loading, notice } from "../ui";
+import { h, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
 import { choicesFrom, noChoices } from "./choices";
 import { codeView, importView } from "./document";
@@ -25,22 +25,26 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let opening: {id: string} | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void} | undefined, hook: {show(): void} | undefined;
     let project = scope.project;
+    /** Grows with everything the user does in `main`. An answer opens another view only if nothing was done since its question. */
+    let used = 0;
     const offers = choicesFrom(app), question = questions();
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
     const head = workHead({panel:body,now,back:() => show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
-        save:() => actions.save(),apply:() => actions.apply(),enable:rule => actions.enable(rule),start:(w,rule) => actions.start(w,rule),
-        remove:rule => { void actions.remove(rule); }});
+        save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
+        remove:(w,rule) => { void actions.remove(w,rule); }});
     const main = h("div",{class:"auto-main"},head.root,body);
+    for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
     root.replaceChildren(h("div",{class:"auto"},split));
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    const actions = ruleActions({app,head,question,work:() => work,onScreen,stored,showProblems,started:id => choose("runs",id),removed,list,refresh,failed});
-    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,once:actions.once,again:draw,open:id => choose("runs",id),failed});
+    const actions = ruleActions({app,head,question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
+        renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,list,refresh,failed});
+    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),failed});
 
     function now() {
         return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
@@ -48,15 +52,36 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const dirty = () => !!work && edited(work);
     function onScreen(w: Work | undefined) { return work === w && !opening; }
     function failed(error: unknown, actions?: Parameters<App["failed"]>[1]) { if (!disposed) app.failed(error,actions); }
-    function showProblems(problems: Problem[]) {
-        if (!work) return;
-        work.problems = problems;
+    function showProblems(w: Work, problems: Problem[], free: boolean) {
+        w.problems = problems;
+        if (!onScreen(w)) return;
+        const wrong = problems.some(p => !p.warning);
         if (view === "edit") editor?.show?.(problems);
-        else if (work.unread === undefined && problems.some(p => !p.warning)) choose("edit");
-        body.querySelector(".ui-notice.input")?.scrollIntoView({block:"nearest"});
+        else if (wrong && free && w.unread === undefined) choose("edit");
+        if (wrong && view !== "edit") return head.tell("먼저 고칠 문제가 있습니다.",{label:"화면 편집에서 보기",run:() => turnTo("edit")});
+        if (wrong) head.tell("표시된 문제를 먼저 고치세요.");
+        if (free) body.querySelector(".ui-notice.input")?.scrollIntoView({block:"nearest"});
     }
+    function started(id: string, free: boolean) {
+        if (free) choose("runs",id);
+        else head.tell("실행을 시작했습니다.",{label:"실행 보기",run:() => choose("runs",id)},"info");
+    }
+    function renewed(w: Work) {
+        if (onScreen(w)) hook?.show();
+        else if (work !== w) ended(w);
+    }
+    /** The Work is left. A secret that nobody saw is lost with it. */
+    function ended(w: Work | undefined) {
+        if (!w?.secret || w.secret.shown) return;
+        toast(notice({kind:"state",title:"비밀 값을 표시하지 못했습니다",text:"‘" + w.name + "’ 자동화의 비밀 값을 새로 만들었지만 그 사이 다른 화면을 열었습니다. "
+            + "이전 비밀 값은 더 이상 쓸 수 없습니다. 보내는 쪽에 넣을 값이 필요하면 이 자동화를 열고 다시 만드세요."}),{stay:true});
+    }
+    let listing = 0;
     async function list() {
-        ({rules} = await app.request<{rules: RuleSummary[]}>("automationList"));
+        const mine = ++listing, answer = await app.request<{rules: RuleSummary[]}>("automationList");
+        // A later question knows more, also if its answer came first.
+        if (mine !== listing) return;
+        ({rules} = answer);
         listed = true;
         if (!disposed) drawList();
     }
@@ -78,6 +103,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         question.end();
         editor?.dispose();
         editor = undefined;
+        ended(work);
         work = undefined;
         opening = undefined;
         importing = false;
@@ -89,7 +115,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     function openWork(value: Opened) {
         question.end();
-        const w = work = begin(value,work?.rule?.id === value.rule?.id ? work : undefined);
+        const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
+        if (!before) ended(work);
+        const w = work = begin(value,before);
         opening = undefined;
         importing = false;
         view = "edit";
@@ -108,10 +136,13 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** A slower answer for something the user already left is dropped. */
     async function open(id: string) {
         const mine = opening = {id};
-        if (work?.rule?.id !== id) question.end();
         // Nothing may be typed into what is about to be replaced.
         main.inert = true;
         try {
+            // A new rule may be in the list before the Work that made it knows its ID.
+            await actions.known(id);
+            if (disposed || opening !== mine) return;
+            if (work?.rule?.id !== id) question.end();
             // What still changes this rule comes first. A version read before its end would be out of date at once.
             await actions.settled(id);
             if (disposed || opening !== mine) return;
@@ -137,10 +168,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         head.draw(true);
         hook?.show();
         if (view === "edit") editor?.show?.(w.problems);
-        // Until now these were the runs of all rules.
-        if (first && view === "runs") void draw();
+        // Until now this was the list of all rules.
+        if (first && view === "runs" && !run) void draw();
     }
-    async function removed(w: Work | undefined, rule: string) {
+    async function removed(w: Work, rule: string) {
         // Choosing the same rule again meanwhile leads nowhere any more.
         const left = work !== w || !!opening && opening.id !== rule;
         if (!left) {
@@ -196,8 +227,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const w = work, scroll = history.shows() ? 0 : body.scrollTop;
         history.forget();
         if (view === "code") return body.replaceChildren(...codeView(w,{current,made(view) { editor = view; },failed}));
-        if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),once:actions.once}));
-        const form = h("div"), webhook = hook = webhookPart(w,app,actions.once);
+        if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
+        const form = h("div"), webhook = hook = webhookPart(w,actions);
         body.replaceChildren(webhook.root,catalog ? form : loading());
         if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
         body.scrollTop = scroll;

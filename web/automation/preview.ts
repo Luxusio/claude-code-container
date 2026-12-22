@@ -41,8 +41,14 @@ function previewResult({matches,steps}: Preview, title: (operation: string) => s
     ];
 }
 
-/** An example event and what the draft would do with it. `ready` refuses a draft that lacks typed text. */
-export function previewView(w: Work, app: App, ports: {title(operation: string): string; ready(): boolean; once(act: () => Promise<unknown>): unknown}) {
+export interface PreviewPorts {
+    title(operation: string): string;
+    /** Refuses a draft that lacks typed text. */
+    ready(): boolean;
+    failed(error: unknown): void;
+}
+/** An example event and what the draft would do with it. It changes nothing, so it waits for no other request and holds none up. */
+export function previewView(w: Work, app: App, ports: PreviewPorts) {
     const result = h("div");
     const sample = textarea({rows:8,code:true,value:example(w),oninput(v) { w.sample = v; content.error(); }});
     const content = field("예시 이벤트 내용",sample,{hint:"이 이벤트로 실행할 내용을 보여줍니다. 세션을 시작하거나 외부에 쓰지 않습니다."});
@@ -56,5 +62,7 @@ export function previewView(w: Work, app: App, ports: {title(operation: string):
             event:{type,data}});
         result.replaceChildren(...previewResult(answer,ports.title).filter(n => !!n));
     }
-    return [content.root,h("div",{class:"ui-actions"},button("미리보기",() => ports.once(look))),result];
+    // Nothing was changed, so whoever went on to something else has no use for this.
+    const failed = (error: unknown) => { if (result.isConnected) ports.failed(error); };
+    return [content.root,h("div",{class:"ui-actions"},button("미리보기",() => look().catch(failed))),result];
 }

@@ -64,6 +64,29 @@ sandbox(async t => {
     }
     const keeps = async text => assert.ok((await source.textContent()).includes(text),"the editor still shows " + text);
     const cut = route => route.abort("connectionreset");
+    /** The server does it at once. Its answer comes late, or never. */
+    const lateAnswer = time => async route => {
+        const response = await route.fetch();
+        await t.delay(time);
+        await route.fulfill({response});
+    };
+    const lostAnswer = async route => {
+        await route.fetch();
+        await route.abort("connectionreset");
+    };
+    const waiting = main.getByText("이 자동화의 앞선 요청이 끝난 뒤 다시 누르세요.",{exact:false});
+    const byName = async name => {
+        const found = (await server.api("automationList")).rules.find(r => r.name === name);
+        return found && read(found);
+    };
+    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+    /** Types into the example while answers arrive, and checks that every key got there. */
+    async function typeExample() {
+        const sample = page.getByLabel("예시 이벤트 내용");
+        await sample.fill("");
+        await sample.pressSequentially(alphabet,{delay:60});
+        assert.deepEqual([await chosen(),await sample.inputValue()],["미리보기",alphabet]);
+    }
     const parts = {
         "a run that could not be loaded says so and leads back": async () => {
             await rule("첫째");
@@ -457,6 +480,166 @@ sandbox(async t => {
             await page.getByText("‘검토’",{exact:false}).first().waitFor();
             assert.equal(await dialog.count(),0);
         },
+        "a click on a new rule that is still being applied shows it as it is afterwards": async () => {
+            await press("새 자동화");
+            await name.fill("처음 적용");
+            await page.getByLabel("단계 추가").selectOption("transform");
+            await next("automationCreate",lateAnswer(2500));
+            await next("automationActivate",late(800));
+            await press("적용하고 켜기");
+            // The list has it before the page knows which one it made.
+            await page.locator(".auto-rule",{hasText:"처음 적용"}).click();
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await main.getByText("적용한 버전 1",{exact:true}).waitFor();
+            await page.locator(".auto-main:not([inert])").waitFor();
+            assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
+            await limit.fill("8");
+            await press("저장");
+            await t.until(async () => (await byName("처음 적용")).definition.limit === 8,"a save afterwards");
+        },
+        "another rule opens at once while a new one is being created": async () => {
+            await press("새 자동화");
+            await name.fill("느린 새 규칙");
+            await next("automationCreate",lateAnswer(3000));
+            await press("저장");
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await t.until(async () => await name.inputValue() === "둘째","the other rule",2000);
+            await t.delay(3000);
+            assert.equal(await name.inputValue(),"둘째");
+        },
+        "a new rule whose first answer was lost is saved as it is now": async () => {
+            await press("새 자동화");
+            await name.fill("잃은 답");
+            await next("automationCreate",lostAnswer);
+            await press("저장");
+            await page.getByText("처리됐는지 확인하지 못했습니다").first().waitFor();
+            await limit.fill("9");
+            // One click, as soon as the page has found the server again.
+            await page.locator("footer .dot.running").waitFor();
+            await press("저장");
+            await t.until(async () => (await byName("잃은 답")).definition.limit === 9,"the present text",3000);
+            await main.getByText("아직 적용하지 않았습니다.").waitFor();
+            assert.equal((await server.api("automationList")).rules.filter(r => r.name === "잃은 답").length,1);
+        },
+        "a save does not hold up another rule": async () => {
+            await rule("둘째");
+            await limit.fill("16");
+            await next("automationSave",late(2500));
+            await press("저장");
+            await page.locator(".auto-rule",{hasText:"첫째"}).click();
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await t.until(async () => await name.inputValue() === "첫째","the other rule");
+            await limit.fill("12");
+            await press("저장");
+            await t.until(async () => (await read(first)).definition.limit === 12,"the save of the other rule",1500);
+            assert.notEqual((await read(second)).definition.limit,16,"the first save still runs");
+            await t.until(async () => (await read(second)).definition.limit === 16,"the first save");
+        },
+        "a second button of the same rule says that it has to wait": async () => {
+            await rule("첫째");
+            await limit.fill("13");
+            await next("automationSave",late(1200));
+            await press("저장");
+            await main.getByRole("button",{name:"적용하고 켜기"}).click();
+            await waiting.waitFor();
+            await shot("waiting");
+            await t.until(async () => (await read(first)).definition.limit === 13,"the save");
+            await waiting.waitFor({state:"detached"});
+        },
+        "problems that arrive while the user types elsewhere do not change the view": async () => {
+            const wrong = await make("문제",[step("note","gone/step")]);
+            await rule("문제");
+            await limit.fill("4");
+            await next("automationSave",late(1200));
+            await press("적용하고 켜기");
+            await tab("미리보기");
+            await typeExample();
+            assert.equal((await read(wrong)).definition.limit,4);
+            await main.getByText("먼저 고칠 문제가 있습니다.").waitFor();
+            await shot("problems-elsewhere");
+            await press("화면 편집에서 보기");
+            await limit.waitFor();
+            await body.locator(".ui-notice.input").first().waitFor();
+            // Whoever does nothing meanwhile is led there.
+            await tab("미리보기");
+            await press("적용하고 켜기");
+            await main.getByText("표시된 문제를 먼저 고치세요.").waitFor();
+            assert.equal(await chosen(),"화면 편집");
+        },
+        "a start by hand does not take the view away from somebody who types": async () => {
+            await rule("첫째");
+            if (!(await read(first)).enabled) await run(first);
+            await rule("둘째");
+            await rule("첫째");
+            await tab("미리보기");
+            await next("automationStart",late(1000));
+            await press("직접 시작");
+            await dialog.getByRole("button",{name:"실행",exact:true}).click();
+            await dialog.waitFor({state:"detached"});
+            await typeExample();
+            await press("실행 보기");
+            await main.getByText("이벤트 내용과 ID").waitFor();
+        },
+        "the question names every output format that gets lost": async () => {
+            const code = "export default async function () { return {}; }";
+            await make("두 형식",[step("one","code",{},{code,grants:[]}),step("two","code",{},{code,grants:[]})]);
+            await rule("두 형식");
+            for (const summary of await main.locator("summary",{hasText:"출력 형식"}).all()) await summary.click();
+            const outputs = page.getByLabel("출력 형식",{exact:true});
+            await outputs.nth(0).fill('{"type":"one');
+            await outputs.nth(1).fill('{"type":"two');
+            await tab("전체 코드");
+            await dialog.getByText("단계 one, two의 출력 형식",{exact:false}).waitFor();
+            await dialog.getByRole("button",{name:"취소"}).click();
+        },
+        "a secret that arrives after a change of the tab is shown there, and one of a rule that was left is not lost silently": async () => {
+            const hook = await server.api("automationCreate",{requestId:crypto.randomUUID(),name:"늦은 비밀",project,
+                draft:{trigger:{type:"webhook",settings:{}},steps:[],limit:3}});
+            const secret = main.locator("pre",{hasText:"Bearer"}), untold = page.locator(".ui-toast",{hasText:"비밀 값을 표시하지 못했습니다"});
+            await rule("늦은 비밀");
+            await next("automationWebhook",lateAnswer(800));
+            await press("비밀 값 만들기");
+            await tab("미리보기");
+            await t.delay(1300);
+            await tab("화면 편집");
+            await secret.waitFor();
+            await shot("late-secret");
+            // The same rule once more.
+            await page.locator(".auto-rule",{hasText:"늦은 비밀"}).click();
+            await page.locator(".auto-main:not([inert])").waitFor();
+            await t.delay(300);
+            assert.equal(await secret.count(),1);
+            await rule("첫째");
+            assert.equal(await untold.count(),0,"it was shown");
+            await rule("늦은 비밀");
+            assert.equal(await secret.count(),0,"it left with the rule");
+            await next("automationWebhook",lateAnswer(1500));
+            await press("비밀 값 다시 만들기");
+            await dialog.getByRole("button",{name:"다시 만들기"}).click();
+            await rule("첫째");
+            await untold.getByText("늦은 비밀",{exact:false}).waitFor();
+            await shot("untold-secret");
+            assert.equal((await read(hook)).webhook.ready,true);
+        },
+        "a slow request about one run does not hold up another one, and its failure names its run": async () => {
+            const asking = await make("질문",[step("ask","ask",{question:"계속할까요?"})]);
+            const {revision} = await read(asking);
+            await server.api("automationActivate",{rule:asking.id,revision});
+            for (let i = 0; i < 2; i++) await server.api("automationStart",{rule:asking.id,requestId:crypto.randomUUID()});
+            await rule("질문");
+            await tab("실행 기록");
+            await runs.nth(1).waitFor();
+            await next("automationPause",async route => { await t.delay(2500); await route.abort("connectionreset"); });
+            await runs.nth(0).click();
+            await press("일시정지");
+            await press("← 목록");
+            await runs.nth(1).click();
+            await press("일시정지");
+            await main.getByRole("button",{name:"계속",exact:true}).waitFor({timeout:1500});
+            await page.locator(".ui-toast",{hasText:"‘질문’ 실행의 작업을 끝내지 못했습니다."}).waitFor();
+            await main.getByRole("button",{name:"계속",exact:true}).waitFor();
+        },
         "the number of permissions follows the boxes": async () => {
             await press("새 자동화");
             await page.getByLabel("단계 추가").selectOption("code");
@@ -479,7 +662,11 @@ sandbox(async t => {
         await page.locator('[data-key="v:automation"]').click();
         await page.locator(".auto-rule").first().waitFor();
         try { await part(); console.log("ok   " + name); }
-        catch (error) { failed.push(name); console.log("FAIL " + name + ": " + error.message.split("\n")[0]); }
+        catch (error) {
+            failed.push(name);
+            await shot("failed");
+            console.log("FAIL " + name + ": " + error.message.split("\n").slice(0,4).join(" "));
+        }
     }
     assert.deepEqual(failed,[]);
     console.log("PASS automation with late answers and wrong documents");
