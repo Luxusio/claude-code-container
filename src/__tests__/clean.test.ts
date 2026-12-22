@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import { createClean } from "../clean/application/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "../clean/ports/clean.js";
 import type { CleanOutcome, CleanProgress, ContainerInfo } from "../clean/domain/clean.js";
+import { formatContainerLifecycleCommandHint } from "../container-restart-guidance.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
 
 // Mock child_process before importing
@@ -188,6 +189,23 @@ describe("cleanContainers", () => {
         expect(calls).not.toContain("rm 222222222222");
         // Should remove the image
         expect(calls.some((c) => c.startsWith("rmi sha256abcd1234"))).toBe(true);
+    });
+
+    it("looks for work of sessions in a container before it removes it", async () => {
+        let work = "A /home/ccc/.ccc-session-1\n", moves = false;
+        spawnSyncMock.mockImplementation((_cmd, args) => {
+            if (args[0] === "ps") return makeResult(0, "111111111111\tccc-myproj-aabbcc112233\tExited (0) 2 days ago");
+            if (args.includes("exec") && moves) work = "";
+            return makeResult(0, args.includes("diff") ? work : "");
+        });
+        const removed = () => spawnSyncMock.mock.calls.some(([, args]) => args.join(" ") === "rm 111111111111");
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        expect(removed()).toBe(false);
+        expect(console.log).toHaveBeenCalledWith(expect.stringMatching(
+            /^Skipping ccc-myproj-aabbcc112233: The container still has work of earlier sessions in \/home\/ccc\/\.ccc-session-1\. It was not removed\./));
+        moves = true;
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        expect(removed()).toBe(true);
     });
 
     it("--volumes: also removes ccc-* volumes", async () => {
@@ -472,6 +490,22 @@ describe("cleanContainers", () => {
         } finally { runtime._resetRuntimeCacheForTest(); }
     });
 
+    it("names the project folder and profile of a container that stays because of its work", async () => {
+        const id = "111111111111", project = process.cwd();
+        selectInvocation("podman");
+        spawnSyncMock.mockImplementation((_command, args) => {
+            if (args[0] === "ps") return makeResult(0, `${id}\tccc-other-aabbcc112233\tExited`);
+            if (args.includes("diff")) return makeResult(0, "A /home/ccc/.ccc-session-1\n");
+            if (args.includes("{{json .Config.Labels}}")) return makeResult(0, JSON.stringify({ "ccc.project.path": project, "ccc.profile": "work" }));
+            return makeResult(0);
+        });
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        const command = formatContainerLifecycleCommandHint({ workspacePath: project, runtime: "podman", profile: "work", operation: "rm", force: true });
+        expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^Skipping ccc-other-aabbcc112233: .*\.ccc-session-1/));
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining(command));
+        expect(spawnSyncMock.mock.calls.filter(([, args]) => args[0] === "rm")).toEqual([]);
+    });
+
     it("captures the current console callee separately for each publication", async () => {
         spawnSyncMock.mockImplementation((_command, args) => args[0] === "ps"
             ? makeResult(0, "111111111111\tccc-proj-aabbcc112233\tExited") : makeResult(0));
@@ -499,6 +533,7 @@ describe("reusable clean operation", () => {
             observeImages: vi.fn<CleanRuntimePorts["observeImages"]>(() => ({ kind: "observed", items: [] })),
             observeVolumes: vi.fn<CleanRuntimePorts["observeVolumes"]>(() => ({ kind: "observed", items: [] })),
             stopContainer: vi.fn<CleanRuntimePorts["stopContainer"]>(() => ({ ok: true })),
+            rescueWork: vi.fn<CleanRuntimePorts["rescueWork"]>(() => ({ kind: "saved" })),
             removeContainer: vi.fn<CleanRuntimePorts["removeContainer"]>(() => ({ ok: true })),
             removeImage: vi.fn<CleanRuntimePorts["removeImage"]>(() => ({ ok: true })),
             removeVolume: vi.fn<CleanRuntimePorts["removeVolume"]>(() => ({ ok: true })),
@@ -567,6 +602,16 @@ describe("reusable clean operation", () => {
         expect(ports.withLifecycleLock).toHaveBeenCalledWith("claimed", expect.any(Function));
         expect(facts).toContainEqual({ kind: "container-claimed", name: "ccc-claimed", claimCount: 1 });
         expect(facts.at(-1)).toEqual({ kind: "completed", removed: 3 });
+    });
+
+    it("keeps a container that still has work of sessions and goes on with the others", async () => {
+        const { runtime, ports, facts } = fixture();
+        vi.mocked(runtime.observeContainers).mockReturnValue({ kind: "observed", items: [stopped, { ...stopped, id: "222222222222", name: "ccc-other" }] });
+        vi.mocked(runtime.rescueWork).mockImplementation(id => id === stopped.id ? { kind: "left", reason: "It has work." } : { kind: "saved" });
+        await expect(createClean(ports)({ yes: true })).resolves.toEqual({ kind: "completed", removed: 1 });
+        expect(runtime.removeContainer).toHaveBeenCalledExactlyOnceWith("222222222222");
+        expect(facts).toContainEqual({ kind: "container-kept", name: stopped.name, reason: "It has work." });
+        expect(facts).not.toContainEqual({ kind: "removing-container", name: stopped.name });
     });
 
     it.each(["containers", "images", "volumes"] as const)("returns a failed %s inventory outcome before confirmation or mutation", async inventory => {

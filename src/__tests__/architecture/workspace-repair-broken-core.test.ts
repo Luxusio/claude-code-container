@@ -39,13 +39,13 @@ vi.mock("child_process", async () => {
     const actual = await vi.importActual<typeof import("node:child_process")>("child_process");
     return { ...actual, spawnSync: ((...args: unknown[]) => {
         const result = Reflect.apply(actual.spawnSync, undefined, args) as ReturnType<typeof actual.spawnSync>;
-        const argv = args[1] as string[] | undefined;
-        if (injection.nativeBranchFailure && argv?.[0] === "show-ref"
+        const argv = gitArguments(args[1]);
+        if (injection.nativeBranchFailure && argv[0] === "show-ref"
             && argv[1] === "--quiet" && argv[2] === "--verify") {
             injection.nativeBranchFailure = false;
             return { ...result, status: 128, stderr: "fatal: branch observation denied\n" };
         }
-        return injection.processStatus !== undefined && argv?.[0] === "checkout" && argv[1] === "--force"
+        return injection.processStatus !== undefined && argv[0] === "checkout" && argv[1] === "--force"
             ? { ...result, status: injection.processStatus, error: new Error("broken native process error"), stderr: "  fatal: broken native detail  \n" }
             : result;
     }) as typeof actual.spawnSync };
@@ -140,6 +140,7 @@ vi.mock("../../workspace/application/repair-broken.js", async () => {
 });
 import { createBrokenWorkspaceRepair } from "../../workspace/application/repair-broken.js";
 import { createWorkspace, fixBrokenWorktree, isValidWorktree, WorktreeContentConflictError } from "../../worktree.js";
+import { gitArguments } from "../helpers/git-arguments.js";
 
 function git(repository: string, ...args: string[]): string {
     const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 120000, windowsHide: true });

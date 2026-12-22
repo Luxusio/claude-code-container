@@ -14,7 +14,8 @@ import { createRegistry } from "../agent/application/registry.js";
 import { ExtensionError } from "../extension/domain/index.js";
 import { CccError } from "../failure/domain/index.js";
 import { createEvents } from "../server/application/events.js";
-import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
+import { createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createOperations, nobodyCanTell, type OperationRecord, type Reconcile } from "../server/application/operations.js";
 import { nativeOperations, operationErrors } from "../server/composition/operations.js";
@@ -109,10 +110,10 @@ it("makes room for new agent sessions and does not call finished work lost", asy
 
 it("carries out an operation once, and never while another living process may be doing it", async () => {
     const records: OperationRecord[] = [];
-    const errors = {conflict:() => Error("conflict"),unconfirmed:() => Error("unconfirmed"),repeat:({message}: {message?: string}) => Error(message),
+    const errors = {conflict:() => Error("conflict"),forgotten:() => Error("forgotten"),unconfirmed:() => Error("unconfirmed"),repeat:({message}: {message?: string}) => Error(message),
         refusal:(error: unknown) => ({code:"failed",message:(error as Error).message,kind:"outside" as const}),unclear:(error: unknown) => error as Error};
     const alive = new Set([1,2,3]);
-    const make = (pid: number) => createOperations({update:change => change(records)},() => 1,errors,{pid},e => alive.has(e.pid));
+    const make = (pid: number) => createOperations({update:change => change(records),dropped:new Set<string>()},() => 1,errors,{pid},e => alive.has(e.pid));
     let finish = (_value: string) => {};
     const write = vi.fn(() => new Promise<string>(done => { finish = done; }));
     const first = make(1).run("a","push",write,nobodyCanTell);
@@ -179,7 +180,7 @@ it("answers what happened to a write also if the disk is full or nobody can look
         if (text !== disk && full) throw noSpace();
         disk = text;
         return result;
-    }};
+    },dropped:new Set<string>()};
     const operations = createOperations(store,() => 1,operationErrors,{pid:1},() => true);
     const write = vi.fn(async () => { full = true; return "done"; });
     expect(await operations.run("a","push",write,nobodyCanTell)).toBe("done");
@@ -206,7 +207,7 @@ it("lets only one of two servers go on if the third ends while they look at it",
     const records: OperationRecord[] = [];
     let looks = 0;
     // Alive when a server reads the record, gone a moment later.
-    const make = (pid: number, lives: () => boolean) => createOperations({update:change => change(records)},() => 1,operationErrors,{pid},lives);
+    const make = (pid: number, lives: () => boolean) => createOperations({update:change => change(records),dropped:new Set<string>()},() => 1,operationErrors,{pid},lives);
     void make(1,() => true).run("a","push",() => new Promise(() => {}),nobodyCanTell);
     const write = vi.fn(async () => "done"), notDone = async () => "not-done" as const;
     const late = make(2,() => looks++ === 0).run("a","push",write,notDone).catch((error: {code?: string}) => error.code);

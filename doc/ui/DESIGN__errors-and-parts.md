@@ -55,8 +55,10 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 - `web/ui/element.ts` is the only element builder.
 - A domain part gets plain data and callbacks. It makes no request, reads no store and imports no panel. It belongs to exactly one domain, and exists only if two or more panels show the same thing.
 - Panels build from these and bring no own button, dialog, notice or form style. CSS of a panel is only for its layout and for what exists once (graph, diff, terminal, grid).
-- A blocked button stays focusable and says why. A busy one keeps its width and cannot be pressed twice.
+- A blocked button is flat and grey, never dashed and never louder than its neighbours. It stays focusable and says why with the pointer, the focus or a press. A busy one keeps its width and cannot be pressed twice.
 - Parts use the tokens of `web/app/tokens.css`.
+- The settings page gives each section its heading, width and margins. A panel shown there brings none; `frameless` in `web/app/settings.ts` lists the ones that still do.
+- `body` keeps Korean words whole (`word-break:keep-all`). A name is shown before a detail: in `row` the detail gets at most 55% of the line. A select outside of a field is at most 260 px wide.
 - A class name is either a part or a state, never both. A part has rules of its own (`.choices-loading`). A state is a common word that is added to a part or to `body` and is styled only there (`.dot.waiting`, `body.waiting`), with the class of the part first. A test refuses a name that is both.
 - A test refuses outside `web/ui`: `document.createElement` (except SVG drawing, frames and the editor libraries), own functions named like a part, color values, and code-to-text tables. Areas that are not migrated yet are on a list in that test, which may only become shorter. The same test checks the direction of imports and that domain parts have no cycles.
 - `web/ui` imports nothing from features. The SDK for extensions stays as it is; extension frames are not styled by these parts.

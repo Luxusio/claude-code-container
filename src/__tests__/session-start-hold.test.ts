@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
@@ -19,6 +19,10 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
     vi.stubEnv("SHELL","/bin/sh");
     mkdirSync(join(home,"app"));
+    // The start only looks for the program. The one of the user must not decide these tests.
+    mkdirSync(join(home,"bin"));
+    writeFileSync(join(home,"bin/claude"),"#!/bin/sh\nexit 1\n",{mode:0o755});
+    vi.stubEnv("PATH",join(home,"bin"));
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -65,7 +69,7 @@ function world(mode: Outcome) {
         }});
     const start = (runtime: StartSession["runtime"], more: Partial<StartSession> = {}) => sessions.start({project:project.id,environment:"local",
         origin:"user",runtime,client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...more});
-    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,requestId});
+    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,evenIfGone:true,requestId});
     return {resumeOwner() { suspended = false; },project:project.id,sessions,started,never,start,resume,agents,host,isStarting:() => sessions.isStarting(project.id,checkout)};
 }
 

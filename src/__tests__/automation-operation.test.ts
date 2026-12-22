@@ -9,6 +9,7 @@ import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
 import { status } from "../automation/domain/run.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { projectsFile } from "../project/adapters/store.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
@@ -722,6 +723,53 @@ it("names a session after the rule that starts it, and a run after its issue",as
     expect(begun.mock.calls.map(([r]) => r.title)).toEqual(["매일 정리","매일 정리 AB-1"]);
     const {actions} = createAutomationFeature(context), {input,run} = actions!.automationRuns;
     expect((await run(input.parse({rule}) as never) as {runs: {subject?: object}[]}).runs.map(r => r.subject)).toEqual([{key:"AB-1",title:"제목"},undefined]);
+});
+
+/** `work` meets a file that cannot be read. Nobody waits for that work, so an unhandled failure would end the server. */
+async function whileDamaged(file: string, work: () => Promise<void>) {
+    const saved = readFileSync(file), lost = vi.fn();
+    process.on("unhandledRejection",lost);
+    writeFileSync(file,"{");
+    try { await work(); } finally {
+        process.off("unhandledRejection",lost);
+        writeFileSync(file,saved);
+    }
+    expect(lost).not.toHaveBeenCalled();
+}
+
+it("goes on when the project list cannot be read while a rule follows a folder, and says so once",async () => {
+    context.services.git = {summary:async () => ({head:"1",branch:"main",dirty:false})};
+    const s = await serve();
+    enable(s,on("git.changed",[step("t","transform",{})]));
+    await settled(s);
+    await whileDamaged(projectsFile(),async () => {
+        for (let i = 0; i < 3; i++) {
+            clock += 30000;
+            s.round();
+            await settled(s);
+        }
+    });
+    expect(report.mock.calls).toEqual([[expect.objectContaining({code:"state-unreadable"})]]);
+    report.mockReset();
+});
+
+it("goes on when the record of a cancelled run cannot be read, and takes its work back later",async () => {
+    const s = await serve(), rule = enable(s,manual([step("a","fake/write")]));
+    let finish: (() => void) | undefined;
+    execute.mockImplementation(() => new Promise(done => { finish = () => done({output:{}}); }));
+    const {run} = s.start(rule,randomUUID(),{});
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    s.engine.cancel(run);
+    await s.engine.idle();
+    await whileDamaged(join(home,".ccc/server/automation-runs",run + ".json"),async () => {
+        finish!();
+        await settled(s);
+    });
+    expect(report.mock.calls).toEqual([[expect.objectContaining({code:"state-unreadable"})]]);
+    report.mockReset();
+    expect(s.run(run).activities.a.withdrawn).toBeUndefined();
+    await later(s,60000);
+    expect(s.run(run).activities.a.withdrawn).toBe(true);
 });
 
 it("keeps the locks of runs out of their folder, removes files of crashed writers and bounds the runs of one hour",async () => {

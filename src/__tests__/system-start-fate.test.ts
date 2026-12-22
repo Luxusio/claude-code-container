@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { delegatedJobs } from "../server/adapters/jobs.js";
+import { sessionEnd } from "../server/adapters/jobs.js";
 import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
@@ -105,7 +105,7 @@ it("hears at once that the owner has a terminal, also after a question that fail
         return {state:"running"};
     };
     const runs = vi.fn();
-    void delegatedJobs({leftovers:() => [],call} as unknown as OwnerClient,project,me).ended(randomUUID(),runs);
+    void sessionEnd({leftovers:() => [],call} as unknown as OwnerClient,project,randomUUID(),runs);
     await vi.waitFor(() => expect(waits).toEqual([0,0,20000]));
     expect(runs).toHaveBeenCalledOnce();
 });

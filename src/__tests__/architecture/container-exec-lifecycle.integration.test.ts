@@ -51,6 +51,7 @@ cp.spawnSync=(command,argv,options)=>{
  const args=argv.slice(argv.indexOf('--tlskey=')+1);
  assert.equal(options.shell,false);assert.deepEqual(args,[args[0],id]);
  if(args[0]==='stop'){assert.equal(intents,1);assert.equal(running,true);running=false;effects.push('stop');}
+ else if(args[0]==='diff') return {status:0,stdout:''};
  else {assert.equal(args[0],'rm');assert.equal(running,false);assert.equal(migrations,1);effects.push('rm');}
  return {status:0,stdout:id,stderr:''};
 };

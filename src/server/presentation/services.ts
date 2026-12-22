@@ -53,7 +53,7 @@ export interface DelegationService {
     cancel(project: string, session: string): Promise<void>;
 }
 
-export interface EnvironmentChoice { environment: string; profile: string }
+interface EnvironmentChoice { environment: string; profile: string }
 /** src/environment */
 export interface EnvironmentService {
     /** Where new sessions of this project run if nobody chooses otherwise. Never a guess: the user's choice for the project, or for all projects.
@@ -109,7 +109,7 @@ export interface AccountService {
     usage?(): Promise<UsageRow[]>;
 }
 
-export interface PrepareWork {
+interface PrepareWork {
     requestId: string;
     project: string;
     /** `shared` uses the connected folder. `fork` adds a worktree only for the listed repositories. */

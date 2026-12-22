@@ -95,6 +95,8 @@ await sandbox(async t => {
         const before = await other.evaluate(() => [...document.styleSheets].length);
         await other.evaluate(() => { location.hash = "#v/extensions"; });
         await other.locator(".ext").getByText("실행하지 못했습니다").waitFor();
+        // A button under the pointer looks different.
+        await other.mouse.move(0,0);
         await t.delay(300);
         assert.deepEqual(await look(other),alone);
         await picture(other,"page-merged");

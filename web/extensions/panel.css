@@ -1,4 +1,4 @@
-.ext{display:grid;align-content:start;gap:12px;max-width:760px;padding:14px;overflow-wrap:anywhere}
+.ext{display:grid;align-content:start;gap:12px;overflow-wrap:anywhere}
 .ext-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.ext-bar>p{flex:1 1 340px}
 .ext-list,.ext-card,.ext-review,.ext-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.ext-list{gap:12px}
 .ext-card{padding:14px;border:1px solid var(--border);border-radius:var(--radius-card)}

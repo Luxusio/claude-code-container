@@ -70,6 +70,7 @@ import {
     needsSubmoduleSetup,
     initWithSubmodules,
 } from "../worktree.js";
+import { gitArguments } from "./helpers/git-arguments.js";
 import { workspaceRemovalFailureNote, assertRemovableWorkspace, strandedBranchNotice } from "../index.js";
 
 // Fixture homes are private even when production drops inherited Git configuration selectors.
@@ -125,6 +126,7 @@ function withGitMetadataMutation<T>(
         wrapper,
         [
             "#!/bin/sh",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
             "case \" $* \" in",
             "  *\" worktree list \"*)",
             "    if [ ! -e \"$CCC_TEST_GIT_MUTATION_MARKER\" ]"
@@ -193,6 +195,7 @@ function withGitIndexSwap<T>(
         wrapper,
         [
             "#!/bin/sh",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
             "if [ \"$1 $2 $3\" = \"ls-files --stage -z\" ]"
             + " && [ ! -e \"$CCC_TEST_GIT_MUTATION_MARKER\" ]; then",
             "  cp \"$CCC_TEST_GIT_INDEX_TARGET\" \"$CCC_TEST_GIT_INDEX_BACKUP\"",
@@ -3727,7 +3730,7 @@ describe("createWorkspace (unified mode)", () => {
                 "const { spawnSync } = require('child_process');",
                 `const git = ${JSON.stringify(realGit)};`,
                 `const links = ${JSON.stringify(preserved)};`,
-                "const args = process.argv.slice(2);",
+                "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 4 : 2);",
                 "const result = spawnSync(git, args, { stdio: 'inherit' });",
                 "if (result.status === 0 && args[0] === 'worktree' && args[1] === 'repair') {",
                 "  const common = spawnSync(git, ['rev-parse', '--git-common-dir'], { encoding: 'utf8' });",
@@ -3852,7 +3855,7 @@ describe("createWorkspace (unified mode)", () => {
             "const fs = require('fs');",
             "const path = require('path');",
             "const { spawnSync } = require('child_process');",
-            "const args = process.argv.slice(2);",
+            "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 4 : 2);",
             `const git = ${JSON.stringify(realGit)};`,
             `const mutation = ${JSON.stringify(mutation)};`,
             "if (args[0] === 'worktree' && args[1] === 'remove' && path.basename(args[2]) === 'nested') {",
@@ -6313,6 +6316,7 @@ describe("isValidWorktree", () => {
         }).stdout.trim();
         writeFileSync(wrapper, [
             "#!/bin/sh",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
             "if [ \"$1\" = worktree ] && [ \"$2\" = list ] && [ \"$4\" = -z ]; then",
             "  printf 'ref: refs/heads/%s\\n' \"$CCC_TEST_REPLACEMENT\" > \"$CCC_TEST_HEAD\"",
             "fi",
@@ -6365,6 +6369,7 @@ describe("isValidWorktree", () => {
         }).stdout.trim();
         writeFileSync(wrapper, [
             "#!/bin/sh",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
             "if [ \"$1\" = symbolic-ref ] && [ ! -e \"$CCC_TEST_MARKER\" ]; then",
             "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
             "  status=$?",
@@ -6631,6 +6636,7 @@ describe("isValidWorktree", () => {
             }).stdout.trim();
             writeFileSync(wrapper, [
                 "#!/bin/sh",
+                "[ \"$2\" = core.fsmonitor=false ] && shift 2",
                 "if [ \"$1\" = worktree ] && [ \"$2\" = add ]; then",
                 "  \"$CCC_TEST_REAL_GIT\" \"$@\" || exit $?",
                 "  exit 1",
@@ -6724,6 +6730,7 @@ describe("isValidWorktree", () => {
             }).stdout.trim();
             writeFileSync(wrapper, [
                 "#!/bin/sh",
+                "[ \"$2\" = core.fsmonitor=false ] && shift 2",
                 "if [ \"$1\" = read-tree ]; then",
                 "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
                 "  status=$?",
@@ -6797,6 +6804,7 @@ describe("isValidWorktree", () => {
         const managementRoot = join(tmpDir, ".git", "worktrees");
         writeFileSync(wrapper, [
             "#!/bin/sh",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
             "if [ \"$1\" = read-tree ]; then",
             "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
             "  status=$?",
@@ -7519,6 +7527,9 @@ describe("fixBrokenWorktree", () => {
     // restoring and the content stayed in the quarantine directory. Reported from a real host:
     // answering the repair prompt lost the submodule, every time.
     it("restores content when a nested-name worktree fails to be recreated", () => {
+        const own = realpathSync(mkdtempSync(join(tmpdir(), "ccc-own-")));
+        const tmpDir = join(own, "repo");
+        mkdirSync(tmpDir);
         const origin = join(dirname(tmpDir), `${basename(tmpDir)}-nested-origin`);
         try {
             initRepo(tmpDir);
@@ -7537,14 +7548,8 @@ describe("fixBrokenWorktree", () => {
             process.env.GIT_ALLOW_PROTOCOL = "file";
             try {
                 const wsResult = createWorkspace(tmpDir, "fail-nested");
-                // The quarantine base is dirname(workspacePath), which is the system temp
-                // directory — shared with every other test and with anything else on the box. So
-                // the leftovers assertion below has to compare against a baseline taken here,
-                // not against an empty list. Asserting emptiness measured unrelated litter and
-                // reported a defect that was not there.
+                // The quarantine lies beside the workspace. Here that folder belongs to this test alone.
                 const quarantineBase = dirname(wsResult.workspacePath);
-                const quarantinesBefore = new Set(readdirSync(quarantineBase)
-                    .filter((entry) => entry.startsWith(".ccc-worktree-quarantine-")));
                 const source = join(tmpDir, "services", "catchy-api");
                 const dest = join(wsResult.workspacePath, "services", "catchy-api");
                 spawnSync("git", ["worktree", "remove", "--force", dest], { cwd: source, stdio: "pipe" });
@@ -7566,7 +7571,6 @@ describe("fixBrokenWorktree", () => {
                 // is where the operator's submodule was found sitting after each failed repair.
                 const leftovers = readdirSync(quarantineBase)
                     .filter((entry) => entry.startsWith(".ccc-worktree-quarantine-"))
-                    .filter((entry) => !quarantinesBefore.has(entry))
                     .map((entry) => `${entry}: ${JSON.stringify(readdirSync(join(quarantineBase, entry)))}`);
                 expect(leftovers, "the quarantine directory must not survive the rollback").toEqual([]);
             } finally {
@@ -7575,6 +7579,7 @@ describe("fixBrokenWorktree", () => {
             }
         } finally {
             rmSync(origin, { recursive: true, force: true });
+            rmSync(own, { recursive: true, force: true });
         }
     });
     it("repairs its stale registration without pruning unrelated worktrees", () => {
@@ -8812,7 +8817,7 @@ describe("getWorktreeGitMounts", () => {
             let restoredInsideValidation = false;
             const spawn = vi.spyOn(childProcess, "spawnSync").mockImplementation(((...args: Parameters<typeof spawnSync>) => {
                 const result = realSpawn(...args);
-                const argv = args[1] as string[];
+                const argv = gitArguments(args[1]);
                 const options = args[2] as { cwd?: string; env?: NodeJS.ProcessEnv } | undefined;
                 if (argv[0] === "config" && argv.includes("--blob") && argv.includes(":.gitmodules")
                     && targetsWorkspaceInventory(options)) {
@@ -8868,7 +8873,7 @@ describe("getWorktreeGitMounts", () => {
             const realSpawn = childProcess.spawnSync;
             let mutableLookupDispatched = false;
             const spawn = vi.spyOn(childProcess, "spawnSync").mockImplementation(((...args: Parameters<typeof spawnSync>) => {
-                const argv = args[1] as string[];
+                const argv = gitArguments(args[1]);
                 const options = args[2] as { cwd?: string } | undefined;
                 if (argv[0] !== "rev-parse" || argv[1] !== "--git-dir" || options?.cwd !== sourcePath) {
                     return realSpawn(...args);
@@ -8959,7 +8964,7 @@ describe("getWorktreeGitMounts", () => {
             let legitimateStorageRead = false;
             const spawn = vi.spyOn(childProcess, "spawnSync").mockImplementation(((...args: Parameters<typeof spawnSync>) => {
                 const result = realSpawn(...args);
-                const argv = args[1] as string[];
+                const argv = gitArguments(args[1]);
                 const options = args[2] as { cwd?: string } | undefined;
                 if (argv[0] === "config" && argv.includes(":.gitmodules") && options?.cwd === workspacePath) {
                     declarationObserved = true;
@@ -9123,7 +9128,7 @@ describe("getWorktreeGitMounts", () => {
             }) as typeof lstatSync);
             const spawn = vi.spyOn(childProcess, "spawnSync").mockImplementation(((...args: Parameters<typeof spawnSync>) => {
                 const result = realSpawn(...args);
-                const argv = args[1] as string[];
+                const argv = gitArguments(args[1]);
                 if (swapped && argv[0] === "--git-dir" && argv[1] === join(foreignRoot, ".git")
                     && argv.includes("worktree") && argv.includes("list")) restoreRoot();
                 return result;
@@ -9189,7 +9194,7 @@ describe("getWorktreeGitMounts", () => {
                 let indexExposedDuringQuery = false;
                 const privatePaths = new Set<string>();
                 const spawn = vi.spyOn(childProcess, "spawnSync").mockImplementation(((...args: Parameters<typeof spawnSync>) => {
-                    const argv = args[1] as string[];
+                    const argv = gitArguments(args[1]);
                     const options = args[2] as { cwd?: string; env?: NodeJS.ProcessEnv } | undefined;
                     if (args[0] !== "git" || argv[0] !== "ls-files" || !argv.includes(":(literal)untracked-child")) {
                         return realSpawn(...args);

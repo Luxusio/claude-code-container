@@ -18,7 +18,7 @@ import { createProfile, removeProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import { agentCommand } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
 import { sessionApi } from "../server/presentation/api.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { AccountService } from "../server/presentation/services.js";

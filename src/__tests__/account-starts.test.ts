@@ -190,6 +190,27 @@ it("does not offer or open an Antigravity conversation whose container was repla
     expect(await offered(fresh.id)).toBe(true);
 });
 
+it("asks before it continues an Antigravity conversation if nobody knows whether its container was replaced", async () => {
+    const records = join(home,".ccc/server/sessions/containers.json"), resume = (more: Partial<StartSession> = {}) => start({runtime:"antigravity",resumeOf:first.id,...more});
+    const first = await start({runtime:"antigravity"});
+    end(first.id);
+    // Never recorded, or pushed out by later sessions.
+    rmSync(records);
+    const sent = open.length, known = agents.registry.list().length;
+    await expect(resume()).rejects.toMatchObject({code:"conversation-unverified"});
+    writeFileSync(records,"{",{mode:0o600});
+    await expect(resume()).rejects.toMatchObject({code:"conversation-unverified"});
+    expect([open.length,agents.registry.list().length]).toEqual([sent,known]);
+    rmSync(records);
+    const again = await resume({evenIfGone:true});
+    expect(open.at(-1)!.args).toContain("--continue");
+    end(again.id);
+    // From now on it is known.
+    end((await resume({resumeOf:again.id})).id);
+    container = "b".repeat(64);
+    await expect(resume({resumeOf:again.id,evenIfGone:true})).rejects.toMatchObject({code:"conversation-gone"});
+});
+
 it("takes nothing for a conversation whose container was replaced, and asks the terminal owner nothing", async () => {
     const first = await start({runtime:"antigravity"});
     end(first.id);
