@@ -2,6 +2,8 @@ import type { TerminalSummary } from "./sessions.js";
 
 /** What happens to something that a start has taken: an account, a folder, a place in a list. */
 export interface Taken {
+    /** Nobody confirmed the start. One of the other two follows as soon as it is certain. */
+    unclear?(): void;
     opened?(session: TerminalSummary): void;
     /** `reason` is missing if only the list showed that nothing was opened. */
     never?(reason?: unknown): void;
@@ -20,7 +22,10 @@ export class Hold {
     }
     private end(tell: (taken: Taken) => void) {
         this.phase = "over";
-        for (const taken of this.all.reverse()) {
+        this.each(tell);
+    }
+    private each(tell: (taken: Taken) => void) {
+        for (const taken of [...this.all].reverse()) {
             try { tell(taken); }
             catch (error) { this.report?.(error); }
         }
@@ -41,7 +46,10 @@ export class Hold {
         try { session = await open(); }
         catch (error) {
             if (!unclear(error)) hold.end(taken => taken.never?.(error));
-            else void settle().then(found => hold.end(taken => found ? taken.opened?.(found) : taken.never?.()));
+            else {
+                hold.each(taken => taken.unclear?.());
+                void settle().then(found => hold.end(taken => found ? taken.opened?.(found) : taken.never?.()));
+            }
             throw error;
         }
         hold.end(taken => taken.opened?.(session));

@@ -161,6 +161,10 @@ export function createSessions(ports: SessionPorts) {
         const known = agentTerminals.length ? conversationsOf(agentTerminals) : new Map<string,string>();
         const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
         const about = new Map(agents.map(a => [a.id,a]));
+        const externalState = ({phase,unconfirmed}: typeof agents[number]) => {
+            if (phase === "unknown" || unconfirmed) return "unknown" as const;
+            return phase === "open" || phase === "running" ? "running" as const : "exited" as const;
+        };
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */
         const relations = (id: string, refs?: OwnerReplies["start"]["refs"]) => {
             const agent = about.get(id), kept = beginnings.get(id);
@@ -192,7 +196,7 @@ export function createSessions(ports: SessionPorts) {
             })),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
             ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,...more(a.id,labels[a.provider],true),
-                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,...relations(a.id),state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
+                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,...relations(a.id),state:externalState(a),
                 agent:links.get(a.id)})),
         ]};
     }
@@ -294,7 +298,15 @@ export function createSessions(ports: SessionPorts) {
         else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier);
         // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
         // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
-        hold.take({opened:() => host.watch(id),never:() => host.coordinator.close(id,"never")});
+        const {registry} = host.coordinator;
+        hold.take({
+            unclear:() => registry.doubt(id),
+            opened() {
+                registry.confirm(id);
+                host.watch(id);
+            },
+            never:() => host.coordinator.close(id,"never"),
+        });
         return start(id,await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn},hold));
     }
     return {

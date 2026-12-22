@@ -199,7 +199,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const child = sessions.find(s => s.request?.id === request);
         const known = child ? {parent:child.parent,meaning:child.request!.meaning} : opening.get(request);
         if (known && (known.meaning !== meaning || known.parent !== parent)) throw new AgentError("conflict","This request ID already started a different child.");
-        if (child && !child.job && child.phase === "unknown") throw new AgentError("uncertain","CCC cannot tell whether this request opened a session or what it did. Check for changes. To start another one, use a new request ID.");
+        if (child && !child.job && (child.phase === "unknown" || child.unconfirmed)) throw new AgentError("uncertain","CCC cannot tell whether this request opened a session or what it did. Check for changes. To start another one, use a new request ID.");
         return child?.id;
     }
     /** Known before anything is registered, so the permission that is shown is the one that applies, and a parent whose place nobody knows starts nothing. */
@@ -283,7 +283,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             host.changed?.();
             tell(s);
         },
-        saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,...s}) => ({...s,peers:s.peers.slice()})),
+        saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,unconfirmed: _unconfirmed,...s}) => ({...s,peers:s.peers.slice()})),
         savedMessages: messages.saved,
         attention(caller: string, kind: "input" | "conflict" | "limit", text: string) {
             const s = lookup(caller, caller);
@@ -356,6 +356,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** A job learns its place while it starts. */
         placed(id: string, place: Place) { lookup(undefined, id).place = place; host.changed?.(); },
+        /** Nobody can tell yet whether its terminal opened. `confirm` or `close` follows. It may run already, so its key and its messages work. */
+        doubt(id: string) {
+            lookup(undefined, id).unconfirmed = true;
+            host.fact?.({kind:"session",id});
+        },
+        confirm(id: string) {
+            const session = find(id);
+            if (!session?.unconfirmed) return;
+            delete session.unconfirmed;
+            host.fact?.({kind:"session",id});
+        },
         /** `never`: it did not open. `unknown`: CCC lost sight of it, perhaps before it opened. */
         close(id: string, end: "closed" | "never" | "unknown" = "closed") {
             const session = lookup(undefined, id);
@@ -364,6 +375,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const job = jobs.findIndex(item => item.id === id);
             if (job >= 0) jobs.splice(job, 1);
             session.phase = end === "unknown" ? "unknown" : "completed";
+            delete session.unconfirmed;
             leave(session);
             // Whoever asked for it hears that from the failed request, and repeating the request tries again.
             if (end === "never") sessions.splice(sessions.indexOf(session), 1);
@@ -423,6 +435,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 messages: caller && caller !== s.id ? linked(find(caller)!,s) : undefined,
                 ...(s.environment ? {environment: s.environment} : {}),
                 ...(s.unlinked ? {unlinked: true} : {}),
+                ...(s.unconfirmed ? {unconfirmed: true} : {}),
                 ...(!caller && s.origin ? {origin: s.origin} : {}),
                 ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),

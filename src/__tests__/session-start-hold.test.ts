@@ -123,3 +123,15 @@ it("settles everything exactly once, the last taken first, whatever one of them 
         hold.take({});
     })).rejects.toThrow("after the request was sent");
 });
+
+it("says that a start is unclear before it says what became of it", async () => {
+    for (const found of [session,undefined]) {
+        const order: string[] = [];
+        await expect(Hold.during(async hold => {
+            hold.take({unclear:() => order.push("unclear"),opened:() => order.push("opened"),never:() => order.push("never")});
+            return Hold.hand(hold,async () => { throw new Error("no answer"); },() => true,async () => found);
+        })).rejects.toThrow("no answer");
+        expect(order[0]).toBe("unclear");
+        await vi.waitFor(() => expect(order).toEqual(["unclear",found ? "opened" : "never"]));
+    }
+});

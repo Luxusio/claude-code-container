@@ -62,6 +62,8 @@ async function become(entry: string, folder?: string) {
         }
         let port = 0;
         const agents = work.coordinate(project,jobs,saved,() => port);
+        // The earlier server may have ended before it knew whether they opened. The owner tells it below.
+        for (const s of agents.registry.saved()) if (s.phase === "open" && s.request) agents.registry.doubt(s.id);
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
         if (known !== undefined) await listen(known).catch(async () => {
@@ -70,7 +72,9 @@ async function become(entry: string, folder?: string) {
         });
         else await listen(0);
         port = (agents.server.address() as {port: number}).port;
-        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session,end.known ? "closed" : "unknown"); });
+        const watch = (session: string) => void jobs.ended(session,() => agents.registry.confirm(session)).then(end => {
+            if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
+        });
         hosts.set(project,{coordinator:agents,port,root,watch,project});
         agents.save();
         // Terminals that ended while no server ran are closed now.

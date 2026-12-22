@@ -42,6 +42,8 @@ export interface Session extends Beginning {
     answered?: boolean;
     /** In memory only. */
     subagents?: Subagent[];
+    /** Nobody confirmed yet that its terminal opened. In memory only: the next server asks the terminal owner itself. */
+    unconfirmed?: true;
     /** Runs one task and ends, in a process of the terminal owner. Otherwise it is a terminal the user can open. */
     job?: boolean;
     /** Lets a repeated request find its child instead of starting another. */
@@ -54,7 +56,7 @@ export interface Session extends Beginning {
     prompted?: number;
 }
 /** What survives a server. Task and result texts are left out on purpose. */
-export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
+export type SavedSession = Omit<Session, "result" | "answered" | "subagents" | "unconfirmed">;
 
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do.
  *  `not-saved` is the exception: what the request takes back applies already. */

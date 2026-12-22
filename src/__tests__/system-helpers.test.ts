@@ -205,7 +205,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
         // Without an answer the terminal may exist.
         code = "unconfirmed";
         await expect(start()).rejects.toMatchObject({code});
-        expect((await sessions.list(id)).sessions).toMatchObject([{state:"running"}]);
+        expect((await sessions.list(id)).sessions).toMatchObject([{state:"unknown"}]);
     } finally { agents.shutdown(); }
 });
 

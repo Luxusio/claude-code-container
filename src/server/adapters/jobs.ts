@@ -12,12 +12,14 @@ const code = (error: unknown) => error instanceof TerminalError ? error.code : u
 
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
 export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void) {
-    /** Waits for the process. Undefined: this server is closing and the next one takes over. */
-    async function ended(id: string): Promise<{exitCode?: number; known: boolean} | undefined> {
-        for (;;) {
+    /** Waits for the process. Undefined: this server is closing and the next one takes over.
+     *  `runs` hears at once, and then again and again, that the owner has it. */
+    async function ended(id: string, runs?: () => void): Promise<{exitCode?: number; known: boolean} | undefined> {
+        for (let wait = runs ? 0 : 20000;; wait = 20000) {
             try {
-                const {state,exitCode} = await owner.call("settled",{project,id,wait:20000});
+                const {state,exitCode} = await owner.call("settled",{project,id,wait});
                 if (state !== "running") return {exitCode,known:state === "exited"};
+                runs?.();
             } catch (error) {
                 if (code(error) === "closing") return undefined;
                 if (code(error) === "not-found" || code(error) === "owner-absent") return {known:false};
