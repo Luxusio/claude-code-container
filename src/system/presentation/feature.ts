@@ -2,6 +2,7 @@ import { release as systemRelease } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
+import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import { installation, readiness, serverProcess } from "../adapters/installation.js";
@@ -103,7 +104,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             }),
             /** The same request ID answers the same way, also from the next server. */
             systemRestart:action(z.strictObject({requestId:z.uuid()}),({requestId}) =>
-                operations.run(requestId,"systemRestart",async () => { await update.restart(); return {id:server.id}; })),
+                operations.run(requestId,"systemRestart",async () => { await update.restart(); return {id:server.id}; },nobodyCanTell)),
             systemStop:action(z.strictObject({}),() => { setTimeout(server.end,300); }),
             systemLogin:action(z.strictObject({on:z.boolean()}),async ({on}) => {
                 if (!login) throw new ServerError("unsupported","이 운영체제에서는 아직 지원하지 않습니다.");

@@ -15,6 +15,16 @@ export default tseslint.config(
         },
     },
     {
+        // Several codes leave it open whether something was done. The kind of the error covers all of them.
+        files: ["src/server/**/*.ts", "src/system/**/*.ts"],
+        rules: {
+            "no-restricted-syntax": ["error", ...["BinaryExpression > Literal", "SwitchCase > Literal"].map(place => ({
+                selector: place + "[value='unconfirmed']",
+                message: 'Read the kind of the error: kind === "unsure".',
+            }))],
+        },
+    },
+    {
         files: ["web/**/*.ts"],
         extends: [tseslint.configs.base],
         languageOptions: { parserOptions: { project: "web/tsconfig.json", tsconfigRootDir: import.meta.dirname } },

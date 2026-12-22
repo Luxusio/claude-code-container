@@ -52,7 +52,7 @@ export class TerminalError extends CccError {
 
 /** Whether a request that failed like this may have taken effect all the same: its answer was lost, or this server closed while it was on its way.
  *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
-export const mayHaveHappened = (error: unknown) => error instanceof TerminalError && (error.code === "unconfirmed" || error.code === "closing");
+export const mayHaveHappened = (error: unknown) => error instanceof CccError && error.kind === "unsure";
 
 /** State of a journaled session once the owner that wrote it is gone. */
 export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {

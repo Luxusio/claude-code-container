@@ -36,11 +36,11 @@ export const codes = {
             "git-missing",
         "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","login","login-required","not-readable",
             "not-recreated","not-saved",
-        "not-responding","offline","owner-not-started","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
+        "not-responding","offline","owner-not-started","owner-unresponsive","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
         "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused",
             "time-limit","timeout",
         "undelivered","unknown-operation","unreachable","unstage-failed","worktree-failed"],
-    unsure:["closing","interrupted","owner-unresponsive","raced","uncertain","unconfirmed","unknown-state"],
+    unsure:["closing","interrupted","raced","uncertain","unconfirmed","unknown-state"],
     defect:["bad-request","internal"],
 } as const satisfies Record<Kind, readonly string[]>;
 export type Code = typeof codes[Kind][number];

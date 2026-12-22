@@ -302,7 +302,7 @@ const folders = () => sandbox("folders: links, moves, replacement, escape and ol
     const fail = params => code("sessionStart",{...start,requestId:randomUUID(),...params});
     assert.equal(await fail({folder:"escape"}),"folder-outside");
     assert.equal(await fail({folder:"../../elsewhere"}),"folder-outside");
-    assert.equal(await fail({cwd:"/"}),"invalid");
+    assert.equal(await fail({cwd:"/"}),"bad-request");
     assert.equal(await fail({checkout:randomUUID()}),"unknown-checkout");
     assert.equal(await fail({runtime:"claude"}),"runtime-missing");
     execFileSync("mv",[root,join(home,"repo/moved")]);

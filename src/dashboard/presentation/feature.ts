@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { exportSettings, generalSettings, importedEntries, readSettingsFile, saveGeneral, type SettingsFile } from "../../home/presentation/settings.js";
+import { exportSettings, generalSettings, importedEntries, readSettingsFile, saveGeneral, settingsProblem, type SettingsFile } from "../../home/presentation/settings.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { CLI_VERSION } from "../../utils.js";
@@ -60,7 +60,7 @@ export const createDashboardFeature: FeatureFactory = context => {
                 if (rule && !rule.enabled) throw new ServerError("disabled","꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.");
                 return services.automations.start(automation,requestId);
             }),
-            settingsRead:action(z.strictObject({}),() => generalSettings()),
+            settingsRead:action(z.strictObject({}),() => ({...generalSettings(),...settingsProblem()})),
             settingsSave:action(z.strictObject({change:z.unknown(),expected:z.unknown()}),({change,expected}) => {
                 const next = parsed({...(change as object),version:2}), before = parsed({...(expected as object),version:2});
                 const {defaultTool,inbox,usage,sessions} = before;

@@ -54,7 +54,7 @@ export function delegation(ports: DelegationPorts) {
         // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
         const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
         const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
-        if (work && known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        if (known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         if (environment === "docker") checkAgentFolder(checkout.path,cwd);
         const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
         return {environment,profile,checkout,cwd,folder,others,inherited:from?.checkout !== undefined} as const;

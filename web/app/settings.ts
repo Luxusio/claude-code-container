@@ -64,7 +64,12 @@ function general(root: HTMLElement, app: App): Panel {
         try {
             const stored = await app.request<Settings>("pageSettings");
             fill(stored,shown);
-            controls.disabled = false;
+            // The file cannot be written either until the user repairs it.
+            controls.disabled = stored.problem !== undefined;
+            if (stored.problem) {
+                last = undefined;
+                return say(stored.problem);
+            }
             if (!shown) return;
             if (last && fields[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);
