@@ -1,17 +1,18 @@
 import { z } from "zod";
 import { exportSettings, generalSettings, importedEntries, readSettingsFile, saveGeneral, settingsProblem, type SettingsFile } from "../../home/presentation/settings.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { CLI_VERSION } from "../../utils.js";
 import { dashboardQueries } from "../adapters/queries.js";
 import { documentStore } from "../adapters/store.js";
 import { createDocuments } from "../application/index.js";
-import { builtinWidgets, maximumText, queries, type Known, type WidgetInfo } from "../domain/index.js";
+import { builtinWidgets, queries, type Known, type WidgetInfo } from "../domain/index.js";
 
 const kind = {kind:z.enum(["dashboard","layout"])};
 const target = {...kind,id:z.string().min(1).max(64)};
 const base = {base:z.int().nonnegative()};
-const doc = z.unknown().refine(value => JSON.stringify(value ?? null).length <= maximumText,"Too large");
+/** Users write it in the code view. What is wrong with it, also its size, is told by the check of the documents. */
+const doc = z.unknown();
 
 export const createDashboardFeature: FeatureFactory = context => {
     const {services,events,projects} = context;
@@ -41,17 +42,20 @@ export const createDashboardFeature: FeatureFactory = context => {
         ...(usage ? {usage} : {}),...(sessions ? {sessions} : {})});
     return {
         actions:{
-            dashboardList:action(z.strictObject(kind),({kind}) => documents.list(kind)),
-            dashboardCheck:action(z.strictObject({...kind,doc,imported:z.boolean().optional()}),({kind,doc,imported}) => ({problems:documents.check(kind,doc,imported)})),
+            dashboardList:reading(z.strictObject(kind),({kind}) => documents.list(kind)),
+            dashboardCheck:reading(z.strictObject({...kind,doc,imported:z.boolean().optional()}),({kind,doc,imported}) => ({problems:documents.check(kind,doc,imported)})),
             /** `base` is the revision the change started from. An older one is answered with `changed` and the difference. */
             dashboardSave:action(z.strictObject({...target,...base,doc}),({kind,id,base,doc}) => documents.save(kind,id,base,doc)),
             dashboardRemove:action(z.strictObject({...target,...base}),({kind,id,base}) => documents.remove(kind,id,base)),
             dashboardSelect:action(z.strictObject(target),({kind,id}) => documents.select(kind,id)),
             /** What a dashboard may contain on this computer. */
-            dashboardCatalog:action(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name})),
+            dashboardCatalog:reading(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name})),
                 panels:(services.extensions?.list("panels") ?? []).filter(p => (p.extension as {revision?: string}).revision).map(({id,title}) => ({id,title}))})),
-            dashboardQuery:action(z.strictObject({query:z.enum(queries),project:z.uuid().optional(),limit:z.int().min(1).max(100).optional()}),
-                ({query:name,project,limit = 20}) => query({query:name,project,limit})),
+            dashboardQuery:reading(z.strictObject({query:z.enum(queries),project:z.uuid().optional(),limit:z.int().min(1).max(100).optional()}),
+                async ({query:name,project,limit = 20}) => {
+                    const answer = await query({query:name,project,limit});
+                    return name === "usage" ? {...answer,warningPercent:generalSettings().usage.warningPercent} : answer;
+                }),
             /** The user pressed an action button. The server decides what the rule may do. */
             dashboardStart:action(z.strictObject({automation:z.string().min(1).max(200),requestId:z.uuid()}),async ({automation,requestId}) => {
                 if (!services.automations) throw new ServerError("unavailable","자동화 기능을 사용할 수 없습니다.");
@@ -60,7 +64,7 @@ export const createDashboardFeature: FeatureFactory = context => {
                 if (rule && !rule.enabled) throw new ServerError("disabled","꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.");
                 return services.automations.start(automation,requestId);
             }),
-            settingsRead:action(z.strictObject({}),() => ({...generalSettings(),...settingsProblem()})),
+            settingsRead:reading(z.strictObject({}),() => ({...generalSettings(),...settingsProblem()})),
             settingsSave:action(z.strictObject({change:z.unknown(),expected:z.unknown()}),({change,expected}) => {
                 const next = parsed({...(change as object),version:2}), before = parsed({...(expected as object),version:2});
                 const {defaultTool,inbox,usage,sessions} = before;
@@ -69,14 +73,14 @@ export const createDashboardFeature: FeatureFactory = context => {
                 return generalSettings();
             }),
             /** Without `only`, everything the user saved. */
-            settingsExport:action(z.strictObject({only:z.strictObject(target).optional()}),({only}) => {
+            settingsExport:reading(z.strictObject({only:z.strictObject(target).optional()}),({only}) => {
                 if (!only) return exportSettings(documents.saved());
                 const item = documents.list(only.kind).items.find(i => i.id === only.id);
                 if (!item) throw new ServerError("not-found","삭제된 화면입니다. 목록을 새로 고치세요.");
                 return exportSettings([{kind:only.kind,doc:item.doc}],false);
             }),
             /** Reads the file and compares. It stores, starts and installs nothing. */
-            settingsReview:action(z.strictObject({file:z.unknown()}),({file}) => {
+            settingsReview:reading(z.strictObject({file:z.unknown()}),({file}) => {
                 const content = parsed(file);
                 return {general:{current:generalSettings(),incoming:generalOf(content)},documents:documents.review(importedEntries(content))};
             }),

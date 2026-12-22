@@ -1,4 +1,4 @@
-# 대시보드, 화면 배치, Graph, Inbox
+# 대시보드, 화면 배치, 세션 관계, Inbox
 
 [설계](../architecture/DESIGN__dashboard-git.md)와 [기능 연결 규약](../architecture/GUIDE__feature-contract.md)의 구현 설명이다.
 
@@ -26,11 +26,11 @@
 
 ## 설정 파일
 
-파일 내보내기와 가져오기는 계정 및 설정의 `설정 파일`에 있다. 화면 하나만 옮길 때는 대시보드 화면의 내보내기를 쓴다. `기본 설정`은 값 네 개를 화면에서 바꾸는 곳이다. 열거나 검토할 때마다 저장된 값을 다시 읽고, 사용자가 고친 항목만 그대로 둔다.
+파일 내보내기와 가져오기는 계정 및 설정의 `설정 파일`에 있다. 화면 하나만 옮길 때는 대시보드 화면의 더보기 메뉴에 있는 내보내기를 쓴다. 가져오기, 복제, 삭제도 그 메뉴에 있다. `기본 설정`은 값 네 개를 화면에서 바꾸는 곳이다. 열거나 검토할 때마다 저장된 값을 다시 읽고, 사용자가 고친 항목만 그대로 둔다.
 
 `version: 2`는 기본 도구, Inbox 표시, 프로젝트·세션 목록 갱신 주기, 잔여량 경고에 `dashboards`와 `layouts`를 더한다. 모든 항목은 선택 사항이다. `version: 1`도 읽는다. 내보낼 때 토큰, 환경 변수, 로컬 경로로 보이는 값을 빼고 빠진 위치를 알린다. 이름은 대소문자나 구분 기호 없이 붙여 써도 찾는다. Basic 인증 값과 웹훅 주소도 뺀다. 이름과 형태로 판별하므로 임의의 이름에 적은 비밀번호까지 찾아내지는 못한다. 내보낼 때마다 공유하기 전에 파일을 확인하라고 알린다. 저장할 수 있는 화면(종류별 50개, 화면마다 65,536자)은 한 파일로 다시 가져올 수 있다. 가져오기 전에 새 화면의 위젯, 실행할 자동화, 패널과 미리보기를 보여 준다. 가져오기는 검토한 `revision`이 그대로일 때 한 번에 적용한다. Extension 설치와 자동화 실행은 하지 않는다.
 
-## Graph
+## 세션 관계
 
 세션 ID마다 노드 하나를 둔다. 여러 저장소를 쓰는 세션도 노드 하나에서 작업 사본 여러 개로 연결한다. 관계는 생성, 통신, 작업 사본으로 나눈다. 통신은 에이전트가 실제로 메시지를 보낸 사이를 뜻하며 부모와 자식도 포함한다. 연결만 하고 주고받은 기록이 없으면 흐린 선과 "메시지 연결됨"으로 구분한다. 선은 저장된 메시지의 상태에서 만들므로 서버를 다시 시작해도 남는다. 사용자가 보낸 메시지와 CCC의 알림은 넣지 않는다.
 
@@ -72,8 +72,11 @@ npx vitest run src/__tests__/inbox-delivery.test.ts src/__tests__/dashboard-docu
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-panels.mjs
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-failures.mjs
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-page.mjs
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-changes.mjs
 ```
 
 브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, Jira, 세션 200개는 대역이다. `dashboard-failures.mjs`는 실제 자동화와 Git 기능을 사용한다. `dashboard-panels.mjs`의 실행 버튼 검사는 응답 유실을 만들기 위해 대역을 쓴다. `dashboard-page.mjs`는 대역 없이 빌드한 페이지를 열어 Git 패널을 연 전후의 모양을 1440px과 700px에서 비교한다. 이어서 창을 좁히거나 넓히고 좁은 창에서 새로고침해도 패널 크기와 변경이 남는지 확인한다.
+
+`dashboard-changes.mjs`는 빌드한 페이지에서 프로젝트 보관과 복원, 스크롤한 세션 관계의 갱신, 조회와 배치 저장의 실패를 검사한다. 세션 40개와 실패 응답은 대역이다.
 
 이 영역의 CSS 클래스는 모두 `dash-`로 시작한다. 한 페이지에 모든 패널의 스타일이 함께 있으므로 `web-styles.test.ts`가 두 영역이 같은 클래스를 정의하는지 검사한다. `div .bar`처럼 요소로만 감싼 클래스도 겹친 것으로 본다.

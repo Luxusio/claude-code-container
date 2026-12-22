@@ -68,8 +68,13 @@ const lines = (...values: [string,string | undefined][]) => values.filter(([,val
 
 const cancelled = (error: unknown) => error instanceof RequestError ? error.code === "aborted" : error instanceof DOMException && error.name === "AbortError";
 
-/** The only place that turns a failure into words. Nothing for what the user cancelled. */
-export function explain(error: unknown): Explained | undefined {
+/** The only place that turns a failure into words. Nothing for what the user cancelled.
+ *  `about` comes before the text of every kind. */
+export function explain(error: unknown, about = ""): Explained | undefined {
+    const shown = describe(error);
+    return shown && about ? {...shown,text:about + " " + shown.text} : shown;
+}
+function describe(error: unknown): Explained | undefined {
     if (cancelled(error)) return undefined;
     if (!(error instanceof RequestError)) {
         const {incident,at,name,places} = defectOf(error);

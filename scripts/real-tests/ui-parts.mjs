@@ -59,11 +59,14 @@ try {
     assert.equal(await focused(),"취소","the safe answer has the focus");
     await shot(page,"confirm-open");
     await page.keyboard.press("Escape");
+    // The focus returns with an event a moment after the dialog is gone.
+    await page.waitForFunction(() => !document.querySelector("dialog") && document.activeElement !== document.body);
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
 
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
+    await page.waitForFunction(() => document.activeElement.closest("[role=menu]"));
     assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("ArrowDown"); assert.match(await focused(),/마지막 폴더입니다/);
     await page.keyboard.press("Enter");

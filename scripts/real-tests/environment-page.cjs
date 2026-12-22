@@ -88,7 +88,7 @@ sandbox(async t => {
     await page.locator("#settings").click();
     const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
     for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
-    for (const title of ["대시보드","Inbox","자동화","Graph"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    for (const title of ["대시보드","Inbox","자동화","세션 관계"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section("environments").click();
     await panel.getByText("컨테이너 없음").waitFor();
