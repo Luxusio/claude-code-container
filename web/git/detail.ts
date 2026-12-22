@@ -11,7 +11,8 @@ export class Detail {
     private shown: Chosen | undefined;
     /** A chosen commit is still being read. */
     private awaited = false;
-    private loads = 0;
+    /** Number of the last choice. What was read for an earlier one is dropped. */
+    private choices = 0;
     private timer = 0;
     private readonly head = h("div",{class:"git-head git-line"});
     private readonly box = h("div",{class:"git-detail"});
@@ -23,6 +24,7 @@ export class Detail {
     /** The list of commits calls this. Moving with the keys only loads the commit where the user stops. */
     choose(sha: string | undefined, other: string | undefined, keys: boolean) {
         clearTimeout(this.timer);
+        this.choices++;
         // Now, because the user may be somewhere else when the answer comes.
         this.git.showTab("graph");
         this.awaited = sha !== undefined;
@@ -34,6 +36,17 @@ export class Detail {
         };
         if (keys) this.timer = window.setTimeout(go,150); else go();
     }
+    /** A commit was chosen elsewhere. It is read as soon as the history was, if nothing else was chosen by then: the answer tells. */
+    expect(sha: string) {
+        clearTimeout(this.timer);
+        this.awaited = true;
+        return this.chosen(sha);
+    }
+    /** Tells later whether this is still the last choice, and was not left. */
+    private chosen(sha: string) {
+        const here = this.git.folder.here(), mine = ++this.choices;
+        return () => here() && mine === this.choices && this.git.history.graph.selected === sha;
+    }
     /** The user works on the changes, so a commit that is still being read must not come between. */
     leave() {
         if (!this.awaited) return;
@@ -43,9 +56,8 @@ export class Detail {
         this.git.history.graph.mark(this.shown?.picked);
     }
     async load(sha: string, other?: string, parent?: string) {
-        const here = this.git.folder.here(), mine = ++this.loads;
         // The same commit may have been chosen again since, with another one to compare or for another parent.
-        const current = () => here() && mine === this.loads && this.git.history.graph.selected === sha;
+        const here = this.git.folder.here(), current = this.chosen(sha), mine = this.choices;
         this.awaited = true;
         const read = await this.git.attempt("commit",async () => {
             const next = other ? await this.between(sha,other) : await this.one(sha,parent);
@@ -58,7 +70,7 @@ export class Detail {
             this.draw();
         },{again:() => this.load(sha,other,parent),wanted:current});
         // Cut off by hiding the panel, it is read again later.
-        if (!read && this.git.folder.visible && here() && mine === this.loads) this.awaited = false;
+        if (!read && this.git.folder.visible && here() && mine === this.choices) this.awaited = false;
     }
     private async between(from: string, to: string): Promise<Chosen> {
         return {picked:from,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};

@@ -49,6 +49,10 @@ and a notice that is already there goes as soon as the user leaves (`settle`).
 Hiding the panel cuts off every reading. `attempt` remembers those and repeats the ones that are still wanted with the next
 look at the state, which then does not read the same thing a second time.
 
+A commit that is chosen outside the graph (`locate`) is selected at once, and the next reading of the history, whatever
+caused it, finds its line or says that it is on no branch (`sought` in `graph.ts`). What the user chooses meanwhile takes
+its place. A commit without a line stays selected until the user chooses something else.
+
 A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
 folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
 

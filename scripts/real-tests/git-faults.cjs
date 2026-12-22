@@ -313,6 +313,96 @@ sandbox(async t => {
             }
             git("branch","-qD","made-meanwhile");
         },
+        async "a commit that is being looked up gives way to what the user does next"() {
+            const {git} = one;
+            for (const name of ["looked up","picked instead"]) git("commit","-q","--allow-empty","-m",name);
+            for (const next of ["pick","pick after hiding","comparison","changes"]) {
+                const answers = {}, v = await open(answers), graph = holding(), state = holding();
+                const card = v.panel.locator(".git-card",{hasText:"looked up"}).first(), detail = v.panel.locator(".git-detail");
+                const compared = v.panel.locator(".git-chosen .git-head strong",{hasText:"비교"});
+                await v.tab("기록");
+                await v.subject("picked instead").waitFor();
+                await v.panel.locator(".git-modes").getByRole("tab",{name:"복구"}).click();
+                await card.waitFor();
+                answers.gitGraph = graph.answer;
+                await card.getByRole("button",{name:"내용 보기"}).click();
+                await t.until(() => graph.waiting,"held");
+                if (next === "pick after hiding") {
+                    answers.gitStatus = state.answer;
+                    await t.hidden(v.page,true);
+                    await t.delay(300);
+                    delete answers.gitGraph;
+                    await t.hidden(v.page,false);
+                    await t.until(() => state.waiting,"state on its way");
+                }
+                if (next === "changes") {
+                    await v.tab("변경");
+                    await v.panel.locator(".git-commit textarea").focus();
+                } else if (next === "comparison") {
+                    await v.subject("picked instead").click({modifiers:["ControlOrMeta"]});
+                    await compared.waitFor();
+                } else {
+                    await v.subject("picked instead").click();
+                    await detail.getByText("picked instead").waitFor();
+                }
+                const before = v.count("gitCommitDetail"), read = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitGraph");
+                delete answers.gitGraph;
+                delete answers.gitStatus;
+                graph.go();
+                state.go();
+                await read;
+                await t.delay(1500);
+                assert.equal(v.count("gitCommitDetail"),before,next);
+                if (next === "comparison") assert(await compared.isVisible(),next);
+                else if (next !== "changes") {
+                    assert(await detail.getByText("picked instead").isVisible(),next);
+                    const line = v.panel.locator('.git-graph [aria-selected="true"]');
+                    assert.match(await line.textContent(),/picked instead/,next);
+                }
+                await v.context.close();
+            }
+        },
+        async "a commit on no branch keeps its details and its explanation when the branches change meanwhile"() {
+            const {git} = one;
+            git("switch","-qc","short-lived");
+            git("commit","-q","--allow-empty","-m","on no branch");
+            git("switch","-q","main");
+            git("branch","-qD","short-lived");
+            const begin = async held => {
+                const answers = {}, v = await open(answers), gate = holding();
+                await v.tab("기록");
+                await v.subject("first of one").waitFor();
+                await v.panel.locator(".git-modes").getByRole("tab",{name:"복구"}).click();
+                answers[held] = gate.answer;
+                await v.panel.locator(".git-card",{hasText:"on no branch"}).first().getByRole("button",{name:"내용 보기"}).click();
+                await t.until(() => gate.waiting,"held");
+                return {v,answers,gate,detail:v.panel.locator(".git-detail",{hasText:"on no branch"}),
+                    explained:v.notice.getByText("이 커밋은 어느 브랜치에도 없어")};
+            };
+            const looked = await begin("gitGraph"), states = looked.v.count("gitStatus");
+            git("branch","made-meanwhile");
+            await t.until(() => looked.v.count("gitStatus") >= states + 2,"later states",patience);
+            looked.gate.go();
+            await looked.detail.waitFor({timeout:15000});
+            await looked.explained.waitFor({timeout:5000});
+            await looked.v.context.close();
+            // Only the details are cut off, and they come back later than the new graph.
+            const cut = await begin("gitCommitDetail"), {v,answers} = cut, late = holding();
+            await cut.explained.waitFor();
+            await t.hidden(v.page,true);
+            await t.delay(300);
+            git("branch","another-one");
+            answers.gitCommitDetail = late.answer;
+            cut.gate.go();
+            const read = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitGraph");
+            await t.hidden(v.page,false);
+            await read;
+            await t.until(() => late.waiting,"asked for the details again");
+            await t.delay(500);
+            late.go();
+            await cut.detail.waitFor({timeout:5000});
+            git("branch","-qD","made-meanwhile","another-one");
+        },
         async "the notice of a failed reading goes when the user leaves what it was for"() {
             const search = breaking(), last = breaking(), answers = {gitSearch:search.answer}, v = await open(answers);
             const again = v.notice.getByRole("button",{name:"다시 시도"}), field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});

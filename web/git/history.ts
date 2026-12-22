@@ -32,6 +32,7 @@ export class History {
             load:wanted => git.folder.read<GraphPage>("gitGraph",wanted),
             attempt:git.attempt,
             replaced:() => void this.reload(),
+            absent:() => git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
             menu:(row,at) => this.commitMenu(row,at),
         });
@@ -65,21 +66,19 @@ export class History {
     look(moved: boolean, resumed: ReadonlySet<string>) {
         const {mode,recovery,points} = this;
         return Promise.all([
-            !resumed.has("graph") && (moved || this.missed) && this.reload(undefined,{repeat:!moved}),
+            !resumed.has("graph") && (moved || this.missed) && this.reload({repeat:!moved}),
             !resumed.has("moves") && mode === "recovery" && (moved || recovery.missing) && recovery.load(!moved),
             !resumed.has("points") && mode === "points" && (moved || points.missing) && points.load(!moved),
         ]);
     }
-    async reload(locate?: string, options: Omit<Reading,"about"> = {}) {
+    private async reload({repeat,wanted}: Pick<Reading,"repeat" | "wanted"> = {}) {
         const here = this.git.folder.here();
-        let page: GraphPage | undefined;
         this.missed = false;
         const read = await this.git.attempt("graph",async () => {
-            page = await this.graph.reload(locate,!!locate);
+            const page = await this.graph.reload();
             this.search.title = page?.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
-        },{again:() => this.reload(locate),...options});
+        },{again:() => this.reload({wanted}),repeat,wanted});
         if (here()) this.missed = !read;
-        return page;
     }
     private find() {
         const words = this.search.value.trim();
@@ -98,11 +97,11 @@ export class History {
         this.show("graph");
         this.git.showTab("graph");
         if (this.graph.scope === "head") this.setScope("all");
-        const page = await this.reload(sha,{again:() => this.locate(sha),wanted:this.inView});
-        this.graph.selected = sha;
-        if (page && page.at === undefined)
-            this.git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요.");
-        await this.git.detail.load(sha);
+        this.graph.seek(sha);
+        // Whatever the user chooses from now on takes its place.
+        const chosen = this.git.detail.expect(sha);
+        await this.reload({wanted:() => this.inView() && chosen()});
+        if (chosen()) await this.git.detail.load(sha);
     }
     /** From the commits to the present changes. */
     toChanges() {

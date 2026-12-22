@@ -33,6 +33,8 @@ export interface GraphHost {
     attempt: Git["attempt"];
     /** The server was replaced and the history moved on. */
     replaced(): void;
+    /** The commit that was sought is on no line. */
+    absent(): void;
 }
 /** The history as one long list. Pages are loaded when they come into view and dropped again later. */
 export class GraphView {
@@ -47,6 +49,8 @@ export class GraphView {
     private lanes = 1;
     private other: string | undefined;
     selected: string | undefined;
+    /** The selected commit was chosen elsewhere, and its line is not known yet. Any reading of the history finds it. */
+    private sought = false;
     changes = 0;
     scope: "all" | "head" = "all";
     constructor(private readonly host: GraphHost) {}
@@ -67,8 +71,8 @@ export class GraphView {
         event.preventDefault();
     }
     /** Reads the history again. The selected commit and the place in the list stay. */
-    async reload(wanted?: string, center = false) {
-        const mine = ++this.generation, top = this.body.scrollTop, held = this.graph, locate = wanted ?? this.selected;
+    async reload() {
+        const mine = ++this.generation, top = this.body.scrollTop, held = this.graph, locate = this.selected;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
         if (mine !== this.generation) return;
         const {list} = this, offset = locate && held && first.at !== undefined ? (first.at + 1 - list.at) * list.height : 0;
@@ -78,21 +82,21 @@ export class GraphView {
         this.loading.clear();
         list.reset(this.total + 1);
         // The user went on to something else while this was being read.
-        if (!wanted && this.selected !== locate) return first;
-        if (first.at === undefined) {
-            if (locate) this.selected = undefined;
-            this.redraw();
-            return first;
-        }
-        list.at = first.at + 1;
-        this.selected = locate;
-        if (center || !held) list.show(list.at,true); else this.body.scrollTop = top + offset;
+        if (this.selected !== locate) return first;
+        const {sought} = this;
+        this.sought = false;
+        // A commit without a line stays selected: its details are shown or on their way.
+        if (first.at !== undefined) {
+            list.at = first.at + 1;
+            if (sought || !held) list.show(list.at,true); else this.body.scrollTop = top + offset;
+        } else if (sought) this.host.absent();
         this.redraw();
         return first;
     }
     clear() {
         this.generation++;
         this.graph = this.selected = this.other = undefined;
+        this.sought = false;
         this.total = 0;
         this.lanes = 1;
         this.pages.clear();
@@ -109,7 +113,13 @@ export class GraphView {
     mark(sha: string | undefined) {
         this.selected = sha;
         this.other = undefined;
+        this.sought = false;
         this.redraw();
+    }
+    /** Selects a commit that was chosen elsewhere. The next reading brings it into view. */
+    seek(sha: string) {
+        this.mark(sha);
+        this.sought = true;
     }
     /** Brings the current line into view. */
     reveal() { this.list.show(this.list.at); }
@@ -146,6 +156,7 @@ export class GraphView {
         const sha = i ? this.get(i - 1)?.sha : undefined;
         // A line that is still being loaded is nothing to choose yet.
         if (i && !sha) return this.redraw();
+        this.sought = false;
         if (compare && sha && this.selected && this.selected !== sha) this.other = sha;
         else {
             this.selected = sha;
