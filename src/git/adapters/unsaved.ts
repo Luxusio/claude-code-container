@@ -89,6 +89,6 @@ export async function protect(repo: Repository, all: Target[], kept?: (path: str
 }
 
 export async function hidden(repo: Repository, by?: "all" | "reset") {
-    const ask: Read = (args,input) => text(repo,args,{input,limit:256 * 1024 * 1024,timeout:60000});
+    const ask: Read = args => text(repo,args,{limit:256 * 1024 * 1024,timeout:60000});
     return hiddenEdits(ask,repo.cwd,await entries(ask),by);
 }

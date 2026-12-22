@@ -42,7 +42,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError, hostSocketAllowed } from "./container-restart-guidance.js";
 import {
     getProjectId,
     projectPathsEquivalent,
@@ -793,7 +793,7 @@ const containerSocketAccess = createContainerSocketAccess({
  * up the group; processes already running keep theirs. Returned failures warn; thrown failures propagate.
  */
 export function ensureContainerManagerSocketAccess(containerName: string): void {
-    if (process.env.CCC_DOCKER_SOCKET === "1") containerSocketAccess.run(containerName);
+    if (hostSocketAllowed()) containerSocketAccess.run(containerName);
 }
 
 /** Test hook: forget that the one-time warning was printed. */
@@ -1725,7 +1725,7 @@ function startProjectContainerLocked(
     }
 
     const debug = !!process.env.DEBUG;
-    const managerSocket = process.env.CCC_DOCKER_SOCKET === "1";
+    const managerSocket = hostSocketAllowed();
     const profileTargets = new Set(["/home/ccc/.claude", "/home/ccc/.codex", "/home/ccc/.gemini", "/home/ccc/.claude.json"]);
     const credentialMounts = getAllCredentialMounts().filter(mount =>
         !prepared.omitProfiles || !profileTargets.has(mount.containerDir)).map((mount) => {

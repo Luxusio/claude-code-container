@@ -41,7 +41,7 @@ export function assertPrivateDirectory(directory: string) {
 }
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
-        mkdirSync(cccHome(),{recursive:true});
+        mkdirSync(cccHome(),{recursive:true,mode:0o700});
         mkdirSync(dirname(directory),{recursive:true,mode:0o700});
         mkdirSync(directory,{recursive:true,mode:0o700});
         if (process.platform !== "win32" && !lstatSync(directory).isSymbolicLink()) chmodSync(directory,0o700);
@@ -111,7 +111,7 @@ const sign = (name: "terminals" | "server") => join(runDir(),name + ".alive.json
 export function showLife(name: "terminals" | "server", value: OwnerDescriptor["identity"]) {
     try { if (JSON.stringify(readPrivate(sign(name),65536)) === JSON.stringify(value)) return; }
     catch { /* Replace it. */ }
-    mkdirSync(cccHome(),{recursive:true});
+    mkdirSync(cccHome(),{recursive:true,mode:0o700});
     mkdirSync(runDir(),{recursive:true,mode:0o700});
     writeJsonFileAtomically(sign(name),value);
 }
