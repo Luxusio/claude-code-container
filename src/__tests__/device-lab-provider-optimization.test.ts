@@ -123,7 +123,7 @@ describe("provider discovery is shared only inside one inventory operation", () 
 
 
 describe("broker-first backend discovery over the MCP wire", () => {
-    it("does not probe unused local providers, while detail and explicit direct mode opt into them", { timeout: 30000 }, async () => {
+    it("does not probe unused local providers, while detail and explicit direct mode opt into them", async () => {
         const env: Record<string, string> = {};
         let log = "";
         const context = await createDeviceLabMcpTestContext({ env, setupHome(home) {
@@ -160,7 +160,7 @@ describe("broker-first backend discovery over the MCP wire", () => {
         } finally { await cleanupDeviceLabMcpTestContext(context); }
     });
 
-    it.each(["direct", "detailed-broker"])("%s catalog refreshes executables each call and preserves physical-device availability", { timeout: 30000 }, async (route) => {
+    it.each(["direct", "detailed-broker"])("%s catalog refreshes executables each call and preserves physical-device availability", async (route) => {
         const env: Record<string, string> = {};
         let statePath = "";
         const context = await createDeviceLabMcpTestContext({ env, setupHome(home) {

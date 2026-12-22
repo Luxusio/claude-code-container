@@ -1416,17 +1416,17 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         writeFileSync(native, [
             'const fs = require("node:fs");',
             `process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(join(f.home, "native-signaled"))}, "unsafe"));`,
-// The shell waits for this process. It lives until its identity was shown as changed, and a little longer for the refusal.
-            `const shown = ${JSON.stringify(join(f.home, "probe-count-"))} + process.pid, end = Date.now() + ${waitLimit};`,
-            'const seen = () => { try { return Number(fs.readFileSync(shown, "utf8")) > 1; } catch { return false; } };',
-            'const life = setInterval(() => { if (seen() || Date.now() > end) { clearInterval(life); setTimeout(() => {}, 1000); } }, 20);',
             `fs.writeFileSync(${JSON.stringify(join(f.home, "ready"))}, "ready");`,
+            // It must still run when the owner looks at it, so it ends only after the owner has.
+            `const end = Date.now() + ${waitLimit};`,
+            `setInterval(() => { if (Date.now() > end || !fs.existsSync(${JSON.stringify(f.home)}) || fs.existsSync(${JSON.stringify(join(f.home, "owner-ended"))})) process.exit(); }, 20);`,
         ].join("\n"));
         const held = f.start(probe(remoteLifecycleShell(name, `${shellEscapeArg(process.execPath)} ${shellEscapeArg(native)}; printf late > ${shellEscapeArg(f.effect)}`)));
         await waitForFile(join(f.home, "ready"));
         writeFileSync(join(f.home, "change-proof"), "change");
         process.kill(held.child.pid!, "SIGTERM");
         const result = await held.completed;
+        writeFileSync(join(f.home, "owner-ended"), "");
         expect([74, 79]).toContain(result.code);
         expect(existsSync(join(f.home, "native-signaled"))).toBe(false);
         expect(existsSync(join(f.root, "remote-runtime", `lifecycle-${hashPath(name)}.lock`))).toBe(true);

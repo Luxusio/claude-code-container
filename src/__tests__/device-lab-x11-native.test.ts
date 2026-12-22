@@ -102,7 +102,7 @@ function lineReader(stream: Readable) {
         else queued.push(line);
     });
     return {
-        next: (timeoutMs = 5000) => queued.length ? Promise.resolve(queued.shift()!) : new Promise<string>((resolve, reject) => {
+        next: (timeoutMs = 60000) => queued.length ? Promise.resolve(queued.shift()!) : new Promise<string>((resolve, reject) => {
             const timer = setTimeout(() => { waiting = undefined; reject(new Error("owned-X11-fixture-output-timeout")); }, timeoutMs);
             waiting = line => { clearTimeout(timer); resolve(line); };
         }),

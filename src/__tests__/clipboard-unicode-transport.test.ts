@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { windowsClipboardCommand } from "../clipboard-server.js";
 
 const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
-const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 10000 }).status === 0;
+const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000 }).status === 0;
 const text = "한글 日本語 😀 café C:\\사용자\\파일.txt\r\n'quoted' $literal `backtick\n";
 const script = `$text = '${text.replaceAll("'", "''")}'; [Console]::Write($text)`;
 
@@ -18,7 +18,7 @@ describe("Windows clipboard Unicode transport", () => {
     it.skipIf(!available)("round-trips exact text after a legacy output encoding on the persistent stdin path", () => {
         const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "-"], {
             input: `[Console]::OutputEncoding = [Text.Encoding]::ASCII\n${windowsClipboardCommand(script)}\n`,
-            timeout: 10000, env: { ...process.env, TERM: "dumb" },
+            timeout: 120000, env: { ...process.env, TERM: "dumb" },
         });
         expect(result.status, result.stderr?.toString()).toBe(0);
         expect(result.stdout).toEqual(Buffer.from(text, "utf8"));

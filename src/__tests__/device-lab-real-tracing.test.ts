@@ -97,7 +97,7 @@ describe("real MCP trace matches the wire", () => {
                     errorCode: error, expectedInputError: error } as any);
             }
             writeFileSync(fixtureFile, `export async function run(){globalThis[Symbol.for('ccc.deviceLabRealTests.toolCalls')]=${JSON.stringify(calls)};return {status:'PASS'}}`);
-            const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/real-tests/run.ts"), "--json-summary-file", output, fixtureFile], { encoding: "utf8", timeout: 30000 });
+            const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/real-tests/run.ts"), "--json-summary-file", output, fixtureFile], { encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             const coverage = JSON.parse(readFileSync(output, "utf8")).toolCoverage;
             expect(coverage.argumentSchemaFailureRecords).toHaveLength(2);

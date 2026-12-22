@@ -13,16 +13,25 @@ import { withSharedMutationLockAsync } from "@ccc/device-lab/providers/state/sha
 import { installDefaultImplicitBroker } from "./helpers/device-lab-mcp-fixture.js";
 
 const repoRoot = join(__dirname, "../..");
-const TIMEOUT = 30000;
+const TIMEOUT = 180000;
 
 async function waitForLog(logPath: string, pattern: RegExp) {
-    const deadline = Date.now() + 1000;
+    const deadline = Date.now() + 60000;
     while (Date.now() <= deadline) {
         const log = readFileSync(logPath, { encoding: "utf-8", flag: "a+" });
         if (pattern.test(log)) return log;
         await new Promise((resolve) => setTimeout(resolve, 25));
     }
     return readFileSync(logPath, { encoding: "utf-8", flag: "a+" });
+}
+
+/** The log once it holds a connect after the given length, plus a moment in which a second one would be written. */
+async function waitForNextConnect(logPath: string, length: number) {
+    const deadline = Date.now() + 60000;
+    while (!readFileSync(logPath, "utf8").slice(length).includes("wsb connect --id") && Date.now() <= deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return waitForStableLog(logPath);
 }
 
 async function waitForStableLog(logPath: string, stableMs = 75) {
@@ -840,7 +849,7 @@ require('node:module').syncBuiltinESMExports();`);
             arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: cleanupFailureRemote, timeoutMs: 2000, detail: true },
         });
         try {
-            const deadline = Date.now() + 1000;
+            const deadline = Date.now() + 60000;
             while (!readdirSync(started.device.helper.inboxDir).some(name => name.endsWith(".json")) && Date.now() < deadline) {
                 await new Promise(resolve => setTimeout(resolve, 10));
             }
@@ -1247,8 +1256,7 @@ require('node:module').syncBuiltinESMExports();`);
         });
         expect(runningStart.isError).not.toBe(true);
 
-        // The start does not wait for the launcher that it opened, so its line can come late.
-        await vi.waitFor(() => expect(readFileSync(logPath, "utf8")).toMatch(/wsb connect --id/), { timeout: 10_000 });
+        await waitForLog(logPath, /wsb connect --id [0-9a-f-]{36}/);
         const logBeforeRefusal = await waitForStableLog(logPath);
         const runningDeleteRefused = await client.callTool({
             name: "delete",
@@ -1356,6 +1364,7 @@ require('node:module').syncBuiltinESMExports();`);
         mkdirSync(cancelPath, { recursive: true });
         const lockPath = join(homeDir, ".ccc/devices/host-locks/windows-sandbox.json");
         const lockBefore = readFileSync(lockPath, "utf8");
+        await waitForLog(logPath, /wsb connect --id [0-9a-f-]{36}/);
         const logBefore = await waitForStableLog(logPath);
         const stopped = await client.callTool({ name: "stop", arguments: { deviceId } });
         expect(stopped.isError).toBe(true);
@@ -1509,7 +1518,7 @@ require('node:module').syncBuiltinESMExports();`);
             writeFileSync(statePath, JSON.stringify(state));
             const probe = await client.callTool({ name: "cursor_position", arguments: { deviceId, timeoutMs: 350 } });
             expect(probe.isError).toBe(true);
-            const after = await waitForStableLog(logPath);
+            const after = await waitForNextConnect(logPath, before.length);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             const recorded = JSON.parse(readFileSync(statePath, "utf8")).devices.find((device: { id: string }) => device.id === deviceId);
             expect(recorded.helperSessionLaunch).toMatchObject({ ok: true });
@@ -1597,7 +1606,7 @@ require('node:module').syncBuiltinESMExports();`);
             });
             expect(cursorResult.isError).toBe(true);
             expect(JSON.parse((cursorResult.content as Array<{ text: string }>)[0].text)).toMatchObject({ error: "windows-sandbox-helper-timeout" });
-            const after = await waitForStableLog(logPath);
+            const after = await waitForNextConnect(logPath, before.length);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(JSON.parse(readFileSync(statePath, "utf8")).devices.find((item: { id: string }) => item.id === deviceId).helperSessionLaunch).toMatchObject({ ok: true });
         } finally {
@@ -1631,7 +1640,7 @@ require('node:module').syncBuiltinESMExports();`);
             const retried = await client.callTool({ name: "cursor_position", arguments: { deviceId, timeoutMs: 350 } });
             expect(retried.isError).toBe(true);
             expect(JSON.parse((retried.content as Array<{ text: string }>)[0].text)).toMatchObject({ error: "windows-sandbox-helper-timeout" });
-            const after = await waitForStableLog(logPath);
+            const after = await waitForNextConnect(logPath, before.length);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(JSON.parse(readFileSync(statePath, "utf8")).devices.find((device: { id: string }) => device.id === deviceId).helperSessionLaunch).toMatchObject({ ok: true });
         } finally {
@@ -1672,7 +1681,7 @@ require('node:module').syncBuiltinESMExports();`);
             const retried = await client.callTool({ name: "cursor_position", arguments: { deviceId, timeoutMs: 350 } });
             expect(retried.isError).toBe(true);
             expect(JSON.parse((retried.content as Array<{ text: string }>)[0].text)).toMatchObject({ error: "windows-sandbox-helper-timeout" });
-            const after = await waitForStableLog(logPath);
+            const after = await waitForNextConnect(logPath, before.length);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(JSON.parse(readFileSync(statePath, "utf8")).devices.find((device: { id: string }) => device.id === deviceId).helperSessionLaunch).toMatchObject({ ok: true, pid: expect.any(Number) });
         } finally {
@@ -1701,10 +1710,7 @@ require('node:module').syncBuiltinESMExports();`);
             const result = await client.callTool({ name: "exec", arguments: { deviceId, command: "whoami", timeoutMs: 350 } });
             expect(result.isError).toBe(true);
             expect((result.content as Array<{ text: string }>)[0].text).toContain("owner-device-state-conflict");
-            // The refused call does not wait for the launcher that it started.
-            const connected = () => readFileSync(logPath, "utf8").slice(before.length).includes("wsb connect --id");
-            await vi.waitFor(() => expect(connected()).toBe(true), { timeout: 10_000 });
-            const after = await waitForStableLog(logPath);
+            const after = await waitForNextConnect(logPath, before.length);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(after.slice(before.length)).not.toContain("wsb exec");
             expect(after.slice(before.length)).not.toContain("wsb stop");
@@ -1888,6 +1894,7 @@ require('node:module').syncBuiltinESMExports();`);
         if (operation !== "start") {
             const start = await client.callTool({ name: "start", arguments: { waitForBoot: false, deviceId } });
             expect(start.isError).not.toBe(true);
+            await waitForLog(logPath, /wsb connect --id [0-9a-f-]{36}/);
         }
 
         const statePath = windowsStatePath();

@@ -212,7 +212,7 @@ it.each(["", "-1", "4294967295", "2001; touch /tmp/unsafe"])("rejects unsafe or 
 
 describe.skipIf(process.platform !== "linux")("pinned Codex directory ACL", () => {
     const undefinedId = 0xffffffff;
-    const runPython = (script: string, ...args: string[]) => realProcess.spawnSync("python3", ["-c", script, ...args], { encoding: "utf8", timeout: 3000 });
+    const runPython = (script: string, ...args: string[]) => realProcess.spawnSync("python3", ["-c", script, ...args], { encoding: "utf8", timeout: 120000 });
     const grant = (prefix = "", uid = "2001") => runPython(`${prefix}\n${CODEX_CONFIG_DIRECTORY_ACL.replace("/home/ccc/.codex", configDir)}`, uid);
     const acl = (path = configDir) => {
         const result = runPython(`import errno, json, os, struct, sys

@@ -267,7 +267,7 @@ if(mode==='policy'){
         expect(observations.every(value => value.claim === first.child.pid)).toBe(true);
         const reused = await start("ensure").result; expect(reused.code, reused.stderr).toBe(0);
         expect(JSON.parse(reused.stdout.trim())).toEqual(selection); expect(trace()).toEqual(observations);
-    }, 20_000);
+    });
 
     it("concurrent current-generation requests preserve a live legacy service, session and stopped-container bind", async () => {
         const legacy = start("legacy"); await new Promise<void>(resolve => legacy.child.once("message", () => resolve()));
@@ -295,7 +295,7 @@ if(mode==='policy'){
         expect(JSON.parse((await http(selections[0], "/health")).body)).toMatchObject({valid: true, version: generation});
         expect(existsSync(join(root, "legacy-shutdown"))).toBe(false);
         expect(privateRunFiles()).toEqual([`clipboard.${generation}.port`, "clipboard.port", "locks"].sort());
-    }, 30_000);
+    });
 
     it.each(["ancestor-bind", "missing-current-path-bind", "pending-history", "unknown-inventory"] as const)("a fresh generation retains the %s veto beside a live legacy service", async veto => {
         const legacy = start("legacy"); await new Promise<void>(resolve => legacy.child.once("message", () => resolve()));
@@ -313,7 +313,7 @@ if(mode==='policy'){
         expect(privateRunFiles()).toEqual(["clipboard.port"]);
         expect((await http(previous, "/health")).status).toBe(200);
         expect(existsSync(join(root, "legacy-shutdown"))).toBe(false);
-    }, 20_000);
+    });
 
     it("cannot publish between creation's held guard and final inventory", async () => {
         const owner = start("hold");
@@ -324,7 +324,7 @@ if(mode==='policy'){
         owner.child.send({release: true}); expect((await owner.result).code).toBe(0);
         const result = await waiter.result; expect(result.code, result.stderr).toBe(0);
         published.push(JSON.parse(result.stdout.trim())); expect(readRecord()).toEqual(published[0]);
-    }, 20_000);
+    });
 
     it("excludes only the exact current requester's receipt, never a basename, displaced inode or foreign owner", async () => {
         const result = await start("sessions").result; expect(result.code, result.stderr).toBe(0);
@@ -341,7 +341,7 @@ if(mode==='policy'){
         expect(result.code, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout.trim())).toEqual(state === "current" ? selected : null);
         expect(readFileSync(portFile, "utf8")).toBe(bytes);
-    }, 20_000);
+    });
 
     it.each(["inode", "token", "history"] as const)("rejects %s replacement during an authenticated selection health observation", async replacement => {
         const peer = start("validation-peer"); await new Promise<void>(resolve => peer.child.once("message", () => resolve()));
@@ -359,7 +359,7 @@ if(mode==='policy'){
         const result = await validating.result; expect(result.code, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout.trim())).toBeNull();
         expect(readFileSync(target, "utf8")).toBe(bytes); expect(statSync(target).ino).toBe(inode);
-    }, 20_000);
+    });
 
     it("an actual child rejects a queued published receipt after its monotonic deadline before the timer callback", async () => {
         const result = await start("child-expiry").result; expect(result.code, result.stderr).toBe(0);
@@ -367,7 +367,7 @@ if(mode==='policy'){
         expect(outcome.issued).toBeTruthy(); expect(outcome.committed).toBe(false); expect(outcome.result.code).toBe(0);
         expect(outcome.bytes).toBe(outcome.issued.bytes); expect(outcome.inode).toBe(outcome.issued.inode);
         expect(readFileSync(portFile, "utf8")).toBe(outcome.issued.bytes);
-    }, 20_000);
+    });
 
     it("an actual child rejects a complete receipt from a different generation without modifying it", async () => {
         const result = await start("child-wrong-generation").result; expect(result.code, result.stderr).toBe(0);
@@ -376,7 +376,7 @@ if(mode==='policy'){
         expect(outcome.committed).toBe(false); expect(outcome.bytes).toBe(outcome.issued.bytes); expect(outcome.inode).toBe(outcome.issued.inode);
         expect(existsSync(currentPortFile)).toBe(false);
         expect(readFileSync(outcome.issued.path, "utf8")).toBe(outcome.issued.bytes);
-    }, 20_000);
+    });
 
     it.each(["pending", "incomplete", "unreachable"] as const)("refuses first publication for %s authority", async mode => {
         if (mode === "pending") expect((await start("pending").result).code).toBe(0);
@@ -386,12 +386,12 @@ if(mode==='policy'){
         expect(JSON.parse(result.stdout.trim())).toBeNull(); expect(existsSync(portFile)).toBe(false);
         expect(existsSync(currentPortFile)).toBe(false); expect(daemons).toEqual([]);
         expect(privateRunFiles()).toEqual([]);
-    }, 20_000);
+    });
     it.each(["retired-v1:1234:broken", `retired-v1:1234:${"a".repeat(32)}\n`, `retired-v2:1234:${"a".repeat(32)}`])("never treats an unknown or partial terminal record as restart authority: %s", async bytes => {
         mkdirSync(join(home, ".ccc", "run"), {mode: 0o700}); writeFileSync(currentPortFile, bytes, {mode: 0o600});
         const result = await start("ensure").result; expect(result.code, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout.trim())).toBeNull(); expect(readFileSync(currentPortFile, "utf8")).toBe(bytes); expect(daemons).toEqual([]);
-    }, 20_000);
+    });
 
     it.each(["disconnect", "timeout"] as const)("a precommit parent %s cannot leave a late child publication or retirement marker", async failure => {
         const parent = start(`precommit-${failure}`);
@@ -406,7 +406,7 @@ if(mode==='policy'){
         await new Promise(resolve => setTimeout(resolve, 100));
         expect(existsSync(currentPortFile)).toBe(false);
         if (failure === "timeout") expect(privateRunFiles()).toEqual([]);
-    }, 20_000);
+    });
 
     it("refuses a foreign successor at final generation publication and removes only its own staging file", async () => {
         const parent = start("precommit-successor");
@@ -418,7 +418,7 @@ if(mode==='policy'){
         expect(readFileSync(currentPortFile, "utf8")).toBe(bytes); expect(statSync(currentPortFile).ino).toBe(inode);
         await eventually(() => startToken(daemons[0].pid) !== daemons[0].startToken, "uncommitted child relinquishment after publication refusal");
         expect(privateRunFiles()).toEqual([`clipboard.${generation}.port`]);
-    }, 20_000);
+    });
 
     it("stopped background containers veto last-session retirement without any live session record", async () => {
         const started = await start("ensure").result; expect(started.code, started.stderr).toBe(0);
@@ -428,7 +428,7 @@ if(mode==='policy'){
         const stopped = await start("stop").result; expect(stopped.code, stopped.stderr).toBe(0);
         expect(readFileSync(currentPortFile, "utf8")).toBe(before); expect((await http(record, "/health")).status).toBe(200);
         expect(trace().some(value => value.args[0] === "inspect")).toBe(true);
-    }, 20_000);
+    });
 
     it("normal orphan settlement marks and restarts on the same held port-file inode", async () => {
         const started = await start("ensure").result; expect(started.code, started.stderr).toBe(0);
@@ -440,7 +440,7 @@ if(mode==='policy'){
         const next: RecordValue = JSON.parse(restarted.stdout.trim()); published.push(next);
         expect(next.portFile).toBe(record.portFile); expect(next.token).not.toBe(record.token);
         expect(fstatSync(descriptor).ino).toBe(inode); expect(readFileSync(currentPortFile, "utf8")).toBe(`${next.port}:${next.token}`);
-    }, 40_000);
+    });
 
     it("a terminal marker fsync failure rejects the actual upgrade request before any replacement daemon starts", async () => {
         const peer = start("settlement-peer"); await new Promise<void>(resolve => peer.child.once("message", () => resolve()));
@@ -460,7 +460,7 @@ if(mode==='policy'){
         expect(successor.token).not.toBe(original.token); expect(successor.portFile).toBe(currentPortFile);
         expect(statSync(currentPortFile).ino).toBe(inode); expect(readFileSync(currentPortFile, "utf8")).toBe(`${successor.port}:${successor.token}`);
         expect(readFileSync(join(root, "terminal-attempts.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
-    }, 20_000);
+    });
 
     it("an actual orphan consumes its terminal writer once after fsync failure and closes the exact daemon", async () => {
         const started = await start("ensure", true).result; expect(started.code, started.stderr).toBe(0);
@@ -488,7 +488,7 @@ if(mode==='policy'){
         // The qualified process has ceased, so it cannot retry against this
         // complete record or acquire authority over a future publication.
         expect(readFileSync(join(root, "terminal-attempts.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
-    }, 40_000);
+    });
 
     it("an orphan consumes only its original publication receipt and preserves a same-byte successor inode", async () => {
         const started = await start("ensure").result; expect(started.code, started.stderr).toBe(0);
@@ -500,7 +500,7 @@ if(mode==='policy'){
         await eventually(() => startToken(daemon.pid) !== daemon.startToken, "orphan original receipt consumption", 30_000);
         expect(readFileSync(currentPortFile, "utf8")).toBe(bytes); expect(statSync(currentPortFile).ino).toBe(successor);
         expect(fstatSync(descriptor).ino).toBe(original); expect(readFileSync(descriptor, "utf8")).toBe(bytes);
-    }, 40_000);
+    });
 
     it("keeps a legacy late-unlink writer unchanged while admitting a separate current generation", async () => {
         const legacy = start("legacy"); await new Promise<void>(resolve => legacy.child.once("message", () => resolve()));
@@ -511,5 +511,5 @@ if(mode==='policy'){
         expect(readFileSync(portFile, "utf8")).toBe(before);
         expect(existsSync(join(root, "legacy-shutdown"))).toBe(false); expect(daemons).toHaveLength(1);
         expect((await http(record, "/health")).status).toBe(200);
-    }, 20_000);
+    });
 });

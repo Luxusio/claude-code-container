@@ -2312,7 +2312,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
             ]));
             const result = spawnSync(interpreter, [
                 "-NoLogo", "-NoProfile", "-NonInteractive", "-File", scriptPath,
-            ], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+            ], { encoding: "utf8", windowsHide: true, timeout: 120000 });
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
             expect(result.stdout.trim()).toBe(expected);
@@ -2396,7 +2396,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
             ]));
             const result = spawnSync(interpreter, [
                 "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", loaderPath,
-            ], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+            ], { encoding: "utf8", windowsHide: true, timeout: 120000 });
             expect(result.error, result.stderr).toBeUndefined();
             if (variant === "valid") {
                 expect(result.status, result.stderr).toBe(0);
@@ -2480,7 +2480,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
             writeFileSync(loaderPath, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(script, "utf16le")]));
             const result = spawnSync(interpreter, [
                 "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", loaderPath,
-            ], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+            ], { encoding: "utf8", windowsHide: true, timeout: 120000 });
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
             if (variant === "before-loader" || variant === "during-read") {
@@ -2548,7 +2548,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
         ].join(";");
         const interpreter = process.platform === "win32" ? "powershell.exe" : "pwsh";
         const availability = spawnSync(interpreter, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
-            encoding: "utf8", windowsHide: true, timeout: 5_000,
+            encoding: "utf8", windowsHide: true, timeout: 120000,
         });
         if ((availability.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
             context.skip("PowerShell interpreter unavailable for generated handoff fixture");
@@ -2557,7 +2557,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
         expect(availability.status, availability.stderr || String(availability.error || "")).toBe(0);
         const result = spawnSync(interpreter, [
             "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script,
-        ], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+        ], { encoding: "utf8", windowsHide: true, timeout: 120000 });
         if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
             context.skip();
             return;
@@ -2672,7 +2672,7 @@ try {
             cwd: process.cwd(),
             encoding: "utf8",
             windowsHide: true,
-            timeout: 5_000,
+            timeout: 120000,
         });
 
         expect(result.status, result.stderr).toBe(0);

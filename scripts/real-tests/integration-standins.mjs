@@ -1,12 +1,12 @@
 // Loopback stand-ins of Jira (Cloud and Data Center), GitHub and GitLab. Only the requests CCC uses.
 // `endless`: the service always announces another page. With `fresh` each page brings a new issue.
-// `faults` holds one-time misbehaviour: {match, status, headers, body, delay, lose}. `lose` carries out the request and drops the answer.
+// `faults` holds one-time misbehaviour: {match, status, headers, body, delay, until, lose}. `until` is a promise that the answer waits for. `lose` carries out the request and drops the answer.
 import { once } from "node:events";
 import { createServer } from "node:http";
 
 /**
  * @typedef {{method: string, path: string, query: URLSearchParams, body: any}} Seen
- * @typedef {{match: string, status?: number, headers?: Record<string, string>, body?: unknown, delay?: number, lose?: boolean}} Fault
+ * @typedef {{match: string, status?: number, headers?: Record<string, string>, body?: unknown, delay?: number, until?: Promise<unknown>, lose?: boolean}} Fault
  * @typedef {{url: string, server: import("node:http").Server, close(): void, requests: Seen[], faults: Fault[], endless?: boolean}} Service
  * @typedef {{key: string, title?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[]}} JiraIssue
  * @typedef {{number: number, title: string, repository: string, [field: string]: unknown}} GithubIssue
@@ -25,6 +25,7 @@ async function serve(handle, accepts) {
         const at = state.faults.findIndex(f => (req.method + " " + url.pathname).includes(f.match));
         const fault = at < 0 ? undefined : state.faults.splice(at,1)[0];
         if (fault?.delay) await new Promise(done => setTimeout(done,fault.delay));
+        await fault?.until;
         if (fault?.status) return send(fault.status,fault.body ?? {},fault.headers);
         if (!accepts(req.headers)) return send(401,{message:"secret details of the refusal"});
         if (fault?.lose) { handle({method:req.method,path:url.pathname,query:url.searchParams,body,origin:state.url},() => undefined); return req.socket.destroy(); }

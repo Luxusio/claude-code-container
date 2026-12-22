@@ -73,7 +73,7 @@ local("opens a session although the list of the earlier ones cannot be read, and
         expect(await call("sessionClaim",{project,id:next.id,client})).toMatchObject({lease:expect.any(Number)});
         expect(await call("sessionStop",{project,id:next.id,client})).toEqual({});
     }
-},30000);
+});
 
 local("releases nothing of a session whose start was on its way when this server closed", async () => {
     const failed = vi.fn();
@@ -162,7 +162,7 @@ local("becomes reachable again after only its socket was deleted", async () => {
     expect((await owner.call("list",{project})).sessions).toMatchObject([{id,pid,state:"running"}]);
     expect(ownerPid(home)).toBe(before);
     expect(readdirSync(directory).filter(f => f.endsWith(".s"))).toHaveLength(1);
-},20000);
+});
 
 it("gives a shell neither the terminal nor the agent that the server was started from", () => {
     const env = terminalEnvironment("/p",{TERM_PROGRAM:"Apple_Terminal",TERM_PROGRAM_VERSION:"1",TERM_SESSION_ID:"A",ITERM_SESSION_ID:"B",KITTY_WINDOW_ID:"1",

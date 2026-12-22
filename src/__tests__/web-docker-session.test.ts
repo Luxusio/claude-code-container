@@ -64,7 +64,7 @@ it("asks again for the protection of a shell that already runs, and names it", a
     expect(claim).toHaveBeenCalledTimes(2);
 });
 
-it("leaves nothing in the lists when an agent finds no room, however often it is tried", {timeout:20000}, async () => {
+it("leaves nothing in the lists when an agent finds no room, however often it is tried", async () => {
     mkdirSync(join(home,"app"));
     const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, answer = {code:"history-full" as "history-full" | "limit" | "unconfirmed"};
     let finish = (_ok: boolean, _result: string) => {};
@@ -101,7 +101,7 @@ it("leaves nothing in the lists when an agent finds no room, however often it is
         await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
         expect((await sessions.list(project)).sessions).toHaveLength(2);
         suspended = false;
-        await vi.waitFor(async () => expect(await sessions.list(project)).toEqual(before),{timeout:9000});
+        await vi.waitFor(async () => expect(await sessions.list(project)).toEqual(before));
         expect(host.watch).not.toHaveBeenCalled();
         expect(failed).toHaveBeenCalledTimes(301);
     } finally { agents.shutdown(); }

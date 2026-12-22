@@ -238,7 +238,7 @@ describe("non-destructive Codex launch", () => {
             const scriptIndex = args.indexOf("-e");
             if (scriptIndex >= 0) {
                 return spawnSync(process.execPath, ["-e", args[scriptIndex + 1]], {
-                    encoding: "utf8", timeout: 5000,
+                    encoding: "utf8", timeout: 120000,
                     env: { ...process.env, HOME: home, CODEX_HOME: selectedHome },
                 });
             }
@@ -394,7 +394,7 @@ describe("one-session fallback for a positively broken daemon installation", () 
         const files = [join(home, "history.jsonl"), join(current, "preserve-package-data"), join(home, "app-server-control", "app-server-control.sock")];
         for (const file of files) writeFileSync(file, "retain original bytes\n");
         const mock = vi.fn((_runtime: string, args: string[]) => {
-            if (args[prefix.length] === "node") return spawnSync(process.execPath, args.slice(prefix.length + 1), { encoding: "utf8", timeout: 5000, env: { ...process.env, CODEX_HOME: home } });
+            if (args[prefix.length] === "node") return spawnSync(process.execPath, args.slice(prefix.length + 1), { encoding: "utf8", timeout: 120000, env: { ...process.env, CODEX_HOME: home } });
             if (args.includes("start")) return args.includes("--help") ? probe(0, startHelp) : missingStart();
             return probe(0, fallbackHelp);
         });

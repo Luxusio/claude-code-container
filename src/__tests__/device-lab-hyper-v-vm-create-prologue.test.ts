@@ -202,7 +202,7 @@ describe("reading incomplete prologue cleanup", () => {
 
 
 const aclPowerShell = process.platform === "win32" ? "powershell.exe" : "pwsh";
-const hasAclPowerShell = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 5000 }).status === 0;
+const hasAclPowerShell = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000 }).status === 0;
 
 it.skipIf(!hasAclPowerShell).each(["S-1-5-18", "S-1-5-32-544", "S-1-5-21-111-222-333-1001"])("prologue grants each distinct SID once when run as %s", (currentSid) => {
     const script = scriptOf();
@@ -224,7 +224,7 @@ it.skipIf(!hasAclPowerShell).each(["S-1-5-18", "S-1-5-32-544", "S-1-5-21-111-222
         `try { ${countCheck} } catch { $RejectedExtra = $true }`,
         "@{ installed=$Installed; rejectedExtra=$RejectedExtra } | ConvertTo-Json -Compress",
     ].join("\n");
-    const result = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(program, "utf16le").toString("base64")], { encoding: "utf8", timeout: 10000 });
+    const result = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(program, "utf16le").toString("base64")], { encoding: "utf8", timeout: 120000 });
     expect(result.status, result.stderr).toBe(0);
     const observation = JSON.parse(result.stdout);
     expect(observation.installed).toEqual([...new Set([currentSid, "S-1-5-18", "S-1-5-32-544"])].sort());

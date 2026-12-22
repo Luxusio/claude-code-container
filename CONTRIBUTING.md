@@ -268,6 +268,10 @@ Each `npm test` invocation saves script-test, build and Vitest output in a uniqu
 `vitest.json` and metadata. Results are ignored by Git and retained without
 automatic deletion.
 
+`node scripts/test-regression.mjs` runs everything except the tests that build
+container images, in parts and away from your own CCC, Claude and Codex folders, and
+prints one short summary. See [the complete safe regression](doc/verification/GUIDE__complete-regression.md).
+
 See [saved test results](doc/verification/GUIDE__test-results.md) for failure and
 interruption handling, focused commands and Mac host evidence requirements.
 

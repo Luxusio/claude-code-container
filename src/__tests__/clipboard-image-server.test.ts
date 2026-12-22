@@ -202,7 +202,7 @@ describe.each(["windows", "darwin"] as const)("real HTTP %s native image reads",
         expect(text.status).toBe(200); expect(text.body.toString()).toBe(state.text);
         expect(absentImage.status).toBe(204); expect(absentImage.body.length).toBe(0); expect(absentCodex).toBeNull();
         expect(textTargets.body.toString()).not.toContain("image/png");
-    }, 15_000);
+    });
 
     it("isolates concurrent target checks and image consumers on one persistent helper", async () => {
         await start(platform);
@@ -245,7 +245,7 @@ describe.each(["windows", "darwin"] as const)("real HTTP %s native image reads",
         expect((await get("targets")).status).toBe(503);
         fault = null;
         expect((await get("image/png")).body).toEqual(png);
-    }, 15000);
+    });
 
     it("bounds retry when clipboard sequence changes during every snapshot", async () => {
         await start(platform);
@@ -443,9 +443,9 @@ int main(void) {
   }
 }
 `, {mode: 0o600});
-        const compiled = nativeProcesses.spawnSync("/usr/bin/clang", ["-fobjc-arc", "-framework", "Cocoa", witness, "-o", executable], {encoding: "utf8", timeout: 30_000});
+        const compiled = nativeProcesses.spawnSync("/usr/bin/clang", ["-fobjc-arc", "-framework", "Cocoa", witness, "-o", executable], {encoding: "utf8", timeout: 120000});
         expect(compiled.error).toBeUndefined(); expect(compiled.status, compiled.stderr).toBe(0);
-        const result = nativeProcesses.spawnSync(executable, [], {encoding: "utf8", timeout: 10_000});
+        const result = nativeProcesses.spawnSync(executable, [], {encoding: "utf8", timeout: 120000});
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         const observed: {valid: boolean; pngBytes: number; tiffBytes: number} = JSON.parse(result.stdout.trim());
         expect(observed.valid).toBe(true); expect(observed.pngBytes).toBeGreaterThan(0); expect(observed.tiffBytes).toBeGreaterThan(0);
@@ -492,9 +492,9 @@ int main(int argc, const char *argv[]) {
   }
 }
 `, {mode: 0o600});
-        const compiled = nativeProcesses.spawnSync("/usr/bin/clang", ["-fobjc-arc", "-framework", "Cocoa", witness, "-o", executable], {encoding: "utf8", timeout: 30_000});
+        const compiled = nativeProcesses.spawnSync("/usr/bin/clang", ["-fobjc-arc", "-framework", "Cocoa", witness, "-o", executable], {encoding: "utf8", timeout: 120000});
         expect(compiled.error).toBeUndefined(); expect(compiled.status, compiled.stderr).toBe(0);
-        const result = nativeProcesses.spawnSync(executable, [inputPath, imagePath], {encoding: "utf8", timeout: 10_000});
+        const result = nativeProcesses.spawnSync(executable, [inputPath, imagePath], {encoding: "utf8", timeout: 120000});
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         const lines = result.stdout.trim().split(/\r?\n/);
         expect(lines).toHaveLength(2); expect(lines[1]).toBe(marker);

@@ -35,7 +35,7 @@ vi.mock("../../workspace/application/multi-creation.js", async () => {
 import { createWorkspace, getWorkspacePath } from "../../worktree.js";
 
 function git(repository: string, ...args: string[]): string {
-    const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 15_000, windowsHide: true });
+    const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 120000, windowsHide: true });
     expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
     return result.stdout.trim();
 }
@@ -53,7 +53,7 @@ function thrown(run: () => unknown): Error {
     throw new Error("Expected operation to throw");
 }
 function branchExists(source: string, branch: string): boolean {
-    const result = spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: source, encoding: "utf8", timeout: 15_000, windowsHide: true });
+    const result = spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: source, encoding: "utf8", timeout: 120000, windowsHide: true });
     expect(result.error).toBeUndefined(); expect([0, 1]).toContain(result.status);
     return result.status === 0;
 }

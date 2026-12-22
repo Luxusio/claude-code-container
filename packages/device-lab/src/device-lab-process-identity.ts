@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "child_process";
+import { execFile, spawnSync, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { promises as fs, readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, hiddenWindowsPowerShellArgs, windowsStartTokenExpression } from "./windows-system-powershell.js";
@@ -186,6 +186,28 @@ export async function withOwnFactsAsync(identity: DeviceRuntimeProcessIdentity |
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
+type OwnChild = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "once">;
+const ownChildren = new Map<number, { child: OwnChild; identity: DeviceRuntimeProcessIdentity }>();
+
+/** Keeps what was recorded about a child of this process until it exits. A launcher such as
+ *  `env` or `xcrun` runs the final program in its own place: same process, other command line. */
+export function rememberOwnChild(child: OwnChild, identity: DeviceRuntimeProcessIdentity): void {
+    if (child.pid !== identity.pid) return;
+    const entry = { child, identity };
+    ownChildren.set(identity.pid, entry);
+    child.once("exit", () => {
+        if (ownChildren.get(identity.pid) === entry) ownChildren.delete(identity.pid);
+    });
+}
+
+/** The system gives the PID of a child to no other process before its parent has seen the exit. */
+function isOwnChildAfterLauncher(expected: unknown, current: DeviceRuntimeProcessIdentity): boolean {
+    const entry = ownChildren.get(current.pid);
+    if (!entry || entry.child.exitCode !== null || entry.child.signalCode !== null) return false;
+    return entry.identity.startToken === current.startToken
+        && deviceRuntimeProcessIdentityMatches(entry.identity, expected);
+}
+
 /** Second look before a recorded process is taken for a different one. */
 function secondLook(expected: unknown, pid: number, facts: string | undefined): "same" | "different" | "unknown" {
     const record = expected as Partial<DeviceRuntimeProcessIdentity> | null;
@@ -319,7 +341,7 @@ function classifyCurrentIdentity(
 ): DeviceRuntimeProcessObservation | null {
     const hasTime = processIdentityProbeTimeoutMs(remainingMs) > 0;
     if (current) {
-        let matches = deviceRuntimeProcessIdentityMatches(expected, current);
+        let matches = deviceRuntimeProcessIdentityMatches(expected, current) || isOwnChildAfterLauncher(expected, current);
         if (!matches && recordedFacts(expected)) {
             const look = secondLook(expected, current.pid, stableProcessFacts(current.pid, remainingMs));
             // Not having looked is not proof of a different process.

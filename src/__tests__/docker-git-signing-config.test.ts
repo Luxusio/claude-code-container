@@ -225,7 +225,7 @@ describe.skipIf(!canRunCredentialCopy)("container SSH credential copy", () => {
     }
 
     const canElevate = process.platform !== "win32" && process.getuid?.() !== 0
-        && spawnSync("sudo", ["-n", "true"], { stdio: "ignore", timeout: 5000 }).status === 0;
+        && spawnSync("sudo", ["-n", "true"], { stdio: "ignore", timeout: 120000 }).status === 0;
 
     it.skipIf(!canElevate)("copies a private host key across a UID boundary without changing host permissions", () => {
         const root = makeRoot();

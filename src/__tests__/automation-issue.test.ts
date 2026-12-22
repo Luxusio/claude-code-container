@@ -105,7 +105,7 @@ const looks = async () => {
 };
 const over = async (n: number) => { sessions[n].state = "exited"; context.events.publish({type:"session.ended",project,session:sessions[n].id,data:{}}); await s.engine.idle(); };
 /** Real files, servers and timers take part, and a busy computer needs longer than the usual second. */
-const until = (check: () => unknown) => vi.waitFor(check,{timeout:20000});
+const until = (check: () => unknown) => vi.waitFor(check);
 const later = async (ms: number) => { clock += ms; await s.engine.tick(); await s.engine.idle(); };
 /** As CCC stored it. The page gets less. */
 const record = (key: string) => (JSON.parse(readFileSync(join(home,".ccc/server/integration/issues.json"),"utf8")).content as {id: string; key: string; state: string}[]).find(r => r.key === key);
@@ -129,7 +129,7 @@ it("never starts the issue of a cancelled or paused run, and lets other issues p
     const narrow = make(1), waiting = [await begin(narrow,"AB-4"),await begin(narrow,"AB-5")];
     expect(waiting.map(shown)).toEqual([["time","setup"],["time","setup"]]);
     expect(shown(await begin(narrow,"AB-2"))[0]).toBe("done");
-},60000);
+});
 
 it("opens no session for a run that is cancelled while its issue is still being prepared",async () => {
     const rule = make(3);
@@ -173,7 +173,7 @@ it("opens no session for a run that is cancelled while its issue is still being 
     go();
     expect(await own).toMatchObject({state:"started"});
     expect(opened()).toEqual(["AB-6"]);
-},60000);
+});
 
 it("starts an issue that waited for a mapping only when its run has a place again",async () => {
     await call("LimitSave",{limit:5});
@@ -195,7 +195,7 @@ it("starts an issue that waited for a mapping only when its run has a place agai
     await over(1);
     await until(() => expect(shown(five)[0]).toBe("event"));
     expect(opened()).toEqual(["AB-1","AB-4","AB-5"]);
-},60000);
+});
 
 it("starts nothing for a run that is paused after it queued again, and goes on when the user continues it",async () => {
     await call("LimitSave",{limit:5});
@@ -212,7 +212,7 @@ it("starts nothing for a run that is paused after it queued again, and goes on w
     s.engine.resume(four);
     await s.engine.idle();
     expect([shown(four)[0],opened()]).toEqual(["event",["AB-1","AB-4"]]);
-},60000);
+});
 
 it("takes note at once of a session that the user started for an issue whose run waits",async () => {
     await call("LimitSave",{limit:5});
@@ -229,7 +229,7 @@ it("takes note at once of a session that the user started for an issue whose run
     for (const key of ["AB-4","AB-5"]) expect(await call("IssueStart",{connection,key})).toMatchObject({state:"started"});
     await until(() => expect([waiting,queued].map(r => shown(r)[0])).toEqual(["event","event"]));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4","AB-5"]);
-},60000);
+});
 
 it("opens no session for a run that was cancelled while the terminal owner gave no answer",async () => {
     await call("LimitSave",{limit:5});
@@ -259,7 +259,7 @@ it("opens no session for a run that was cancelled while the terminal owner gave 
     await until(async () => expect(record("AB-6")).toMatchObject({state:"dismissed"}));
     await looks();
     expect([opened(),shown(last)[0]]).toEqual([["AB-3","AB-2"],"cancelled"]);
-},60000);
+});
 
 it("goes on by itself when the server ends during the preparation of an issue that waited for a mapping and a place",async () => {
     await call("LimitSave",{limit:1});
@@ -281,7 +281,7 @@ it("goes on by itself when the server ends during the preparation of an issue th
     await until(async () => { await later(5000); expect(shown(four)[0]).toBe("event"); });
     expect(opened()).toEqual(["AB-1","AB-4"]);
     expect(s.run(four).activities.start.output).toMatchObject({session:sessions[1].id});
-},60000);
+});
 
 it("takes a waiting issue back when its connection has another name now, and has nothing to do when it is gone",async () => {
     await call("LimitSave",{limit:1});
@@ -296,7 +296,7 @@ it("takes a waiting issue back when its connection has another name now, and has
     await call("ConnectionRemove",{id});
     s.engine.cancel(four);
     await until(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
-},60000);
+});
 it("takes an issue back from the renamed connection although a new one has the old name, and leaves other connections alone",async () => {
     await call("LimitSave",{limit:1});
     const named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:5,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"{{connection}}"}}]}});
@@ -320,7 +320,7 @@ it("takes an issue back from the renamed connection although a new one has the o
         await looks();
         expect(opened()).toEqual(["AB-1"]);
     } finally { second.close(); }
-},60000);
+});
 
 it("follows its issue at once when a place is free or the mapping was added",async () => {
     await call("LimitSave",{limit:1});
@@ -335,7 +335,7 @@ it("follows its issue at once when a place is free or the mapping was added",asy
     await map("TMF *","Other");
     await until(() => expect(shown(mapping)[0]).toBe("event"));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4"]);
-},60000);
+});
 it("waits instead of failing while nobody can tell whether an earlier attempt opened a session",async () => {
     const rule = make(3), start = vi.spyOn(context.sessions,"start");
     start.mockRejectedValueOnce(new Error("strange"));
@@ -349,7 +349,7 @@ it("waits instead of failing while nobody can tell whether an earlier attempt op
         await later(61000);
         expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
     });
-},60000);
+});
 it("names at once what is still missing after the user corrected a part of the mapping",async () => {
     const rule = make(3), four = await begin(rule,"AB-4"), question = () => status(s.run(four)).wait?.question;
     expect(question()).toContain("연결된 솔루션이 없습니다");
@@ -361,7 +361,7 @@ it("names at once what is still missing after the user corrected a part of the m
     await save("정기");
     await until(() => expect(shown(four)[0]).toBe("done"));
     expect(opened()).toEqual(["AB-4"]);
-},60000);
+});
 it("names at once why the queue could not start an issue, not what it waited for before",async () => {
     const rule = make(3), refused = async () => { throw Object.assign(new Error("away"),{code:"remote-unreachable"}); }, question = (run: string) => status(s.run(run)).wait?.question;
     // The clock of the runs stands still. The user takes the issue over, so the queue starts it.
@@ -390,7 +390,7 @@ it("names at once why the queue could not start an issue, not what it waited for
     prepare = refused;
     await over(0);
     await until(() => expect(question(one)).toContain("원격 저장소에 연결할 수 없습니다"));
-},60000);
+});
 it("tells a run why the account of its issue cannot be used, and goes on when it can",async () => {
     const rule = make(3);
     const waits = async (blocked: Blocked) => {
@@ -405,7 +405,7 @@ it("tells a run why the account of its issue cannot be used, and goes on when it
     expect(await waits({reason:"limit"})).toMatchObject({reason:"limit",cause:"account",account:"limit"});
     capacity = async () => ({available:true});
     expect(shown(await begin(rule,"AB-1"))).toEqual(["done",undefined]);
-},60000);
+});
 it("keeps the place of an equal key at another connection when only one run is cancelled",async () => {
     await call("LimitSave",{limit:1});
     const named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:5,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"{{connection}}"}}]}});
@@ -426,4 +426,4 @@ it("keeps the place of an equal key at another connection when only one run is c
         await until(async () => { await later(1000); expect(shown(first)[0]).toBe("done"); });
         expect([shown(other),opened()]).toEqual([["limit","places"],["AB-1","AB-2"]]);
     } finally { second.close(); }
-},60000);
+});

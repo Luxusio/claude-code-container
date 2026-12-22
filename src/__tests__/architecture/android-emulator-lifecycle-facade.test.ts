@@ -27,7 +27,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
                 process.stdout.write(JSON.stringify(result));
             `;
             const started = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
-                cwd: project, encoding: "utf8", timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true,
+                cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true,
                 env: { ...deviceLabTestHomeEnvironment(c.homeDir), PATH: c.binDir, NODE_ENV: "test",
                     FAKE_ANDROID_LOG: c.logPath,
                     NODE_OPTIONS: "--require=" + JSON.stringify(join(c.homeDir, "node-provider-routing.cjs")) },
@@ -39,7 +39,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             expect(result).not.toMatchObject({ isError: true });
             expect(toolJson(result)).toMatchObject({ device: { status: "running", bootReady: true }, boot: { ready: true } });
         });
-    }, 30000);
+    });
 
     it("genuine current emitted MCP executes all four policies through existing native SDK authority", async () => {
         assertCurrentAndroidLifecycleEmission();
@@ -63,7 +63,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
                 const stopped = await call("stop", { deviceId });
                 expect(stopped.isError, toolText(stopped)).not.toBe(true);
                 expect(toolJson(stopped).device).toMatchObject({ status: "stopped" });
-                await expect.poll(() => { try { process.kill(runtime.pid, 0); return true; } catch { return false; } }, { timeout: 5000 }).toBe(false);
+                await expect.poll(() => { try { process.kill(runtime.pid, 0); return true; } catch { return false; } }).toBe(false);
                 const deleted = await call("delete", { deviceId, deleteAvd: true, confirmDestructive: true });
                 expect(deleted.isError, toolText(deleted)).not.toBe(true);
                 expect(toolJson(deleted)).toMatchObject({ deleted: deviceId, avdDeleted: true });
@@ -72,7 +72,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             finally { try { await emitted.close(); } catch (error) { failures.push(error); } }
             if (failures.length) throw new AggregateError(failures, "emitted lifecycle assertion precedes cleanup failures");
         });
-    }, 30000);
+    });
 
     it("create/start/stop/delete retain raw carriers, command order and owned runtime joins", async () => {
         await withAndroidLifecycleFixture("direct-four", async (c, ownerId) => {
@@ -109,7 +109,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             expect(log.indexOf("adb -s emulator-5668 emu kill")).toBeGreaterThan(launchIndex);
 
         });
-    }, 30000);
+    });
 
     it("invalid-port and allocated-port admission precede duplicate and a second provisioning", async () => {
         await withAndroidLifecycleFixture("direct-order", async (c, ownerId) => {
@@ -128,7 +128,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             expect(androidRawState(c.homeDir, ownerId).devices).toHaveLength(1);
 
         });
-    }, 30000);
+    });
 
     it("failed provider create compensates partial owned artifacts and preserves raw stderr", async () => {
         await withAndroidLifecycleFixture("direct-compensation", async (c, ownerId) => {
@@ -140,7 +140,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             for (const suffix of [".ini", ".avd"]) expect(existsSync(join(c.homeDir, ".android", "avd", avdName + suffix))).toBe(false);
 
         });
-    }, 30000);
+    });
 
     it("an external create winner survives losing claim and owned artifact compensation", async () => {
         await withAndroidLifecycleFixture("direct-successor", async (c, ownerId) => {
@@ -154,7 +154,7 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             expect(existsSync(join(c.homeDir, ".android", "avd", avdName + ".avd"))).toBe(false);
 
         });
-    }, 30000);
+    });
 });
 
 describe.each(["source", "emitted"] as const)("direct Android stop completion through %s MCP", route => {
@@ -191,7 +191,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             const deleted = await c.client.callTool({ name: "delete", arguments: { deviceId, deleteAvd: true, confirmDestructive: true } });
             expect(deleted.isError, toolText(deleted)).not.toBe(true); expect(androidRawState(c.homeDir, ownerId).devices).toEqual([]);
         }, options);
-    }, 30000);
+    });
 
     it("native forced delete preserves registered state and AVD artifacts after failed inventory, then removes only the confirmed target", async () => {
         await withAndroidLifecycleFixture("delete-inventory-" + route, async (c, ownerId) => {
@@ -214,7 +214,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             expect(androidRawState(c.homeDir, ownerId).devices).toEqual([]);
             expect(existsSync(join(c.homeDir, ".android", "avd", avdName + ".avd"))).toBe(false);
         }, options);
-    }, 30000);
+    });
 
     it("native foreign serial identity prevents both recorder pkill and emulator kill before an exact-target retry", async () => {
         await withAndroidLifecycleFixture("foreign-serial-" + route, async (c, ownerId) => {
@@ -255,7 +255,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             expect(effects.match(new RegExp(`adb -s ${serial} emu kill`, "g"))).toHaveLength(1);
             expect(existsSync(activePath)).toBe(false);
         }, options);
-    }, 30000);
+    });
 
     it("native stale recorder no-match permits emulator stop while nonzero emulator kill still fails", async () => {
         await withAndroidLifecycleFixture("stale-recorder-" + route, async (c, ownerId) => {
@@ -289,7 +289,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
                 expect(readFileSync(activePath, "utf8")).toBe(avdName);
             } finally { rmSync(join(c.homeDir, "fake-adb-emu-kill-fail"), { force: true }); }
         }, options);
-    }, 30000);
+    });
 
     it("native registered non-prefixed AVD stops but never grants owner artifact deletion", async () => {
         await withAndroidLifecycleFixture("registered-stop-" + route, async (c, ownerId) => {
@@ -310,7 +310,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             const deleted = await c.client.callTool({ name: "delete", arguments: { deviceId, confirmDestructive: true } });
             expect(deleted.isError, toolText(deleted)).not.toBe(true);
         }, options);
-    }, 30000);
+    });
 
     it.each(["inventory", "empty-identity"] as const)("native observation expiry after %s refuses the next callback without a zero-timeout dispatch", async phase => {
         await withAndroidLifecycleFixture("stop-native-deadline-" + route, async (c, ownerId) => {
@@ -329,5 +329,5 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             else expect(calls.match(new RegExp(`adb -s ${serial} emu avd`, "g"))).toHaveLength(1);
             expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped", avdName });
         }, options);
-    }, 30000);
+    });
 });

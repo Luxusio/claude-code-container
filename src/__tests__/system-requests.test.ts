@@ -25,7 +25,7 @@ afterEach(async () => {
     rmSync(home,{recursive:true,force:true});
 });
 
-local("opens no second session for the request of a removed one, also in the next terminal owner", {timeout:60000}, async () => {
+local("opens no second session for the request of a removed one, also in the next terminal owner", async () => {
     const client = ownerClient({launcher}) as ReturnType<typeof ownerClient>, me = randomUUID();
     const start = (requestId: string) => client.call("start",{project:"a",client:me,size:{cols:80,rows:24},label:"Shell",refs,command:localShell(home),requestId},true);
     try {

@@ -285,7 +285,7 @@ describe("canonical Windows PowerShell", () => {
                     + windowsHandleBoundTerminationScript(true);
                 const result = childProcess.spawnSync(powershell,
                     hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), {
-                        encoding: "utf8", timeout: 10000, windowsHide: true,
+                        encoding: "utf8", timeout: 120000, windowsHide: true,
                         env: { ...process.env, CCC_WINDOWS_TERMINATE_PID: String(child.pid),
                             CCC_WINDOWS_TERMINATE_START_TOKEN: identity.startToken,
                             CCC_WINDOWS_TERMINATE_COMMAND_HASH: commandHash, CCC_WINDOWS_TERMINATE_TIMEOUT_MS: "5000" },

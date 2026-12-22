@@ -48,7 +48,7 @@ beforeAll(() => {
         }
         for (const path of [join(packageRoot, "package.json"), join(packageRoot, "tsconfig.json")]) sourceFiles.set(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
     }
-}, 120000);
+});
 
 // Minimal private SDK loader. It loads only authenticated CURRENT package source paths,
 // preserves one URL per class/module, and never falls back to a compiled broker.
@@ -277,7 +277,7 @@ function executeCurrent(lens: "source" | "emitted", scenario: Scenario, expected
         else console.error(`[lifecycle fixture failure diagnostics] ${diagnostics}`);
     });
     try {
-        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 20000, maxBuffer: 2 * 1024 * 1024, env: {HOME: home, USERPROFILE: home, PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
+        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024, env: {HOME: home, USERPROFILE: home, PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
         writeFileSync(join(diagnostics, "stdout.json"), output.stdout ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "stderr.log"), output.stderr ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "metadata.json"), JSON.stringify({lens, scenario, exit: output.status, signal: output.signal, error: output.error ? String(output.error) : null, fixtureHome: home, workerSha: createHash("sha256").update(WORKER).digest("hex"), loaderSha: createHash("sha256").update(SOURCE_LOADER).digest("hex"), sourceFiles: [...sourceFiles], emittedFiles: [...emittedFiles]}, null, 2), {mode: 0o600});

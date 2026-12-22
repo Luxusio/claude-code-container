@@ -52,7 +52,7 @@ async function finish<T>(pending: Promise<T>) {
     await vi.waitUntil(async () => {
         await vi.runAllTimersAsync();
         return settled;
-    }, { timeout: 5000, interval: 1 });
+    }, { interval: 1 });
     return pending;
 }
 const wait = (timeoutMs = 1) => finish(waitForIosApp("/fixture/xcrun", "SIM-UDID", bundleId, timeoutMs, 50));

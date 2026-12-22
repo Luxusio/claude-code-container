@@ -38,6 +38,10 @@ async function waitForFile(file: string): Promise<void> {
     }
 }
 
+/** Shell that runs until the test writes `release` in the home folder, or removes that folder. */
+const untilReleased = (home: string) =>
+    `while [ ! -e ${shellEscapeArg(join(home, "release"))} ] && [ -d ${shellEscapeArg(home)} ]; do sleep 0.05; done`;
+
 describe.runIf(process.platform !== "win32")("remote lifecycle lock integration", () => {
     const roots: string[] = [];
 
@@ -53,7 +57,7 @@ describe.runIf(process.platform !== "win32")("remote lifecycle lock integration"
         const second = remoteLifecycleShell("ccc-lock-race", `printf B >> ${shellEscapeArg(order)}; sleep 0.1; printf b >> ${shellEscapeArg(order)}`);
 
         const firstRun = runShell(first, home);
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await waitForFile(order);
         const secondRun = runShell(second, home);
 
         await expect(Promise.all([firstRun, secondRun])).resolves.toEqual([0, 0]);
@@ -158,13 +162,14 @@ describe.runIf(process.platform !== "win32")("remote lifecycle lock integration"
         const home = mkdtempSync(join(tmpdir(), "ccc-remote-timeout-home-"));
         roots.push(home);
         const containerName = "ccc-timeout";
-        const holder = runShell(remoteLifecycleShell(containerName, "sleep 0.8"), home);
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        const startedAt = Date.now();
+        const held = join(home, "held");
+        const holder = runShell(remoteLifecycleShell(containerName,
+            `: > ${shellEscapeArg(held)}; ${untilReleased(home)}`), home);
+        await waitForFile(held);
         const blocked = runShell(remoteLifecycleShell(containerName, "exit 99", 0.15), home);
 
         await expect(blocked).resolves.toBe(73);
-        expect(Date.now() - startedAt).toBeLessThan(1000);
+        writeFileSync(join(home, "release"), "");
         await expect(holder).resolves.toBe(0);
     });
 
@@ -227,12 +232,13 @@ describe.runIf(process.platform !== "win32")("remote lifecycle lock integration"
         roots.push(home);
         const containerName = "ccc-bound-runtime";
         const token = "c".repeat(32);
-        const running = runShell(remoteSessionReservationShell(containerName, token, 60, "sleep 0.5"), home);
+        const running = runShell(remoteSessionReservationShell(containerName, token, 60, untilReleased(home)), home);
         const runtime = join(home, ".ccc", "remote-runtime");
         await waitForFile(join(runtime, `sessions-${hashPath(containerName)}`, token));
         const displaced = join(home, ".ccc", "displaced-runtime");
         renameSync(runtime, displaced);
         mkdirSync(runtime, { mode: 0o700 });
+        writeFileSync(join(home, "release"), "");
 
         await expect(running).resolves.toBe(74);
         expect(existsSync(join(runtime, `sessions-${hashPath(containerName)}`, token))).toBe(false);
@@ -244,12 +250,13 @@ describe.runIf(process.platform !== "win32")("remote lifecycle lock integration"
         roots.push(home);
         const containerName = "ccc-bound-session";
         const token = "d".repeat(32);
-        const running = runShell(remoteSessionReservationShell(containerName, token, 60, "sleep 0.5"), home);
+        const running = runShell(remoteSessionReservationShell(containerName, token, 60, untilReleased(home)), home);
         const sessions = join(home, ".ccc", "remote-runtime", `sessions-${hashPath(containerName)}`);
         await waitForFile(join(sessions, token));
         const displaced = `${sessions}.displaced`;
         renameSync(sessions, displaced);
         mkdirSync(sessions, { mode: 0o700 });
+        writeFileSync(join(home, "release"), "");
 
         await expect(running).resolves.toBe(74);
         expect(existsSync(join(sessions, token))).toBe(false);

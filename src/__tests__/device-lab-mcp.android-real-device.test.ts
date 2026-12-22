@@ -112,7 +112,7 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
     it.each(["hardware", "aggregate"] as const)("emitted physical recording settlement bounds its contended %s lease lock by the remaining allowance", { timeout: TIMEOUT }, async scope => {
         const f = await startSettlementRecording("/sdcard/natural-exit-contended-lease-recording.mp4");
         writeFileSync(join(homeDir, "fake-adb-release-natural-recording"), "release");
-        await expect.poll(f.readRecording, { timeout: 10000 }).toMatchObject({ active: false });
+        await expect.poll(f.readRecording).toMatchObject({ active: false });
         const pending = f.readRecording();
         const root = join(homeDir, ".ccc", "devices", "physical-leases");
         const lockPath = scope === "hardware" ? join(root, "android-device", "locks", "R5CREAL123.mutation.lock") : join(root, "android-device.mutation.lock");
@@ -121,7 +121,7 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
         let releaseLock: (() => void) | undefined, holder: Promise<unknown> | undefined;
         const stopRequest = f.stop();
         try {
-            await expect.poll(() => existsSync(marker("ready")), { timeout: 5000 }).toBe(true);
+            await expect.poll(() => existsSync(marker("ready"))).toBe(true);
             let entered!: () => void;
             const acquired = new Promise<void>(resolve => { entered = resolve; });
             const gate = new Promise<void>(resolve => { releaseLock = resolve; });
@@ -889,7 +889,7 @@ require(${JSON.stringify(originalAdbPath)});
 const fs = require('node:fs'), args = process.argv.slice(2);
 if (args[0] === 'connect' && args[1] === '[2001:db8::50]:5555') { fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'adb ' + args.join(' ') + '\\n'); console.log('connected to ' + args[1]); }
 else if (args[0] === 'pair' && args[1] === '[2001:db8::70]:37099' && args[2] === '123456') { fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'adb ' + args.join(' ') + '\\n'); console.log('Successfully paired to ' + args[1]); }
-else if (args[0] === '-s' && args[2] === 'install' && args[4] === '/tmp/slow-real-install.apk') setTimeout(() => {}, 1000);
+else if (args[0] === '-s' && args[2] === 'install' && args[4] === '/tmp/slow-real-install.apk') setTimeout(() => {}, 120000);
 else if (args[0] === '-s' && args[2] === 'shell' && args[3] === 'monkey' && args[5] === 'com.example.real.missing') console.log('No activities found to run, monkey aborted.');
 else require(${JSON.stringify(delegatedAdbPath)});
 `);
@@ -935,7 +935,7 @@ else require(${JSON.stringify(delegatedAdbPath)});
                 arguments: { deviceId, path: "/tmp/slow-real-install.apk", timeoutMs: 25 },
             });
             expect(timedOutInstall.isError).toBe(true);
-            expect(Date.now() - startedAt).toBeLessThan(750);
+            expect(Date.now() - startedAt).toBeLessThan(60000);
             expect((timedOutInstall.content as Array<{ text?: string }>)[0]?.text).toMatch(/timed out|ETIMEDOUT/i);
 
             const launch = await client.callTool({

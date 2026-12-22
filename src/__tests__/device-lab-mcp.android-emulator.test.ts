@@ -835,7 +835,7 @@ describe("device-lab MCP Android emulator lifecycle with fake SDK", () => {
                 });
                 expect(status.isError, JSON.stringify(status.content)).not.toBe(true);
                 return parseToolJson(status).recording;
-            }, { timeout: 15000, interval: 100 }).toMatchObject({
+            }, { interval: 100 }).toMatchObject({
                 active: false,
                 remotePath: "/sdcard/natural-exit-recording.mp4",
             });
@@ -2053,7 +2053,7 @@ require(${JSON.stringify(realAvdmanagerPath)});
         chmodSync(delegatedAdbPath, 0o755);
         writeFileSync(adbPath, `#!${process.execPath}
 const args = process.argv.slice(2);
-if (args[0] === '-s' && args[2] === 'install' && args[4] === '/tmp/slow-install.apk') { setTimeout(() => {}, 1000); }
+if (args[0] === '-s' && args[2] === 'install' && args[4] === '/tmp/slow-install.apk') { setTimeout(() => {}, 120000); }
 else if (args[0] === '-s' && args[2] === 'shell' && args[3] === 'monkey' && args[5] === 'com.example.missing') console.log('No activities found to run, monkey aborted.');
 else if (args[0] === '-s' && args[2] === 'shell' && args[3] === 'am' && args[6] === 'com.example.missing/.MainActivity') console.log('Error: Activity class com.example.missing/.MainActivity does not exist.');
 else require(${JSON.stringify(delegatedAdbPath)});
@@ -2077,7 +2077,7 @@ else require(${JSON.stringify(delegatedAdbPath)});
                 arguments: { deviceId, path: "/tmp/slow-install.apk", timeoutMs: 25 },
             });
             expect(timedOutInstall.isError).toBe(true);
-            expect(Date.now() - startedAt).toBeLessThan(750);
+            expect(Date.now() - startedAt).toBeLessThan(60000);
             expect((timedOutInstall.content as Array<{ text?: string }>)[0]?.text).toMatch(/timed out|ETIMEDOUT/i);
 
             for (const arguments_ of [

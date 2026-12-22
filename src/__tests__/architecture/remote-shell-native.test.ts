@@ -96,7 +96,7 @@ describe.runIf(process.platform !== "win32")("remote shell native authority", ()
         const f = fixture(); f.reserve(); const peerPath = join(f.sessions, "peer");
         if (peer === "directory") mkdirSync(peerPath, { mode: 0o700 });
         else {
-            const created = spawnSync("mkfifo", [peerPath], { encoding: "utf8", timeout: 1000 });
+            const created = spawnSync("mkfifo", [peerPath], { encoding: "utf8", timeout: commandLimit });
             expect(created.status, created.stderr).toBe(0);
         }
         const before = lstatSync(peerPath);
@@ -141,10 +141,11 @@ describe.runIf(process.platform !== "win32")("remote shell native authority", ()
         expect(f.run(remoteLifecycleShell(name, "exit 99"), { PATH: tools }).status).toBe(75);
     });
     it("times out behind a live holder and cleans final token without removing a successor", async () => {
-        const f = fixture(); const ready = join(f.root, "ready"); const holder = spawn("/bin/sh", ["-c", remoteLifecycleShell(name, `printf ready > '${ready}'; sleep 0.8`)], { env: f.env });
+        const f = fixture(); const ready = join(f.root, "ready"); const release = join(f.root, "release"); const holder = spawn("/bin/sh", ["-c", remoteLifecycleShell(name, `printf ready > '${ready}'; while [ ! -e '${release}' ]; do sleep 0.05; done`)], { env: f.env });
         const finished = new Promise<number | null>((resolve, reject) => { holder.on("close", resolve); holder.on("error", reject); });
         for (const end = Date.now() + waitLimit; Date.now() < end && !existsSync(ready);) await new Promise(resolve => setTimeout(resolve, 5));
-        expect(existsSync(ready)).toBe(true); expect(f.run(remoteLifecycleShell(name, "exit 99", 0.1)).status).toBe(73); expect(await finished).toBe(0);
+        expect(existsSync(ready)).toBe(true); expect(f.run(remoteLifecycleShell(name, "exit 99", 0.1)).status).toBe(73);
+        writeFileSync(release, ""); expect(await finished).toBe(0);
         const lock = join(f.root, ".ccc", "remote-runtime", `lifecycle-${hashPath(name)}.lock`); expect(existsSync(lock)).toBe(false);
         const result = f.run(remoteLifecycleShell(name, 'printf "%s %s\\n" "$$" successor > "$_ccc_lock"'));
         expect(result.status, result.stderr).toBe(0); expect(readFileSync(lock, "utf8")).toContain("successor");

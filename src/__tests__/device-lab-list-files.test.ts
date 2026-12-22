@@ -11,7 +11,7 @@ function directory() { const root = mkdtempSync(join(tmpdir(), "ccc-list-files-"
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function execute(path: string, extra = {}) {
     const command = buildListFilesCommand(process.platform === "darwin" ? "macos-vm" : "linux-vm", { deviceId: "test-device", path, ...extra });
-    const result = spawnSync("/bin/sh", ["-c", command], { cwd: path, encoding: "utf8", timeout: 5000, maxBuffer: 64 * 1024 });
+    const result = spawnSync("/bin/sh", ["-c", command], { cwd: path, encoding: "utf8", timeout: 120000, maxBuffer: 64 * 1024 });
     expect(result.status, result.stderr || String(result.error || "")).toBe(0);
     return { raw: result.stdout, value: parseListFilesOutput(result.stdout) };
 }
@@ -49,7 +49,7 @@ describe("bounded device directory commands", () => {
         writeFileSync(join(root, "file"), "x");
         for (const path of [join(root, "missing"), join(root, "file")]) {
             const command = buildListFilesCommand("linux-vm", { deviceId: "test-device", path });
-            const result = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", timeout: 5000 });
+            const result = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", timeout: 120000 });
             expect(result.status).not.toBe(0);
         }
     });
@@ -100,7 +100,7 @@ describe.skipIf(!strictBashAvailable)("macOS listings through a strict outer she
         const env = { ...process.env };
         for (const name of ["BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS"]) delete env[name];
         return spawnSync("/bin/bash", ["--noprofile", "--norc", "-O", "failglob", "-c", command], {
-            cwd: dirname(path), encoding: "utf8", env, timeout: 5000, maxBuffer: 64 * 1024,
+            cwd: dirname(path), encoding: "utf8", env, timeout: 120000, maxBuffer: 64 * 1024,
         });
     }
 

@@ -106,7 +106,7 @@ require('node:module').syncBuiltinESMExports();
             sdkClient: pathToFileURL(fixtureRequire.resolve("@modelcontextprotocol/sdk/client/index.js")).href,
             sdkTransport: pathToFileURL(fixtureRequire.resolve("@modelcontextprotocol/sdk/client/stdio.js")).href }));
         writeFileSync(entry, worker);
-        const output = spawnSync(process.execPath, [entry], { cwd, encoding: "utf8", timeout: 45000, maxBuffer: 1024 * 1024,
+        const output = spawnSync(process.execPath, [entry], { cwd, encoding: "utf8", timeout: 120000, maxBuffer: 1024 * 1024,
             env: { ...deviceLabTestHomeEnvironment(home), PATH: bin, NODE_ENV: "test", NODE_OPTIONS: `--require=${JSON.stringify(preload)}`, CCC_IOS_ARGV_FIXTURE: settings } });
         expect(output.error).toBeUndefined();
         expect(output.status, output.stdout + output.stderr).toBe(0);
@@ -118,7 +118,7 @@ require('node:module').syncBuiltinESMExports();
 }
 
 describe("current emitted broker iOS explicit program transport", () => {
-    it("executes raw public argv through implicit owner routing, authenticated broker and the native provider child", { timeout: 60000 }, () => {
+    it("executes raw public argv through implicit owner routing, authenticated broker and the native provider child", () => {
         const result = invokeCurrent("public", []);
         expect(result.publicArguments).toEqual({ deviceId: "owned-ios", argv: ["launchctl", "managerpid"], detail: true });
         expect(result.publicResult?.isError, JSON.stringify(result.publicResult)).not.toBe(true);
@@ -136,7 +136,7 @@ describe("current emitted broker iOS explicit program transport", () => {
         for (const call of result.calls) expect(call.cwd).toBe(result.cwd);
     });
 
-    it("keeps exact arguments and legacy shell text through authenticated HTTP and the actual backend child", { timeout: 60000 }, () => {
+    it("keeps exact arguments and legacy shell text through authenticated HTTP and the actual backend child", () => {
         const argv = ["launchctl", "", " managerpid ", "$(touch unexpected-host-effect); 'quoted'", "한글\n"];
         const command = "printf '%s\\n' '$HOME'; value='a b'\nprintf '%s' \"$value\"";
         const vectors = [argv, ["x", "y".repeat(4095)], Array(64).fill("x")];
@@ -154,7 +154,7 @@ describe("current emitted broker iOS explicit program transport", () => {
         for (const call of result.calls) expect(call.cwd).toBe(result.cwd);
     });
 
-    it("independently refuses malformed, non-iOS, missing, foreign and unauthenticated requests before any SDK effect", { timeout: 60000 }, () => {
+    it("independently refuses malformed, non-iOS, missing, foreign and unauthenticated requests before any SDK effect", () => {
         const malformed = [{}, { command: "echo old", argv: ["launchctl"] }, { argv: [] }, { argv: "launchctl" },
             { argv: ["launchctl", null] }, { argv: ["/bin/launchctl"] }, { argv: ["bin/launchctl"] }, { argv: ["-option"] },
             { argv: ["launchctl", "a\0b"] }, { argv: Array(65).fill("x") }, { argv: ["x", "y".repeat(4096)] }];
@@ -173,7 +173,7 @@ describe("current emitted broker iOS explicit program transport", () => {
         expect(result.calls).toEqual([]);
     });
 
-    it("refuses an owner record whose live Simulator target belongs to another name", { timeout: 60000 }, () => {
+    it("refuses an owner record whose live Simulator target belongs to another name", () => {
         const result = invokeCurrent("foreign-runtime", [{ params: { argv: ["launchctl", "managerpid"] } }]);
         expect(result.responses[0]).toMatchObject({ status: 200, body: { ok: true, result: { mcpResult: { isError: true } } } });
         expect(result.calls.map(call => call.args)).toEqual([["simctl", "list", "devices", "-j"]]);

@@ -6,7 +6,7 @@ import { CODEX_PRIVATE_STATE_GRANT, CODEX_STATE_OWNER_PROBE, CREDENTIAL_ACCESS_G
 const python = process.platform === "win32"
     ? spawnSync("where.exe", ["python"], { encoding: "utf8", windowsHide: true }).stdout?.trim().split(/\r?\n/).find(path => !/\\WindowsApps\\/i.test(path))
     : "python3";
-const version = python ? spawnSync(python, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 5000 }) : undefined;
+const version = python ? spawnSync(python, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 120000 }) : undefined;
 const available = version?.status === 0 && /^Python 3\./.test(version.stdout ?? "");
 
 const filesystem = String.raw`
@@ -38,32 +38,32 @@ os.path.join = posixpath.join
 describe.skipIf(!available)("executable Codex owner probe", () => {
     it("ignores large history trees while checking all private state roots", () => {
         const script = filesystem + CODEX_STATE_OWNER_PROBE + "\nassert walked == [root+'/app-server-control', root+'/app-server-daemon', root+'/tmp']\nprint('private state checked without history traversal')\n";
-        const result = spawnSync(python!, ["-I", "-", "healthy"], { input: script, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", "healthy"], { input: script, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
         expect(result.stdout.trim()).toBe("private state checked without history traversal");
     });
 
     it("ignores foreign ownership of excluded root state", () => {
-        const result = spawnSync(python!, ["-I", "-", "excluded"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", "excluded"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", timeout: 120000 });
         expect(result.status).toBe(0);
         expect(result.stderr).toBe("");
     });
 
     it("tolerates a runtime file removed while the ownership probe is walking", () => {
-        const result = spawnSync(python!, ["-I", "-", "vanished_runtime"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", "vanished_runtime"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
     });
 
     it("does not treat a permission-denied runtime file as a transient disappearance", () => {
-        const result = spawnSync(python!, ["-I", "-", "denied_runtime"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", "denied_runtime"], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("PermissionError");
     });
 
     it.each(["root", "credential", "private_file", "linked_private_root"])("still requests repair for %s", scenario => {
-        const result = spawnSync(python!, ["-I", "-", scenario], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", scenario], { input: filesystem + CODEX_STATE_OWNER_PROBE, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(1);
     });
@@ -108,7 +108,7 @@ describe.skipIf(!available)("executable Codex private state repair", () => {
     it.each(["root-owned", "foreign", "foreign-user", "foreign-group", "filesystem"])("validates %s entries before ownership writes", scenario => {
         const script = repairFilesystem + "\ntry:\n" + CODEX_PRIVATE_STATE_GRANT.split("\n").map(line => "    " + line).join("\n")
             + "\nexcept RuntimeError:\n    assert scenario != 'root-owned'\n    assert writes == []\nelse:\n    assert scenario == 'root-owned'\n    assert writes == [11]\n    assert metadata[11].st_uid == 1000\n";
-        const result = spawnSync(python!, ["-I", "-", scenario], { input: script, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", scenario], { input: script, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
     });
@@ -185,7 +185,7 @@ finally:
     shutil.rmtree(state)
 `;
         const script = liveRepairFilesystem + "\ntry:\n" + production.split("\n").map(line => "    " + line).join("\n") + assertion;
-        const result = spawnSync(python!, ["-I", "-", scenario], { input: script, encoding: "utf8", windowsHide: true, timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-", scenario], { input: script, encoding: "utf8", windowsHide: true, timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
     });
@@ -227,7 +227,7 @@ describe.skipIf(!available || process.platform !== "linux")("Codex credential re
             + production.split("\n").map(line => "    " + line).join("\n")
             + "\n    assert {name: snapshot(name) for name in excluded} == before\n    " + verification
             + "\nfinally:\n    shutil.rmtree(state)\n";
-        const result = spawnSync(python!, ["-I", "-"], { input: script, encoding: "utf8", timeout: 5000 });
+        const result = spawnSync(python!, ["-I", "-"], { input: script, encoding: "utf8", timeout: 120000 });
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
     });
