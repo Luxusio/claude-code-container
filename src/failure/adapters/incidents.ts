@@ -49,7 +49,7 @@ const closed = (error: unknown) => {
     return (code === "EACCES" || code === "EPERM") && typeof path === "string" && !syscall?.startsWith("spawn");
 };
 /** Known causes that reach this place as exceptions of Node.js or of the shared lock. */
-function foreseen(error: unknown): CccError | undefined {
+export function foreseen(error: unknown): CccError | undefined {
     if (error instanceof CccError) return error;
     const {code} = (error ?? {}) as {code?: unknown};
     if (disk.has(String(code)) || closed(error))

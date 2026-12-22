@@ -6,7 +6,7 @@ Development guide for claude-code-container (ccc).
 
 ### Requirements
 
-- Node.js 22+
+- Node.js 20.19 or newer. Releases are built with Node.js 24.
 - Either **Docker** or **Podman** (Podman is preferred when both are installed)
 - npm
 
@@ -94,21 +94,13 @@ ccc
 
 ### Directory Layout
 
-```
-~/.ccc/
-├── claude/             # Default credentials (mounted to container)
-├── locks/              # Session lock files (per-session UUID)
-│   ├── myproject-a1b2--<sessionId>.lock           # No profile
-│   └── myproject-a1b2--p--work--<sessionId>.lock  # Profile "work"
-├── profiles/           # Named profiles (credential isolation)
-│   └── work/
-│       ├── claude/     # Profile credentials (mounted to separate container)
-│       └── claude.json
-└── remote/             # Remote development configs
+[The home layout](doc/common/REQ__ccc-home-layout.md) describes `~/.ccc`: profiles, session
+locks, settings, and how older homes are migrated. `~/.ccc/server` belongs to CCC Web, see
+[what it stores](doc/terminal/REQ__session-server.md#what-is-on-disk).
 
-Docker Volume:
-└── ccc-mise-cache      # Shared mise cache (named volume)
-```
+Containers share two Docker volumes: `ccc-mise-cache` (tools of mise) and
+`ccc-codex-packages` (packages of the Codex daemon). Images made for another user ID on
+Linux have their own, with that ID in the name.
 
 ### Container Structure
 
@@ -118,6 +110,7 @@ Container (ccc-<project>-<hash>--p--work):   # Profile "work"
 
 ├── /project/<project>-<hash>   # Project path mount
 ├── /home/ccc/.claude           # Claude config mount (profile-specific)
+├── /home/ccc/.codex            # Codex config mount (profile-specific)
 ├── /home/ccc/.ssh              # SSH keys (read-only)
 ├── /tmp/ssh-agent.sock         # SSH agent socket
 └── /home/ccc/.local/share/mise # mise cache (named volume)
@@ -191,37 +184,20 @@ On macOS/Windows, `--network host` doesn't truly share the host network (runs in
 
 ## Project Structure
 
-```
-claude-code-container/
-├── src/
-│   ├── index.ts               # CLI main entry point
-│   ├── docker.ts              # Docker container lifecycle management
-│   ├── session.ts             # Session lock file management
-│   ├── scanner.ts             # Project tool detection for mise
-│   ├── container-setup.ts     # Claude binary installation in container
-│   ├── localhost-proxy.ts     # Transparent localhost proxy core logic
-│   ├── localhost-proxy-setup.ts # Proxy + iptables setup in container
-│   ├── clipboard-server.ts    # Host clipboard bridge
-│   ├── mcp-forward.ts         # MCP server forwarding
-│   ├── worktree.ts            # Git worktree workspace management
-│   ├── remote.ts              # Remote development helpers
-│   ├── doctor.ts              # Health check and diagnostics
-│   ├── clean.ts               # Container/image cleanup
-│   ├── profile.ts             # Profile management (credential isolation)
-│   └── utils.ts               # Shared utilities (CLI_VERSION, constants)
-├── scripts/
-│   ├── install.js             # Legacy cross-platform global installer
-│   ├── clipboard-shims/       # Clipboard bridge shims (runtime)
-│   └── clipboard-helper-darwin.m  # macOS clipboard helper (compiled at runtime)
-├── dist/                      # Compiled JavaScript (gitignored)
-├── Dockerfile                 # Container image definition
-├── package.json
-├── tsconfig.json
-├── vitest.config.ts
-├── CLAUDE.md                  # Claude Code instructions
-├── CONTRIBUTING.md            # This file
-└── README.md                  # User documentation
-```
+| Folder | Content |
+| --- | --- |
+| `src/<feature>/` | One feature with the layers it needs. [Feature modules](doc/architecture/GUIDE__feature-modules.md) explains the layers and the checks. |
+| `src/*.ts` | Entry points and compatible facades. `src/index.ts` is the CLI. |
+| `src/__tests__/` | Vitest tests |
+| `web/` | The page of CCC Web. [Feature contract](doc/architecture/GUIDE__feature-contract.md) explains how a feature connects to its server and page. |
+| `packages/`, `device-lab-mcp/` | npm workspaces: Device Lab, Hyper-V, the Extension SDK and built-in extensions |
+| `scripts/` | Build, tests and files for the image. `scripts/install.js` is the installer behind `npm run install:global` and `postinstall`. |
+| `doc/` | Requirements, designs and guides by feature |
+| `dist/` | Build output, ignored by Git |
+
+CCC Web is started with `ccc agent serve`. Its server is in `src/server` and `src/web`, the
+process that keeps the terminals in `src/terminal`. Start with
+[who owns what](doc/terminal/REQ__session-server.md).
 
 ## Key Components
 
@@ -254,17 +230,17 @@ call goes through `runtimeCli()`.
 - `cleanupSession()`: Cleanup session (delete lock + decide container stop)
 - `setupSignalHandlers()`: Register signal handlers
 
-### mise Integration (`scanner.ts`)
+### mise Integration (`index.ts`, `scanner.ts`)
 
-- `ensureMiseConfig()`: Check for `.mise.toml`, offer to create if missing
-- `detectProjectToolsAndWriteMiseConfig()`: Analyze project with Claude to generate mise.toml
+- `ensureMiseConfig()`: Check for `mise.toml` or `.mise.toml`, offer to create `mise.toml` if both are missing
+- `scanVersionFiles()`: Find version files of the project, which help to detect its tools
 
 ### Localhost Proxy (`localhost-proxy.ts`)
 
 - `tryConnect()`: Attempt TCP connection with timeout
 - `proxyConnection()`: Try local first, fallback to host.docker.internal
 - `startProxy()` / `stopProxy()`: Proxy server lifecycle
-- `setupLocalhostProxy()`: Set up iptables + proxy daemon in container
+- `setupLocalhostProxy()` (`localhost-proxy-setup.ts`): Set up iptables + proxy daemon in container
 
 ### Utilities (`utils.ts`)
 
@@ -301,17 +277,15 @@ Releases are automated via a single GitHub Actions workflow (`.github/workflows/
 
 ### Steps
 
-1. Update `version` in `package.json`
-2. Commit and tag:
+1. Tag the commit and push the tag:
    ```bash
-   git add package.json
-   git commit -m "release: v1.2.3"
    git tag v1.2.3
-   git push && git push --tags
+   git push origin v1.2.3
    ```
-3. GitHub Actions runs:
-   - **docker-build**: Verifies tag matches package.json version, builds multi-arch image (amd64 + arm64), pushes to Docker Hub with `cli.version` label
-   - **npm-publish**: Runs only if docker-build succeeds, publishes to npm with Node 24
+2. GitHub Actions takes the version from the tag and writes it into every `package.json`:
+   - **docker-build**: Builds the image for amd64 and arm64 and pushes it to Docker Hub with the `cli.version` label
+   - **npm-publish**: Runs only if docker-build succeeds. Publishes to npm and commits the version to `master`
+   - **docker-test**: Runs an integration test inside the published image. A failure does not stop the release
 
 ### Version Coherence
 
@@ -394,7 +368,7 @@ CCC_SELINUX_RELABEL=off ccc
 
 ```bash
 ls -la ~/.ccc/run/locks/
-rm ~/.ccc/run/locks/*.lock    # Manual cleanup if needed
+rm ~/.ccc/run/locks/*.lock    # Only if no ccc session runs
 ```
 
 ## Code Style
