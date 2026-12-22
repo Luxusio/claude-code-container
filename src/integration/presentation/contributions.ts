@@ -4,7 +4,7 @@ import { translated } from "../adapters/errors.js";
 import { silence, type Batch } from "../application/index.js";
 import type { Service } from "../adapters/service.js";
 import type { Integration } from "../composition/integration.js";
-import { IntegrationError, isExtension, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
+import { assignmentId, IntegrationError, isExtension, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
     type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
@@ -80,10 +80,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                     me = (await now.me?.(signal))?.id;
                     service = now;
                 }
-                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) {
-                    const earlier = integration.earlierEvents(at,me,issue);
-                    emit({id,data:{issue,connection:at.id},...(earlier ? {earlier} : {})});
-                }
+                for (const {id,issue} of fresh(page,issue => assignmentId(at,issue,me))) emit({id,data:{issue,connection:at.id}});
             },({error}) => {
                 if (error !== undefined && !(error instanceof IntegrationError)) integration.report(error);
                 const message = error instanceof IntegrationError ? error.message : "이슈를 확인하지 못했습니다.";
@@ -133,11 +130,11 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             // Only an ID still means the same connection. A name may belong to another one now, so then the key alone tells what is in the queue.
             // Another run that still wants one of these issues asks for it again.
             const exact = integration.config().connections.find(c => c.id === name);
-            for (const {id,key:own} of starter.open(key)) if (!exact || starter.find(exact.id,own)?.id === id) await starter.withdraw(id);
+            for (const {id} of starter.open(key,exact?.id)) await starter.withdraw(id);
         },
         async reconcile(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
-            const record = integration.starter.find(c.id,issueKey(c.kind,key));
+            const record = await integration.starter.find(c.id,issueKey(c.kind,key));
             return record?.state === "started" ? {output:started(record)} : "not-done";
         }};
     const started = (r: IssueRecord) => ({issue:r.key,state:"started",project:r.plan!.project,session:r.session!,

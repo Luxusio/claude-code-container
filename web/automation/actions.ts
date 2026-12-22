@@ -137,7 +137,9 @@ export function ruleActions(ports: ActionPorts) {
         let input: Json;
         try { input = JSON.parse(event) as Json; }
         catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
-        const sure = await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000),action:"실행"});
+        const empty = JSON.stringify(input) === "{}";
+        const text = empty ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
+        const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
         const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});

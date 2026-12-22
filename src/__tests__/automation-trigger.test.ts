@@ -241,7 +241,7 @@ it("lets an event fill in arguments only after the whole name of a command", () 
 
 it("knows what every refusal of a start means", () => {
     const starts: TerminalErrorCode[] = ["limit","history-full","busy","closing",
-        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","undelivered"];
+        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","terminals-exhausted","undelivered"];
     expect(starts.filter(code => !refusal(code))).toEqual([]);
     expect(["busy","owner-not-started","undelivered","older-server","unsupported","limit"].map(code => refusal(code)!.means))
         .toEqual(["again","again","again","user","final","event"]);
@@ -270,4 +270,15 @@ it("tells once per rule about an event that the server refused unread, and only 
     notices.clear();
     s.webhook.refused(rule);
     expect(texts()).toEqual([]);
+});
+
+it("names a wrong field as the form does", () => {
+    const item = {type:"object",required:["mode"],properties:{mode:{type:"string",title:"방식"},x:{type:"string"}},additionalProperties:false};
+    const step = {type:"object",required:["question"],properties:{question:{type:"string",title:"질문"},list:{type:"array",title:"저장소",items:item}}};
+    expect(mismatches({list:[{mode:"a"},{x:1,y:2}]},step,() => undefined)).toEqual([
+        "질문: 값이 필요합니다.",
+        "저장소 2 > 방식: 값이 필요합니다.",
+        "저장소 2 > x: 필요한 형식은 글, 지금 값은 정수입니다.",
+        "저장소 2 > y: 이 단계가 받지 않는 값입니다.",
+    ]);
 });

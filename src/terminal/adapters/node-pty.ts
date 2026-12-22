@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
@@ -37,6 +37,21 @@ function closeLeftOver(fork: Fork): Fork {
             }
         }
     };
+}
+
+/** How many terminals one start of the library opens at the same time. */
+const terminalsPerStart = process.platform === "darwin" ? 2 : 1;
+/** Whether the computer has the terminals that a start needs. The library reports every failure with the same words. */
+function terminalsLeft() {
+    if (windows) return true;
+    const opened: number[] = [];
+    try {
+        while (opened.length < terminalsPerStart) opened.push(openSync("/dev/ptmx",constants.O_RDWR | constants.O_NOCTTY));
+        return true;
+    } catch (error) {
+        // Without a free file handle nothing is known about the terminals.
+        return ["EMFILE","ENFILE"].includes((error as NodeJS.ErrnoException).code ?? "");
+    } finally { opened.forEach(fd => closeSync(fd)); }
 }
 
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
@@ -143,6 +158,13 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
     const {spawn} = load("node-pty") as typeof import("node-pty");
+    function start({file,args,cwd,env}: Command, size: TerminalSize) {
+        try { return spawn(file,args,{name:"xterm-256color",cwd,env,...size}); }
+        catch (error) {
+            if (terminalsLeft()) throw error;
+            throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
+        }
+    }
     return {
         id:randomUUID,
         now:Date.now,
@@ -156,7 +178,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
             if (command.mode === "pipe") return pipe(command,data,exit);
-            const pty = spawn(command.file,command.args,{name:"xterm-256color",cwd:command.cwd,cols,rows,env:command.env});
+            const pty = start(command,{cols,rows});
             let ended = false;
             const stream = pty.onData(data);
             pty.onExit(({exitCode,signal:ending}) => {

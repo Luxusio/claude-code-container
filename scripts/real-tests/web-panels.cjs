@@ -31,7 +31,6 @@ sandbox(async t => {
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
     assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|attention)/.test(n)));
-    assert(first < 32653,first + " bytes, smaller than the inline page before");
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
 
@@ -260,4 +259,6 @@ sandbox(async t => {
     await t.delay(300);
     assert(Math.abs((await sizes())[1][1] - strip) < 3,`the strip was ${strip} and is ${(await sizes())[1][1]}`);
     console.log("PASS every panel keeps its share while the window changes");
+    // Last, so that a page that grew does not hide the other results.
+    assert(first < 32653,"the first screen is smaller than the inline page before (32653 bytes), now " + first);
 });

@@ -315,6 +315,23 @@ it("keeps a worktree in which a session of the main folder works", async () => {
     expect(existsSync(path)).toBe(false);
 });
 
+it.each(["still connected at its old place","disconnected"])("removes a copy that was moved and not connected again, %s", async state => {
+    const feature = client([]), {work,project,job} = await made(feature), moved = at("moved");
+    if (state === "disconnected") feature.projects.disconnect(project,job.checkout);
+    git(work,"worktree","move",job.path,moved);
+    await gitPanel(feature).remove(moved);
+    expect(existsSync(moved)).toBe(false);
+});
+it("does not take another worktree at the former place of a moved copy for that copy", async () => {
+    const open: object[] = [], {sessions} = realSessions(open), feature = client([],undefined,sessions), {work,project,job} = await made(feature);
+    const panel = gitPanel(feature,sessions), moved = at("moved"), refs = {checkouts:[job.checkout],cwdRef:job.checkout,environment:"local",profile:"default",runtime:"shell"};
+    open.push({id:id(),project,title:"Shell",state:"running",cwd:moved,refs});
+    git(work,"worktree","move",job.path,moved);
+    git(work,"worktree","add","-q","-b","new",job.path);
+    expect((await panel.look(moved)).preview.blocked).toBeDefined();
+    const {preview} = await panel.look(job.path);
+    expect(preview.blocked).toBeUndefined();
+});
 it("starts no session in a subfolder that is being removed, also after a change of the server", async () => {
     const {sessions} = realSessions(), feature = client([],undefined,sessions), {work,project} = await made(feature);
     const {folder,path} = inner(work), [main] = feature.projects.list()[0].checkouts, request = {...shell(project,main.id),folder};

@@ -14,6 +14,8 @@ export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
 interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
 export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
+    /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
+    answered: boolean;
     /** Why nothing is known now. */ trouble?: NoticeContent;
     /** What happened to the last input or to the output. */ note?: NoticeContent }
 export interface TerminalPorts {
@@ -44,22 +46,29 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const fit = new FitAddon();
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
-    let status: TerminalStatus = {state:"connecting",owner:false,connected:true};
+    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
+    /** The note that the last input is being checked. */
+    let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     let asked = 0, asking = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
+    /** Stands only until the server has answered or the session is known to be over. */
+    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
+    const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
+
     function tell(change: Partial<TerminalStatus>) {
         const next = {...status,...change};
+        if (next.note === early && !awaited(next)) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
         const locked = !status.owner || status.state !== "running";
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
-        root.classList.toggle("fixed",!status.owner);
+        root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
     }
     const input = createInput({
@@ -67,14 +76,20 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:() => wait(400),
-        problem:(kind,error) => tell({note:inputProblem(kind,error)}),
+        problem(kind,error) {
+            tell({note:inputProblem(kind,error)});
+            if (kind === "unknown") checking = status.note;
+        },
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
         if (!status.owner) return;
-        // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
-        // A program that prints without pause keeps this state, so keys must still get through.
-        if (replaying && automaticAnswer(data)) return;
+        if (automaticAnswer(data)) {
+            // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
+            // A program that prints without pause keeps this state, so keys must still get through.
+            if (!replaying) input.report(data);
+            return;
+        }
         if (status.note) tell({note:undefined});
         input.push(data);
     });
@@ -95,7 +110,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
-        if (types && status.state === "connecting") tell({note:notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.")});
+        if (types && awaited(status)) tell({note:early});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
@@ -137,6 +152,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         catch { /* The next read reports who holds the terminal now. */ }
         finally { resizing = false; }
     }
+    /** No process has a size to keep any more. Empty rows at the end go first, so a note takes no room from the output.
+     *  The full screen of a program would lose rows for good; that one stays as it is and can be scrolled. */
+    function settle() {
+        if (!shown() || term.buffer.active.type !== "normal") return;
+        const size = fitted();
+        if (size && size.rows !== term.rows) term.resize(term.cols,size.rows);
+    }
     function schedule(delay: number) {
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
@@ -151,7 +173,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed) return;
             input.claimed(lease);
-            tell({owner:true,note:undefined});
+            tell({owner:true,answered:true,note:undefined});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -163,6 +185,15 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         let delay = 0;
         const mark = input.mark(), own = abort = new AbortController();
         try {
+            const doubt = input.doubt();
+            if (doubt) {
+                const {lease,sequence} = doubt;
+                const answer = await ports.request<{lease?: number; arrived?: boolean}>("sessionFence",{...holder,lease,sequence},own.signal);
+                if (disposed) return;
+                // Any other note is about something else, and stays.
+                if (input.settle(doubt,answer) && status.note === checking) tell({note:undefined});
+                return;
+            }
             const focused = document.hasFocus();
             // Ask again at once while it is not known who may type.
             const settled = status.state !== "connecting" && status.connected && (!status.owner || input.lease() !== undefined);
@@ -190,11 +221,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 drained = true;
                 input.revoke(input.mark());
                 tell({state:output.state === "running" ? "exited" : output.state});
+                settle();
                 ports.ended();
                 return;
             }
             void resize();
-            void inherit();
+            if (status.owner) tell({answered:true});
+            else void inherit().then(() => { if (!disposed && !asking) tell({answered:true}); });
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
@@ -202,9 +235,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
-                input.revoke(input.mark());
                 const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
                 tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
+                // What became of the last input says more than the missing output.
+                input.revoke(input.mark());
                 ports.ended();
                 return;
             }
@@ -224,6 +258,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (!placed()) return abort?.abort();
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
+        if (drained) settle();
         void resize();
         void read();
     }
@@ -242,7 +277,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const from = document.activeElement;
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             input.claimed(lease);
-            tell({owner:true,note:undefined});
+            tell({owner:true,answered:true,note:undefined});
             void resize();
             // The button they pressed is gone by now, and then nothing has the focus.
             const now = document.activeElement, stayed = now === from || now === document.body || !now;

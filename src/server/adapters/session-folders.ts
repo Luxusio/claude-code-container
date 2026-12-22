@@ -38,7 +38,8 @@ type Located = Pick<Projects,"located" | "whereIs">;
 interface Surroundings {
     /** Places to look for folders that were moved. */
     known: readonly string[];
-    connection?: {project: string; id: string};
+    /** Those of the folder, also ended ones. */
+    connections?: readonly {project: string; id: string}[];
 }
 /** Sessions of all projects that may still run. No project is left out by its connected folders: a folder that a session was
  *  started in can be anywhere after a move, and need not be connected. */
@@ -62,11 +63,12 @@ export async function runningSessions(projects: Located, sessions: Pick<Sessions
     }));
     return found.flat();
 }
-/** `here`: those that work in this folder or below it, wherever they were started from, and those that name its connection, wherever
- *  that leads now. `unlocated`: the others that may work here, because nobody knows where they do. Ask the user about them. */
-export async function sessionsIn(projects: Located, sessions: Pick<Sessions,"list">, path: string, {known,connection}: Surroundings) {
+/** `here`: those that work in this folder or below it, wherever they were started from, and those that name one of its
+ *  connections, wherever that leads now. `unlocated`: the others that may work here, because nobody knows where they do. Ask the user about them. */
+export async function sessionsIn(projects: Located, sessions: Pick<Sessions,"list">, path: string,
+    {known,connections = []}: Surroundings) {
     const isUsing = ({project,checkouts,folders}: WorkingSession) => folders.some(folder => inside(path,folder))
-        || (project === connection?.project && checkouts.includes(connection.id));
+        || connections.some(c => c.project === project && checkouts.includes(c.id));
     const all = await runningSessions(projects,sessions,known);
     return {here:all.filter(isUsing),unlocated:all.filter(s => s.unlocated && !isUsing(s))};
 }

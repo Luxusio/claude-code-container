@@ -6,7 +6,7 @@ import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createExtensions, pageLimit, type ExtensionOptions } from "../composition/extensions.js";
 import { kit } from "../composition/kit.js";
 import {
-    changedFiles, confirmed, ExtensionError, isDoubtfulPath, kinds, operations, pagesOf, versionOf, withoutPrivate, type Installed, type Version,
+    changedFiles, confirmed, ExtensionError, isDoubtfulPath, kinds, operations, pagesOf, versionOf, type Installed, type Version,
 } from "../domain/index.js";
 import type { Registration } from "../ports/index.js";
 
@@ -51,10 +51,10 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             extensions:await Promise.all(installed.map(async e => {
                 const current = versionOf(e,e.active) ?? e.versions.at(-1)!, waiting = versionOf(e,e.waiting), failed = e.problem?.revision;
                 const {name,description} = current.manifest;
-                return {id:e.id,name,description,source:current.source ?? e.source,follow:e.follow,active:e.active,
+                return {id:e.id,name,description,source:current.source,follow:e.follow,active:e.active,
                     state:!e.enabled ? "disabled" : lifecycle.isRunning(e.id) ? "running" : e.waiting ? "review" : "failed",
                     waiting:waiting && {...version(e,waiting),...await review(e,waiting)},
-                    omitted:(waiting ?? current).omitted ?? [],doubtful:(waiting ?? current).doubtful ?? [],
+                    omitted:(waiting ?? current).omitted,doubtful:(waiting ?? current).doubtful,
                     versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
                     problem:e.problem && {...e.problem,...(failed && failed !== e.active ? {output:lifecycle.output(e.id,failed)} : {})},
                     settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id)),output:e.active ? lifecycle.output(e.id,e.active) : "",
@@ -114,10 +114,10 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             extensionRemove:action(z.strictObject(one),({extension}) => after(lifecycle.remove(extension))),
             extensionSettings:action(z.strictObject({...one,values:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()])),secrets:z.record(z.string(),z.string().min(1).nullable())}),
                 ({extension,values,secrets}) => { lifecycle.configure(extension,values,secrets); return list(); }),
-            /** Shown before a package is saved. Private files never get into it. */
+            /** Shown before a package is saved. */
             extensionFiles:reading(z.strictObject(exact),async ({extension,revision}) => {
-                const {files,omitted} = withoutPrivate(await copies.verify(extension,revision));
-                return {files:files.map(f => ({path:f.path,size:f.bytes.length,doubtful:isDoubtfulPath(f.path)})),omitted};
+                const files = await copies.verify(extension,revision);
+                return {files:files.map(f => ({path:f.path,size:f.bytes.length,doubtful:isDoubtfulPath(f.path)}))};
             }),
             extensionExport:reading(z.strictObject(exact),async ({extension,revision}) => {
                 const found = versionOf(lifecycle.need(extension),revision);

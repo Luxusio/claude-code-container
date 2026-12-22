@@ -25,7 +25,7 @@ class Known extends Error {}
 
 /** One private file per run. Its name follows from rule and event, so a second run cannot exist. */
 export function fileRuns(now: () => number, report: (error: unknown) => void, kept = usual):
-    RunStore & {wasRemoved(id: string): boolean; trim(needed: (run: Run) => boolean): void} {
+    RunStore & {trim(needed: (run: Run) => boolean): void} {
     const cache = new Map<string,{stamp: string; run: Run}>();
     let me: z.infer<typeof driver> | undefined, directory: string | undefined, seen: {stamp: bigint; at: number} | undefined;
     const place = () => directory ??= featureDirectory(folder);
@@ -72,7 +72,6 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
     const list = () => all(() => true), open = () => all(r => !r.ended);
     return {
         read,list,open,
-        wasRemoved:id => Object.hasOwn(removed(id).read(),id),
         facts:id => facts(store(id).read()),
         create(id,fact) {
             try {

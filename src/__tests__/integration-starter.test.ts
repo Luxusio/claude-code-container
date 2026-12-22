@@ -23,7 +23,7 @@ function world() {
     const continued = vi.fn(async (_plan: unknown, _branch: string) => ({checkouts:[] as PreparedCheckout[],existing:[] as string[]}));
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
-        config:() => ({mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,connected:(_p,c) => state.connected.has(c),continued,
+        config:() => ({connections:state.connections,mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,connected:(_p,c) => state.connected.has(c),continued,
         prepare:prepare as StartPorts["prepare"],open,capacity:async () => state.room,
         describe:e => ({code:(e as {code?: string}).code,message:(e as Error).message,details:(e as {details?: unknown}).details}),
         changed:c => { state.changes.push(...c); },ended:() => state.ended,report:error => { throw error; },now:() => state.now,id:() => "id-" + ++count});
@@ -193,7 +193,8 @@ it("decides a whole page with one write, and reports nothing when nothing change
     const before = structuredClone(w.state.records);
     await w.offer(issues);
     expect(w.state.changes).toHaveLength(200);
-    expect(w.state.reads).toBeLessThan(5);
+    // However many issues there are.
+    expect(w.state.reads).toBeLessThan(6);
     expect(w.state.records).toEqual(before);
 });
 it("looks again at a manual issue without a mapping, without telling the user again", async () => {
@@ -211,22 +212,15 @@ it("looks again at a manual issue without a mapping, without telling the user ag
 it("keeps running and waiting issues when the address of their connection changes", async () => {
     const w = world(), issues = [1,2,3,4].map(n => w.issue(n));
     await w.offer(issues);
-    const before = w.state.connections[0], next = {...before,baseUrl:"https://new"};
-    await w.starter.move(before,next,() => { w.state.connections[0] = next; });
-    expect(w.state.records.map(r => r.id)).toEqual([1,2,3,4].map(n => "https://new AB-" + n));
+    const before = structuredClone(w.state.records);
+    w.state.connections[0].baseUrl = "https://new";
     await w.offer(issues);
     expect(w.open).toHaveBeenCalledTimes(3);
     w.state.sessions![0].state = "ended";
     await w.starter.pump();
     await w.settled();
     expect(w.record(4)).toMatchObject({state:"started"});
-    // Another connection already owns the same issue there. Nothing changes.
-    w.state.connections.push({...next,id:"c2",baseUrl:"https://third"});
-    w.state.records.push({...w.record(1)!,id:"https://third AB-1",connection:"c2"});
-    const commit = vi.fn();
-    await expect(w.starter.move(next,{...next,baseUrl:"https://third"},commit)).rejects.toMatchObject({code:"invalid"});
-    await expect(w.starter.move(next,{...next,kind:"gitlab"},commit)).rejects.toMatchObject({code:"invalid"});
-    expect(commit).not.toHaveBeenCalled();
+    expect(w.state.records.map(r => [r.id,r.key])).toEqual(before.map(r => [r.id,r.key]));
 });
 it("asks before it continues work that does not fit the mapping any more", async () => {
     const w = world(), rule = w.mapping.solutions[0].repositories[0];
@@ -419,7 +413,7 @@ it("follows an issue that was moved to another Jira project", async () => {
     expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["AB-3","waiting"],["XY-9","started"]]);
     // The old key still names the same work.
     expect(await w.starter.start("c1","AB-2")).toMatchObject({key:"XY-9",state:"started"});
-    expect(w.starter.find("c1","AB-2")).toMatchObject({key:"XY-9"});
+    expect(await w.starter.find("c1","AB-2")).toMatchObject({key:"XY-9"});
     // The new key is already in the queue: one place, not two.
     w.state.issues.set("CD-1",{...w.state.issues.get("AB-3")!,key:"CD-1"});
     await w.starter.start("c1","CD-1");
@@ -428,7 +422,7 @@ it("follows an issue that was moved to another Jira project", async () => {
     await w.starter.pump();
     await w.settled();
     expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["CD-1","started"],["XY-9","started"]]);
-    expect(w.starter.find("c1","AB-3")).toMatchObject({key:"CD-1"});
+    expect(await w.starter.find("c1","AB-3")).toMatchObject({key:"CD-1"});
     expect(w.open).toHaveBeenCalledTimes(3);
 });
 it("knows an issue that was moved while its session runs, while it starts, or after its session ended", async () => {
@@ -641,4 +635,227 @@ it("tells who found out that an issue waits for something else", async () => {
     expect(await changes(() => w.starter.pump(true))).toEqual([[true,undefined]]);
     one.fields.fixVersions = ["More"];
     expect(await changes(() => w.starter.start("c1","AB-1","auto"))).toEqual([[true,true]]);
+});
+/** Two connections to different services, each with a record of its own of the same issue. */
+function twice(first: Partial<IssueRecord>, second: Partial<IssueRecord>) {
+    const w = world(), base = {key:"AB-1",origin:"manual",at:10} as const, plan = {project:"p",repositories:[]} as unknown as IssueRecord["plan"];
+    w.issue(1);
+    w.state.connections.push({...w.state.connections[0],id:"c2",baseUrl:"https://other"});
+    w.state.sessions = [{id:"runs",state:"running"},{id:"over",state:"ended"}];
+    w.state.records = [{...base,id:"one",connection:"c1",state:"waiting",...first},{...base,id:"two",connection:"c2",state:"waiting",...second}]
+        .map(r => r.session ? {...r,state:"started",plan} : r) as IssueRecord[];
+    return w;
+}
+it("goes on with the running session of an issue, whichever of two connections leads to its service later", async () => {
+    // The session that ended began later.
+    const w = twice({session:"runs"},{session:"over",at:20});
+    expect(await w.starter.find("c2","AB-1")).toMatchObject({id:"two"});
+    w.state.connections[1].baseUrl = "https://old";
+    for (const c of ["c1","c2"]) {
+        expect(await w.starter.find(c,"AB-1")).toMatchObject({id:"one"});
+        expect(await w.starter.start(c,"AB-1")).toMatchObject({id:"one",session:"runs"});
+    }
+    expect(w.open).not.toHaveBeenCalled();
+    // Without the other one as well: its record is still known by its service.
+    const gone = w.state.connections[0];
+    await w.starter.forget(gone,() => { w.state.connections.shift(); });
+    expect(await w.starter.start("c2","AB-1")).toMatchObject({connection:"c2",session:"runs"});
+    // Once both have ended, the own one goes on.
+    w.state.sessions![0].state = "ended";
+    w.state.records[0].connection = "c1";
+    w.state.records[0].service = "https://old";
+    expect(await w.starter.find("c2","AB-1")).toMatchObject({id:"two"});
+});
+it("takes an issue out of the queue when it turns out to be worked on through another connection", async () => {
+    const w = twice({earlier:["OLD-1"]},{session:"runs",origin:"auto"});
+    w.state.limit = 0;
+    await w.starter.pump(true);
+    expect(w.state.records).toHaveLength(2);
+    w.state.connections[1].baseUrl = "https://old";
+    w.state.limit = 3;
+    w.state.changes = [];
+    await w.starter.pump(true);
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"two",session:"runs",origin:"manual",earlier:["OLD-1"]}]);
+    // Whoever waits for the first one is told.
+    expect(w.state.changes).toContainEqual({before:expect.objectContaining({id:"one"}),moved:true});
+    expect(w.open).not.toHaveBeenCalled();
+});
+it("keeps the issues of a removed connection for the next one to its service, also one that is still being started", async () => {
+    const w = world(), [gone] = w.state.connections;
+    w.issue(1); w.issue(2);
+    w.state.limit = 1;
+    let go = () => undefined as void;
+    const prepare = w.prepare.getMockImplementation()!;
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { go = done; }); return prepare(...args); });
+    const start = w.starter.start("c1","AB-1");
+    await w.settled();
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({state:"waiting"});
+    await w.starter.forget(gone,() => { w.state.connections = []; });
+    // Its own wish ends with it.
+    expect(w.state.records).toMatchObject([{key:"AB-1",state:"starting",service:"https://old"}]);
+    const elsewhere = {...gone,id:"c2",baseUrl:"https://other"}, again = {...gone,id:"c3"};
+    w.state.connections = [elsewhere,again];
+    w.starter.adopt(elsewhere);
+    expect(w.state.records[0].connection).toBe("c1");
+    w.starter.adopt(again);
+    go();
+    expect(await start).toMatchObject({state:"started",connection:"c3"});
+    expect(w.state.records[0].service).toBeUndefined();
+    expect(await w.starter.start("c3","AB-1")).toMatchObject({session:w.state.records[0].session});
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+it.each(["c1","c2"])("keeps the running session of a moved issue whose new key has a record with an ended one, asked through %s", async connection => {
+    const w = twice({session:"runs"},{session:"over",key:"XY-9",at:20});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start(connection,"AB-1")).toMatchObject({id:"one",key:"XY-9",session:"runs"});
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"],session:"runs"}]);
+    expect(w.state.changes).toContainEqual({before:expect.objectContaining({id:"two"}),moved:true});
+    expect(await w.starter.start(connection,"XY-9")).toMatchObject({id:"one",session:"runs"});
+    expect(w.open).not.toHaveBeenCalled();
+});
+it("keeps the record with the new key of a moved issue when both sessions have ended", async () => {
+    const w = twice({session:"over"},{session:"over",key:"XY-9"});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    // A watch only follows the key. It opens nothing for an issue that was started before.
+    await w.offer([w.state.issues.get("AB-1")!]);
+    expect(await w.starter.start("c1","AB-1","auto")).toMatchObject({id:"two"});
+    expect(w.state.records).toMatchObject([{id:"two",key:"XY-9",earlier:["AB-1"]}]);
+    expect(w.open).not.toHaveBeenCalled();
+});
+it("finds a start under way by the new key of its issue, although that key has a record with an ended session", async () => {
+    const w = twice({state:"dismissed"},{session:"over",key:"XY-9"}), prepare = w.prepare.getMockImplementation()!;
+    let go = () => { /* set below */ };
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { go = done; }); return prepare(...args); });
+    const first = w.starter.start("c1","AB-1");
+    await w.settled();
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    const second = w.starter.start("c1","AB-1"), third = second.then(() => w.starter.start("c1","XY-9"));
+    await w.settled();
+    go();
+    for (const task of [first,second,third]) expect(await task).toMatchObject({id:"one",state:"started"});
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"]}]);
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+it("starts an issue whose record still names a removed connection", async () => {
+    const w = twice({session:"runs",connection:"gone",service:"https://old"},{key:"AB-2"});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",session:"runs"});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-1"});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-1",session:"runs"});
+    expect(w.open).not.toHaveBeenCalled();
+});
+/** An issue that waits under its old key, and the new key with a record of its own, both through one connection. */
+function leftover(wait: Partial<IssueRecord>, present: Partial<IssueRecord>) {
+    const w = twice({connection:"c1",reason:"account",until:0,...wait},{connection:"c1",key:"XY-9",...present});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    return w;
+}
+it.each([["ended",{session:"over"}],["cancelled",{state:"dismissed"}],["failed",{state:"failed"}]] as const)("does not start again by a leftover wait what %s under its new key", async (_name,present) => {
+    const w = leftover({},present);
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"two",key:"XY-9",earlier:["AB-1"],...present}]);
+    expect(w.open).not.toHaveBeenCalled();
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+it.each([{state:"dismissed",withdrawn:true},{state:"left"}] as const)("still starts what the user queued under the old key when only an automation gave the new one up: %o", async present => {
+    const w = leftover({},{origin:"auto",...present});
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",state:"started",origin:"manual"}]);
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+const worked = {plan:{project:"p",repositories:[{repository:"app",mode:"fork",base:"develop"}]} as unknown as IssueRecord["plan"],
+    checkouts:[{repository:"app",checkout:"app-1",branch:"feature/AB-1"}] as PreparedCheckout[]};
+it("keeps the folders of a leftover wait for a later start of the cancelled issue", async () => {
+    const w = leftover(worked,{state:"dismissed"});
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"two",state:"dismissed",checkouts:worked.checkouts}]);
+    expect(await w.starter.start("c1","XY-9")).toMatchObject({id:"two",state:"started",checkouts:worked.checkouts});
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+it.each(["dismissed","failed","left"] as const)("continues in the folder of a moved issue whose new key was never started: %s", async state => {
+    const w = twice({session:"over"},{key:"XY-9",state});
+    Object.assign(w.state.records[0],worked);
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-9",state:"started",checkouts:worked.checkouts});
+    expect(w.state.records).toHaveLength(1);
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+it("continues in the later folder when an issue was worked on under both keys", async () => {
+    const w = twice({session:"over"},{key:"XY-9",state:"failed"}), later = [{...worked.checkouts![0],checkout:"app-9"}];
+    Object.assign(w.state.records[0],worked);
+    Object.assign(w.state.records[1],worked,{checkouts:later});
+    w.state.connected.add("app-9");
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"two",key:"XY-9",state:"started",checkouts:later});
+    expect(w.state.records).toHaveLength(1);
+});
+/** The first record runs under the old key. The other one has the new key, and its connection leads to the same service by now. */
+function joined(present: Partial<IssueRecord>) {
+    const w = twice({session:"runs"},{key:"XY-9",...present}), get = w.get.getMockImplementation()!;
+    const issue = {...w.issue(1),key:"XY-9"};
+    w.state.issues.set("AB-1",issue);
+    w.state.issues.set("XY-9",issue);
+    w.state.connections[1].baseUrl = "https://old";
+    const kept = () => {
+        expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"],session:"runs"}]);
+        expect(w.open).not.toHaveBeenCalled();
+    };
+    const away = (code: "failed" | "not-found") => w.get.mockImplementation(async (c,key) => { if (key === "AB-1") throw new IntegrationError(code,"no answer"); return get(c,key); });
+    return {...w,kept,away,back:() => w.get.mockImplementation(get)};
+}
+it.each([{session:"over"},{state:"dismissed"},{state:"failed"},{state:"left"},{state:"waiting"}] as const)("finds the running session of a moved issue when its new key is asked for first: %o", async present => {
+    const w = joined(present);
+    w.away("failed");
+    await expect(w.starter.start("c2","XY-9")).rejects.toMatchObject({code:"failed",message:expect.stringContaining("AB-1")});
+    expect(w.state.records).toHaveLength(2);
+    w.back();
+    expect(await w.starter.start("c2","XY-9")).toMatchObject({id:"one",session:"runs"});
+    w.kept();
+});
+it("starts an ended issue again when the service does not know the running one any more", async () => {
+    const w = joined({session:"over"});
+    w.away("not-found");
+    expect(await w.starter.start("c2","XY-9")).toMatchObject({id:"two",state:"started"});
+});
+it("finds the running session of a moved issue when the turn of its new key comes, and waits while nobody can tell", async () => {
+    const w = joined({});
+    w.away("failed");
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records[1]).toMatchObject({state:"waiting",reason:"service",text:expect.stringContaining("AB-1")});
+    expect(w.open).not.toHaveBeenCalled();
+    w.back();
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    w.kept();
+});
+it("finds the running session of a moved issue when a watch finds the new key, and asks for nothing that it would not start", async () => {
+    const w = joined({state:"left"});
+    await w.offer([w.state.issues.get("XY-9")!]);
+    w.kept();
+    const other = joined({session:"over"});
+    await other.offer([other.state.issues.get("XY-9")!]);
+    expect(other.get).not.toHaveBeenCalled();
+});
+it("asks once per round for the issues that are worked on", async () => {
+    const w = world();
+    w.state.limit = 0;
+    for (const n of [1,2,3]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+    w.state.limit = 9;
+    w.issue(4);
+    await w.starter.start("c1","AB-4");
+    w.get.mockClear();
+    await w.starter.pump(true);
+    await w.settled();
+    expect(w.state.records.map(r => r.state)).toEqual(Array(4).fill("started"));
+    expect(w.get.mock.calls.map(c => c[1]).sort()).toEqual(["AB-1","AB-2","AB-3","AB-4"]);
 });

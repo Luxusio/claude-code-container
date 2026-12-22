@@ -44,7 +44,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - An owner of an earlier version removes a session when it is stopped. This stays so until that owner ends.
 - An owner that cannot save its list of sessions tries again every second. Until then a crash of the owner would lose sight of new sessions.
 - Output is kept up to 256 Ki characters per session, only in the memory of the owner. A reader that is behind gets `gap` and the exact `missing` range. Archiving does not store it. After the owner has ended, a read answers `gap` without data.
-- On macOS node-pty 1.1.0 leaves two terminal devices open for each start, and a computer has 511. The owner closes them itself. One kernel queue per start remains open until the owner ends; it is no terminal device. node-pty fixes both in 1.2.0, which is not released yet.
+- On macOS node-pty 1.1.0 leaves two terminal devices open for each start, and a computer has 511. The owner closes them itself. One kernel queue per start remains open until the owner ends; it is no terminal device. node-pty fixes both in 1.2.0, which is not released yet. If the computer has fewer terminals left than a start needs, the start is refused with `terminals-exhausted`. On macOS a start needs two, because the library opens one more for a moment.
 - Every request names a project. A session of another project answers `not-found`.
 - Limits: 8 running and 16 listed sessions per project and kind, 64 running in total. A start in a full list removes the session that ended longest ago and is not archived.
 - What is stored about a session, and what is not, is [listed below](#what-is-on-disk).

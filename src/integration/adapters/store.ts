@@ -26,9 +26,8 @@ const part = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 export const kinds = z.union([z.enum(["jira-cloud","jira-server","github","gitlab"]),z.templateLiteral([part,"/",part])]);
 export const connectionInput = {kind:kinds,name:short,baseUrl:z.string().max(8000),email:z.string().trim().max(200).optional(),
     settings:z.record(z.string().max(100),z.union([z.string().max(8000),z.number(),z.boolean()])).optional()};
-const {kind,baseUrl,settings} = connectionInput, service = z.string().optional();
-const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service,
-    past:z.array(z.object({kind,baseUrl,service,settings:settings.unwrap(),unknown:z.array(z.string()).optional()})).optional(),
+const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service:z.string().optional(),source:z.string().optional(),
+    past:z.array(z.object({source:z.string(),settings:connectionInput.settings.unwrap()})).optional(),
     repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
 export const watchInput = {connection:z.uuid(),query:z.string().max(4000),everySeconds:z.int().min(30).max(86400),enabled:z.boolean(),autoStart:z.boolean()};
 const watch = z.object({id:z.uuid(),...watchInput}) satisfies z.ZodType<Watch>;
@@ -39,7 +38,7 @@ export const settingsStore = () => jsonStore<Settings>({file:"integration/settin
     initial:() => ({connections:[],watches:[],limit:3,mapping:emptyMapping(),revision:0}),
     schema:z.object({connections:z.array(connection),watches:z.array(watch),limit,mapping,revision:z.int().nonnegative()})});
 
-const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),title:z.string().optional(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
+const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().optional(),key:z.string(),title:z.string().optional(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
     state:z.enum(["waiting","starting","started","failed","dismissed","left"]),url:z.string().optional(),at:z.number(),
     reason:z.enum(["mapping","copy","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
     account:z.enum(blockedReasons).optional(),
@@ -55,7 +54,7 @@ export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/iss
  *  Each one is stored with the service it was entered for and is never given out for another one. */
 export function secretStore() {
     const store = jsonStore<Record<string,{token: string; service: string}>>({file:"integration/secrets.json",version:2,initial:() => ({}),
-        schema:z.record(z.uuid(),z.object({token:z.string().min(1),service:z.string()})),migrate:() => ({})});
+        schema:z.record(z.uuid(),z.object({token:z.string().min(1),service:z.string()}))});
     const service = ({kind,baseUrl,place}: Connection) => kind + " " + baseUrl + (place ? " " + place : "");
     const read = (c: Connection) => { const found = store.read()[c.id]; return found?.service === service(c) ? found.token : undefined; };
     return {

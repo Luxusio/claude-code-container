@@ -9,6 +9,7 @@ import type { Outcome, Preview, References } from "../git/domain/model.js";
 import { gitFeature } from "../git/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import type { Projects } from "../project/application/projects.js";
+import type { LeavingFolder } from "../project/domain/index.js";
 import { nativeRepositories } from "../repository/presentation/feature.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
@@ -363,7 +364,7 @@ it.each(places)("asks for what uses a moved worktree under its old path, %s", as
     const earlier = state === "moved and connected twice" ? [path,between] : [path];
     const asked: string[] = [], needed: string[] = [];
     const {actions} = gitFeature(async folder => { asked.push(folder); return folder === path ? 1 : 0; })({...context(),
-        beforeRemove:async (folder: string) => { needed.push(folder); }} as FeatureContext);
+        beforeRemove:async ({path,earlier}: LeavingFolder) => { needed.push(path,...earlier); }} as FeatureContext);
     const call = async <T>(name: string, params: object = {}) => {
         const {input,run} = actions![name];
         return await run(input.parse({project,checkout:main,...params}) as never) as T;
@@ -501,8 +502,8 @@ it("keeps the connection of an earlier folder at the same path, says so, and sti
     // The new folder must differ from the removed one for this case.
     expect(projects.list()[0].checkouts.find(c => c.id === checkout)?.state).toBe("replaced");
     let running = true;
-    const {actions} = gitFeature(async () => 0)({...context(),async beforeRemove(folder: string) {
-        if (running && folder === path) throw new ServerError("environment-running","Stop it.");
+    const {actions} = gitFeature(async () => 0)({...context(),async beforeRemove(folder: LeavingFolder) {
+        if (running && folder.path === path) throw new ServerError("environment-running","Stop it.");
     }} as FeatureContext);
     const call = async <T>(name: string, params: object) => {
         const {input,run} = actions![name];

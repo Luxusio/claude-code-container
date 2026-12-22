@@ -26,6 +26,12 @@ sandbox(async t => {
         if (process.env.CCC_WEB_TEST_ARTIFACTS) await where.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/messages-" + label.replaceAll(" ","-") + ".png"});
         await row.click();
     };
+    /** The note about the end takes room. What was printed first must not leave the screen for it. */
+    const whole = () => t.until(() => page.evaluate(where => {
+        const stage = document.querySelector(where + " .stage"), rows = [...stage.querySelectorAll(".term-screen:not([hidden]) .xterm-rows > div")];
+        const first = rows.find(r => r.textContent.trim());
+        return !!first && first.getBoundingClientRect().top >= stage.getBoundingClientRect().top;
+    },center),"the first line of an ended session is on screen");
     const list = async () => (await server.api("sessionList",{project:project.id})).sessions;
 
     await t.start(page,"app");
@@ -48,8 +54,10 @@ sandbox(async t => {
     await dialog.getByRole("button",{name:"종료",exact:true}).click();
     await t.until(async () => await stop.textContent() === "제거","the button removes now");
     await t.sees(page,"all-42");
+    await whole();
     await page.reload();
     await t.sees(page,"all-42");
+    await whole();
     assert.deepEqual((await list()).map(s => s.state),["exited"]);
     console.log("PASS an ended session keeps its place and output, also after a reload");
 
@@ -62,6 +70,31 @@ sandbox(async t => {
     await dialog.getByRole("button",{name:"제거",exact:true}).click();
     await t.until(async () => !(await list()).length,"the session is removed");
     console.log("PASS only a second, confirmed action removes it");
+
+    // The session ends before the page has its first answer. Then nothing is being connected any more, and nobody can type again.
+    const other = randomUUID(), {id:short} = await server.api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client:other,
+        requestId:randomUUID(),cols:80,rows:24});
+    let answer;
+    const answered = new Promise(done => { answer = done; }), note = page.locator(center + " .note");
+    const slow = async route => {
+        if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await answered;
+        await route.continue().catch(() => undefined);
+    };
+    await page.route(/\/api/,slow);
+    await page.locator(`.tree [data-key="s:${short}"]`).click();
+    await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
+    await page.keyboard.press("x");
+    await note.getByText(/아직 연결하는 중/).waitFor();
+    await server.api("sessionStop",{project:project.id,id:short,client:other});
+    await t.until(async () => (await list()).every(s => s.state === "exited"),"the end of the session");
+    answer();
+    await note.getByText(/종료됨/).waitFor();
+    assert.doesNotMatch(await note.textContent(),/아직 연결하는 중/);
+    await page.unroute(/\/api/,slow);
+    await stop.click();
+    await dialog.getByRole("button",{name:"제거",exact:true}).click();
+    await t.until(async () => !(await list()).length,"the session is removed");
+    console.log("PASS a session that ended before the first answer does not say that it is still connecting");
 
     // The session that was started first ends last, in a full list.
     await t.start(page,"app","codex");
@@ -85,12 +118,29 @@ sandbox(async t => {
 
     await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
     await t.sees(page,"agent-ready");
+    const beside = page.locator(".msgs"), archive = page.locator(center + " [data-action=archive]");
+    if (!await beside.isVisible()) await page.locator('.dv-default-tab[data-tab="messages"]').click();
+    await archive.click();
+    await beside.getByText("완료로 표시함. 메시지를 받을 수 없습니다.").waitFor();
+    await archive.click();
+    await beside.getByText("종료됨. 메시지를 받을 수 없습니다.",{exact:true}).waitFor();
+    console.log("PASS the open message panel follows 보관 and 보관 해제");
+    // Any notice from now on, however short.
+    await page.evaluate(() => {
+        window.notices = [];
+        new MutationObserver(list => {
+            for (const {addedNodes} of list) for (const node of addedNodes)
+                if (node.nodeType === 1 && (node.matches(".ui-notice") || node.querySelector(".ui-notice"))) window.notices.push(node.textContent);
+        }).observe(document.body,{childList:true,subtree:true});
+    });
     await stop.click();
     await dialog.getByRole("button",{name:"제거",exact:true}).click();
     await t.until(async () => !(await list()).some(s => s.id === agent.id),"the agent is no longer listed");
     await t.delay(1500);
     assert(!(await list()).some(s => s.source === "external"));
     assert.equal(await page.locator(".tree .archive").count(),0);
+    assert.deepEqual((await page.evaluate(() => window.notices)).filter(text => /할 수 없습니다|찾을 수 없습니다/.test(text)),[]);
+    await beside.waitFor({state:"detached"});
     console.log("PASS a removed agent does not come back as an archived session");
 
     // The terminal owner dies, as when the computer restarts.

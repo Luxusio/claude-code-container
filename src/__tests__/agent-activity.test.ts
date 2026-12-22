@@ -182,6 +182,28 @@ it("keeps the last state over a server change, and claims nothing for sessions o
     expect(two.state(b.id)).toBeUndefined();
 });
 
+it("does not say that an agent still works after a time without a server", async () => {
+    let stored: SavedCoordinator | undefined;
+    const keep = (saved?: SavedCoordinator): Continuity => ({
+        saved,
+        save(state) { stored = parseCoordinator(JSON.parse(JSON.stringify(state))); },
+        resume:() => () => undefined,
+    });
+    const one = await serve({},keep()), busy = one.host.open("claude"), asked = one.host.open("claude");
+    await claude(one.url,busy.key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt:"x"});
+    await claude(one.url,asked.key,{hook_event_name:"PermissionRequest"});
+    expect([one.state(busy.id),one.state(asked.id)]).toEqual(["working","waiting"]);
+    one.host.detach();
+    open.pop();
+    // Its Stop reaches nobody here.
+    const two = await serve({},keep(stored));
+    expect([two.state(busy.id),two.state(asked.id)]).toEqual([undefined,"waiting"]);
+    await claude(two.url,busy.key,{hook_event_name:"PostToolUse"});
+    expect(two.state(busy.id)).toBe("working");
+    await claude(two.url,busy.key,{hook_event_name:"Stop"});
+    expect(two.state(busy.id)).toBe("ready");
+});
+
 it("asks for the first line of a prompt once, and only if a name is missing", async () => {
     const lines: string[] = [];
     let wanted = true;

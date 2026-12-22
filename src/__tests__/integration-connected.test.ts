@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
+import { stableUuid } from "../automation/adapters/platform.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { extensionFeature } from "../extension/presentation/feature.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
@@ -80,16 +81,9 @@ const faults = (value: {away?: boolean; refused?: boolean; /** An error without 
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 const settingsFile = () => join(home,".ccc/server/integration/settings.json");
-type Stored = {service?: string; place?: string; past?: object[]; settings: Record<string,unknown>};
+type Stored = {baseUrl: string; service?: string; place?: string; past?: object[]; settings: Record<string,unknown>};
 /** As CCC stored them. The page gets less. */
 const connections = () => JSON.parse(readFileSync(settingsFile(),"utf8")).content.connections as Stored[];
-/** While CCC is stopped, for example as an earlier version wrote them. */
-function changeConnections(apply: (all: Stored[]) => void) {
-    const file = JSON.parse(readFileSync(settingsFile(),"utf8"));
-    apply(file.content.connections);
-    writeFileSync(settingsFile(),JSON.stringify(file),{mode:0o600});
-}
-
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
 async function serve(sessions: Session[], starts: StartSession[] = []) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
@@ -159,6 +153,11 @@ async function map(w: World, more: object = {}, revision = 0, base = "develop") 
     await w.call("integrationMappingSave",{revision,mapping:{solutionField:"product",cycleField:"cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}} {{issue.url}}",...more,
         solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project:w.project,repositories:[{repository:id,mode:"fork",bases:[{cycle:"정기",branch:base}]}]}]}});
 }
+/** The page gets an answer after a while also if the start goes on. Asking again returns the record of the same start. */
+const startIssue = (w: World, input: {connection: string; key: string}) => until(async () => {
+    const answer = await w.call("integrationIssueStart",input);
+    return answer.id && answer;
+},"record of the started issue");
 const record = async (w: World, n: number) => (await w.call("integrationState")).records.find((r: any) => r.key === "team/app#" + n);
 
 it("connects a service of an extension like a built-in one, with its own settings", async () => {
@@ -184,7 +183,7 @@ it("connects a service of an extension like a built-in one, with its own setting
     const found = await w.call("integrationIssues",{connection,query:""});
     // An unusable key is left out. It could be read as an option.
     expect(found.issues.map((i: any) => [i.key,i.url,i.decision.state])).toEqual([["team/app#1","https://forge.example/i/1%20x","ready"],["team/app#2","https://forge.example/i/2%20x","ready"],["team/app#3","https://forge.example/i/3%20x","waiting"]]);
-    const started = await w.call("integrationIssueStart",{connection,key:"team/app#1"});
+    const started = await startIssue(w,{connection,key:"team/app#1"});
     expect(started).toMatchObject({state:"started",checkouts:[{branch:"feature/team/app-1",base:"develop"}]});
     expect(w.starts[0].prompt).toEqual({text:"/talos:develop team/app#1 https://forge.example/i/1%20x",mode:"terminal"});
     await expect(w.call("integrationIssueStart",{connection,key:"--help"})).rejects.toMatchObject({code:"invalid"});
@@ -253,7 +252,15 @@ it("keeps the issues of two tenants at one address apart, also of connections th
     expect(w.sessions).toHaveLength(2);
     // The list of the page names its issues like the records.
     const {issues:[found]} = await w.call("integrationIssues",{connection:two,query:""});
-    expect(found.id).toBe(second.id);
+    expect(found.record).toBe(second.id);
+    // Removed, and added again while the mark is missing. The next update leads the new connection to the remembered service.
+    await w.call("integrationConnectionRemove",{id:one});
+    await approve("","1.2.0");
+    const again = await save("Again",1);
+    await approve(",address:true","1.3.0");
+    await until(async () => (await issues())[0][0] === again,"adopted issue");
+    expect(await start(again)).toMatchObject({id:first.id,session:first.session});
+    expect(w.sessions).toHaveLength(2);
     expect(w.report.mock.calls).toEqual([]);
 });
 /** An extension whose tenant carries a mark or not. Its issues are in a file. */
@@ -283,8 +290,8 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     const {list,approve,draft,events,rounds} = marks();
     list("P-1","P-2");
     let w = await serve([]);
-    const services = async () => connections().map(c => c.service);
-    const marked = () => until(async () => (await services()).every((s: unknown) => s !== undefined),"the connections follow the mark");
+    /** Two tenants are two services as soon as the extension marks them. */
+    const follows = (services: number) => until(() => new Set(connections().map(c => c.service)).size === services,"the connections follow the mark");
     await approve(w,"","1.0.0");
     const rules: string[] = [];
     for (const [name,tenant] of [["One",1],["Two",2]] as const) {
@@ -297,7 +304,7 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     await until(async () => (await counts()).join() === "2,2","first runs");
 
     await approve(w,",address:true","1.1.0");
-    await marked();
+    await follows(2);
     await rounds();
     expect(await counts(),"after the update").toEqual([2,2]);
     // A later assignment is a new one, once.
@@ -305,18 +312,16 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     await until(async () => (await counts()).join() === "3,3","a new issue");
     // The mark goes away again. Its runs count as well.
     await approve(w,"","1.2.0");
-    await until(async () => (await services()).every((s: unknown) => s === undefined),"the connections follow without the mark");
+    await follows(1);
     await rounds();
     expect(await counts(),"without the mark").toEqual([3,3]);
     await approve(w,",address:true","1.3.0");
-    await marked();
+    await follows(2);
 
-    // The first start after an update of CCC: the stored connections say nothing about their service yet.
     await w.stop();
-    changeConnections(all => { for (const c of all) { delete c.service; delete c.past; } });
     list("P-1","P-2");
     w = await serve([]);
-    await marked();
+    await follows(2);
     await rounds();
     expect(await counts(),"after the restart").toEqual([3,3]);
 
@@ -350,8 +355,9 @@ it("runs a rule for no assignment again after an update, however the user change
     await until(async () => await count() === 2,"first runs");
     // While the rule is off nothing looks at the assignments under their new names.
     await w.call("automationEnable",{rule:made.id,enabled:false});
+    const [{service:before}] = connections();
     await approve(w,",address:true","1.1.0");
-    await until(async () => connections()[0].service !== undefined,"the connection follows the mark");
+    await until(() => connections()[0].service !== before,"the connection follows the mark");
 
     // Looks like a host name, but does not name the service.
     await save({owner:"team.two"});
@@ -434,71 +440,6 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("finds the token of an extension again after an earlier CCC wrote the settings without its place", {timeout:60000}, async () => {
-    let w = await serve([]);
-    const folder = writeExtension(join(home,"sites"),sites(""),{id:"test.sites",name:"Sites",capabilities:["issueTrackers"]});
-    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:folder});
-    await w.call("extensionApprove",{extension:"test.sites",revision:waiting.revision,permissions:waiting.permissions});
-    const save = (name: string, settings: object) => w.call("integrationConnectionSave",{kind:"test.sites/work",name,settings:{site:"mine",tenant:1,...settings}});
-    for (const name of ["Same","Moved"]) {
-        const c = await save(name,{hostname:"one"});
-        expect(c.place).toBeDefined();
-        await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
-    }
-    await w.stop();
-    changeConnections(all => {
-        for (const c of all) delete c.place;
-        all[1].settings.hostname = "two";
-    });
-    w = await serve([]);
-    const saved = async () => (await w.call("integrationState")).connections.map((c: any) => c.saved.length);
-    // The token of the other one was entered for another host.
-    await until(async () => JSON.stringify(await saved()) === "[1,0]","token of the same place");
-});
-it("goes on with a connection that an earlier CCC wrote: asks for no token and starts no issue and no run again", async () => {
-    const sessions: Session[] = [], starts: StartSession[] = [];
-    let w = await serve(sessions,starts);
-    const main = (version: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number",address:true},{key:"token",title:"토큰",type:"secret"}];
-        const issue = s => { if (s.token !== "OWN") throw Object.assign(new Error("no token"),{code:"login"}); return {key:"P-1",title:"${version}",url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}}; };
-        export const activate = context => context.register("issueTrackers",{id:"work",title:"Old",settings,get:async s => issue(s),search:async s => [issue(s)]});`;
-    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:writeExtension(join(home,"old"),main("1"),{id:"test.old",name:"Old",capabilities:["issueTrackers"]})});
-    await w.call("extensionApprove",{extension:"test.old",revision:waiting.revision,permissions:waiting.permissions});
-    const c = await w.call("integrationConnectionSave",{kind:"test.old/work",name:"Old",settings:{address:"https://api.example",tenant:1}});
-    await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
-    await map(w);
-    const draft = {trigger:{type:"issue.assigned",settings:{connection:"Old",query:"",everySeconds:30}},limit:3,
-        steps:[{id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]};
-    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"Old",project:w.project,draft});
-    await w.call("automationActivate",{rule:made.id,revision:made.revision});
-    await w.call("integrationWatchSave",watching(c.id));
-    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs.map((r: any) => r.status);
-    await until(async () => (await runs()).join() === "done","first run");
-    await w.stop();
-    // An earlier CCC knew neither field, and its issues had the name without the service.
-    const [{service,place}] = connections();
-    expect([service,place]).toEqual(['[["tenant","1"]]','[["tenant","1"]]']);
-    changeConnections(([only]) => { delete only.place; delete only.service; delete only.past; });
-    const issues = join(home,".ccc/server/integration/issues.json"), text = readFileSync(issues,"utf8");
-    const old = text.replaceAll(" " + JSON.stringify(service).slice(1,-1),"");
-    expect(old).not.toBe(text);
-    writeFileSync(issues,old,{mode:0o600});
-    w = await serve(sessions,starts);
-    const raised: string[] = [];
-    w.events.subscribe(e => { if (e.type.startsWith("inbox.")) raised.push(e.type); });
-    // Nothing has waited for anything yet, and the token is there.
-    expect((await w.call("integrationState")).connections).toMatchObject([{saved:["token"]}]);
-    await until(() => connections()[0].service !== undefined,"the connection follows its settings");
-    await until(async () => (await w.call("integrationState")).watches[0].status?.count === 1,"watch");
-    await rest(500);
-    expect((await w.call("integrationState")).watches[0].status.error).toBeUndefined();
-    expect(await notices(w)).toEqual([]);
-    expect(raised).toEqual([]);
-    expect(await runs()).toEqual(["done"]);
-    expect((await w.call("integrationIssueStart",{connection:c.id,key:"P-1"})).session).toBe(sessions[0].id);
-    expect(starts).toHaveLength(1);
-    expect((await w.call("integrationState")).records).toHaveLength(1);
-    expect(w.report.mock.calls).toEqual([]);
-});
 it("keeps values that were corrected or became secret out of the answers and out of what a connection was", async () => {
     const w = await serve([]), folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]};
     const main = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"host",title:"호스트",type:"text",address:true},{key:"token",title:"토큰",type:"${type}"}];
@@ -511,7 +452,8 @@ it("keeps values that were corrected or became secret out of the answers and out
     };
     await approve("text","1.0.0");
     const base = {kind:"test.typed/work",name:"Typed"}, address = "https://one.example";
-    for (const [key,value] of [["address","https://bob:pa55word@one.example"],["address","https://bob@one.example"],["host","bob:pa55word@one.example"]])
+    for (const [key,value] of [["address","https://bob:pa55word@one.example"],["address","https://bob@one.example"],["host","bob:pa55word@one.example"],
+        ["token","//bob:pa55word@one.example"],["token","bob:pa55word@one.example"]])
         await expect(w.call("integrationConnectionSave",{...base,settings:{address,[key]:value}}),value)
             .rejects.toMatchObject({code:"invalid",kind:"input",details:{field:"settings." + key},message:expect.not.stringContaining("pa55word")});
     await expect(w.call("integrationConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:"https://bob:pa55word@one.example"}))
@@ -530,6 +472,126 @@ it("keeps values that were corrected or became secret out of the answers and out
     expect(JSON.stringify(answers)).not.toMatch(/OLD-token|"past"|"service"/);
     for (const c of answers.flatMap(a => a.connections ?? [a])) expect(shown).toEqual(expect.arrayContaining(Object.keys(c)));
     expect(w.report.mock.calls).toEqual([]);
+});
+it("moves a value that became secret to the secrets at once, and never sends it again", async () => {
+    const w = await serve([]);
+    const folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]}, asked = join(home,"asked.json");
+    const main = (type: string) => `import { writeFileSync } from "node:fs";
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"${type}"}];
+        const search = async s => { writeFileSync(${JSON.stringify(asked)},JSON.stringify(s)); return []; };
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search});`;
+    const approve = async (type: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
+    };
+    const shown = async () => (await w.call("integrationState")).connections[0], text = () => readFileSync(settingsFile(),"utf8");
+    const turn = (enabled: boolean) => w.call("extensionEnable",{extension:id.id,enabled});
+    await approve("text","1.0.0");
+    const c = await w.call("integrationConnectionSave",{kind:"test.typed/work",name:"Typed",settings:{address:"https://one.example",token:"OLD-token"}});
+    expect(c.settings.token).toBe("OLD-token");
+    await approve("secret","1.1.0");
+    expect(text()).not.toContain("OLD-token");
+    expect(await shown()).toMatchObject({settings:{address:"https://one.example"},saved:["token"]});
+    await w.call("integrationConnectionTest",{id:c.id});
+    expect(JSON.parse(readFileSync(asked,"utf8"))).toEqual({address:"https://one.example",token:"OLD-token"});
+    await turn(false);
+    expect(JSON.stringify(await w.call("integrationState"))).not.toContain("OLD-token");
+    expect(await shown()).toMatchObject({settings:{address:"https://one.example"},token:false});
+    await turn(true);
+    // What was a secret once does not become a text again.
+    await approve("text","1.2.0");
+    expect(JSON.stringify(await w.call("integrationState"))).not.toContain("OLD-token");
+    await w.call("integrationConnectionTest",{id:c.id});
+    expect(JSON.parse(readFileSync(asked,"utf8"))).toEqual({address:"https://one.example"});
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("lets connections follow at once when an update makes a value secret that was part of their address", async () => {
+    const w = await serve([]), folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]};
+    const main = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"hook",title:"알림",type:"${type}"}];
+        const issue = key => ({key,title:key,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"]}});
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,search:async () => [issue("P-1")],get:async (s,key) => issue(key)});`;
+    async function approve(type: string, version: string) {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
+    }
+    await approve("text","1.0.0");
+    await map(w);
+    const ids: string[] = [];
+    for (const name of ["one","two"]) {
+        const {id} = await w.call("integrationConnectionSave",{kind:"test.typed/work",name,settings:{address:"https://api.example",hook:"https://hook.example/TEXT-" + name}});
+        ids.push(id);
+        await w.call("integrationLimitSave",{limit:5});
+        const made = await w.call("integrationIssueStart",{connection:id,key:"P-1"});
+        if (made.state === "waiting") await w.call("integrationIssueStart",{connection:id,key:"P-1",copy:"new"});
+    }
+    const state = () => w.call("integrationState");
+    expect(w.starts).toHaveLength(2);
+    // The second one began later and has ended.
+    w.end(w.sessions[1].id);
+    await approve("secret","1.1.0");
+    await until(() => connections()[0].service === connections()[1].service,"one service");
+    expect((await state()).connections).toMatchObject(ids.map(id => ({id,baseUrl:"https://api.example",settings:{address:"https://api.example"},saved:["hook"]})));
+    expect(JSON.stringify(await state()) + readFileSync(settingsFile(),"utf8")).not.toContain("TEXT-");
+    for (const connection of ids)
+        expect((await w.call("integrationIssueStart",{connection,key:"P-1"})).session,"the session that still runs").toBe(w.sessions[0].id);
+    // Also after its connection is gone.
+    await w.call("integrationConnectionRemove",{id:ids[0]});
+    expect((await w.call("integrationIssueStart",{connection:ids[1],key:"P-1"})).session).toBe(w.sessions[0].id);
+    expect(w.starts).toHaveLength(2);
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("goes on with the same issues after the user corrected an address, also one that another connection has", async () => {
+    const w = await serve([]);
+    await install(w);
+    const first = {id:await connect(w)}, other = "https://typo.example" + service;
+    const wrong = await w.call("integrationConnectionSave",{kind,name:"Other",settings:{address:other}});
+    await w.call("integrationTokenSet",{id:wrong.id,secrets:{token:secret},baseUrl:wrong.baseUrl});
+    await map(w);
+    await w.call("integrationLimitSave",{limit:5});
+    const start = (connection: string, n: number) => w.call("integrationIssueStart",{connection,key:"team/app#" + n});
+    const [one,two] = [await start(first.id,1),await start(wrong.id,2)];
+    const fixed = await w.call("integrationConnectionSave",{id:wrong.id,kind,name:"Other",settings:{address:address()}});
+    // It was entered for the other address.
+    expect(fixed).toMatchObject({baseUrl:address(),saved:[]});
+    await w.call("integrationTokenSet",{id:wrong.id,secrets:{token:secret},baseUrl:fixed.baseUrl});
+    for (const connection of [first.id,wrong.id]) {
+        expect((await start(connection,1)).session).toBe(one.session);
+        expect((await start(connection,2)).session).toBe(two.session);
+    }
+    expect(w.starts).toHaveLength(2);
+});
+it("passes on nothing that an extension says about an address with a login", async () => {
+    const w = await serve([]), id = "test.typed", stored = "https://bob:pa55word@api.example";
+    // Only the values of a connection are checked, so the one for the whole extension may hold a login. The text shows it in a form
+    // that cannot be found by looking for the address.
+    const main = `const settings = [{key:"address",title:"주소",type:"text"}];
+        const search = async s => {
+            try { new Request(s.address); return []; } catch (error) { throw new Error(error.message + " " + Buffer.from(s.address).toString("base64")); }
+        };
+        export const activate = context => { context.register("settings",settings[0]);
+            context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search}); };`;
+    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:writeExtension(join(home,"typed"),main,{id,name:"Typed",capabilities:["issueTrackers","settings"]})});
+    await w.call("extensionApprove",{extension:id,revision:waiting.revision,permissions:waiting.permissions});
+    await w.call("extensionSettings",{extension:id,values:{address:stored},secrets:{}});
+    const kind = id + "/work", c = await w.call("integrationConnectionSave",{kind,name:"One",settings:{}});
+    await w.call("integrationWatchSave",{connection:c.id,query:"",everySeconds:30,enabled:true,autoStart:false});
+    const draft = {trigger:{type:"issue.assigned",settings:{connection:"One",query:"",everySeconds:30}},limit:1,
+        steps:[{id:"note",type:"transform",input:{key:"x"}}]};
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const refused = await w.call("integrationConnectionTest",{id:c.id}).catch((error: unknown) => error);
+    expect(refused).toMatchObject({code:"failed",message:expect.stringContaining("로그인 정보")});
+    const status = async () => (await w.call("integrationState")).watches[0].status, trouble = async () => (await w.call("automationList")).rules[0].trouble;
+    await until(async () => (await status())?.error && await trouble(),"both tell the failure");
+    const told = [(refused as Error).message,await status(),await trouble(),await w.call("inboxList")].map(value => JSON.stringify(value)).join();
+    expect(told).not.toMatch(new RegExp("pa55word|" + Buffer.from(stored).toString("base64").slice(0,20)));
+    // Without the login the user reads again what the extension says.
+    await w.call("extensionSettings",{extension:id,values:{address:"nothing"},secrets:{}});
+    await expect(w.call("integrationConnectionTest",{id:c.id})).rejects.toThrow("Failed to parse URL");
 });
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
@@ -565,7 +627,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     await install(w);
     const connection = await connect(w);
     await map(w,{},0,"nosuch");
-    expect(await w.call("integrationIssueStart",{connection,key:"team/app#1"})).toMatchObject({state:"waiting",reason:"mapping"});
+    expect(await startIssue(w,{connection,key:"team/app#1"})).toMatchObject({state:"waiting",reason:"mapping"});
     const notices = async (state = "open") => (await w.call("inboxList")).notices.filter((n: any) => n.feature === "integration" && n.state === state);
     const [notice] = await notices();
     expect(notice).toMatchObject({kind:"question",title:"team/app#1 시작 대기",text:expect.stringContaining("nosuch")});
@@ -578,7 +640,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     w.refusal.code = "runtime-missing";
     await map(w,{},1);
     await until(async () => (await record(w,1)).reason === "environment","new mapping");
-    expect(await w.call("integrationIssueStart",{connection,key:"team/app#2"})).toMatchObject({reason:"environment"});
+    expect(await startIssue(w,{connection,key:"team/app#2"})).toMatchObject({reason:"environment"});
     expect(await notices()).toHaveLength(1);
     delete w.refusal.code;
     await w.call("integrationLimitSave",{limit:4});
@@ -592,7 +654,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
     change(s => { s.issues.push(issue(5)); });
     await map(w,{environment:"docker",runtime:"codex",profile:"company"},2);
-    const asked = await w.call("integrationIssueStart",{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
+    const asked = await startIssue(w,{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
     expect(room.available).toBe(false);
     expect(asked).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
 });
@@ -796,7 +858,7 @@ it("starts an issue again from its record after the connection was replaced, and
     w.end(kept.session);
     const {connection:now,key} = (await w.call("integrationState")).records.find((r: any) => r.id === kept.id);
     expect(now).toBe(again);
-    expect(await w.call("integrationIssueStart",{connection:now,key})).toMatchObject({state:"started"});
+    expect(await startIssue(w,{connection:now,key})).toMatchObject({state:"started"});
     expect(w.starts).toHaveLength(2);
 });
 /** A second folder whose remote belongs to no connection. */
@@ -899,7 +961,7 @@ it("offers a connected extension only with its connection, names its issues in t
     expect(await offered()).not.toContain(kind);
     expect(await offered()).toContain(kind + ":" + connection);
     await map(w);
-    await w.call("integrationIssueStart",{connection,key:"team/app#1"});
+    await startIssue(w,{connection,key:"team/app#1"});
     expect(w.starts[0].title).toBe("team/app#1 <b>1");
     const {operations,triggers} = await w.call("automationCatalog"), without: string[] = [];
     const walk = (schema: any, path: string) => { for (const [name,child] of Object.entries<any>(schema?.properties ?? {})) { if (!/[가-힣]/.test(child.title ?? "")) without.push(path + "." + name); walk(child,path + "." + name); } if (schema?.items) walk(schema.items,path + "[]"); };
@@ -954,7 +1016,7 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     await install(w);
     const connection = await connect(w);
     await map(w);
-    const {id} = await w.call("integrationIssueStart",{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
+    const {id} = await startIssue(w,{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     const create = (requestId: string) => w.call("integrationMergeCreate",{id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId}), first = randomUUID(), other = randomUUID();
     faults({denied:true});
     for (let i = 0; i < 2; i++) await expect(create(other)).rejects.toMatchObject({code:"refused",message:"Forge: no commits"});
@@ -1002,7 +1064,7 @@ it("keeps the page's creation open while the service is away, and sends it again
     await install(w);
     const connection = await connect(w);
     await map(w);
-    const {id} = await w.call("integrationIssueStart",{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
+    const {id} = await startIssue(w,{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     const create = (requestId: string) => w.call("integrationMergeCreate",{id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId}), first = randomUUID();
     faults({down:true});
     // Nothing was sent, so this is a clear answer.

@@ -20,9 +20,8 @@ interface Input {
 }
 interface Read { kind: "read"; tab: number; mark: number; at: Place; waits: boolean; answer?: {owner: boolean; lease: number; sequence: number} }
 interface Claim { kind: "claim"; tab: number; at: Place; waits: boolean; answer?: number }
-/** Only in the design with a fence: claims again, but only if the doubted claim is still the current one. */
-interface Settle { kind: "settle"; tab: number; doubt: Doubt; at: Place; waits: boolean; answer?: {lease?: number; arrived: boolean} }
-type Request = Input | Read | Claim | Settle;
+interface Fence { kind: "fence"; tab: number; doubt: Doubt; at: Place; waits: boolean; answer?: {lease?: number; arrived?: boolean} }
+type Request = Input | Read | Claim | Fence;
 export interface State {
     tabs: Tab[];
     /** In the order in which they were sent. `waits`: the tab still waits for the answer. */
@@ -43,9 +42,9 @@ export interface Rules {
     /** The owner carries out a request of an ended server after a request of the next server. Otherwise it keeps their order. */
     late: boolean;
     /** Mistakes to look for. Each one removes a rule that the code has. */
-    broken?: "reads-from-before" | "no-sequence" | "no-lease" | "sent-again" | "lost-is-undelivered" | "claim-counted-again";
-    /** A change that is not in the code, see Settle. Reads then say nothing about a doubt. */
-    fence?: boolean;
+    broken?: "no-sequence" | "no-lease" | "sent-again" | "lost-is-undelivered" | "claim-counted-again" | "no-fence";
+    /** The owner is of an earlier version and does not know the request `fence`. */
+    older?: boolean;
 }
 export interface Violation { rule: string; steps: string[]; state: State }
 
@@ -56,7 +55,7 @@ const start = ({tabs,nobody = false}: Bounds): State => ({
 
 /** ports.problem(): the note under the terminal. */
 function tell(s: State, texts: number[], verdict: Verdict) { for (const text of texts) s.texts[text].verdict = verdict; }
-const typing = (s: State, tab: number) => s.requests.some(r => r.waits && r.tab === tab && (r.kind === "input" || r.kind === "settle"));
+const typing = (s: State, tab: number) => s.requests.some(r => r.waits && r.tab === tab && (r.kind === "input" || r.kind === "fence"));
 
 /** input.ts flush() and deliver(): one request at a time. */
 function flush(s: State, tab: number) {
@@ -80,14 +79,19 @@ function failed(s: State, tab: number, input: Input, verdict: Verdict, rules: Ru
     t.ready = false;
     t.since = ++t.clock;
     // ask(): the read that is on its way is aborted.
-    if (rules.broken !== "reads-from-before") for (const r of s.requests) if (r.kind === "read" && r.tab === tab) r.waits = false;
-    if (rules.fence && t.doubt) s.requests.push({kind:"settle",tab,doubt:t.doubt,at:"server",waits:true});
+    for (const r of s.requests) if (r.kind === "read" && r.tab === tab) r.waits = false;
+    // terminal.ts read() asks this first.
+    if (rules.broken !== "no-fence" && t.doubt) s.requests.push({kind:"fence",tab,doubt:t.doubt,at:"server",waits:true});
+}
+/** terminal.ts read() begins with the doubt as long as there is one. */
+function askAgain(s: State, fence: Fence) {
+    if (s.tabs[fence.tab].doubt?.text === fence.doubt.text) s.requests.push({...fence,at:"server",waits:true,answer:undefined});
 }
 /** input.ts accept() */
 function accept(s: State, tab: number, mark: number, current: number, seen: number, rules: Rules) {
     const t = s.tabs[tab];
-    if (rules.fence && t.doubt) return;
-    if (mark < t.since && rules.broken !== "reads-from-before" || typing(s,tab) || (t.lease === current && !t.doubt)) return;
+    if (rules.broken !== "no-fence" && t.doubt) return;
+    if (mark < t.since || typing(s,tab) || (t.lease === current && !t.doubt)) return;
     if (t.doubt?.lease === current) tell(s,[t.doubt.text],seen < t.doubt.sequence ? "undelivered" : "written");
     t.doubt = undefined;
     t.ready = true;
@@ -114,20 +118,19 @@ function claimed(s: State, tab: number, lease: number, rules: Rules) {
     flush(s,tab);
 }
 
-/** src/terminal/application/sessions.ts: input(), read() and claim() run to their end without a pause. */
+/** src/terminal/application/sessions.ts: input(), read(), claim() and fence() run to their end without a pause. */
 function carryOut(s: State, r: Request, rules: Rules) {
     const o = s.terminal;
     if (r.kind === "read") r.answer = {owner:o.owner === r.tab,lease:o.lease,sequence:o.sequence};
     else if (r.kind === "claim") {
         Object.assign(o,{owner:r.tab,lease:o.lease + 1,sequence:0});
         r.answer = o.lease;
-    } else if (r.kind === "settle") {
-        const current = o.owner === r.tab && o.lease === r.doubt.lease;
-        r.answer = {arrived:current && o.sequence >= r.doubt.sequence};
-        if (current) {
-            Object.assign(o,{lease:o.lease + 1,sequence:0});
-            r.answer.lease = o.lease;
-        }
+    } else if (r.kind === "fence") {
+        r.answer = {};
+        // owner-client.ts fenceInput() answers the same for an owner that does not know the request.
+        if (rules.older || o.owner !== r.tab || o.lease !== r.doubt.lease) return;
+        r.answer = {arrived:o.sequence >= r.doubt.sequence,lease:o.lease + 1};
+        Object.assign(o,{lease:o.lease + 1,sequence:0});
     } else if (rules.broken !== "no-lease" && (o.owner !== r.tab || o.lease !== r.lease)) r.answer = "refused";
     else if (rules.broken !== "no-sequence" && r.sequence <= o.sequence) r.answer = "duplicate";
     else if (rules.broken !== "no-sequence" && r.sequence !== o.sequence + 1) r.answer = "refused";
@@ -146,11 +149,12 @@ function answered(s: State, r: Request, rules: Rules) {
         const {owner,lease,sequence} = r.answer!, current = r.mark === t.clock;
         if (owner) accept(s,r.tab,r.mark,lease,sequence,rules); else revoke(s,r.tab,r.mark);
         if (current) t.owner = owner;
-    } else if (r.kind === "settle") {
+    } else if (r.kind === "fence") {
+        // input.ts settle()
         const {lease,arrived} = r.answer!;
-        if (!t.doubt) return;
+        if (t.doubt?.text !== r.doubt.text) return;
         t.doubt = undefined;
-        // Someone else claimed meanwhile, so the count is gone and it stays unknown.
+        // Somebody claimed meanwhile, so the count is gone and it stays unknown.
         if (lease === undefined) return;
         tell(s,[r.doubt.text],arrived ? "written" : "undelivered");
         claimed(s,r.tab,lease,rules);
@@ -217,12 +221,13 @@ function* next(s: State, bounds: Bounds, rules: Rules): Generator<{step: string;
         });
     }
     // owner-client.ts exchange(): connected, but no answer in time. "unconfirmed" as well, and the server stays.
-    if (s.faults < bounds.faults) for (const [i,r] of s.requests.entries()) if (r.kind === "input" && r.waits && r.at !== "server")
-        yield change("the answer to " + names[r.tab] + "'s input of text " + r.text + " is lost",c => {
+    if (s.faults < bounds.faults) for (const [i,r] of s.requests.entries()) if ((r.kind === "input" || r.kind === "fence") && r.waits && r.at !== "server")
+        yield change("the answer to " + names[r.tab] + "'s " + r.kind + " of text " + (r.kind === "input" ? r.text : r.doubt.text) + " is lost",c => {
             c.faults++;
-            const request = c.requests[i] as Input;
+            const request = c.requests[i] as Input | Fence;
             request.waits = false;
-            failed(c,r.tab,request,"unknown",rules);
+            if (request.kind === "input") failed(c,r.tab,request,"unknown",rules);
+            else askAgain(c,request);
         });
     // user-server.ts shut(): owner.close() and closeAllConnections() in one step. connection.ts reports "unconfirmed".
     // The next server is there at once. A request before that is refused as "offline" or fails like this one.
@@ -233,7 +238,7 @@ function* next(s: State, bounds: Bounds, rules: Rules): Generator<{step: string;
         c.requests = c.requests.filter(r => r.at === "owner");
         for (const r of open) {
             if (r.kind === "input") failed(c,r.tab,r,"unknown",rules);
-            if (r.kind === "settle" && c.tabs[r.tab].doubt) c.requests.push({...r,at:"server",waits:true,answer:undefined});
+            if (r.kind === "fence") askAgain(c,r);
         }
     });
 }

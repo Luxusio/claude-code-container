@@ -247,7 +247,7 @@ await sandbox(async t => {
         return [...frame.querySelectorAll(".xterm-rows > div")].filter(row => { const r = row.getBoundingClientRect(); return r.top >= box.top - 2 && r.bottom <= box.bottom + 2; }).map(row => row.textContent.replaceAll("\u00a0"," ").trim()).filter(Boolean);
     },center + " .term-screen:not([hidden])");
     await clause("A shell whose place became smaller behind another one shows its end, typed text and new output","real",async () => {
-        await l('[aria-label="배치 초기화"]').click();
+        await t.tool(page,"layout");
         await present.shell(t,page,"MARK-extra");
         extra = (await present.ids(page)).find(id => !shells.includes(id));
         for (const p of (await server.api("projectList")).projects) for (const s of (await server.api("sessionList",{project:p.id})).sessions) mine.add(s.pid);

@@ -167,6 +167,7 @@ function loadDock() {
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
         dock = made;
+        screen.followMarked(document.querySelector(".tree")!);
         void loadFinder().catch(() => undefined);
         showChanges = screen.watchChanges(app,bar.changes);
         draw();

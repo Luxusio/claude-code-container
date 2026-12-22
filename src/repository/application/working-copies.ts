@@ -1,4 +1,4 @@
-import { objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
+import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 
 type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals">;
@@ -46,6 +46,44 @@ type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; 
 /** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
 export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
+    /** Whether this folder is the copy, wherever it was moved. A path alone does not tell: another folder can be there now. */
+    const isCopy = (copy: Copy, folder: string, link: GitLink) => isSame(copy.identity,places.identity(folder))
+        || (link.kind === "worktree" && isSame(copy.registration,places.identity(link.directory)));
+    /** The record of the copy in this folder. Its path only counts until it is complete, and when there is nothing at the path. */
+    function copyAt(path: string) {
+        const {copies} = store.read(), now = places.identity(path), link = git.link(path);
+        return copies.find(c => isCopy(c,path,link)) ?? copies.find(c => c.path === path && (!now || !c.identity));
+    }
+    type Connected = ReturnType<typeof connections>[number];
+    /** `known`: places to look for folders that were moved. */
+    const connections = (known: string[]) => projects.located(known).flatMap(({id,name,archived,checkouts}) =>
+        checkouts.map(c => ({...c,project:id,name,archived,only:checkouts.length === 1})));
+    /** Where this connection leads in a folder that was at the `earlier` paths before, if it leads there. */
+    function placeIn({path,earlier}: {path: string; earlier: string[]}, connected: Connected) {
+        if (connected.path === path || places.below(path,connected.path)) return connected.path;
+        // Its directory is known to be somewhere else.
+        if (connected.state === "ready") return undefined;
+        // It was renamed too, or copied to another disk, where it is another directory. Its project still has it in this folder.
+        const before = earlier.find(folder => places.below(folder,connected.recorded));
+        return before === undefined ? undefined : path + connected.recorded.slice(before.length);
+    }
+    /** This folder and the connected ones below it, by all that names them. What knows a folder only by its path, such as a ccc
+     *  command, keeps the path that the folder had when it started. */
+    function knownAs(path: string, all = connections([path])) {
+        const copy = copyAt(path), rest = new Set(all), found: Connected[] = [];
+        const folders = [{path,earlier:copy ? [copy.path,...copy.earlier ?? []] : []}];
+        // Every folder that is found can have others below it that only know one of its earlier paths. They join the loop.
+        for (const folder of folders) for (const connected of rest) {
+            const place = placeIn(folder,connected);
+            if (place === undefined) continue;
+            rest.delete(connected);
+            found.push({...connected,path:place});
+            folders.push({path:place,earlier:[connected.recorded,...connected.earlier]});
+        }
+        const ids = found.map(({project,id}) => ({project,id}));
+        if (copy?.checkout) ids.push({project:copy.project,id:copy.checkout});
+        return {found,folders,connections:ids};
+    }
     /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
     async function look(path: string, {links,gone,branch,checkout}: LookOptions) {
         const missing = !places.exists(path);
@@ -58,21 +96,21 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const worktrees = common === undefined ? [] : (await git.worktrees(common)).map(w => w.path);
         // A connected folder can be here although its project still has the place where it was before.
         const known = [path,...worktrees];
-        const all = projects.located(known).flatMap(({id,name,archived,checkouts}) =>
-            checkouts.map(c => ({...c,project:id,name,archived,only:checkouts.length === 1})));
+        const all = connections(known), own = knownAs(path,all);
         // Other tasks may work further down, for example in .claude/worktrees.
-        const here = all.filter(c => c.path === path || c.id === checkout?.id);
-        const below = missing ? [] : all.filter(c => c.state !== "missing" && places.below(path,c.path));
+        const at = own.found.filter(c => c.path === path);
+        const here = [...at,...all.filter(c => c.id === checkout?.id)];
+        const below = missing ? [] : own.found.filter(c => c.path !== path && places.identity(c.path));
         // Taking one of them from its project is not enough if the project has no folder elsewhere.
-        const affected = new Set([...all.filter(c => c.path === path),...below]);
-        const elsewhere = new Set(all.filter(c => !affected.has(c)).map(c => c.project));
+        const affected = new Set([...at,...below].map(c => c.id));
+        const elsewhere = new Set(all.filter(c => !affected.has(c.id)).map(c => c.project));
         const inner = worktrees.filter(p => places.below(path,p) && places.exists(p));
         const folders = [...new Set([...below.map(c => c.path),...inner])];
         const named = new Set(folders.map(folder => folder.slice(path.length + 1)));
-        const {here:sessions,unlocated} = await sessionsIn(path,known,checkout);
+        const {here:sessions,unlocated} = await sessionsIn(path,known,[...own.connections,...checkout ? [checkout] : []]);
         let outside = 0;
         // The ccc command and its containers go by the path that a folder had when they started.
-        const used = new Set([path,...[...affected].flatMap(c => [c.path,c.recorded,...c.earlier])]);
+        const used = new Set(own.folders.flatMap(f => [f.path,...f.earlier]));
         if (!missing) for (const folder of used) outside += await outsideUsers(folder);
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
@@ -93,21 +131,21 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
                 nested:[...folders,...(rest?.nested ?? []).filter(name => !named.has(name))],
                 sessions:sessions.length + outside,lastFolder:here.some(c => c.only)}};
     }
-    /** Throws while something else of CCC needs this folder. A container goes by the path that the folder had when it started,
-     *  also after its new place was connected. */
+    /** Throws while something else of CCC needs this folder. */
     async function checkNeeded(path: string) {
-        const connected = projects.located([path]).flatMap(p => p.checkouts).filter(c => c.path === path || places.below(path,c.path));
-        const earlier = connected.flatMap(c => [c.recorded,...c.earlier]).filter(folder => folder !== path && !places.below(path,folder));
-        for (const folder of new Set([path,...earlier])) await beforeRemove?.(folder);
+        const {connections,folders} = knownAs(path);
+        const earlier = new Set(folders.flatMap(f => f.earlier));
+        for (const {path} of folders) earlier.delete(path);
+        await beforeRemove?.({path,connections,earlier:[...earlier]});
     }
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
     /** The record of the copy at this path. Undefined for a folder of the user, also if a copy was there before. */
     async function recordOf(common: string, path: string) {
-        const copy = store.read().copies.find(c => c.path === path);
+        const copy = copyAt(path);
         if (!copy || !places.exists(path)) return undefined;
         // The identity is only known when a copy is complete.
         const isOurs = copy.state === "planned" ? (await git.worktrees(common)).find(w => w.path === path)?.branch === copy.branch
-            : JSON.stringify(places.identity(path)) === JSON.stringify(copy.identity);
+            : isSame(copy.identity,places.identity(path));
         return isOurs ? copy : undefined;
     }
     /** The commit of its branch, if the branch can go with the copy because another one keeps that commit too. */
@@ -127,7 +165,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const copy = await recordOf(common,path);
         if (!copy) return git.removeWorktree(common,path,force);
         const {id,state} = copy;
-        const begun = {state:"removing" as const,last:last ?? await safeEnd(copy),identity:places.identity(path)};
+        const begun = {state:"removing" as const,path,last:last ?? await safeEnd({...copy,path}),identity:places.identity(path)};
         // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
         if (state !== "planned") patch(id,begun);
         try { await git.removeWorktree(common,path,force); }
@@ -161,6 +199,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
     }
     return {
         place,
+        isCopy,
         /** The same place, or the next one that nobody uses. */
         vacant(common: string, branch: string, taken: string[]) {
             const first = place(common,branch);
@@ -172,6 +211,13 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         checkNeeded,
         checkBranch,
         removals,
+        /** Sessions of the ccc command and containers that use this folder itself. */
+        async outside(path: string) {
+            const names = knownAs(path).folders.filter(f => f.path === path).flatMap(f => [path,...f.earlier]);
+            let count = 0;
+            for (const name of new Set(names)) count += await outsideUsers(name);
+            return count;
+        },
         /** The only way to a removal. No session starts in this folder or below it while `work` looks at it once more and removes it.
          *  Refused while one is starting, or while something else of CCC needs the folder: a container may run on for a folder
          *  that is disconnected or gone. */

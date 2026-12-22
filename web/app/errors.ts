@@ -21,7 +21,8 @@ const general: Record<Kind,string> = {
 /** Texts for codes that mean the same everywhere. These are needed when nothing can be loaded. `messages.ts` adds the others,
  *  also to the titles and steps below, and the connection loads that with the first refusal, because the first screen works without. */
 export const common: Record<string,Words> = {
-    offline:"CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.",
+    // Can still be on screen when the server is back, so it says what happened. A request without a server is never sent.
+    offline:"CCC 서버와 연결이 끊겨 요청을 보내지 못했습니다. 연결된 뒤 다시 시도하세요.",
     unconfirmed:"처리되었는지 확인하지 못했습니다. 현재 상태를 확인하세요.",
     "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
 };
