@@ -14,6 +14,8 @@ export interface Login {
     /** Hash of the provider's account and tenant. The same login has the same value on every source. */
     identity: string;
     expiresAt: number;
+    /** When the provider issued it, if it says so. */
+    issuedAt?: number;
     /** Credential file for one session. Never contains a refresh token. */
     payload: string;
 }
@@ -37,7 +39,7 @@ export function codexLogin({tokens}: CodexFile): Login {
     if (auth.chatgpt_account_id !== account_id || id.chatgpt_account_id !== account_id
         || auth.chatgpt_user_id !== id.chatgpt_user_id || !Number.isSafeInteger(access.exp)) throw new Error("Inconsistent Codex login");
     return {
-        identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000,
+        identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000, issuedAt: access.iat * 1000,
         payload: JSON.stringify({
             auth_mode: "chatgpt", tokens: { account_id, id_token, access_token, refresh_token: "" },
             last_refresh: new Date(access.iat * 1000).toISOString(),
@@ -68,14 +70,21 @@ function decoded(file: CodexFile | undefined): Login | undefined {
 export const keptLogin = (profile: string) => decoded(read(keptFile(profile)));
 export const keptCodexFile = (profile: string) => read(keptFile(profile));
 
-/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy.
+/** Which of two logins of one account the provider issued later. Undefined: they belong to different accounts, or nobody can tell. */
+function later(mounted: Login | undefined, kept: Login | undefined): "mounted" | "kept" | undefined {
+    if (!mounted?.issuedAt || !kept?.issuedAt || mounted.identity !== kept.identity || mounted.issuedAt === kept.issuedAt) return undefined;
+    return mounted.issuedAt > kept.issuedAt ? "mounted" : "kept";
+}
+/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy,
+ *  and never an older login of the kept account, for example from a backup of the profile: the kept one replaces it.
  *  Changes nothing, because it runs without the lock of the login. */
 export function mountedCodexFile(profile: string): CodexFile | undefined {
     const own = read(mountedFile(profile)), kept = own && read(keptFile(profile));
     if (!kept?.tokens?.refresh_token) return own;
     if (own?.tokens && !own.tokens.refresh_token) return undefined;
     // Another process is between the two steps of a move, or ended there.
-    return kept.tokens.refresh_token === own?.tokens?.refresh_token ? undefined : own;
+    if (kept.tokens.refresh_token === own?.tokens?.refresh_token) return undefined;
+    return later(decoded(own),decoded(kept)) === "kept" ? undefined : own;
 }
 export const mountedLogin = (profile: string) => decoded(mountedCodexFile(profile));
 
@@ -97,10 +106,13 @@ export function shareAccess(profile: string) {
 /** An access token lives for days. A container can write any date, and one far away would never be renewed. */
 const longest = 90 * 24 * 3600_000;
 
-/** Moves the login of a profile out of the reach of its containers. Replaces the one kept before. */
+/** Moves the login of a profile out of the reach of its containers. Replaces the one kept before, but one of the same account only if
+ *  that was issued earlier. */
 export function keepLogin(profile: string, identity: string) {
     const own = mountedCodexFile(profile), login = own && codexLogin(own);
     if (!own || login?.identity !== identity || login.expiresAt > Date.now() + longest || (own.auth_mode && own.auth_mode !== "chatgpt")) throw new Error("This login cannot be moved.");
+    const before = keptLogin(profile);
+    if (before?.identity === identity && later(login,before) !== "mounted") throw new Error("Nobody can tell which login is later.");
     const {account_id,id_token,access_token} = own.tokens, refresh_token = required(own.tokens.refresh_token);
     const refreshed = typeof own.last_refresh === "string" && Number.isFinite(Date.parse(own.last_refresh)) ? new Date(own.last_refresh) : new Date();
     for (const path of ["server","server/account","server/account/logins"].map(name => join(cccHome(),name)).concat(keptDirectory(profile))) {
@@ -111,13 +123,13 @@ export function keepLogin(profile: string, identity: string) {
     writeJsonFileAtomically(keptFile(profile),{auth_mode:"chatgpt",tokens:{account_id,id_token,access_token,refresh_token},last_refresh:refreshed.toISOString()});
     shareAccess(profile);
 }
-/** What putting the login back does now. `newer`: the profile has a later sign-in to the same account, so the kept one goes.
- *  `stays`: the profile has another sign-in. Nothing changes, because the kept file is the only one of its account. */
+/** What putting the login back does now. `newer`: the profile has a sign-in to the same account that the provider issued later, so the kept one goes.
+ *  `stays`: the profile has a sign-in to another account, or nobody can tell which one is later. Nothing changes, because the kept file cannot be replaced. */
 export type Return = "returns" | "newer" | "stays";
 export function returnOf(profile: string): Return {
     const own = mountedCodexFile(profile);
     if (!own) return "returns";
-    return decoded(own)?.identity === keptLogin(profile)?.identity ? "newer" : "stays";
+    return later(decoded(own),keptLogin(profile)) === "mounted" ? "newer" : "stays";
 }
 /** Puts the complete login back into the profile, as before it was connected. */
 export function returnLogin(profile: string) {

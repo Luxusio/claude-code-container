@@ -1,15 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
 import { keptLogin, keptProfiles, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
-import { computerAccount, dropLogin, failedRenewal, giveLogin, isLoginBusy, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
+import { computerAccount, failedRenewal, giveLogin, isLoginBusy, LoginUnreadable, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
     renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
-import { profilesDir } from "../../home-layout.js";
-import { createProfile, listProfiles, profileExists, validateProfileName } from "../../profile.js";
+import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { forgetProfile } from "../adapters/forget.js";
 import { dropHomeMcpServers, homeMcpServers, mcpServersOf } from "../adapters/profile-settings.js";
@@ -40,7 +38,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         asking.set(name,running);
         return running;
     }
-    async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined> {
+    async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread"> {
         const tool = toolOf(runtime);
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
         const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
@@ -48,8 +46,8 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...(failedAt === undefined ? {} : {failedAt})};
         };
         if (source === "mac") {
-            const login = await readLoginSnapshot(tool,source,host).catch(() => undefined);
-            return login && described(login);
+            try { return described(await readLoginSnapshot(tool,source,host)); }
+            catch (error) { return error instanceof LoginUnreadable ? "unread" : undefined; }
         }
         const kept = tool === "codex" ? keptLogin(source) : undefined;
         if (kept) {
@@ -59,11 +57,19 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         const login = profileLogin(tool,source);
         return login && {...described(login),stable:login.stable};
     }
+    function create(name: string) {
+        try { forgetProfile(name); }
+        catch (error) {
+            if (!isLoginBusy(error)) throw error;
+            throw new ServerError("account-renewal","CCC is renewing the login of an earlier profile of this name now. Try again in a moment.");
+        }
+        createProfile(name);
+    }
     /** Containers never see these. */
     const onHost = (tool: Tool, source: string, identity: string) => renewsOnHost(tool,source,host) || (tool === "codex" && source !== "mac" && keptLogin(source)?.identity === identity);
     return {
         connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
-        profiles:{list:listProfiles,valid:validateProfileName,create:name => { forgetProfile(name); createProfile(name); },homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
+        profiles:{list:listProfiles,valid:validateProfileName,create,homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
         logins:{
             sources:runtime => [...(host.platform === "darwin" ? ["mac"] : []),...(runtime === "antigravity" ? [] : listProfiles().filter(name => name !== "mac"))],
             find,
@@ -77,7 +83,8 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 if (login?.state === "ready") return {usable:"host"};
                 // Its own container renews this one. Another profile must not mount it.
                 if (account.sources.includes(profile) && !shared.includes(profile) && profileLogin(tool,profile)?.identity === account.identity) return {usable:"cli"};
-                return login?.state === "expired" && login.renewal ? {notRenewed:true} : {};
+                const passing = login?.state === "unreadable" || (login?.state === "expired" && login.renewal);
+                return passing ? {notRenewed:true} : {};
             },
             hold(runtime,source,identity) {
                 if (runtime !== "codex" || source === "mac" || !renewsOnHost("codex",source,host)) return;
@@ -94,10 +101,6 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 catch { throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment."); }
             },
             held:keptProfiles,
-            drop(runtime,source) {
-                // The whole folder can be missing for a while, for example on a disk that is not connected. This cannot be undone.
-                if (runtime === "codex" && existsSync(profilesDir()) && !profileExists(source)) dropLogin(source);
-            },
             async freshen(profile) { await plainLogin(profile,undefined,[],host).catch(() => undefined); },
             own(runtime,profile) {
                 if (profile === undefined) return computerAccount(toolOf(runtime),host);
