@@ -170,9 +170,10 @@ A value that CCC worked out is never stored where a choice of the user is stored
 | Place | The user's choice | Only shown |
 | --- | --- | --- |
 | environments: profile | `profile` | `shownProfile()`, the usual one of new sessions |
+| environments: 새 세션의 실행 위치 | the place; a profile only after it was picked there, kept while 이 컴퓨터 is chosen | the profile of all projects, or `default` |
 | environments: 상태 확인 after a lost answer | the project of an own setting; the container that a preparation or question was about | everything else on screen: the check turns nothing |
 | new session: place, profile | `wanted` | this computer when Docker cannot be used (`replaced`); `usual`. If the usual place cannot be read, the dialog says so and does not take a default |
-| new session: way to the environments | a profile other than the usual one | `usual.profile` is left out |
+| new session: way to the environments | a profile other than the usual one | `usual.profile` is left out. The panel then shows the usual one, also if the user had looked at another there |
 | general settings in `config.json` | what differs from what the page showed | defaults: they are not written with the change |
 | accounts, repositories, extensions, automation, messages, integrations | drafts of the form, sent only if touched or as one form | placeholders and "기본값", which are empty values |
 | dashboard, arrangement, filters | the selected ID; what the user moved or ticked | the first dashboard if the selected one is gone; sizes that follow the window |

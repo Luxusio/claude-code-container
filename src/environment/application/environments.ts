@@ -1,4 +1,4 @@
-import { active, affected, record, unseen, type Action, type Choice, type Observation, type Operation, type Place } from "../domain/environment.js";
+import { active, affected, record, unseen, usualChoice, type Action, type Observation, type Operation, type Place, type Saved } from "../domain/environment.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -92,7 +92,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return {operation:requestId};
         },async () => ports.operations.read().some(o => o.id === requestId) ? {result:{operation:requestId}} : "not-done");
     }
-    const standard = (project: string) => { const {standard,projects} = ports.settings.read(); return projects[project] ?? standard; };
+    const standard = (project: string) => usualChoice(ports.settings.read(),project);
     return {
         standard,
         /** Whether a session could start now. Only Docker needs a preparation. */
@@ -113,21 +113,28 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
         list(project?: string) {
-            const {standard,projects} = ports.settings.read();
-            const own = project === undefined ? undefined : projects[project];
-            return {environments:list(),profiles:ports.profiles(),standard,project:own ?? null,effective:own ?? standard};
+            const settings = ports.settings.read(), effective = usualChoice(settings,project);
+            const own = project !== undefined && settings.projects[project] !== undefined;
+            return {environments:list(),profiles:ports.profiles(),standard:usualChoice(settings),project:own ? effective : null,effective};
         },
-        /** Without a project this is the default of all projects. `null` returns a project to that default. */
-        choose(project: string | undefined, choice: Choice | null) {
+        /** Without a project this is the default of all projects. `null` returns a project to that default.
+         *  Without a profile the one that the user picked before stays, or it stays open. */
+        choose(project: string | undefined, choice: Saved | null) {
             if (choice) {
                 if (!list().some(e => e.id === choice.environment)) throw ports.refuse("invalid","Select a listed environment.");
-                profile(choice.profile);
+                if (choice.profile !== undefined) profile(choice.profile);
                 // A host CLI uses the host login. Saving a profile here would promise a separation that does not exist.
-                if (choice.environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
+                if (choice.environment === "local" && (choice.profile ?? "default") !== "default") throw ports.refuse("unsupported",local);
             }
+            const saved = ({environment,profile}: Saved, before?: Saved): Saved => {
+                const picked = environment === "docker" && profile !== undefined ? profile : before?.profile;
+                return {environment,...(picked === undefined ? {} : {profile:picked})};
+            };
             ports.settings.update(settings => {
-                if (project === undefined) { if (!choice) throw ports.refuse("invalid","Select an environment."); settings.standard = choice; }
-                else if (choice) settings.projects[project] = choice;
+                if (project === undefined) {
+                    if (!choice) throw ports.refuse("invalid","Select an environment.");
+                    settings.standard = saved(choice,settings.standard);
+                } else if (choice) settings.projects[project] = saved(choice,settings.projects[project]);
                 else delete settings.projects[project];
                 const known = ports.projects();
                 for (const id of Object.keys(settings.projects)) if (!known.includes(id)) delete settings.projects[id];

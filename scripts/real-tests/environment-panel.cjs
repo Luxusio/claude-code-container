@@ -21,7 +21,10 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    const w=window,handlers=new Set();w.log=[];w.emit=(events,gap)=>{for(const {types,handle} of [...handlers]){const own=events.filter(e=>types.includes(e.type));if(gap||own.length)handle(own,gap);}};w.listeners=()=>handlers.size;w.said=[];w.failures=[];
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
-   let own=null,standard={environment:"docker",profile:"default"};
+   // As in the server: a profile that the user did not pick stays open, and one that was picked stays.
+   let own=null,standard={environment:"docker"};
+   const saved=(choice,before)=>choice&&{...before,...choice};
+   const usual=own=>{const {environment}=own??standard;return{environment,profile:environment==="docker"?own?.profile??standard.profile??"default":"default"};};
    w.app={onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      // Carried out, but the answer does not arrive, and for a moment nothing else does either.
@@ -40,8 +43,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
      if(w.away&&!w.lost)throw new w.RequestError("offline","",undefined,{kind:"outside",action});
      if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
      if(action==="projectList")return{projects:projects.filter(p=>p.id!==w.archived)};
-     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:w.usual?.[params.project]??own??standard};
-     if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
+     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard:usual(),project:own&&usual(own),effective:w.usual?.[params.project]??usual(own)};
+     if(action==="environmentChoose"){if(params.project)own=saved(params.choice,own);else standard=saved(params.choice,standard);return{};}
      if(action==="environmentState")return structuredClone(s);
      if(action==="environmentOperation")return{operation:structuredClone(s.operation)};
      if(action==="environmentLeft")return{containers:structuredClone(s.left)};
@@ -67,7 +70,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
 
   await root.getByLabel("이 프로젝트 (앱)").selectOption("local");
   await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
-  assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local",profile:"default"});
+  assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local"},"no profile that nobody picked");
   await root.locator('[data-key="own-profile"]').waitFor({state:"hidden"});
   await page.evaluate(()=>{window.fail=["environmentChoose","busy","state"];});
   await root.getByLabel("이 프로젝트 (앱)").selectOption("docker");

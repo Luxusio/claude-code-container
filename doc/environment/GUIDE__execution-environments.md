@@ -9,7 +9,7 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 | Docker | One CCC container per project folder and profile. The project folder and the profile are mounted, the network is open. |
 | Local | None. Sessions have the rights, files and logins of the user. |
 
-`environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of an extension is not in it and is given as `<extension>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A session stores the environment it started with.
+`environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of an extension is not in it and is given as `<extension>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A profile is saved only when the user picks one. Until then a project uses the one of all projects, and without that `default`. A picked profile stays saved while Local is chosen, which itself uses none. A session stores the environment it started with.
 
 The dialog for a new session starts with this choice. Before the user chooses anything it is Docker with the profile `default`: Local gives a session all rights of the user, so it is never a silent default. The dialog says whether Docker can start now and what is missing, and prepares the container with one click. It follows that work, also after it was closed and opened again, and offers Local as the way that needs nothing. If Docker is not installed, not running, or Podman was chosen, it says so. A saved profile that no longer exists stays visible and is refused instead of being replaced by another login.
 
@@ -17,7 +17,7 @@ The dialog for a new session starts with this choice. Before the user chooses an
 
 | Request | Effect |
 | --- | --- |
-| `environmentList`, `environmentChoose` | Read and save defaults. `choice: null` returns a project to the global default. |
+| `environmentList`, `environmentChoose` | Read and save defaults. `choice: null` returns a project to the global default. Without `profile` the one picked before stays, or it stays open. |
 | `environmentReady` | Whether a session could start now, for the saved default or a given choice. Other features use `services.environments`. |
 | `environmentState` | Container, sessions, last operation, name of a mise file. About one second. |
 | `environmentOperation` | Saved progress only. Use this for polling, it does not ask Docker. |

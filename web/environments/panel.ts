@@ -72,8 +72,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return question.next();
     };
     function turnTo(scope: Scope) {
+        if (!scope.project) return;
         const sameFolder = scope.project === project && scope.checkout === checkout;
-        if (!scope.project || sameFolder && (!scope.profile || scope.profile === shownProfile())) return;
+        // Without a profile it is about the container of new sessions, not about the one the user looked at before.
+        const sameProfile = scope.profile ? scope.profile === shownProfile() : !profile;
+        if (sameFolder && sameProfile) return;
         move(() => ({project,checkout,profile} = scope));
     }
     /** A message stays on screen when the user leaves. What it offers happens here. `at`: the container it is about. Without
@@ -124,13 +127,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Where new sessions start, for all projects or for the chosen one. */
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
-        const place = select([],{onchange:id => save(id ? {environment:id,profile:id === "local" ? "default" : now()?.profile ?? "default"} : null)});
+        const place = select([],{onchange:id => save(id ? {environment:id} : null)});
         const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name})});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
         const placeField = field("모든 프로젝트",place).root, profileField = field("프로필",picker).root, title = placeField.querySelector("label")!;
         const row = h("div",{class:"env-row"},placeField,profileField);
-        async function save(choice: Choice | null) {
+        /** A profile only if the user picked it here. CCC finds the one that applies otherwise. */
+        async function save(choice: {environment: string; profile?: string} | null) {
             const about = project, check = here(() => {
                 if (own) showProject(about);
                 return load();

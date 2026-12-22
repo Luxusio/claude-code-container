@@ -55,7 +55,18 @@ sandbox(async t => {
     assert.deepEqual(await chosen(),["local","default"]);
     await page.keyboard.press("Escape");
     await settings();
+    // Only the place is chosen, so the login that new sessions use stays, also after a look at the other place.
+    const picked = (key, value) => t.until(async () => await saved(key).inputValue() === value,key + " shows " + value);
+    await save("standard-profile","work");
     await save("own-environment","docker");
+    await picked("own-profile","work");
+    assert.deepEqual((await server.api("environmentList",{project})).effective,{environment:"docker",profile:"work"});
+    await save("standard-environment","local");
+    await save("standard-environment","docker");
+    await picked("standard-profile","work");
+    await save("standard-profile","default");
+    await picked("own-profile","default");
+    console.log("PASS choosing only the place keeps the profile that applies");
     await save("own-profile","work");
     // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
     const second = await t.page(context,server.url), sent = [];
@@ -98,6 +109,19 @@ sandbox(async t => {
     await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
+    // The user looks at another container there. The dialog still leads to the one that it is about.
+    await saved("profile").selectOption("default");
+    await create();
+    ready = {ready:false,reason:"replace-needed"};
+    await pick("environment").selectOption("local");
+    await pick("environment").selectOption("docker");
+    assert.deepEqual(await chosen(),["docker","work"]);
+    const led = page.waitForRequest(r => r.postDataJSON()?.action === "environmentState");
+    await dialog.locator(".container-state").getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.waitFor({state:"detached"});
+    assert.equal((await led).postDataJSON().profile,"work");
+    assert.equal(await saved("profile").inputValue(),"work");
+    ready = {ready:false,reason:"none"};
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");

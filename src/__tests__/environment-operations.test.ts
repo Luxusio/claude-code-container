@@ -130,6 +130,40 @@ it("offers a global default and a choice per project, and refuses a promise Loca
     expect((await server().ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
 });
 
+it("stores a profile only when the user picked one, and keeps that one", async () => {
+    const {ask} = server(), effective = async () => (await ask("environmentList",{project})).effective;
+    const choose = (choice: object | null, own = true) => ask("environmentChoose",{...(own ? {project} : {}),choice});
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await choose({environment:"docker",profile:"work"},false);
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"},false);
+    expect((await ask("environmentList")).standard).toEqual({environment:"local",profile:"default"});
+    await choose({environment:"docker"},false);
+    expect((await ask("environmentList")).standard).toEqual({environment:"docker",profile:"work"});
+    // "default" is a choice too, once the user picked it.
+    await choose({environment:"docker",profile:"default"});
+    await choose({environment:"local"});
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
+    await choose(null);
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+});
+
+it("reads choices of the first version, where this computer had a profile that nobody picked", async () => {
+    const {ask} = server(), file = join(home,".ccc/server/environment/settings.json");
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await ask("environmentChoose",{choice:{environment:"docker"}});
+    const first = (content: object) => writeFileSync(file,JSON.stringify({version:1,content}),{mode:0o600});
+    const work = {environment:"docker",profile:"work"}, local = {environment:"local",profile:"default"};
+    first({standard:work,projects:{[project]:local}});
+    expect(await ask("environmentList",{project})).toMatchObject({standard:work,project:local});
+    await ask("environmentChoose",{project,choice:{environment:"docker"}});
+    expect((await ask("environmentList",{project})).effective).toEqual(work);
+    first({standard:{environment:"docker"},projects:{}});
+    expect((await ask("environmentList",{project})).refused).toBe("state-unreadable");
+});
+
 it("shows the container and an existing mise.toml without touching either", async () => {
     const {ask} = server();
     expect(await ask("environmentState",{project})).toMatchObject({container:{state:"none"},sessions:[],mise:null,newSocket:false,operation:null});
