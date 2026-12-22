@@ -92,13 +92,25 @@ export function createSessions(ports: SessionPorts) {
     }
     /** Folders of starts that no list shows yet. */
     const starting = new Set<{project: string; checkouts: string[]}>();
+    /** Folders that are being taken from their project. */
+    const leaving = new Set<{project: string; checkout: string}>();
     /** The folders stay connected until the returned function is called. */
     function reserve(project: string, checkouts: string[]) {
+        // Korean, because the page would explain this code with sessions that must end first.
+        if ([...leaving].some(l => l.project === project && checkouts.includes(l.checkout)))
+            throw new ProjectError("in-use","이 폴더를 프로젝트에서 제거하는 중이라 세션을 시작하지 않았습니다. 폴더 목록을 확인한 뒤 다시 시도하세요.");
         const entry = {project,checkouts};
         starting.add(entry);
         return () => { starting.delete(entry); };
     }
     const isStarting = (project: string, checkout: string) => [...starting].some(s => s.project === project && s.checkouts.includes(checkout));
+    /** Nothing starts in this folder until the returned function is called. Every earlier start is in the list by then. */
+    function hold(project: string, checkout: string) {
+        if (isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
+        const entry = {project,checkout};
+        leaving.add(entry);
+        return () => { leaving.delete(entry); };
+    }
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
     const answered = new Set<string>();
     function remember(requestId: string) {
@@ -236,6 +248,7 @@ export function createSessions(ports: SessionPorts) {
     return {
         list,
         reserve,
+        hold,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
         /** Safe to repeat with the same request ID, also after a server change. */

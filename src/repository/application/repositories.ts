@@ -154,8 +154,14 @@ export function createRepositories(ports: Ports) {
         // Its first commit is not work of this copy, wherever else it exists.
         return seen.head === copy.start && !seen.ignored.length && seen.objections.every(o => o.code === "unpushed");
     }
+    /** No session starts in the connected folder while `work` looks at it and removes it. */
+    async function held(project: string, checkout: string | undefined, work: () => Promise<void>) {
+        const release = checkout ? ports.holdFolder?.(project,checkout) : undefined;
+        try { await work(); } finally { release?.(); }
+    }
     /** Takes back only what this very call created and nobody has used. */
-    async function undo(item: Work) {
+    const undo = (item: Work) => held(item.copy.project,item.did.checkout,() => takeBack(item));
+    async function takeBack(item: Work) {
         const {copy,repository:{common},fresh,did} = item;
         if (did.worktree) {
             if (did.checkout) await ports.beforeDisconnect?.(copy.project,did.checkout);
@@ -374,23 +380,25 @@ export function createRepositories(ports: Ports) {
             const current = copyOf(copy.id);
             if (!current) return;
             const connected = current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout)) ? current.checkout : undefined;
-            // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
-            if (connected) await ports.beforeDisconnect?.(copy.project,connected);
-            const seen = await inspect(current);
-            if (seen.objections.length) throw new RepositoryError(seen.objections[0].code,seen.objections[0].message,seen);
-            if (!seen.missing && current.state !== "removing" && seen.head !== head) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
-            if (!seen.missing) {
-                // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
-                const {state} = current;
-                if (state !== "planned") patch(copy.id,{state:"removing",last:seen.head});
-                // Git itself refuses changed and untracked files here. Submodules were checked one by one above.
-                try { await git.removeWorktree(repository.common,copy.path,seen.submodules || state !== "ready"); }
-                catch (error) { if (places.exists(copy.path)) patch(copy.id,{state,last:undefined}); throw error; }
-            }
-            const last = seen.head ?? current.last;
-            if (copy.newBranch && last && seen.branch === copy.branch) await git.deleteBranch(repository.common,copy.branch,last);
-            if (connected) projects.disconnect(copy.project,connected);
-            store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+            await held(copy.project,connected,async () => {
+                // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
+                if (connected) await ports.beforeDisconnect?.(copy.project,connected);
+                const seen = await inspect(current);
+                if (seen.objections.length) throw new RepositoryError(seen.objections[0].code,seen.objections[0].message,seen);
+                if (!seen.missing && current.state !== "removing" && seen.head !== head) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
+                if (!seen.missing) {
+                    // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
+                    const {state} = current;
+                    if (state !== "planned") patch(copy.id,{state:"removing",last:seen.head});
+                    // Git itself refuses changed and untracked files here. Submodules were checked one by one above.
+                    try { await git.removeWorktree(repository.common,copy.path,seen.submodules || state !== "ready"); }
+                    catch (error) { if (places.exists(copy.path)) patch(copy.id,{state,last:undefined}); throw error; }
+                }
+                const last = seen.head ?? current.last;
+                if (copy.newBranch && last && seen.branch === copy.branch) await git.deleteBranch(repository.common,copy.branch,last);
+                if (connected) projects.disconnect(copy.project,connected);
+                store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+            });
         });
         ports.changed(copy.project);
         return {removed:copy.path};

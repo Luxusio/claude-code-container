@@ -91,9 +91,13 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const kept = around.keep(path), needed = reason || kept ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     const run = async () => {
-        // Without --force Git checks once more for changes.
-        await must(repo,["worktree","remove","--",path],"worktree-failed","작업 사본을 제거하지 못했습니다.");
-        around.disconnect(path);
+        // The plan took a moment, and a session may have started meanwhile.
+        const release = await around.vacate(path);
+        try {
+            // Without --force Git checks once more for changes.
+            await must(repo,["worktree","remove","--",path],"worktree-failed","작업 사본을 제거하지 못했습니다.");
+            around.disconnect(path);
+        } finally { release(); }
         return {state:"done" as const,head:found.head};
     };
     if (reason || kept) return plan(ids,facts,run,reason ?? blocked("last-folder",kept!));

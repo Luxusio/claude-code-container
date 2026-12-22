@@ -23,6 +23,8 @@ export interface Surroundings {
     keep(path: string): string | undefined;
     /** Reason why something else of CCC still needs this folder, for example its running container. */
     needed(path: string): Promise<string | undefined>;
+    /** Keeps sessions out of this folder until the returned function is called. Throws if one uses it already. */
+    vacate(path: string): Promise<() => void>;
     disconnect(path: string): void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;

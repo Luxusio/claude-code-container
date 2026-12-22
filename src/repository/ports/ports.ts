@@ -98,6 +98,8 @@ export interface Ports {
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Keeps sessions from starting in this folder until the returned function is called. Throws while one is starting. */
+    holdFolder?(project: string, checkout: string): () => void;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

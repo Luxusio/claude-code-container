@@ -86,6 +86,16 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
                 }
             },
+            async vacate(path) {
+                const at = projects.find(path);
+                if (!at) return () => {};
+                const release = context.holdFolder?.(at.project.id,at.checkout.id) ?? (() => {});
+                try {
+                    const count = (await active(at.project.id)).get(at.checkout.id)?.length;
+                    if (count) throw new ServerError("sessions",`실행 중인 세션 ${count}개를 먼저 끝내세요.`);
+                    return release;
+                } catch (error) { release(); throw error; }
+            },
             disconnect(path) {
                 const at = projects.find(path);
                 if (!at) return;
