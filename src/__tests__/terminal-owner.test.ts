@@ -2,33 +2,33 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
-import { preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
+import { lockFile, preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { recovered, type SessionRecord } from "../terminal/domain/session.js";
 import { TerminalReplay } from "../terminal/domain/replay.js";
-import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
 const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
 const me = randomUUID(), other = randomUUID();
-let home: string, directory: string, clients: OwnerClient[];
+let home: string, directory: string, clients: OwnerConnection[];
 
 function connect() {
     const client = ownerClient({launcher});
     clients.push(client);
     return client;
 }
-const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
+const start = (client: OwnerConnection, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
     refs,command:localShell(home),...more},true);
-const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
-async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 20000) {
+const type = (client: OwnerConnection, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
+async function until(client: OwnerConnection, id: string, text: string, after = 0, project = "a", timeout = 20000) {
     let output = "";
     for (const end = Date.now() + timeout; Date.now() < end;) {
         const part = await client.call("read",{project,id,client:me,after,wait:250});
@@ -89,8 +89,7 @@ local("shows a session until its end is confirmed, also if the owner dies meanwh
     await until(client,job.id,"ready");
     const waiting = client.call("settled",{project:"a",id:job.id,wait:15000});
     const stopping = client.call("stop",{project:"a",id:job.id,client:me});
-    await new Promise(next => setTimeout(next,400));
-    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id:job.id,state:"running",ending:true}]);
+    await vi.waitFor(async () => expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id:job.id,state:"running",ending:true}]));
     await expect(type(client,job.id,"x")).rejects.toMatchObject({code:"exited"});
     let answered = false;
     void waiting.then(() => { answered = true; });
@@ -103,7 +102,7 @@ local("shows a session until its end is confirmed, also if the owner dies meanwh
     const second = await start(client,"a",{label:"Task",command:{...localShell(home),args:["-c","trap '' TERM; echo ready; while :; do sleep 1; done"],mode:"pipe"}});
     await until(client,second.id,"ready");
     client.call("stop",{project:"a",id:second.id,client:me}).catch(() => undefined);
-    await new Promise(next => setTimeout(next,300));
+    await vi.waitFor(async () => expect((await client.call("list",{project:"a"})).sessions).toContainEqual(expect.objectContaining({id:second.id,ending:true})));
     process.kill(ownerPid(home)!,"SIGKILL");
     await gone(ownerPid(home)!);
     expect(client.leftovers("a")).toMatchObject([{id:job.id,state:"exited"},{id:second.id,state:"unknown"}]);
@@ -138,7 +137,7 @@ local("leaves no start in doubt while an owner ends", async () => {
         await new Promise(next => setTimeout(next,round * 45));
         await start(connect());
     }
-},40000);
+});
 
 it("reports the exact range that left the buffer", () => {
     const replay = new TerminalReplay();
@@ -321,7 +320,7 @@ local("replaces a stale owner whose PID was reused, but not one that is only sil
     expect(ownerPid(home)).not.toBe(process.pid);
     expect(ownerPid(home)).not.toBe(owner);
     expect(alive(process.pid)).toBe(true);
-},40000);
+});
 
 local("ends a foreground program that ignores hangup, and exits when nothing is left", async () => {
     const client = connect();
@@ -371,7 +370,8 @@ local("hands over the journal while an owner is still ending its shells", async 
     await until(client,id,"ready\r\n");
     const first = ownerPid(home)!;
     process.kill(first,"SIGTERM");
-    await new Promise(next => setTimeout(next,60));
+    // It keeps this lock from the moment it starts to end until its shells have ended.
+    await vi.waitFor(() => expect(existsSync(lockFile(join(home,".ccc/server/pty")))).toBe(true),{interval:5});
     const next = await start(connect());
     expect(ownerPid(home)).not.toBe(first);
     expect(await gone(first)).toBe(true);
@@ -422,7 +422,7 @@ local("becomes reachable again after its state was deleted and refuses a linked 
     const {id} = await start(client);
     const owner = ownerPid(home);
     rmSync(directory,{recursive:true});
-    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
+    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{interval:50});
     expect((await connect().call("list",{project:"a"})).sessions).toMatchObject([{id}]);
 
     const elsewhere = temporaryHome();
@@ -464,7 +464,7 @@ it.runIf(process.platform === "darwin")("holds no terminal device for a session 
     expect(devices()).toBe(1);
     await client.call("stop",{project:"a",id,client:me});
     expect(devices()).toBe(0);
-},40000);
+});
 
 local("lets the client close each connection, so that the end of a long text cannot get lost", async () => {
     // macOS reports EPIPE for the rest of a request if the owner has already answered and closed.
@@ -503,5 +503,5 @@ local("saves its list of sessions later if it could not at once", async () => {
     chmodSync(directory,0o700);
     const saved = () => (JSON.parse(readFileSync(join(directory,"sessions.json"),"utf8")) as {sessions: {id: string}[]}).sessions.map(s => s.id);
     expect(saved()).toEqual([first.id]);
-    await vi.waitFor(() => expect(saved()).toEqual([first.id,second.id]),{timeout:5000});
+    await vi.waitFor(() => expect(saved()).toEqual([first.id,second.id]));
 });

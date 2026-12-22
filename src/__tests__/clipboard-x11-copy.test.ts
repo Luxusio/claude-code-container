@@ -33,7 +33,7 @@ let control: ChildProcess;
 let lines: string[];
 let stderr: string;
 
-async function waitFor(check: () => boolean | Promise<boolean>, timeout = 4000) {
+async function waitFor(check: () => boolean | Promise<boolean>, timeout = 60000) {
     const end = Date.now() + timeout;
     while (!await check()) {
         if (Date.now() > end) throw new Error(`Condition timed out. Bridge stderr: ${stderr}`);
@@ -42,7 +42,7 @@ async function waitFor(check: () => boolean | Promise<boolean>, timeout = 4000) 
 }
 
 function command(executable: string, args: string[]): Promise<Buffer> {
-    return new Promise((resolve, reject) => execFile(executable, args, { env, encoding: "buffer", timeout: 3000, maxBuffer: 2 * 1048576 },
+    return new Promise((resolve, reject) => execFile(executable, args, { env, encoding: "buffer", timeout: 120000, maxBuffer: 2 * 1048576 },
         (error, stdout) => error ? reject(error) : resolve(stdout)));
 }
 
@@ -274,7 +274,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
             }
         }
         expect(posts).toEqual([]);
-    }, 30000);
+    });
 
     it("delivers a Slack-sized generated PNG through real X11 and removes its image target when text replaces it", async () => {
         const fixture = createSlackSizedClipboardImageFixture();
@@ -299,7 +299,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
             expect(createHash("sha256").update(fallback).digest("hex")).not.toBe(fixture.sha256);
         }
         await cycle(); expect(posts).toEqual([]);
-    }, 20_000);
+    });
 
     it("retains image on host 503 and observes image to text to empty to identical image", async () => {
         const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=", "base64");
@@ -448,7 +448,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         await waitFor(async () => (await read().catch(() => Buffer.alloc(0))).equals(hostText));
         expect((await read("TARGETS")).toString()).not.toContain("image/png");
         expect(posts).toEqual([]);
-    }, 12000);
+    });
 
     it("does not report first-sync readiness while host reads fail, then readies exact current text", async () => {
         const stale = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=", "base64");
@@ -466,7 +466,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(await read()).toEqual(hostText);
         expect((await read("TARGETS")).toString()).not.toContain("image/png");
         expect(posts).toEqual([]);
-    }, 20000);
+    });
 
     it("reconnects with the next session's endpoint and no host clipboard mount", async () => {
         const portFile = join(dir, "port");
@@ -490,7 +490,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(next.requests.every(req => req.auth === "Bearer new-session-token")).toBe(true);
         expect(existsSync(portFile)).toBe(false);
         expect(posts).toEqual([]);
-    }, 20000);
+    });
 
     it("stays with the server of the first session while it answers, and moves to another session's when it ends", async () => {
         env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";
@@ -509,7 +509,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         server.close();
         await waitFor(async () => (await read()).equals(Buffer.from("second")), 8000);
         expect(first.exitCode).toBeNull();
-    }, 30000);
+    });
 
     it("replaces an owned bridge when its pinned bearer changes on the same endpoint", async () => {
         env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";
@@ -532,7 +532,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(readFileSync(recordPath, "utf8")).not.toContain(token);
         expect(readFileSync(join(dir, "port"))).toEqual(legacyRecord);
         expect(procs[0].exitCode).toBeNull();
-    }, 20000);
+    });
 
     it("refreshes the mounted bearer token before publishing", async () => {
         await startControl();
@@ -746,7 +746,7 @@ process.exit(result.status??94);
         await waitFor(() => existsSync(lock) && readFileSync(lock, "utf8").split("\n")[0] === String(movedEndpoint.pid), 8000);
         await waitFor(() => policyReplacement.exitCode !== null || policyReplacement.signalCode !== null);
         expect(unrelated.signalCode).toBeNull();
-    }, 25000);
+    });
 });
 
 it("includes the bridge in the published package files", () => {

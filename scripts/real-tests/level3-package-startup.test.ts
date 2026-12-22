@@ -10,7 +10,7 @@ import { realProviderTempRoot, repoRoot } from "./helpers.ts";
 import { buildLevel3Artifacts } from "./support/level3-host.ts";
 
 describe("Level 3 packaged MCP startup", () => {
-    it("initializes and lists tools from the emitted Level 3 ESM bundle", { timeout: 60000 }, async () => {
+    it("initializes and lists tools from the emitted Level 3 ESM bundle", async () => {
         // Before assembly the bundle resolves workspace package metadata. Keep
         // that resolution available; package tests cover the assembled relocation.
         const temporary = mkdtempSync(join(realProviderTempRoot(), "ccc-level3-mcp-startup-"));

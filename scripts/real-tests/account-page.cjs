@@ -72,7 +72,7 @@ sandbox(async t => {
         await page.goto(second);
         await t.sees(page,"RESUMED");
         await l(center + " .stage").click();
-        if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+        await t.owns(page,center);
         await t.line(page,"exit");
         // Nothing was asked in this session, and still it can be continued.
         await l("[data-action=resume]").waitFor();

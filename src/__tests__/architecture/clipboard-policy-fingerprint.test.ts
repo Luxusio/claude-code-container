@@ -376,7 +376,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
         expect((await health(successorPort, successorToken)).version).toBe(instance.version);
         expect(unref).toHaveBeenCalledOnce();
         expect(protocol).toEqual(["initialize", "published"]);
-    }, 10000);
+    });
 
     it("authenticates retirement and publishes a new token for an upgraded policy", async () => {
         await admitFreshHome();
@@ -424,7 +424,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
         expect(protocol).toEqual(["initialize", "published"]);
         expect(native.spawn.mock.calls[0][1]).toEqual([join(sourceRoot, "clipboard-server.js"), "--serve", "--parent-publisher"]);
         expect(native.spawn.mock.calls[0][2]).toMatchObject({ detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] });
-    }, 10000);
+    });
 
     it("fails a private emitted ESM startup before publication when a statically imported policy file is missing", () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-policy-static-missing-"));
@@ -448,7 +448,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
         expect(existsSync(missing)).toBe(true);
         unlinkSync(missing);
         const result = spawnSync(process.execPath, [join(root, "clipboard-server.js"), "--serve"], {
-            cwd: root, timeout: 5000, encoding: "utf8", env: {
+            cwd: root, timeout: 120000, encoding: "utf8", env: {
                 ...process.env, HOME: native.home, USERPROFILE: native.home, NODE_OPTIONS: "",
             },
         });

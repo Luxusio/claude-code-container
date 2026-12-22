@@ -189,7 +189,7 @@ describe("Hyper-V Level 3 launcher", () => {
         expect(hyperVTestFiles("linux").map((file) => basename(file))).toEqual(["level2-hyper-v-linux-vm.ts"]);
     });
 
-    it("loads split TypeScript host-control modules and releases the standalone worker cwd", { timeout: 60000 }, () => {
+    it("loads split TypeScript host-control modules and releases the standalone worker cwd", () => {
         const tempDir = mkdtempSync(join(tmpdir(), "ccc-hyper-v-source-loader-"));
         writeFileSync(join(tempDir, "package.json"), JSON.stringify({ type: "module" }));
         const fixture = join(tempDir, "level2-hyper-v-linux-vm.ts");

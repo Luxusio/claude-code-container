@@ -300,6 +300,8 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         const updatedAppium = {
             ...appium,
             authority: "host-broker",
+            // The program that owns the port is the final one, also where a launcher was recorded.
+            ...(listenerVerification.processIdentity ? { processIdentity: listenerVerification.processIdentity } : {}),
             sessionId,
             sessionCapabilities: capabilities,
             ...(instrumentationRecovery ? { instrumentationRecovery: { attempted: true, recovered: true, updatedAt: ports.timestamp() } } : {}),

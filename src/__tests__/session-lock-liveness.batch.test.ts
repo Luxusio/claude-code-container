@@ -50,7 +50,7 @@ try:
 finally:
  os.waitpid(pid,0)
 `;
-    const result = spawnSync("python3", ["-c", python, process.execPath, loader, script], { encoding: "utf8", timeout: 20_000 });
+    const result = spawnSync("python3", ["-c", python, process.execPath, loader, script], { encoding: "utf8", timeout: 120000 });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("owned zombie qualified");

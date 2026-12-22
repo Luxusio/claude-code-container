@@ -34,7 +34,7 @@ afterEach(async () => {
     rmSync(home,{recursive:true,force:true});
 });
 const until = async <T>(check: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> => {
-    for (const end = Date.now() + 5000; Date.now() < end; await new Promise(next => setTimeout(next,15))) { const value = await check(); if (value) return value; }
+    for (const end = Date.now() + waitLimit; Date.now() < end; await new Promise(next => setTimeout(next,15))) { const value = await check(); if (value) return value; }
     throw new Error("Timed out");
 };
 type Fake = {id: string; requestId: string; state: string; completed: boolean};
@@ -53,7 +53,7 @@ function world(services: Services = {}) {
     const context = {projects:nativeProjects(),owner:{},sessions:{list:async () => ({sessions:list}),start},events,operations:nativeOperations(),report,origin:() => "",
         services:{extensions:registry,...services}} as unknown as FeatureContext;
     const create = (more: IntegrationFeatureOptions = {}) => {
-        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:500,tickMs:50,answerMs:2 * waitLimit,...more});
+        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:waitLimit,tickMs:50,answerMs:2 * waitLimit,...more});
         cleanup.push(() => feature.stop!());
         const call = async (name: string, input: object = {}) => { const {input:schema,run} = feature.actions!["integration" + name]; return (await run(schema.parse(input) as never)) as any; };
         return {feature,call};
@@ -62,7 +62,7 @@ function world(services: Services = {}) {
 }
 const mapping = (match = ["TMF *"]) => ({solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
     solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match,project,repositories:[{repository:checkout,mode:"shared",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]}]});
-async function tracker(issues: object[]) {
+async function tracker(issues: Parameters<typeof jira>[1]) {
     const s = await jira(token,issues);
     cleanup.push(s.close);
     return s;
@@ -192,11 +192,10 @@ it("a watch starts an assignment once across polls and restarts, and the trigger
     const polls = () => s.requests.filter((r: any) => r.path.endsWith("/search")).length;
     await until(() => w.list.length === 1 && polls() > 3);
     w.feature.stop!();
-    // One request may already be on its way. None may follow it.
-    await new Promise(next => setTimeout(next,150));
     const count = polls();
     await new Promise(next => setTimeout(next,150));
-    expect(polls()).toBe(count);
+    // One request may already have been on its way. None may follow it.
+    expect(polls()).toBeLessThanOrEqual(count + 1);
     w.list[0].state = "exited";
     const next = w.create();
     await next.feature.start!();
@@ -264,7 +263,7 @@ it("answers with the state alone when a start takes long, and goes on with it", 
 });
 it("waits for the account and for a container without repeating the start at once", async () => {
     let room: any = {available:false,reason:"limit"};
-    const w = world({accounts:{profiles:() => [],accountOf:() => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
+    const w = world({accounts:{profiles:() => [],accountOf:() => undefined,assign:async () => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
     const connection = await connected(w,s.url,{...mapping(),environment:"docker"});
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"waiting",reason:"account"});
     room = {available:true};
@@ -304,13 +303,15 @@ it("never sends a token to another address than the one it was entered for", asy
     old.issues.push(...[1,2,3,4,5,6].map(iid => ({iid,title:"t",state:"opened",references:{full:"a/b#" + iid}})));
     const {id} = await w.call("ConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:old.url});
     await w.call("TokenSet",{id,token:"OLD",baseUrl:old.url});
-    old.faults.push({match:"/issues",delay:100});
+    let answer!: () => void;
+    old.faults.push({match:"/issues",until:new Promise<void>(done => { answer = done; })});
     const search = w.call("Issues",{connection:id,query:""}).catch(e => e);
     await until(() => seen.length === 1);
     await w.call("ConnectionSave",{id,kind:"gitlab",name:"Lab",baseUrl:next.url});
     // A second page of the browser still shows the old address.
     await expect(w.call("TokenSet",{id,token:"OLD-2",baseUrl:old.url})).rejects.toMatchObject({code:"changed"});
     await w.call("TokenSet",{id,token:"NEW",baseUrl:next.url + "/"});
+    answer();
     expect(await search).toMatchObject({code:"changed"});
     await new Promise(done => setTimeout(done,150));
     expect(seen).toEqual(["OLD"]);
@@ -359,10 +360,13 @@ it("publishes its address without waiting for a silent service", async () => {
     for (const n of [1,2,3,4]) await w.call("IssueStart",{connection,key:"AB-" + n});
     w.feature.stop!();
     w.list[0].state = "exited";
-    s.faults.push(...[2,3,4].map(n => ({match:"AB-" + n,delay:2000})));
-    const from = Date.now(), next = w.create();
+    let answer!: () => void;
+    const until = new Promise<void>(done => { answer = done; });
+    s.faults.push(...[2,3,4].map(n => ({match:"AB-" + n,until})));
+    const next = w.create();
+    // Ends although nothing was answered yet.
     await next.feature.start!();
-    expect(Date.now() - from).toBeLessThan(400);
+    answer();
 });
 it("reads other fields for a connection that names them differently", async () => {
     const w = world(), s = await tracker([tmf(1)]), hub = await github(token);
@@ -408,7 +412,7 @@ it("starts no second session under the new key of an issue while Jira answers wi
     expect([w.list.length,(await w.call("State")).records.length]).toEqual([1,1]);
 });
 it.each([400,403,404,500])("opens no second session for a moved GitLab issue whose new place cannot be searched for: %s", async status => {
-    const w = world(), lab = await gitlab(token), raw = (id: number, full: string) => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},labels:["TMF 1"]}) as {id: number; moved_to_id?: number};
+    const w = world(), lab = await gitlab(token), raw = (id: number, full: string): Awaited<ReturnType<typeof gitlab>>["issues"][number] => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},labels:["TMF 1"]});
     cleanup.push(lab.close);
     lab.issues.push(raw(100,"group/app#1"));
     const {id:connection} = await w.call("ConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:lab.url});

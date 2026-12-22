@@ -37,7 +37,7 @@ function open() {
     const request = (action: string) => action === "gitRepositories" ? Promise.resolve({repositories:[{checkout:"c",name:"app"}]})
         : new Promise(done => { answers.push(done); });
     const ignore = () => { /* not part of this test */ };
-    const folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,
         failed(error) { throw error; },async status() { shown.push(folder.status!.stamp); },same:async () => undefined,
         attempt:(_about,work) => work(() => true).then(() => true)});
     return {folder,answers,shown};
@@ -90,7 +90,7 @@ it("reads the folders and the branches again after a failure", async () => {
         again[about] = options?.again;
         return work(() => true).then(() => true,() => false);
     };
-    const folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
         status:() => folder.loadReferences(),same:async () => undefined,attempt});
     folder.show(true);
     await vi.waitFor(() => expect(again.folders).toBeDefined());

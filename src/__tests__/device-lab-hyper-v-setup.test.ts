@@ -532,6 +532,8 @@ describe("Hyper-V host setup CLI", () => {
     });
 
     it("does not suggest feature installation for a VMMS-only failure", async () => {
+        const root = join(tmpdir(), `ccc-hyper-v-vmms-only-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+        roots.push(root);
         const runner = vi.fn(() => ({
             command: "powershell.exe",
             status: 0,
@@ -551,7 +553,7 @@ describe("Hyper-V host setup CLI", () => {
             stderr: "",
         }));
 
-        const result = await setupHyperVHost(false, { platform: "win32", powershell: "powershell.exe", commandRunner: runner });
+        const result = await setupHyperVHost(false, { platform: "win32", powershell: "powershell.exe", stateRoot: root, commandRunner: runner });
 
         expect(result.ok).toBe(true);
         expect(result.text).toContain("start the Hyper-V Virtual Machine Management (vmms) service");

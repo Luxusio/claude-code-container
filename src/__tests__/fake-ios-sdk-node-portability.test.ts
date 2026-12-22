@@ -14,7 +14,7 @@ function env(c:FakeIosMcpContext){return {...process.env,HOME:c.homeDir,FAKE_IOS
 function tool(c:FakeIosMcpContext,name:string,args:string[],input="raw stdin\n한글"){
     const file=join(c.binDir,name),st=lstatSync(file);expect(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1).toBe(true);
     expect(readFileSync(file,"utf8").split("\n",1)[0]).toBe("#!"+process.execPath);
-    return spawnSync(process.execPath,[file,...args],{env:env(c),cwd:c.homeDir,stdio:["pipe","pipe","pipe"],windowsHide:true,encoding:"utf8",input,timeout:10000,maxBuffer:4*1024*1024});
+    return spawnSync(process.execPath,[file,...args],{env:env(c),cwd:c.homeDir,stdio:["pipe","pipe","pipe"],windowsHide:true,encoding:"utf8",input,timeout:120000,maxBuffer:4*1024*1024});
 }
 function result(c:FakeIosMcpContext,name:string,args:string[],expected:{status:number;stdout:string;stderr:string}){
     const observed=tool(c,name,args);
@@ -86,7 +86,7 @@ const errorRecord=r=>({status:r.status,signal:r.signal,stdout:r.stdout,stderr:r.
 const positiveDenials=denied;try{cp.spawnSync('unallocated-ios-command',[],options);}catch{}
 process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRecord(overflow),timed:errorRecord(timed),positiveDenials,denied}));
 `.replace("@BIN@",JSON.stringify(c.binDir)).replace("@PRELOAD@",JSON.stringify(preload)).replace("@HOME@",JSON.stringify(c.homeDir)).replace("@ARGUMENTS@",JSON.stringify(["a b","한글",'"quoted"',"C:\\fixture\\end\\"])).replace("@INPUT@",JSON.stringify("raw stdin\n한글"));
-        const actor=spawnSync(process.execPath,["-e",source],{encoding:"utf8",env:env(c),timeout:10000,maxBuffer:4*1024*1024});
+        const actor=spawnSync(process.execPath,["-e",source],{encoding:"utf8",env:env(c),timeout:120000,maxBuffer:4*1024*1024});
         expect({status:actor.status,stderr:actor.stderr,error:actor.error}).toEqual({status:0,stderr:"",error:undefined});
         const r=JSON.parse(actor.stdout);for(const lookup of [r.a,r.b])expect({status:lookup.status,stdout:lookup.stdout,stderr:lookup.stderr}).toEqual({status:0,stdout:join(c.binDir,"xcrun")+"\n",stderr:""});
         expect(r.missing.status).toBe(1);expect(r.missing.stdout).toBe("");expect(r.observed.status).toBe(0);

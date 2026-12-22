@@ -26,7 +26,7 @@ export function pidAlive(pid: number) {
     }
 }
 
-export async function waitForHealthUnavailable(port: number, timeoutMs = 3000) {
+export async function waitForHealthUnavailable(port: number, timeoutMs = 60000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() <= deadline) {
         try {

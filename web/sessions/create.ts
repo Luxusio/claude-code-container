@@ -180,7 +180,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     }
 
     const profileRow = field("프로필",profile).root, checkoutRow = field("작업 사본",checkout).root, summary = h("small",{class:"ui-quiet"});
-    const settings = button("실행 환경 열기",() => container.settings(),{data:{action:"environments"}});
+    const settings = button("실행 환경 열기",container.settings,{data:{action:"environments"}});
     const further = details("고급",[profileRow,accountRow,checkoutRow,folders,settings]);
     further.classList.add("further");
     further.querySelector("summary")!.append(summary);

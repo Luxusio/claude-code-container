@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type App } from "../../web/app/contract.js";
+import { createContainer } from "../../web/sessions/container.js";
+import { inPage, standInPage } from "./helpers/page-elements.js";
+
+beforeEach(standInPage);
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const settle = () => new Promise(done => setTimeout(done));
+
+/** The part of the form for a container that has to be prepared. The answers to `environmentPrepare` are given by hand. */
+async function preparing() {
+    let project = "a";
+    const sent: {requestId: string; refuse(code: string): void}[] = [], failed = vi.fn();
+    const send = (_action: string, params: {requestId: string}) => new Promise((_done,refuse) => {
+        sent.push({requestId:params.requestId,refuse:code => refuse(new RequestError(code,"no"))});
+    });
+    const request = async () => ({ready:false,reason:"none"});
+    const change = createChange({send:send as never,failed,say:vi.fn(),tell:vi.fn(),projectName:id => "project " + id});
+    const container = createContainer({request,change,open:vi.fn()} as unknown as App,() => ({project,checkout:"c",profile:"default"}),
+        () => ({project}),{changed:vi.fn(),local:vi.fn()});
+    const start = async () => {
+        container.show(true);
+        await settle();
+        void container.ensure().catch(() => undefined);
+        await settle();
+    };
+    await start();
+    expect(sent).toHaveLength(1);
+    return {container,sent,failed,async choose(next: string) { project = next; await start(); }};
+}
+
+it("shows a refused preparation in the form while its container is chosen, and nowhere else", async () => {
+    const {container,sent,failed} = await preparing();
+    sent[0].refuse("engine-unavailable");
+    await settle();
+    expect(container.state().state).toBe("blocked");
+    expect(inPage(container.root).textContent).toContain("Docker");
+    expect(failed).not.toHaveBeenCalled();
+});
+
+it.each([
+    ["this computer was chosen",(c: Awaited<ReturnType<typeof preparing>>) => c.container.show(false)],
+    ["another container was chosen",(c: Awaited<ReturnType<typeof preparing>>) => c.choose("b")],
+    ["the dialog was closed",(c: Awaited<ReturnType<typeof preparing>>) => c.container.end()],
+])("tells a refused preparation on the page when %s meanwhile",async (_case,leave) => {
+    const form = await preparing();
+    await leave(form);
+    form.sent[0].refuse("engine-unavailable");
+    await settle();
+    expect(form.failed).toHaveBeenCalledOnce();
+    expect(form.failed.mock.lastCall).toMatchObject([{code:"engine-unavailable"},{about:"컨테이너 준비 (프로젝트 project a):"}]);
+});
+
+it("repeats the request of a container whose answer was lost, also when an earlier container was refused meanwhile", async () => {
+    const form = await preparing();
+    await form.choose("b");
+    expect(form.sent).toHaveLength(2);
+    form.sent[0].refuse("engine-unavailable");
+    await settle();
+    form.sent[1].refuse("unconfirmed");
+    await settle();
+    inPage(form.container.root).all.find(e => e.dataset.action === "check")!.press();
+    await settle();
+    void form.container.ensure().catch(() => undefined);
+    await settle();
+    expect(form.sent).toHaveLength(3);
+    expect(form.sent[2].requestId).toBe(form.sent[1].requestId);
+});

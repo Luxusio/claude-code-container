@@ -279,7 +279,7 @@ it("allows commands to a repository and not to its path", async () => {
     expect((await openRepository(away)).untrusted).toBeUndefined();
 });
 
-it("rejects a question and a change with the cause if the system has no file descriptor left, and goes on", {timeout:60000}, () => {
+it("rejects a question and a change with the cause if the system has no file descriptor left, and goes on", () => {
     const module = JSON.stringify(new URL("../git/adapters/process.ts",import.meta.url).href), script = join(box.home,"full.mts");
     writeFileSync(script,`import { closeSync, openSync } from "node:fs";
         const {ask,change} = await import(${module}), opened: number[] = [], said: string[] = [];

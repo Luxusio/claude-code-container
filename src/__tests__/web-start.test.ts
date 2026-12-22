@@ -47,7 +47,7 @@ describe("the container of a new session", () => {
 });
 
 describe("a changed setting", () => {
-    const settings = (seconds: number, defaultTool = "claude") => ({defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
+    const settings = (seconds: number, defaultTool = "claude") => ({version:1 as const,defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
     const through = (send: unknown) => ({change:async ({run}: {run(send: unknown): unknown}) => ({value:await run(send),told:false})}) as unknown as
         Parameters<typeof changeSetting>[0];
     it("keeps what another window changed meanwhile", async () => {

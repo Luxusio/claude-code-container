@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Mapping } from "../integration/domain/index.js";
+import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
+import { work } from "./helpers/limits.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
     {id:"tmf",name:"TMF",match:["TMF *","TMF-LTS"],project:"p1",repositories:[
@@ -58,11 +59,12 @@ it("recognizes git remotes of a configured service only", () => {
     expect(repositoryAt({...lab,kind:"github",baseUrl:"https://github.com"},"git@github.com:team/app.git")).toBe("team/app");
 });
 it("takes long hostile text in linear time", () => {
-    const lab: Connection = {id:"1",kind:"gitlab",name:"x",baseUrl:"https://h"}, from = performance.now();
-    expect(repositoryAt(lab,"https://h/a" + "/".repeat(500000) + "b")).toBeUndefined();
-    expect(repositoryAt(lab,"https://h/a/b///")).toBe("a/b");
-    for (let i = 0; i < 200; i++) checkMapping({...mapping,prompt:"{{" + " ".repeat(1998)});
-    expect(performance.now() - from).toBeLessThan(500);
+    const lab: Connection = {id:"1",kind:"gitlab",name:"x",baseUrl:"https://h"};
+    expect(work(() => {
+        expect(repositoryAt(lab,"https://h/a" + "/".repeat(500000) + "b")).toBeUndefined();
+        expect(repositoryAt(lab,"https://h/a/b///")).toBe("a/b");
+        for (let i = 0; i < 200; i++) checkMapping({...mapping,prompt:"{{" + " ".repeat(1998)});
+    })).toBeLessThan(1000);
 });
 it("names the branch of the service that a base stands for, and nothing for a commit or tag", () => {
     const sha = "4f982034258229eb8571f68471e7c8a020f0cb49";

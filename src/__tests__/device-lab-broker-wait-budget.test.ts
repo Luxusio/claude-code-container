@@ -226,7 +226,7 @@ server.listen(port,'127.0.0.1',()=>process.stdout.write(JSON.stringify({pid:proc
         mkdirSync(root, { recursive: true });
         writeFileSync(join(root, "runtime.json"), JSON.stringify(runtime), { mode: 0o600 });
         options = { hostCandidates: ["127.0.0.1"], port, autolaunch: false, timeoutMs: 2000 };
-    }, 15000);
+    });
 
     const publicClient = async (controlled: boolean) => {
         const target = fileURLToPath(new URL("../../dist/device-lab-mcp/server.mjs", import.meta.url));
@@ -344,13 +344,14 @@ process.on('exit',()=>originalClose(denyFd));
     });
 
     it("does not restart the allowance for a stalled RPC after owner resolution and attestation", async () => {
-        writeFileSync(behavior, JSON.stringify({ ownerDelay: 140, attestationDelay: 140, rpcDelay: 550 }));
-        const started = performance.now();
+        writeFileSync(behavior, JSON.stringify({ ownerDelay: 140, attestationDelay: 140, rpcDelay: 20000 }));
         const result = await brokerAppium({ ...options, action: "request", backend: "android-emulator", deviceId: "pixel", path: "/source", requestTimeoutMs: 600 });
         expect(result.ok, JSON.stringify(result)).toBe(false);
-        expect(performance.now() - started).toBeLessThan(1000);
         expect(count("/status")).toBe(1);
-        expect(requests().filter(line => line.startsWith("{"))).toHaveLength(1);
+        const sent = requests().filter(line => line.startsWith("{")).map(line => JSON.parse(line));
+        expect(sent).toHaveLength(1);
+        // What the two delays left of 600 ms. Timers may end a little early.
+        expect(sent[0].params.requestTimeoutMs).toBeLessThan(360);
     });
 
     it("does not send an RPC when real attestation consumes the remaining allowance", async () => {
@@ -494,14 +495,14 @@ process.on('exit',()=>originalClose(denyFd));
             await new Promise(resolve => setTimeout(resolve, 150));
             expect(calls()).toHaveLength(requestsAtFinish);
         } finally { await close(); }
-    }, 15000);
+    });
 
     const publicCases: Array<{ label: string; state: Record<string, unknown>; found: boolean; error: boolean; observations: number; extra: number }> = [
         { label: "first owner expiry", state: { clockAfterOwner: 1000 }, found: false, error: true, observations: 0, extra: 0 },
         { label: "first successful-attestation expiry", state: { clockAfterAttestation: 1000 }, found: false, error: true, observations: 0, extra: 1 },
         { label: "later owner expiry after absence", state: { afterAbsence: true, clockAfterOwner: 1000 }, found: false, error: false, observations: 1, extra: 0 },
         { label: "later successful-attestation expiry after absence", state: { afterAbsence: true, clockAfterAttestation: 1000 }, found: false, error: false, observations: 1, extra: 1 },
-        { label: "started stalled RPC after absence", state: { afterAbsence: true, rpcDelay: 550 }, found: false, error: true, observations: 2, extra: 0 },
+        { label: "started stalled RPC after absence", state: { afterAbsence: true, rpcDelay: 20000 }, found: false, error: true, observations: 2, extra: 0 },
         { label: "started stalled response body after absence", state: { afterAbsence: true, stallBody: true }, found: false, error: true, observations: 2, extra: 0 },
         { label: "started stalled status after absence", state: { afterAbsence: true, attestationDelay: 550 }, found: false, error: true, observations: 1, extra: 1 },
         { label: "owner error after absence", state: { afterAbsence: true, ownerError: true }, found: false, error: true, observations: 1, extra: 0 },
@@ -561,5 +562,5 @@ process.on('exit',()=>originalClose(denyFd));
             await new Promise(resolve => setTimeout(resolve, 150));
             expect(calls()).toEqual(atFinish);
         } finally { await close(); }
-    }, 15000);
+    });
 });

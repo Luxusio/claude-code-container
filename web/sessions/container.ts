@@ -2,7 +2,7 @@ import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
-import { button, h } from "../ui";
+import { button, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
 interface Preparation { action: string; state: string; phase: string; code?: string }
@@ -22,9 +22,9 @@ export function createContainer(app: App, target: () => {project: string; checko
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
-    const offer = (label: string, action: string, run: () => void) => button(label,run,{data:{action}});
+    const offer = (label: string, action: string, run: (event: MouseEvent) => void) => button(label,run,{data:{action}});
     const instead = () => offer("이 컴퓨터에서 실행","local",tell.local);
-    const settings = () => { root.closest("dialog")?.close(); app.open("environments",place()); };
+    const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",place()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
         if (text.textContent !== next.text) text.textContent = next.text;
@@ -66,8 +66,10 @@ export function createContainer(app: App, target: () => {project: string; checko
             const answer = await asked;
             if (mine === turn) run(answer);
         } catch (error) {
+            // The request may belong to another container by now.
+            if (mine !== turn) return;
             if (!undecided(error)) request = undefined;
-            if (mine === turn) refuse(refusal(error));
+            refuse(refusal(error));
         }
     }
     function look() {
@@ -86,8 +88,10 @@ export function createContainer(app: App, target: () => {project: string; checko
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
         const params = {...target(),requestId:request};
-        // Whoever closes the dialog knows that the preparation goes on, but not that it failed.
-        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => root.isConnected,done:() => undefined,
+        // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
+        // It is shown here exactly as long as `ask` takes the answer.
+        const mine = turn;
+        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
             run:send => send("environmentPrepare",params)});
         void ask(asked,() => { request = undefined; follow(); });
     }

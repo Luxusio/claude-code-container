@@ -125,7 +125,7 @@ await sandbox(async t => {
             await l(".auto-rule").filter({hasText:"이슈 개발"}).click();
             await auto.getByRole("tab",{name:"실행 기록",exact:true}).click();
             await l(".auto-runs button").filter({hasText:key + " 이슈"}).click();
-            await l(".auto-main").getByText("이벤트 내용과 ID").waitFor();
+            await l(".auto-main").getByText("이벤트 내용과 실행 ID").waitFor();
         }
         async function answer(key, text) {
             await show("inbox");
@@ -421,7 +421,7 @@ await sandbox(async t => {
 
         // 8. The work ends, the next issue takes the place ------------------------------------------------------------
         await clause("place-free","the session of AB-1 ends: its run asks for approval and AB-2 starts once",["restart-waits","commit-killed"],async () => {
-            if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+            await t.owns(page,center);
             await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-1":"approval"},"approval");
@@ -483,7 +483,7 @@ await sandbox(async t => {
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
             await l(`.tree [data-key="s:${(await records())["AB-2"].session}"]`).click();
             await l(center + " .stage").waitFor();
-            if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+            await t.owns(page,center);
             await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");

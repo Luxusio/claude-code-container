@@ -30,7 +30,7 @@ async function shown({state,phase,job,...more}: Listed) {
     const agents = [root,child].map(id => ({id,phase,mode:job ? "job" : "terminal",receives:true,queued:0}));
     const registry = {list:() => agents,connected:() => false,messages:() => []};
     const {actions} = createMessageFeature({services:{delegation:{registry:() => registry}},sessions:{list:async () => ({sessions:served})}} as unknown as FeatureContext);
-    const {run} = actions.messageList as unknown as {run(input: object): Promise<unknown>};
+    const {run} = actions!.messageList as unknown as {run(input: object): Promise<unknown>};
     const listeners = new Set<() => void>(), signals = new Set<(events: object[], gap: boolean) => void>(), failed = vi.fn();
     setPage({store:{on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         session:(_project: string, id: string) => list.find(s => s.id === id)}} as unknown as Page);

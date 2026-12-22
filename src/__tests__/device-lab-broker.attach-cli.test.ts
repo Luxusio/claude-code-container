@@ -30,7 +30,7 @@ import { close, listen } from "./helpers/host-broker-test-fixture.js";
 import { freePort } from "./helpers/fake-broker-mcp-fixture.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 
-async function waitForBrokerHealth(port: number, timeoutMs = 8000, exited: () => boolean = () => false) {
+async function waitForBrokerHealth(port: number, timeoutMs = 60000, exited: () => boolean = () => false) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() <= deadline && !exited()) {
         try {
@@ -2190,7 +2190,7 @@ process.send('entry-waiting');
                 writeFileSync(runtimeFile, expectedBytes);
             }
             child.send("continue-entry");
-            expect(await waitForBrokerHealth(port, 8000, () => closed), stderr).toBe(true);
+            expect(await waitForBrokerHealth(port, 60000, () => closed), stderr).toBe(true);
             if (metadata === "standalone") {
                 expect(JSON.parse(readFileSync(runtimeFile, "utf8"))).toEqual(expect.objectContaining({
                     managedBy: "ccc-host", pid: child.pid, host: "127.0.0.1", port,
@@ -2250,7 +2250,7 @@ process.send('entry-waiting');
         child.stdout?.on("data", (chunk) => { stdout = (stdout + chunk.toString()).slice(-8192); });
         child.stderr?.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-8192); });
         try {
-            const healthy = await waitForBrokerHealth(port, 8000, () => closed || spawnError !== undefined);
+            const healthy = await waitForBrokerHealth(port, 60000, () => closed || spawnError !== undefined);
             if (!healthy) throw new Error(`broker serve did not become healthy; exit=${child.exitCode}; error=${spawnError}; stdout=${stdout}; stderr=${stderr}`);
             await new Promise((resolve) => setTimeout(resolve, 100));
             expect(child.exitCode).toBeNull();
@@ -2273,7 +2273,7 @@ process.send('entry-waiting');
             }
             expect(stderr).not.toContain("Unknown command");
         }
-    }, 20000);
+    });
 
     it("plans broker service status diagnostics for Linux user systemd without side effects in dry-run mode", () => {
         const result = deviceBrokerService("status", {

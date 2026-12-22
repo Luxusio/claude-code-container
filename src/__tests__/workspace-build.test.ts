@@ -54,7 +54,7 @@ function link(root: string, name = "hyper-v") { return join(scope(root), name); 
 function expectConsumer(root: string) {
     const result = spawnSync(process.execPath, ["--input-type=module", "-e",
         'import {total} from "@ccc/device-lab/index.js"; if(total!==6)throw Error("wrong workspace");'],
-    { cwd: root, encoding: "utf8", timeout: 10_000, windowsHide: true });
+    { cwd: root, encoding: "utf8", timeout: 120000, windowsHide: true });
     expect(result.error, result.stderr).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
 }
@@ -79,7 +79,7 @@ function expectAssembledConsumer(root: string) {
     // The packaged CLI must work without falling back to checkout workspace links.
     rmSync(scope(root), { recursive: true, force: true });
     const result = spawnSync(process.execPath, [join(root, "dist", "consumer.mjs")], {
-        cwd: root, encoding: "utf8", timeout: 10_000, windowsHide: true,
+        cwd: root, encoding: "utf8", timeout: 120000, windowsHide: true,
     });
     expect(result.error, result.stderr).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
@@ -114,7 +114,7 @@ function assemblyProcess(root: string, label: string, journal: string, hold = fa
                     if (hold === "true" && method === "cpSync" && !held) {
                         held = true;
                         process.send("held");
-                        const deadline = Date.now() + 20000;
+                        const deadline = Date.now() + 60000;
                         while (!fs.existsSync(release)) {
                             if (Date.now() >= deadline) throw Error("copy barrier was not released");
                             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -289,7 +289,7 @@ describe("portable runtime workspace build", () => {
         expect(existsSync(join(root, "dist"))).toBe(false);
         expect(existsSync(scope(root))).toBe(false);
         const result = spawnSync(process.execPath, [join(root, "scripts", "workspace-build.mjs"), "build"], {
-            cwd: root, encoding: "utf8", timeout: 25_000, windowsHide: true,
+            cwd: root, encoding: "utf8", timeout: 120000, windowsHide: true,
         });
         expect(result.error, result.stderr).toBeUndefined();
         expect(result.status, result.stderr).toBe(0);

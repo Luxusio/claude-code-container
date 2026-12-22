@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
+const {sandbox,staysOpen} = createRequire(import.meta.url)("./web-support.cjs");
 
 await sandbox(async t => {
     const one = t.folder("one"), probe = t.folder("probe"), good = `export function activate(c) {
@@ -169,15 +169,34 @@ await sandbox(async t => {
             assert.equal(await dialog.locator(".ui-notice").count(),0);
         });
         if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
-        await part("the dialog stays open until the request has ended",async () => {
+        await part("the dialog cannot be closed before a failure is known, and shows it",async () => {
             await ask();
-            await dialog.getByRole("button",{name:"취소"}).click({force:true});
-            for (let n = 0; n < 2; n++) await page.keyboard.press("Escape");
-            assert(await dialog.isVisible());
+            await staysOpen(page);
             await cut();
-            await reason.waitFor();
+            await dialog.locator(".ui-notice").getByText(/Git이 작업을 끝내지 못했습니다/).waitFor();
+            assert.equal(await dialog.locator("[name=url]").inputValue(),url);
             await dialog.getByRole("button",{name:"취소"}).click();
             await dialog.waitFor({state:"detached"});
+        });
+        await part("the dialog cannot be closed before an extension is added, and then closes by itself",async () => {
+            const late = t.folder("late");
+            writeFileSync(join(late,"main.mjs"),"export function activate() {}");
+            writeFileSync(join(late,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.late",name:"늦은 확장",version:"1.0.0",sdk:"1.0",main:"main.mjs",
+                capabilities:[],permissions:[]}));
+            let release;
+            const held = new Promise(done => { release = done; });
+            await page.route("**/api",async route => {
+                if (route.request().postDataJSON()?.action === "extensionConnect") await held;
+                await route.continue();
+            });
+            await add.click();
+            await dialog.locator("[name=path]").fill(late);
+            await dialog.getByRole("button",{name:"추가",exact:true}).click();
+            await staysOpen(page);
+            assert(!(await server.api("extensionList")).extensions.some(e => e.id === "test.late"),"nothing is added yet");
+            release();
+            await dialog.waitFor({state:"detached"});
+            await page.locator(".ext article",{hasText:"늦은 확장"}).waitFor();
         });
         assert.deepEqual(failures,[]);
     } finally {

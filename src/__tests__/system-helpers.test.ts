@@ -182,7 +182,7 @@ it("an agent in Docker is refused before it exists, a local one is not affected"
     const host = vi.fn(async () => { throw new ServerError("older-server",""); });
     const owner = {call:async () => { throw new TerminalError("owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
     const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => undefined,host});
-    const start = (environment: "local" | "docker") => sessions.start({project:id,environment,runtime:"claude",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    const start = (environment: "local" | "docker") => sessions.start({project:id,environment,runtime:"claude",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     guarded.refused = ["session"];
     await expect(start("docker")).rejects.toMatchObject({code:"restart-needed"});
     expect(host).not.toHaveBeenCalled();
@@ -198,7 +198,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
     let code: "restart-needed" | "unconfirmed" = "restart-needed";
     const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : method === "opened" ? "owner-unresponsive" : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
     const hosted = {coordinator:agents,port:1,watch:vi.fn()}, sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => hosted,host:async () => hosted});
-    const start = () => sessions.start({project:id,environment:"local",runtime:"claude",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    const start = () => sessions.start({project:id,environment:"local",runtime:"claude",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     try {
         for (let i = 0; i < 3; i++) await expect(start()).rejects.toMatchObject({code});
         expect((await sessions.list(id)).sessions).toEqual([]);

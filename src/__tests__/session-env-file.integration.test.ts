@@ -21,7 +21,7 @@ interface Fixture {
 }
 
 async function until(predicate: () => boolean, description: string): Promise<void> {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 60000;
     while (!predicate()) {
         if (Date.now() >= deadline) throw new Error(`Timed out waiting for owned fixture ${description}`);
         await new Promise(resolve => setTimeout(resolve, 20));
@@ -213,7 +213,7 @@ if (${JSON.stringify(mode)} === 'signal') {
         fixture.child.send({ event: "exit" });
         expect(await joined(fixture)).toEqual({ code: status, signal: null });
         expect(existsSync(String(message.path))).toBe(false);
-    }, 15_000);
+    });
 
     it("explicit disposal unregisters and remains terminal through repeated disposal and exit", async () => {
         const fixture = launch("dispose", 29);
@@ -224,7 +224,7 @@ if (${JSON.stringify(mode)} === 'signal') {
             event: "disposed", removed: true, listeners: message.baseline, survived: true,
         });
         expect(readFileSync(String(message.path), "utf8")).toBe(marker);
-    }, 15_000);
+    });
 
     it("preserves an identical-byte same-path successor and the retired original inode on exit", async () => {
         const fixture = launch("replacement", 31);
@@ -237,7 +237,7 @@ if (${JSON.stringify(mode)} === 'signal') {
         expect(statSync(String(message.path)).ino).toBe(replaced.newInode);
         expect(statSync(String(replaced.retired)).ino).toBe(replaced.oldInode);
         expect(readFileSync(String(message.path))).toEqual(readFileSync(String(replaced.retired)));
-    }, 15_000);
+    });
 
     // This fixture proves the Linux pipe EPIPE behavior. Native Windows pipe
     // and console-close behavior require separate platform evidence.
@@ -254,7 +254,7 @@ if (${JSON.stringify(mode)} === 'signal') {
         // The controlled lstat failure cannot authorize deletion. Only the
         // test's private root teardown removes the retained generated marker.
         expect(readFileSync(String(message.path), "utf8")).toBe(`CCC_TEST_MARKER=${marker}\n`);
-    }, 15_000);
+    });
 
     describe.skipIf(process.platform === "win32")("handled POSIX signals during pending emitted launch", () => {
         it.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)("%s retires the exact owned runtime and env file while preserving exitCode", async signal => {
@@ -273,6 +273,6 @@ if (${JSON.stringify(mode)} === 'signal') {
             await until(() => !runtimeAlive(runtime), "owned runtime exit");
             expect(existsSync(String(message.path))).toBe(false);
             expect(fixture.messages.some(item => item.event === "unexpected-command-return")).toBe(false);
-        }, 15_000);
+        });
     });
 });

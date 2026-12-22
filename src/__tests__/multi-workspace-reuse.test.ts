@@ -114,7 +114,7 @@ describe.skipIf(process.platform === "win32")("multi workspace registry discover
         expect(existsSync(compiledCli), "Build this checkout before compiled CLI tests").toBe(true);
         const result = spawnSync(process.execPath, [compiledCli, ...args], {
             cwd: source, env: privateEnvironment, input, encoding: "utf-8",
-            stdio: "pipe", timeout: 20_000,
+            stdio: "pipe", timeout: 120000,
         });
         expect(result.error).toBeUndefined();
         return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };

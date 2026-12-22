@@ -60,7 +60,7 @@ describe("session claim reservation and replacement share the native lifecycle g
         const first = launch(root, `
 import fs from 'node:fs';
 const session = await import(${JSON.stringify(facadeUrl)});
-const deadline = Date.now() + 25000;
+const deadline = Date.now() + 60000;
 const wait = new Int32Array(new SharedArrayBuffer(4));
 const replaced = session.recreateContainerWithoutInterruptingSessions('race-project', 'absent-current.lock', () => {
   process.send({kind:'checked'});

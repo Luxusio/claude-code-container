@@ -60,7 +60,7 @@ try {
     const page = await browser.newPage({viewport:{width:900,height:1000}}), errors = [], violations = [];
     page.on("pageerror",e => errors.push(e.message));
     page.on("console",m => { if (/Content Security Policy/.test(m.text())) violations.push(m.text()); });
-    page.setDefaultTimeout(20000);
+    page.setDefaultTimeout(30000);
     async function open(url) {
         await page.goto(url);
         await page.evaluate(bundle.text + "\nwindow.ext=ext");
@@ -301,7 +301,7 @@ try {
     await browser?.close();
     for (const child of running) child.kill("SIGKILL");
     outside.close();
-    const owner = join(home,".ccc/run/pty/owner.json");
+    const owner = join(home,".ccc/server/pty/owner.json");
     if (existsSync(owner)) { const {pid} = JSON.parse(readFileSync(owner,"utf8")).identity; if (alive(pid)) process.kill(pid,"SIGTERM"); }
     await delay(300);
     rmSync(home,{recursive:true,force:true});

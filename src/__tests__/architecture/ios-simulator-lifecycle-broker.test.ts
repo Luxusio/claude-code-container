@@ -127,7 +127,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(await c.invoke({ command: "device_delete", deviceId: "ios-broker", confirmDestructive: true })).toMatchObject({ status: 200, payload: { result: { device: null } } });
             expect(c.records()).toEqual([]);
         });
-    }, 30000);
+    });
     it("uses real owner/simulator guard before boot and real full-record CAS after shutdown", async () => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running", extra: { raw: "old" } };
@@ -142,13 +142,13 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(await c.invoke({ command: "device_stop", deviceId: original.id })).toMatchObject({ status: 409, payload: { error: "owner-device-state-conflict", result: { invoked: true } } });
             expect(c.records()).toEqual([winner]);
         });
-    }, 30000);
+    });
     it("executes actual malformed native-state guards without provider effects", async () => {
         await withHttp(async c => {
             const file = c.write([]); writeFileSync(file, "malformed raw owner file");
             expect((await c.invoke({ command: "device_start", deviceId: "ios-broker" })).status).toBeGreaterThanOrEqual(400); expect(c.calls).toEqual([]);
         });
-    }, 30000);
+    });
     it("executes actual linked native-state guards without provider effects", async context => {
         const directory = mkdtempSync(join(tmpdir(), "ccc-ios-broker-linked-state-"));
         try {
@@ -163,7 +163,7 @@ describe("iOS authenticated broker lifecycle", () => {
                 expect(readFileSync(target, "utf8")).toBe('{"devices":[]}');
             });
         } finally { rmSync(directory, { recursive: true, force: true }); }
-    }, 30000);
+    });
     it("retains the operation lock and serves HTTP while awaiting native shutdown instead of publishing on exit 0", async () => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running" };
@@ -196,7 +196,7 @@ describe("iOS authenticated broker lifecycle", () => {
                 await Promise.allSettled([firstStop, ...(queuedStop ? [queuedStop] : [])]);
             }
         });
-    }, 30000);
+    });
     it.each(["native-failure", "malformed-json", "missing", "duplicate", "renamed", "missing-state", "unexpected-state", "name-selected-replacement"])(
         "refuses stopped publication for %s after successful shutdown without exposing raw inventory diagnostics", async mode => {
             await withHttp(async c => {
@@ -243,7 +243,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect((failed.payload.result as Record<string, unknown>)).not.toHaveProperty("shutdown");
             expect(inventoryAfterShutdown).toBe(0); expect(c.records()).toEqual([original]);
         });
-    }, 30000);
+    });
     it.each(["Shutdown", "Booted"])("rejects late native %s while retaining the original exit 0 and unmodified record", async state => {
         let clock = 0;
         await withHttp(async c => {
@@ -261,7 +261,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(c.calls[shutdownIndex + 1].timeoutMs).toBe(60);
             expect(c.calls.filter(call => call.command.args?.[1] === "shutdown")).toHaveLength(1);
         }, { commandTimeoutMs: 100, now: () => clock });
-    }, 30000);
+    });
     it.each([false, true])("confirms Shutdown after the real guarded reissue and separately renders a failed retry=%s", async retryFails => {
         let clock = 0;
         await withHttp(async c => {
@@ -308,7 +308,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(commands.every(call => call.outputLimit === 32768)).toBe(true);
             expect(existsSync(mutationLock)).toBe(false);
         }, { now: () => clock });
-    }, 30000);
+    });
     it.each([false, true])("caps actual native shutdowns at two while Booted persists and retryFails=%s", async retryFails => {
         let clock = 0;
         await withHttp(async c => {
@@ -333,7 +333,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(native[0].timeoutMs).toBe(100);
             expect(native[1].timeoutMs).toBeLessThan(100);
         }, { commandTimeoutMs: 100, now: () => clock });
-    }, 30000);
+    });
     it.each(["changed", "missing"])("refuses the second native command when the real full-record guard finds the record %s", async replacement => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`,
@@ -354,7 +354,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(response.payload.result).not.toHaveProperty("retryExecution");
             expect(shutdowns).toBe(1); expect(c.records()).toEqual(replacement === "missing" ? [] : [successor]);
         });
-    }, 30000);
+    });
     it("observes Shutting Down through the default adapter without dispatching a reissue", async () => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running" };
@@ -373,7 +373,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(response.payload.result).not.toHaveProperty("retryExecution");
             expect(shutdowns).toBe(1); expect(observations).toBe(2);
         });
-    }, 30000);
+    });
     it("checks the remaining allowance inside the acquired owner lock before dispatching the second command", async () => {
         let armed = false, mutationLock = "", clock = 0;
         await withHttp(async c => {
@@ -395,7 +395,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(shutdowns).toBe(1); expect(c.records()).toEqual([original]);
             expect(existsSync(mutationLock)).toBe(false);
         }, { commandTimeoutMs: 100, now: () => { if (armed && existsSync(mutationLock)) clock = 100; return clock; } });
-    }, 30000);
+    });
     it("uses the remaining shutdown allowance while waiting for the real owner inventory mutation lock", async () => {
         let clock = 0, contended = false;
         await withHttp(async c => {
@@ -420,5 +420,5 @@ describe("iOS authenticated broker lifecycle", () => {
                 expect(shutdowns).toBe(1); expect(c.records()).toEqual([original]);
             } finally { contended = false; await holder.close(); }
         }, { commandTimeoutMs: 100, now: () => { if (contended) clock += 10; return clock; } });
-    }, 30000);
+    });
 });

@@ -38,7 +38,7 @@ function fixture(recording: RecordingRecord = active, kind: AndroidRecordingPort
         runtimeId: () => `finalization-${++state.generation}`, timestamp: () => "2026-10-20T00:00:00.000Z",
         localPath: () => destination, validatePath: path => ({ ok: true, path }), prepareOutput: () => { effects.push("prepare"); return undefined; },
         target: device => ({ kind: "ready", device, target: { kind: "adb", executable: "/allocated/adb", prefix: ["-s", String(device.serial)] } }),
-        spawnRecorder: () => { throw new Error("Unexpected new recorder"); }, readIdentity: () => identity,
+        spawnRecorder: () => { throw new Error("Unexpected new recorder"); },
         observe: () => ({ status: state.local }), alive: () => state.local !== "exited",
         signal() {
             if (state.local === "unavailable") return { signaled: false, reason: "runtime-process-identity-unavailable" };

@@ -4,6 +4,9 @@ import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, 
 import {basename, dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 
+// Only ends a hang. A compiler whose caches are empty takes five seconds even on a computer with little to do.
+const limit = 60_000;
+
 export const nativeHelperCompilerCases = Object.freeze([
     "safe-missing-helper", "bin-symlink", "bin-writable", "run-symlink", "run-writable",
     "ccc-root-symlink", "ccc-root-writable", "substitute-bin",
@@ -12,7 +15,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
 function startToken(pid) {
     const result = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "stat=", "-o", "lstart="],
-        {encoding: "utf8", timeout: 1000});
+        {encoding: "utf8", timeout: limit});
     const match = result.status === 0 && /^(\S+)\s+(.+)$/.exec(result.stdout.trim());
     return match && !match[1].includes("Z") ? `ps:${match[2]}` : null;
 }
@@ -85,6 +88,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         // Ignore only an in-progress final append while the child is running.
         return readFileSync(log, "utf8").split("\n").slice(0, -1).filter(Boolean).map(line => JSON.parse(line));
     };
+    const stages = () => existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
     const probe = fileURLToPath(new URL("./clipboard-native-helper-probe.cjs", import.meta.url));
     const child = spawn(process.execPath, ["--require", probe, entry, "--serve", "--parent-publisher"], {
         env: {...process.env, HOME: home, USERPROFILE: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -122,22 +126,28 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     try {
         if (!identity) throw new Error("Owned daemon start identity unavailable");
         child.send({type: "initialize", runtimeInvocation: invocation});
-        const ready = await bounded(readiness, 5000, "Owned daemon readiness timed out");
+        const ready = await bounded(readiness, limit, "Owned daemon readiness timed out");
         if (ready.failure) throw new Error(ready.failure);
         fact.ready = ready;
         if (compilerCases) {
+            // Usually two seconds. The first use after a while on a busy computer took more than fifteen.
             await eventually(() => events().some(event => event.kind === "compiler" && event.event === "close"),
-                5000, "Real compiler completion was not observed");
+                limit, "Real compiler completion was not observed").catch(error => {
+                const compiler = events().find(event => event.kind === "compiler" && event.event === "spawn");
+                const runs = compiler?.startToken && startToken(compiler.pid) === compiler.startToken;
+                throw new Error(`${error.message}: ${!compiler ? "it was not started" : runs ? "it still runs" : "it has ended, but the daemon was not told"}`);
+            });
             // Compiler close listeners run synchronously; observe the product's
             // publication/cleanup effect, not just the probe's preceding log.
             if (kind === "safe-missing-helper") {
-                await eventually(() => existsSync(helper), 1000, "Compiled helper was not published");
+                // The product publishes with a second link to the compiled file, and then removes the first one.
+                await eventually(() => existsSync(helper) && lstatSync(helper).nlink === 1, limit, "Compiled helper was not published");
                 const stat = lstatSync(helper);
                 fact.helper = {regular: stat.isFile(), symlink: stat.isSymbolicLink(), size: stat.size,
                     mode: stat.mode & 0o777, links: stat.nlink, sha256: hash(readFileSync(helper)),
                     header: readFileSync(helper).subarray(0, 4).toString("hex")};
             } else {
-                await eventually(() => events().some(event => event.event === "substituted"), 1000, "Parent substitution did not occur");
+                await eventually(() => events().some(event => event.event === "substituted"), limit, "Parent substitution did not occur");
             }
         }
     } catch (error) { fact.failure = error instanceof Error ? error.message : "Compiler fixture failed"; }
@@ -150,15 +160,15 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
                     if (!observed.startToken || startToken(observed.pid) !== observed.startToken) throw new Error("Compiler identity no longer qualifies cleanup");
                     process.kill(observed.pid, "SIGTERM");
                     await eventually(() => events().some(event => event.event === "close" && event.pid === observed.pid),
-                        1500, "Owned compiler termination was not observed");
+                        limit, "Owned compiler termination was not observed");
                 }
             }
             if (child.exitCode === null && child.signalCode === null && child.connected) child.disconnect();
-            try { fact.exit = await bounded(completion, 3000, "Owned daemon disconnect timed out"); }
+            try { fact.exit = await bounded(completion, limit, "Owned daemon disconnect timed out"); }
             catch {
                 if (!identity || startToken(child.pid) !== identity) throw new Error("Daemon identity no longer qualifies cleanup");
                 child.kill("SIGTERM");
-                fact.exit = await bounded(completion, 2000, "Owned daemon termination timed out");
+                fact.exit = await bounded(completion, limit, "Owned daemon termination timed out");
             }
             fact.events = events();
             const compilers = fact.events.filter(event => event.kind === "compiler" && event.event === "spawn");
@@ -179,7 +189,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     fact.currentHelperAbsent = !existsSync(helper);
     const oldPath = kind === "substitute-bin" ? join(`${bin}.before-substitution`, basename(legacy)) : legacy;
     fact.legacyPreserved = !legacyBefore || sameFile(oldPath, legacyBefore);
-    fact.stagesRemaining = existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
+    fact.stagesRemaining = stages();
     const compilerSpawns = fact.events.filter(event => event.kind === "compiler" && event.event === "spawn");
     const compilerCloses = fact.events.filter(event => event.kind === "compiler" && event.event === "close");
     const compilerSucceeded = compilerSpawns.length === 1 && compilerCloses.length === 1 && compilerCloses[0].status === 0

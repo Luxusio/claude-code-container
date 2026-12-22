@@ -300,7 +300,7 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     // The label of a shell and the account that `ccc` uses inside it must agree.
     const work = await call("sessionStart",{...base,project:a.id,profile:"work",requestId:randomUUID()});
     await call("sessionInput",{project:a.id,id:work.id,client,data:"echo \"P=[$CCC_PROFILE]\"\r"});
-    await vi.waitFor(async () => expect((await handle({action:"sessionRead",project:a.id,id:work.id,client,after:0})).body).toMatchObject({data:expect.stringContaining("P=[work]")}),{timeout:5000});
+    await vi.waitFor(async () => expect((await handle({action:"sessionRead",project:a.id,id:work.id,client,after:0})).body).toMatchObject({data:expect.stringContaining("P=[work]")}));
     await call("sessionStop",{project:a.id,id:work.id,client});
 
     const at = (id: string) => ({project:a.id,id,client});

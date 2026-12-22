@@ -1,6 +1,6 @@
 import "./molecules.css";
 
-export { confirm, dialog, form, type FormOptions } from "./dialog";
+export { confirm, dialog, form, leaveDialog, type FormOptions } from "./dialog";
 export { field, type Field } from "./field";
 export { empty, loading } from "./empty";
 export { details, effects, row, section, table } from "./layout";

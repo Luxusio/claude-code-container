@@ -3,8 +3,8 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import ts from "typescript";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createChange } from "../../web/app/change.js";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { createChange, type ChangePorts } from "../../web/app/change.js";
 import { RequestError, type App, type Change, type PanelModule } from "../../web/app/contract.js";
 import { explain } from "../../web/app/errors.js";
 import { createHost } from "../../web/app/host.js";
@@ -23,7 +23,7 @@ const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"});
 
 describe("a change that outlives its panel", () => {
     let signals: (AbortSignal | undefined)[], answers: ReturnType<typeof later<unknown>>[];
-    let failed: ReturnType<typeof vi.fn>, say: ReturnType<typeof vi.fn>, tell: ReturnType<typeof vi.fn>, base: App, panel: App;
+    let failed: ReturnType<typeof vi.fn>, say: ReturnType<typeof vi.fn>, tell: Mock<ChangePorts["tell"]>, base: App, panel: App;
     beforeEach(() => {
         standInPage();
         setPage({connection:{reachable:async () => true}} as never);
@@ -138,7 +138,7 @@ describe("App.request", () => {
             get:(_target,key) => key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : nothing});
         kinds = requestKinds([createPageFeature(),createFileFeature,...features].map(create => create(nothing as never)));
         return () => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); };
-    },60000);
+    });
 
     /** Every use in the pages that is not proven to be a reading. */
     function unproven() {
@@ -194,5 +194,5 @@ describe("App.request", () => {
         expect(kinds.get("fileRead")).toBe("reading");
         for (const name of lookups) expect(kinds.get(name)).toBe("action");
         expect(unproven()).toEqual([]);
-    },60000);
+    });
 });

@@ -15,10 +15,10 @@ import { coordinator } from "../agent/adapters/server.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../terminal/adapters/shell.js";
-import { gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
-let home: string, owner: OwnerClient, projects: Projects, project: string, checkouts: string[];
+let home: string, owner: OwnerConnection, projects: Projects, project: string, checkouts: string[];
 const journal = () => join(home,".ccc/server/pty/sessions.json");
 const client = randomUUID();
 
@@ -47,7 +47,7 @@ function apiOf(sessions: ReturnType<typeof createSessions>) {
     const handle = sessionApi({projects,owner,sessions,events:createEvents(Date.now,vi.fn()),changed:async () => undefined});
     return async (action: string, params: object) => (await handle({action,...params})).body as Record<string,unknown> & {id: string; code?: string; message: string; sessions: {id: string}[]};
 }
-const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID(),...more});
+const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:80,rows:24,requestId:randomUUID(),...more});
 async function endOwner() {
     const pid = ownerPid(home)!;
     process.kill(pid,"SIGKILL");
@@ -63,7 +63,7 @@ local("opens a session although the list of the earlier ones cannot be read, and
         damage();
         const kept = readdirSync(join(home,".ccc/server/pty")).filter(name => name.endsWith(".unreadable")).length;
         expect(await call("sessionList",{project})).toMatchObject({code:"state-unreadable",message:expect.stringContaining(journal())});
-        const next = await call("sessionStart",{...shell()});
+        const {origin:_origin,...asked} = shell(), next = await call("sessionStart",asked); // The page cannot state who asked.
         expect(next).toMatchObject({state:"running"});
         expect((await call("sessionList",{project})).sessions.map(s => s.id)).toEqual([next.id]);
         // The evidence of the earlier sessions is kept.
@@ -73,7 +73,7 @@ local("opens a session although the list of the earlier ones cannot be read, and
         expect(await call("sessionClaim",{project,id:next.id,client})).toMatchObject({lease:expect.any(Number)});
         expect(await call("sessionStop",{project,id:next.id,client})).toEqual({});
     }
-},30000);
+});
 
 local("releases nothing of a session whose start was on its way when this server closed", async () => {
     const failed = vi.fn();
@@ -162,7 +162,7 @@ local("becomes reachable again after only its socket was deleted", async () => {
     expect((await owner.call("list",{project})).sessions).toMatchObject([{id,pid,state:"running"}]);
     expect(ownerPid(home)).toBe(before);
     expect(readdirSync(directory).filter(f => f.endsWith(".s"))).toHaveLength(1);
-},20000);
+});
 
 it("gives a shell neither the terminal nor the agent that the server was started from", () => {
     const env = terminalEnvironment("/p",{TERM_PROGRAM:"Apple_Terminal",TERM_PROGRAM_VERSION:"1",TERM_SESSION_ID:"A",ITERM_SESSION_ID:"B",KITTY_WINDOW_ID:"1",

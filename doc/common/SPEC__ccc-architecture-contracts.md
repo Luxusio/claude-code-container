@@ -174,8 +174,8 @@ sanitized environment and built artifacts matching the source revision.
 
 The existing `.mjs` core stays directly shippable. Introduce strict checkJs and
 contract typechecks for migrated modules, and retain workspace/bundle/embedded
-installer checks. Do not cite the current narrow `tsconfig.tests.json` as proof
-that all new tests/types are checked. Each packet lists the exact included files.
+installer checks. `tsconfig.tests.json` checks every test below `src/__tests__` except
+the older ones it excludes by name; do not cite it as proof for those. No new test may be excluded.
 
 ## Existing execution / lock ownership baseline
 

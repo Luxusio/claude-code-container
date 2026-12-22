@@ -15,7 +15,7 @@ case "$1" in
  getwindowname) if [ "$MODE" = long ]; then head -c 4096 /dev/zero | tr '\\0' x; else printf '한글\\tline\\ntitle %s\\n' "$2"; fi;;
  getwindowpid) [ "$2" != 43 ] || exit 1; printf 123;;
 esac`, { mode: 0o755 });
-        try { return spawnSync("bash", ["-c", X11_WINDOW_LIST_COMMAND], { encoding: "utf8", timeout: 10000, env: { ...process.env, PATH: `${root}:${process.env.PATH}`, MODE: mode } }); }
+        try { return spawnSync("bash", ["-c", X11_WINDOW_LIST_COMMAND], { encoding: "utf8", timeout: 120000, env: { ...process.env, PATH: `${root}:${process.env.PATH}`, MODE: mode } }); }
         finally { rmSync(root, { recursive: true, force: true }); }
     }
     it.skipIf(process.platform === "win32")("executes enumeration preserving Unicode, tabs and embedded newlines", () => {

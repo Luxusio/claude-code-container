@@ -84,4 +84,4 @@ it.skipIf(!process.env.CCC_TEST_WORKTREE_IMAGE)("supports commits while refusing
     expect(git("-C", "two", "status", "--porcelain")).toBe("");
     expect(git("-C", "repos/source", "log", "-1", "--format=%s", "one")).toBe("protected");
     expect(git("-C", "repos/source", "worktree", "list", "--porcelain")).not.toContain("prunable");
-}, 30000);
+});

@@ -318,8 +318,7 @@ sandbox(async t => {
 
     // 7. The input. A reload keeps it. A tab that was closed leaves it to the next one, an open one never.
     await row(first).click();
-    if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
-    await l(center + " .stage[data-owner=true]").waitFor();
+    await t.owns(page,center);
     await page.reload();
     await l(center + " .stage[data-owner=true]").waitFor();
     const holder = await page.evaluate(() => sessionStorage.getItem("ccc-client"));

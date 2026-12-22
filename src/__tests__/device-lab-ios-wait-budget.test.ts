@@ -117,15 +117,19 @@ it.each(["headers", "body"])("aborts real stalled Appium %s within observation a
 it.skipIf(process.platform === "win32")("rejects matching partial output from an actual timed-out simulator child", async () => {
     const root = mkdtempSync(join(tmpdir(), "ccc-ios-budget-"));
     const exe = join(root, "xcrun");
-    writeFileSync(exe, `#!${process.execPath}\nprocess.stdout.write('123 app.target'); setTimeout(() => {}, 3000);\n`);
+    const written = join(root, "written");
+    writeFileSync(exe, `#!${process.execPath}\nrequire('node:fs').writeSync(1, '123 app.target'); require('node:fs').writeFileSync(${JSON.stringify(written)}, ''); setTimeout(() => {}, 120000);\n`);
     chmodSync(exe, 0o755);
-    const start = performance.now();
     try {
-        const result = await simulator.waitForIosApp(exe, "UDID", "app.target", 300, 500);
+        // The limit must end the child after it wrote. How long its start takes depends on the computer, so a limit that ended it earlier is doubled.
+        let result, limit = 300;
+        do {
+            result = await simulator.waitForIosApp(exe, "UDID", "app.target", limit, 500);
+            limit *= 2;
+        } while (!existsSync(written) && limit < 60000);
         expect(result).toHaveProperty("error");
         expect(result.error.stderr).toContain("123 app.target");
         expect(result).not.toHaveProperty("running", true);
-        expect(performance.now() - start).toBeLessThan(1500);
     } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

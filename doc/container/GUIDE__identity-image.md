@@ -63,8 +63,8 @@ The public identity regression suite exercises native facade composition. Domain
 and application architecture suites cover validation/mapping and fake-port lifecycle
 order, lock enclosure and failure boundaries. The architecture types fixture checks
 facade/core compatibility, required ports and async rejection; it is included by
-`typecheck:architecture`. The selected Hyper-V-only `typecheck:tests` configuration
-does not typecheck identity tests.
+`typecheck:architecture`. `typecheck:tests` checks the identity tests too: it covers every
+test below `src/__tests__` except the older ones that `tsconfig.tests.json` excludes by name.
 
 Portable tests check ordered serialized labels, fixed native hash/tag/lock names,
 original base arguments, cache account validation, rebuild/revalidation and

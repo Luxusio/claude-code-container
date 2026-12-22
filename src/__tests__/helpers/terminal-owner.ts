@@ -1,7 +1,10 @@
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { OwnerLauncher } from "../../terminal/adapters/owner-client.js";
+import type { OwnerLauncher, ownerClient } from "../../terminal/adapters/owner-client.js";
+
+/** The connection itself. It can open a terminal without the bookkeeping of a session, which `OwnerClient` keeps from the product. */
+export type OwnerConnection = ReturnType<typeof ownerClient>;
 
 /** Runs the real owner process from the TypeScript sources. */
 export const launcher: OwnerLauncher = {command:process.execPath,
@@ -11,7 +14,7 @@ export const launcher: OwnerLauncher = {command:process.execPath,
 export const temporaryHome = () => realpathSync(mkdtempSync("/tmp/ccc-t-"));
 
 export const alive = (pid: number) => { try { process.kill(pid,0); return true; } catch { return false; } };
-export async function gone(pid: number, timeout = 5000) {
+export async function gone(pid: number, timeout = 60000) {
     for (const end = Date.now() + timeout; Date.now() < end;) {
         if (!alive(pid)) return true;
         await new Promise(next => setTimeout(next,30));

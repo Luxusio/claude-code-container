@@ -516,7 +516,7 @@ describe("Hyper-V provider adapter", () => {
             input,
             encoding: "utf8",
             windowsHide: true,
-            timeout: 15_000,
+            timeout: 120000,
         });
         const encoded = (program: string) => Buffer.from(program, "utf8").toString("base64");
 
@@ -556,7 +556,7 @@ describe("Hyper-V provider adapter", () => {
             input: encoded("throw 'untrusted inherited-stage failure'"),
             encoding: "utf8",
             windowsHide: true,
-            timeout: 15_000,
+            timeout: 120000,
             env: { ...process.env, CCC_HYPER_V_STAGE: "hyper-v-base-image-hash-failed" },
         });
         expect(inheritedStage.status).toBe(1);
@@ -573,7 +573,7 @@ describe("Hyper-V provider adapter", () => {
             const created = spawnSync("tar.exe", ["-a", "-cf", archive, "-C", root, "payload.txt"], {
                 encoding: "utf8",
                 windowsHide: true,
-                timeout: 30_000,
+                timeout: 120000,
             });
             expect(created.status, created.stderr || created.error?.message).toBe(0);
             const escapedArchive = archive.replace(/'/g, "''");
@@ -654,7 +654,7 @@ describe("Hyper-V provider adapter", () => {
 
             const readable = spawnSync("ssh-keygen.exe", ["-y", "-f", privateKeyPath], {
                 encoding: "utf8",
-                timeout: 15_000,
+                timeout: 120000,
                 windowsHide: true,
             });
             expect(readable.status, readable.stderr || readable.error?.message).toBe(0);
@@ -3156,7 +3156,7 @@ describe("Hyper-V provider adapter", () => {
 
 
 const aclPowerShell = process.platform === "win32" ? "powershell.exe" : "pwsh";
-const hasAclPowerShell = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 5000 }).status === 0;
+const hasAclPowerShell = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000 }).status === 0;
 
 describe("Hyper-V ACL principal selection", () => {
     const options = { executable: "powershell.exe", profile: "windows-server", imageRoot: "/state/images/hyper-v", expectedGeneration: 2 } as const;
@@ -3197,7 +3197,7 @@ describe("Hyper-V ACL principal selection", () => {
                 `try { ${countCheck} } catch { $RejectedExtra = $true }`,
                 "@{ installed=$Installed; rejectedExtra=$RejectedExtra } | ConvertTo-Json -Compress",
             ].join("\n");
-            const result = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(program, "utf16le").toString("base64")], { encoding: "utf8", timeout: 10000 });
+            const result = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(program, "utf16le").toString("base64")], { encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             const observation = JSON.parse(result.stdout);
             expect(observation.installed).toEqual([...new Set([currentSid, "S-1-5-18", "S-1-5-32-544"])].sort());

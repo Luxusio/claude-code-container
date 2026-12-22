@@ -84,7 +84,7 @@ beforeEach(async () => {
         return proc;
     });
     adapter.spawnSync.mockImplementation((_cmd: string, args: string[]) => {
-        let stdout = Buffer.alloc(0);
+        let stdout: Buffer = Buffer.alloc(0);
         if (args.includes("TARGETS")) stdout = Buffer.from(nativeImage ? "image/png\n" : "UTF8_STRING\n");
         else if (args.includes("-t")) stdout = nativeImage ?? Buffer.alloc(0);
         else if (args.includes("-o")) stdout = nativeText;
@@ -194,7 +194,7 @@ describe("authenticated clipboard text copy (actual HTTP handler)", () => {
         const upload = http(await start(), "partial", { unfinished: true, headers: { "Content-Length": "100" } });
         try { expect((await upload.response).status).toBe(408); } finally { upload.abort(); }
         expect(adapter.spawn).not.toHaveBeenCalled();
-    }, 10000);
+    });
 
     it("reports native failure generically without clipboard contents", async () => {
         writeStatus = 9;

@@ -10,13 +10,13 @@ export interface RecordingCommonPorts {
 }
 export interface RecorderHandle {
     pid:number|undefined;
+    readIdentity():RecordingIdentity|null;
     startup(timeoutMs:number):Promise<{kind:'ready'}|{kind:'error',message:string}|{kind:'exit',code:number|null,signal:string|null}>;
     signal(signal:'SIGINT'|'SIGKILL'):undefined;
     unref():undefined;
 }
 export interface RecordingProcessPorts {
     spawnRecorder(target:AdbRecordingTarget|SimulatorRecordingTarget|MacosRecordingTarget, paths:{remotePath:string,outputPath:string}, timeLimitSec:number|null, exited:()=>undefined):RecorderHandle;
-    readIdentity(pid:number|undefined):RecordingIdentity|null;
     observe(identity:unknown,pid:unknown,remainingMs?:()=>number):{status:'match'|'mismatch'|'exited'|'unavailable'};
     alive(pid:unknown):boolean;
     signal(recording:RecordingRecord,remainingMs?:()=>number):RecordingSignal;

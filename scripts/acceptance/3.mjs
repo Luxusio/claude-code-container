@@ -153,8 +153,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             await l(`.tree [data-key="s:${id}"]`).click();
             await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + id);
             // The page takes the input right of its own sessions. Another one, such as a child, waits for the user.
-            const owned = l(center + " .stage[data-owner=true]");
-            if (!await owned.waitFor({timeout:1500}).then(() => true,() => false)) await t.claim(page,center);
+            await t.owns(page,center);
             await l(center + " .term-screen:not([hidden]) textarea").focus();
         }
         const letters = async (id, text) => { await page.keyboard.type(text,{delay:30}); press(id,text); };

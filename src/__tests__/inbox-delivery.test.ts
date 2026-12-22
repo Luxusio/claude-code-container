@@ -204,9 +204,10 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     const other = randomUUID();
     s.events.publish({type:"session.ended",project,session:other,data:{known:false}});
     s.events.publish({type:"session.ended",project,session:randomUUID(),data:{known:true,exitCode:1}});
+    await vi.waitFor(async () => expect((await s.list()).map(r => r.kind)).toEqual(["unknown","failed"]));
+    // The next look at the jobs, one second later, adds nothing.
     await new Promise(next => setTimeout(next,1200));
-    const rows = await s.list();
-    expect(rows.map(r => r.kind)).toEqual(["unknown","failed"]);
+    expect((await s.list()).map(r => r.kind)).toEqual(["unknown","failed"]);
     expect(file()).not.toContain("SECRET");
     const agent = host.registry.open("claude");
     expect(host.registry.list().find(x => x.id === agent)).not.toHaveProperty("subagents");
@@ -491,7 +492,7 @@ it("reports of helpers are bounded, and only messages of agents count as an exch
 it("reads the stored notices only when a coordinator has something new to say", async () => {
     const {inbox} = memory(), list = vi.spyOn(inbox,"list");
     const hosts = ["one","two","three"].map(project => ({project,registry:coordinator(() => () => {}).registry}));
-    const asking = hosts[0].registry.open("claude"), notices = agentNotices(inbox,() => hosts);
+    const asking = hosts[0].registry.open("claude"), notices = agentNotices(inbox,() => hosts,async () => true);
     notices.poll();
     const id = hosts[0].registry.attention(asking,"input","Which?");
     notices.poll();

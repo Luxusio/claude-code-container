@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-// @ts-expect-error A script of the build without types.
 import { firstView } from "../../scripts/lib/first-view.mjs";
 
 let folder = "";
@@ -34,4 +33,4 @@ it("what the page loads as soon as it opens shares one file, whatever other pane
     const atOnce = main.imports.filter(i => i.kind === "import-statement").map(i => metafile.outputs[i.path]);
     expect(atOnce).toEqual(holding("list"));
     expect(holding("shell")).toEqual(holding("list"));
-},30000);
+});

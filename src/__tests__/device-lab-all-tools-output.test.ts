@@ -158,7 +158,7 @@ describe("minimal schemas and diagnostic bypass", () => {
             }
         }
     });
-    it("uses minimal display output by default and retains the complete diagnostic result on request", { timeout: 30000 }, async () => {
+    it("uses minimal display output by default and retains the complete diagnostic result on request", async () => {
         const context = await createDeviceLabMcpTestContext();
         try {
             const detailed = await context.client.callTool({ name: "status", arguments: { deviceId: "x11-current-display", detail: true } });

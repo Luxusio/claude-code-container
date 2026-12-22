@@ -120,7 +120,7 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("real 
 
 import { spawnSync } from "child_process";
 function readAclResult(file: string): number[][] {
-    const result = spawnSync("python3", ["-c", 'import os,struct,json,sys; d=os.getxattr(sys.argv[1],"system.posix_acl_access"); print(json.dumps(list(struct.iter_unpack("<HHI",d[4:]))))', file], { encoding: "utf8", timeout: 3000 });
+    const result = spawnSync("python3", ["-c", 'import os,struct,json,sys; d=os.getxattr(sys.argv[1],"system.posix_acl_access"); print(json.dumps(list(struct.iter_unpack("<HHI",d[4:]))))', file], { encoding: "utf8", timeout: 120000 });
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(result.stdout);
 }

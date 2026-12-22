@@ -19,9 +19,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!project) throw new RepositoryError("unknown-project","Select a registered project.");
         return project;
     }
-    /** Whether this folder is the copy, wherever it was moved. A path alone does not tell: another folder can be there now. */
-    const isCopy = (copy: Copy, folder: string, link: GitLink) => isSame(copy.identity,places.identity(folder))
-        || (link.kind === "worktree" && isSame(copy.registration,places.identity(link.directory)));
+    const {isCopy} = folders;
     /** What the record of a copy says once its connection leads to another folder: the user moved the copy, or connected something else. */
     function followed(copy: Copy, folder: string, link: GitLink): Partial<Copy> {
         // A folder that the user made stays theirs. The record of the lost copy can be removed on its own.

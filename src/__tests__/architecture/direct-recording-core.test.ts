@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createDirectRecording } from "../../../packages/device-lab/providers/adapters/direct-recording.mjs";
 import { createDirectRecordingApplication } from "../../../packages/device-lab/providers/application/direct-recording.mjs";
+import { heldLauncher } from "../helpers/held-launcher.js";
 import type { RecordingRecord, RecordingStage } from "../../../packages/device-lab/providers/domain/direct-recording.mjs";
 import type { DirectRecordingNative, RecordingCommonPorts, RecordingProcessPorts, AndroidRecordingPorts, MacosRecordingPorts, SimulatorRecordingPorts, SandboxRecordingPorts } from "../../../packages/device-lab/providers/ports/direct-recording.mjs";
 
@@ -36,8 +37,9 @@ function repository(recording: RecordingRecord | null) {
     return { state, common, stage };
 }
 
+const readIdentity = () => ({ pid: 17, startToken: "owned-start", commandHash: "owned-command" });
 const processLeaves: RecordingProcessPorts = {
-    spawnRecorder: unexpected, readIdentity: () => ({ pid: 17, startToken: "owned-start", commandHash: "owned-command" }),
+    spawnRecorder: unexpected,
     observe: () => ({ status: "match" }), alive: () => true, signal: unexpected, waitExit: unexpected,
     createStage: unexpected, commitStage: unexpected,
     disposeStage(stage) { stage.cleanup(); return undefined; },
@@ -54,7 +56,7 @@ describe("direct recording generation and artifact outcomes", () => {
             spawnRecorder(_target, _paths, _limit, onExit) {
                 state.device = { ...state.device, recording: successor };
                 notifyExit = onExit;
-                return { pid: 17, startup: async () => ({ kind: "ready" }), signal: () => { recorderAlive = false; return undefined; }, unref: () => undefined };
+                return { pid: 17, readIdentity, startup: async () => ({ kind: "ready" }), signal: () => { recorderAlive = false; return undefined; }, unref: () => undefined };
             },
             alive: () => recorderAlive,
             fallbackStop: unexpected, copyRecording: unexpected, removeRecording: unexpected,
@@ -455,10 +457,10 @@ describe("direct recording allocated-stage lifetime", () => {
         f.ports.spawnRecorder = (_target, paths) => {
             expect(paths.outputPath).toBe(f.stage.stagedPath);
             if (fault === "generation changed") f.state.device = { ...f.state.device, recording: successor };
-            return { pid: 17, startup: async () => fault === "not ready" ? { kind: "error", message: "start refused" } : { kind: "ready" },
+            return { pid: 17, readIdentity: fault === "identity missing" ? () => null : readIdentity,
+                startup: async () => fault === "not ready" ? { kind: "error", message: "start refused" } : { kind: "ready" },
                 signal: signal => { signals.push(signal); return undefined; }, unref: () => undefined };
         };
-        if (fault === "identity missing") f.ports.readIdentity = () => null;
         if (fault === "exited after admission") f.ports.alive = () => false;
 
         const result = await createDirectRecordingApplication(f.ports).request("device_record_video_start", { deviceId: id });
@@ -480,7 +482,7 @@ describe("direct recording allocated-stage lifetime", () => {
         const f = simulator(null);
         f.ports.spawnRecorder = (_target, paths) => {
             expect(paths.outputPath).toBe(f.stage.stagedPath);
-            return { pid: 17, startup: async () => ({ kind: "ready" }), signal: unexpected, unref: () => undefined };
+            return { pid: 17, readIdentity, startup: async () => ({ kind: "ready" }), signal: unexpected, unref: () => undefined };
         };
         f.ports.disposeStage = () => { throw new Error("An active recorder still owns this stage"); };
 
@@ -593,5 +595,32 @@ describe("direct recording native copy observations", () => {
             expect(removals).toBe(1);
             for (const stagedPath of stagePaths) expect(existsSync(dirname(stagedPath))).toBe(false);
         } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it.skipIf(process.platform === "win32")("stops a Simulator recorder whose launcher ran it only after its identity was recorded", async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), "ccc-recorder-")));
+        const output = join(root, "final.mp4");
+        const launcher = heldLauncher(root, "xcrun", [
+            'require("node:fs").writeFileSync(process.argv[6], "known video bytes");',
+            'process.on("SIGINT", () => process.exit(0));',
+            "setInterval(() => {}, 1000);",
+        ].join("\n"));
+        const { state, common } = repository(null);
+        const application = createDirectRecording({
+            kind: "ios-simulator", findDevice: common.findDevice, updateDevice: common.updateDevice, localPath: () => output,
+            validateLocalOutputPath: path => ({ ok: true, path }), recordingDirectory: () => join(root, "recordings"),
+            resolveTarget: device => ({ kind: "ready", device, target: { kind: "simulator", executable: launcher.executable, target: "selected-simulator" } }),
+        });
+        try {
+            expect(await application.request("device_record_video_start", { deviceId: id })).toMatchObject({ kind: "success" });
+            await launcher.release();
+            expect(await application.request("device_record_video_status", { deviceId: id })).toMatchObject({ value: { recording: { active: true } } });
+            expect(await application.request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "success", value: { stopped: true } });
+            expect(readFileSync(output, "utf8")).toBe("known video bytes");
+        } finally {
+            const pid = (state.device.recording as RecordingRecord | null)?.pid;
+            if (typeof pid === "number") try { process.kill(pid, "SIGKILL"); } catch { /* It has ended. */ }
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });

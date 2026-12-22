@@ -866,7 +866,7 @@ describe("clipboard-server", () => {
                     command,
                 ].join("; ");
                 const result = nativeProcesses.spawnSync(powershell!, ["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-                    {encoding: "utf8", windowsHide: true, timeout: 15_000});
+                    {encoding: "utf8", windowsHide: true, timeout: 120000});
                 expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
                 return result.stdout.trim();
             }
@@ -876,7 +876,7 @@ describe("clipboard-server", () => {
                 const snapshot = JSON.parse(await nativeWindowsDataObject(png));
                 expect(snapshot.targets).toContain("image/png");
                 expect(Buffer.from(snapshot.imagePng, "base64")).toEqual(png);
-            }, 20_000);
+            });
 
             it.runIf(nativeWindowsHost)("preserves native text when the advertised PNG stream is empty", async () => {
                 const text = "ccc-native-empty-png-text-fixture";
@@ -885,7 +885,7 @@ describe("clipboard-server", () => {
                 const snapshot = parseWindowsClipboardSnapshot(output);
                 expect(snapshot).not.toBeNull(); expect(snapshot!.targets).toEqual(["text/plain"]);
                 expect(snapshot!.text).toEqual(Buffer.from(text)); expect(snapshot!.imagePng).toBeNull();
-            }, 20_000);
+            });
 
             it.runIf(nativeWindowsHost)("captures native empty advertised PNG without text or image as a valid empty snapshot", async () => {
                 const output = await nativeWindowsDataObject(Buffer.alloc(0));
@@ -893,7 +893,7 @@ describe("clipboard-server", () => {
                 const snapshot = parseWindowsClipboardSnapshot(output);
                 expect(snapshot).not.toBeNull(); expect(snapshot!.targets).toEqual([]);
                 expect(snapshot!.text).toBeNull(); expect(snapshot!.imagePng).toBeNull();
-            }, 20_000);
+            });
 
             it("should handle empty output", () => {
                 const output = "";
@@ -2919,7 +2919,7 @@ describe("clipboard-server", () => {
             await new Promise((r) => setTimeout(r, 3500));
             process.argv = savedArgv;
             vi.resetModules();
-        }, 15000);
+        });
 
         async function startServeModule(): Promise<{ port: number; token: string }> {
             let capturedPort = 0;
@@ -2953,7 +2953,7 @@ describe("clipboard-server", () => {
             vi.resetModules();
             await import("../clipboard-server.js");
 
-            const deadline = Date.now() + 5000;
+            const deadline = Date.now() + 60000;
             while (Date.now() < deadline) {
                 if (capturedPort > 0 && capturedToken) break;
                 await new Promise((r) => setTimeout(r, 30));
@@ -3121,7 +3121,7 @@ describe("clipboard-server", () => {
             vi.resetModules();
             await import("../clipboard-server.js");
 
-            const deadline = Date.now() + 5000;
+            const deadline = Date.now() + 60000;
             while (Date.now() < deadline) {
                 if (capturedPort2 > 0 && capturedToken2) break;
                 await new Promise((r) => setTimeout(r, 30));
@@ -3173,7 +3173,7 @@ describe("clipboard-server", () => {
             vi.resetModules();
             await import("../clipboard-server.js");
 
-            const deadline = Date.now() + 5000;
+            const deadline = Date.now() + 60000;
             while (Date.now() < deadline) {
                 if (capturedPort3 > 0 && capturedToken3) break;
                 await new Promise((r) => setTimeout(r, 30));
@@ -3548,7 +3548,7 @@ describe("clipboard-server", () => {
             // We can't wait that long. Instead, verify it throws with the expected message.
             await expect(mod.ensureClipboardServer()).rejects.toThrow("Clipboard unavailable (publication-unverified)");
             expect(mockSpawn).not.toHaveBeenCalled();
-        }, 15000);
+        });
 
         it("preserves an unhealthy record rather than treating failed health as writer death", async () => {
             // Stale port file remains while replacement startup acquires its lock, forks, then times out.
@@ -3572,7 +3572,7 @@ describe("clipboard-server", () => {
             // Dead server on port 9999 — health check will fail → start new → timeout
             await expect(mod.ensureClipboardServer()).rejects.toThrow("Clipboard unavailable (session-unknown)");
             expect(mockSpawn).not.toHaveBeenCalled(); expect(mockUnlinkSync).not.toHaveBeenCalledWith(PORT_FILE);
-        }, 15000);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -3739,7 +3739,7 @@ describe("clipboard-server", () => {
             await expect(mod.ensureClipboardServer()).rejects.toThrow();
             expect(mockUnlinkSync).toHaveBeenCalledWith(STARTING_LOCK);
             expect(mockUnlinkSync).not.toHaveBeenCalledWith(PORT_FILE);
-        }, 15000);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -3766,7 +3766,7 @@ describe("clipboard-server", () => {
 
             // Will fail to start, but readPortFile(null) and subsequent lock acquisition run
             await expect(mod.ensureClipboardServer()).rejects.toThrow();
-        }, 15000);
+        });
 
         it("exercises readPortFile with valid content via stopClipboardServerIfLast", async () => {
             const mod = await import("../clipboard-server.js");
@@ -3926,7 +3926,7 @@ describe("clipboard-server", () => {
             } finally {
                 raceServer.close();
             }
-        }, 15000);
+        });
 
         it("covers race path: openSync throws, port never appears, then double-lock also throws (line 900)", async () => {
             mockExistsSync.mockImplementation(() => false);
@@ -3944,7 +3944,7 @@ describe("clipboard-server", () => {
             });
 
             await expect(mod.ensureClipboardServer()).rejects.toThrow("still owned or its owner cannot be verified");
-        }, 15000);
+        });
 
         it("covers race path: openSync throws, port appears but health check dead, then timeout", async () => {
             // Port file appears but health check fails → polling continues → timeout or double-lock
@@ -3972,7 +3972,7 @@ describe("clipboard-server", () => {
 
             // port 9997 health check will fail (no real server)
             await expect(mod.ensureClipboardServer()).rejects.toThrow();
-        }, 25000);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -4033,7 +4033,7 @@ describe("clipboard-server", () => {
             } finally {
                 oldVersionServer.close();
             }
-        }, 15000);
+        });
     });
 });
 

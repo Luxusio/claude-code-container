@@ -1059,7 +1059,7 @@ describe("device-lab MCP foundation and definitions", () => {
         ]);
     });
 
-    it("dispatches every accepted tool name from the canonical catalog through a safe MCP smoke path", { timeout: 120000 }, async () => {
+    it("dispatches every accepted tool name from the canonical catalog through a safe MCP smoke path", async () => {
         const listed = await client.listTools();
         const toolNames = TOOLS.map((tool: { name: string }) => tool.name).sort();
         const brokerProbe = { hostCandidates: ["127.0.0.1"], port: 9, timeoutMs: 1, launchTimeoutMs: 1 };

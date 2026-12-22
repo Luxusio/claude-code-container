@@ -481,7 +481,7 @@ describe.skipIf(process.platform === "win32")("emitted ordinary native invocatio
             writeFileSync(join(root, "later-connections.json"), '{"fixture":"later-config"}');
             writeFileSync(join(root, "trace.jsonl"), "");
             const result = spawnSync(process.execPath, ["--input-type=module", "-e", consumer], {
-                cwd: root, encoding: "utf8", timeout: 45_000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
+                cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
                 input: "yes\n",
                 env: {PATH: join(root, "a"), HOME: join(root, "home"), USERPROFILE: join(root, "home"),
                     TMPDIR: join(root, "tmp"), LANG: "C.UTF-8", TZ: "UTC", container: undefined,
@@ -502,5 +502,5 @@ describe.skipIf(process.platform === "win32")("emitted ordinary native invocatio
         } finally {
             rmSync(root, {recursive: true, force: true});
         }
-    }, 60_000);
+    });
 });

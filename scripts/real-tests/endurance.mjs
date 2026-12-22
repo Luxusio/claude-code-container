@@ -112,7 +112,7 @@ await sandbox(async t => {
         async pages() {
             const other = await context.newPage();
             await other.goto(server.url);
-            await other.locator(".dot.running").first().waitFor();
+            await other.locator("footer .dot.running").waitFor();
             await other.close();
         },
         async terminals() {

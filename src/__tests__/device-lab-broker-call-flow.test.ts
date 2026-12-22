@@ -72,7 +72,7 @@ server.listen(port,'127.0.0.1',()=>process.stdout.write(JSON.stringify({pid:proc
         mkdirSync(root, { recursive: true });
         writeFileSync(join(root, "runtime.json"), JSON.stringify(runtime));
         options = { hostCandidates: ["127.0.0.1"], port, autolaunch: true, timeoutMs: 2000 };
-    }, 15000);
+    });
 
     afterEach(async () => {
         if (child && child.exitCode === null) { child.kill(); await once(child, "exit"); }
@@ -110,7 +110,7 @@ server.listen(port,'127.0.0.1',()=>process.stdout.write(JSON.stringify({pid:proc
         expect(count("/v1/owner/resolve")).toBe(2);
     });
 
-    it("isolates every device_run_flow step through the actual MCP server", { timeout: 15000 }, async () => {
+    it("isolates every device_run_flow step through the actual MCP server", async () => {
         const client = new Client({ name: "broker-flow-regression", version: "1" }, { capabilities: {} });
         const transport = new StdioClientTransport({
             command: process.execPath,

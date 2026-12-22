@@ -12,7 +12,8 @@ import { status } from "../automation/domain/run.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
-import type { InboxService, NewNotice } from "../server/presentation/services.js";
+import type { InboxAnswer, NewNotice } from "../server/presentation/services.js";
+import { untouchedServer } from "./helpers/server-control.js";
 import { launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { createSessions } from "../server/composition/sessions.js";
@@ -20,7 +21,7 @@ import { TerminalError } from "../terminal/domain/session.js";
 
 const day = 86400000;
 let home: string, clock: number, project: string, checkout: string;
-let notices: Map<string,NewNotice>, answer: Parameters<InboxService["onAnswer"]>[1];
+let notices: Map<string,NewNotice>, answer: (reply: InboxAnswer) => Promise<void> | void;
 let writes: string[], write: ReturnType<typeof vi.fn<AutomationStep["execute"]>>, reconcile: ReturnType<typeof vi.fn<NonNullable<AutomationStep["reconcile"]>>>;
 let context: FeatureContext, emit: Parameters<AutomationTrigger["watch"]>[1] | undefined, stopped: AbortSignal | undefined;
 const report = vi.fn(), servers: ReturnType<typeof createAutomations>[] = [];
@@ -45,8 +46,8 @@ beforeEach(() => {
         {id:"fake/blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
         {id:"fake/read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],
         triggers:[{id:"fake/issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal) { emit = e; stopped = signal; }}]});
-    context = {projects,owner:undefined as never,sessions:{list:async () => ({sessions:[]}),start:vi.fn()} as never,events:createEvents(() => clock,report),operations:undefined as never,
-        services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = handle; }}},origin:() => "http://127.0.0.1:1",report};
+    context = {projects,server:untouchedServer(),owner:undefined as never,sessions:{list:async () => ({sessions:[]}),start:vi.fn()} as never,events:createEvents(() => clock,report),operations:undefined as never,
+        services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = reply => handle(reply,() => undefined); }}},origin:() => "http://127.0.0.1:1",report};
 });
 afterEach(async () => {
     for (const s of servers.splice(0)) s.stop();
@@ -274,7 +275,7 @@ it("uses extension triggers only while their rule is on, and schedules once per 
     s.rules.enable(rule,false); s.publishRules();
     expect(stopped?.aborted).toBe(true);
     emit!({id:"8",data:{key:"Z-8"}});
-    expect(s.rules.check(define([step("a","fake/read")],{trigger:{type:"fake/issues",settings:{token:"x"}}}))[0].text).toContain("비밀");
+    expect(s.rules.check(define([step("a","fake/read")],{trigger:{type:"fake/issues",settings:{token:"x"}}}),project)[0].text).toContain("비밀");
 
     const daily = enable(s,define([step("make","fake/write")],{trigger:{type:"schedule",settings:{zone:"Asia/Seoul",time:"10:00",days:[0,1,2,3,4,5,6],missed:"once"}}}));
     s.stop();
@@ -322,7 +323,7 @@ it.skipIf(!codeSupported())("runs code with the same history, permissions and wa
     };
     expect(await bad(`export default async (ccc: any) => { try { await ccc.call("fake/write",{}) } catch {} return 1 }`)).toMatchObject({code:"not-allowed"});
     expect(write).toHaveBeenCalledTimes(3);
-},30000);
+});
 
 it("previews without a single write", async () => {
     const s = await serve();
@@ -351,7 +352,7 @@ it.skipIf(process.platform === "win32")("finds a real shell again after its star
             const value = await owner.call(method,...rest);
             if (method === "start" && lose) { lose = false; throw new TerminalError("unconfirmed","The terminal did not confirm this request."); }
             return value;
-        }) as typeof owner.call},entry:"/ccc/index.js",hosted:() => undefined});
+        }) as typeof owner.call},entry:"/ccc/index.js",hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
         context.sessions = real;
         const s = await serve();
         enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"})]));
@@ -361,4 +362,4 @@ it.skipIf(process.platform === "win32")("finds a real shell again after its star
         expect(sessions).toHaveLength(1);
         expect(s.run(run)).toMatchObject({ended:{outcome:"done"},activities:{go:{how:"reconciled",output:{session:sessions[0].id}}}});
     } finally { owner.close(); await stopOwner(home); }
-},30000);
+});

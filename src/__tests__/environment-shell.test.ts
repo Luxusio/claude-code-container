@@ -64,7 +64,7 @@ afterEach(async () => {
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
 });
-const until = (check: () => void) => vi.waitFor(check,{timeout:20000,interval:50});
+const until = (check: () => void) => vi.waitFor(check,{interval:50});
 const locks = () => { try { return readdirSync(join(home,".ccc/run/locks")).filter(n => n.endsWith(".lock")); } catch { return []; } };
 const claims = () => locks().map(n => JSON.parse(readFileSync(join(home,".ccc/run/locks",n),"utf8")) as {pid: number});
 /** Whether the process of this claim can stop the container, or take that duty over. */
@@ -92,7 +92,7 @@ async function page(runtime: "shell" | "codex", pid: number) {
     const call = async (action: string, request: object) => action === "list" ? {sessions:[]} : {...request,pid,state:"running",cwd:root};
     const host = {coordinator:{open:() => ({id:randomUUID(),key:"k"}),close:vi.fn(),registry:{list:() => []}} as unknown as Coordinator,port:1,watch:vi.fn()};
     const sessions = createSessions({projects,owner:{call} as unknown as OwnerClient,entry:"/ccc.js",hosted:() => host,host:async () => host,container:() => ({invocation:captureNativeRuntimeInvocation("docker"),containerId:id,cwd:"/project/app"})});
-    await sessions.start({project,environment:"docker",runtime,client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    await sessions.start({project,environment:"docker",runtime,origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 }
 
 it.skipIf(process.platform === "win32").each([["and stops the container that nobody keeps",false],["and leaves a container that the page keeps",true]] as const)("ends an agent of the page without an error %s",async (_title,kept) => {
@@ -104,7 +104,7 @@ it.skipIf(process.platform === "win32").each([["and stops the container that nob
     expect(await agent.end()).toEqual({code:0,text:""});
     expect(stops()).toBe(kept ? 0 : 1);
     await keeper?.end();
-},60000);
+});
 
 it.skipIf(process.platform === "win32")("knows without an answer of Docker whether the page keeps the container",async () => {
     writeFileSync(join(home,"silent"),"");
@@ -124,7 +124,7 @@ it.skipIf(process.platform === "win32")("knows without an answer of Docker wheth
     rmSync(join(home,"silent"));
     await terminal.end();
     await keeper.end();
-},60000);
+});
 
 it.skipIf(process.platform === "win32")("stops the container after the last shell of the page when the terminal that started it ended first",async () => {
     const terminal = await session("terminal","command");
@@ -139,7 +139,7 @@ it.skipIf(process.platform === "win32")("stops the container after the last shel
     shells[1].end();
     await until(() => expect(locks()).toHaveLength(0));
     expect(stops()).toBe(1);
-},60000);
+});
 
 it.skipIf(process.platform === "win32")("lets a terminal end without an error right after a shell was opened in the page",async () => {
     const terminal = await session("terminal","command"), shell = run("/bin/sleep",["600"]);
@@ -151,7 +151,7 @@ it.skipIf(process.platform === "win32")("lets a terminal end without an error ri
     shell.end();
     await until(() => expect(locks()).toHaveLength(0));
     expect(stops()).toBe(1);
-},60000);
+});
 
 it.skipIf(process.platform === "win32")("leaves no process behind for a shell in a container that the page keeps",async () => {
     const keeper = await session("keeper","environment"), shell = run("/bin/sleep",["600"]);
@@ -161,4 +161,4 @@ it.skipIf(process.platform === "win32")("leaves no process behind for a shell in
     shell.end();
     expect(stops()).toBe(0);
     await keeper.end();
-},60000);
+});

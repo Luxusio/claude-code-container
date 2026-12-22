@@ -1,6 +1,7 @@
 // Shared by the web checks: a real server, terminal owner and shells of a built checkout in a temporary
 // HOME, and a real Chromium. PW points to playwright-core, BIN to Chromium. No user files, logins or CLIs.
 const { chromium } = require(process.env.PW || "playwright-core");
+const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -24,6 +25,19 @@ const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].fi
     const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
     return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
 }));
+
+/** A form whose change is on its way: neither its button nor Escape closes it, and it says why. */
+async function staysOpen(page) {
+    const dialog = page.locator("dialog"), cancel = dialog.getByRole("button",{name:"취소"}), why = "처리가 끝날 때까지 닫을 수 없습니다.";
+    await dialog.locator("button[type=submit][aria-busy=true]").waitFor();
+    assert.deepEqual([await cancel.getAttribute("aria-disabled"),await cancel.getAttribute("aria-description")],["true",why]);
+    // Playwright does not press a blocked button by itself. The user can.
+    await cancel.click({force:true});
+    await page.locator(".ui-tip:popover-open").getByText(why,{exact:true}).waitFor();
+    // Chromium closes most dialogs at the second Escape, whatever the page does with the first.
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+    assert.equal(await dialog.evaluate(d => d.open),true,"the form stays open");
+}
 
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
@@ -83,7 +97,8 @@ async function sandbox(run, extra = {}) {
                 && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|status of (?:400|409|502|504)|ERR_INCOMPLETE|Failed to fetch/.test(m.text())) problems.push(m.text()); });
             page.on("request",r => { if (r.method() === "POST") { let action = ""; try { action = r.postDataJSON()?.action; } catch { /* image */ } calls.push(action || new URL(r.url()).pathname.replace(/\/[a-f0-9]{48}/,"")); } });
             await page.goto(url);
-            await page.locator(".dot.running").first().waitFor();
+            // The dots of sessions look the same, and in a narrow window they are hidden in the closed sidebar.
+            await page.locator("footer .dot.running").waitFor();
             return Object.assign(page,{calls,cdp:await context.newCDPSession(page)});
         },
         /** Chromium without a window cannot be covered by another one, so say it to the page. */
@@ -117,6 +132,13 @@ async function sandbox(run, extra = {}) {
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },
+        /** Waits until this window may type. Right after a session is shown nobody knows yet who has the input. */
+        async owns(page, where) {
+            const owned = page.locator(where + " .stage[data-owner=true]"), claim = page.locator(where + " [data-action=claim]:visible");
+            await owned.or(claim).first().waitFor();
+            if (await claim.count()) await t.claim(page,where);
+            await owned.waitFor();
+        },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();
             await page.locator(where + " .stage[data-owner=true]").waitFor();
@@ -149,4 +171,4 @@ async function sandbox(run, extra = {}) {
 /** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
 const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,accept,center,below,alive,small};
+module.exports = {sandbox,accept,center,below,alive,small,staysOpen};

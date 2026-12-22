@@ -1,36 +1,93 @@
 {
-  // `tsconfig.json` excludes `src/__tests__` because tests are not compiled into dist/, and
-  // `tsconfig.real-tests.json` covers only `scripts/real-tests`. That left the unit tests
-  // typechecked by nothing: vitest transpiles without checking, so a test can pass an argument
-  // whose type no longer exists and stay green.
-  //
-  // That is not hypothetical. A hardcoded "stdin-error" death event outlived its union member by a
-  // commit; the call still satisfied its assertion by falling through every branch, so the suite
-  // reported 18/18 while one iteration asserted about an input no caller could produce. The commit
-  // that removed the member is the one whose message argued this directory needed typechecking.
-  //
-  // Scope: the hyper-v-windows session files only. Turning this on for all of `src/__tests__`
-  // surfaces ~740 pre-existing errors (349 here, 391 more dragged in from `scripts/real-tests`),
-  // which is its own piece of work and not this feature's to absorb. These are the files this
-  // feature owns and keeps editing, and the drift above is exactly the failure they are prone to.
-  // Widening the `include` below is the way to pay down the rest.
+  // vitest transpiles tests without checking types, so a test can call a function with an argument that no longer exists and stay green.
+  // Every test below src/__tests__ is checked here. "exclude" names the files that still have type errors of their own or import such a file:
+  // take a name off when it is repaired, never add one. src/__tests__/typecheck-coverage.test.ts holds that.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "./src"
+    "rootDir": ".",
+    // Tests import the page, which has the types of a browser and no file extensions, and modules in plain JavaScript.
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    // web/ has its own rules, and an unused name there is no error of a test.
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
   },
-  "include": [
-    "src/__tests__/hyper-v-windows-session-pool.test.ts",
-    "src/__tests__/hyper-v-windows-session.test.ts",
-    "src/__tests__/hyper-v-windows-session-adapter.test.ts",
-    "src/__tests__/hyper-v-windows-session-property.test.ts",
-    "src/__tests__/hyper-v-windows-elevated-network-session-type-contracts.ts",
-    // Added after a signature change to `planHyperVBootstrapTeardown` left these two green:
-    // the call sites still passed the old argument shape, and nothing typechecked them. That
-    // is the drift this file exists to catch, so these files belong in it.
-    "src/__tests__/hyper-v-windows-vm-network-lifecycle.test.ts",
-    "src/__tests__/device-lab-hyper-v-vm-network-adapter.test.ts",
-    "src/__tests__/hyper-v-windows-vm-create-lifecycle.test.ts"
-  ],
-  "exclude": []
+  "include": ["src/__tests__/**/*"],
+  "exclude": [
+    "src/__tests__/android-emulator-e2e.cleanup.test.ts",
+    "src/__tests__/clipboard-server.test.ts",
+    "src/__tests__/device-lab-android-wait-budget.test.ts",
+    "src/__tests__/device-lab-ax-followup-inputs.test.ts",
+    "src/__tests__/device-lab-ax-followup-waits.test.ts",
+    "src/__tests__/device-lab-broker-capabilities.test.ts",
+    "src/__tests__/device-lab-broker.appium.test.ts",
+    "src/__tests__/device-lab-broker.attach-cli.test.ts",
+    "src/__tests__/device-lab-command-path.test.ts",
+    "src/__tests__/device-lab-desktop-providers.test.ts",
+    "src/__tests__/device-lab-hyper-v-elevation-gate.test.ts",
+    "src/__tests__/device-lab-hyper-v-linux-broker.test.ts",
+    "src/__tests__/device-lab-hyper-v-network.test.ts",
+    "src/__tests__/device-lab-hyper-v-provider.test.ts",
+    "src/__tests__/device-lab-hyper-v-status-adapter.test.ts",
+    "src/__tests__/device-lab-hyper-v-vm-create-adapter.test.ts",
+    "src/__tests__/device-lab-input-clarity.test.ts",
+    "src/__tests__/device-lab-ios-failure-evidence.test.ts",
+    "src/__tests__/device-lab-ios-wait-budget.test.ts",
+    "src/__tests__/device-lab-ios-wait-for-app.test.ts",
+    "src/__tests__/device-lab-list-files.test.ts",
+    "src/__tests__/device-lab-macos-failure-evidence.test.ts",
+    "src/__tests__/device-lab-macos-start-readiness.test.ts",
+    "src/__tests__/device-lab-macos-window-focus.test.ts",
+    "src/__tests__/device-lab-mcp.android-launcher.test.ts",
+    "src/__tests__/device-lab-mcp.android-real-device.test.ts",
+    "src/__tests__/device-lab-mcp.broker-routing.test.ts",
+    "src/__tests__/device-lab-mcp.broker.test.ts",
+    "src/__tests__/device-lab-mcp.definitions.test.ts",
+    "src/__tests__/device-lab-mcp.foundation.test.ts",
+    "src/__tests__/device-lab-mcp.ios-real-device-cleanup.test.ts",
+    "src/__tests__/device-lab-mcp.ios-real-device.test.ts",
+    "src/__tests__/device-lab-mcp.ios-simulator.test.ts",
+    "src/__tests__/device-lab-mcp.linux-vm-provider.test.ts",
+    "src/__tests__/device-lab-mcp.macos-recorder-rollback.test.ts",
+    "src/__tests__/device-lab-mcp.macos.test.ts",
+    "src/__tests__/device-lab-mcp.policy.test.ts",
+    "src/__tests__/device-lab-mcp.real-linux-vm.test.ts",
+    "src/__tests__/device-lab-mcp.windows.test.ts",
+    "src/__tests__/device-lab-owner-state-validation.test.ts",
+    "src/__tests__/device-lab-preparation.test.ts",
+    "src/__tests__/device-lab-process-identity.test.ts",
+    "src/__tests__/device-lab-public-journey.test.ts",
+    "src/__tests__/device-lab-real-action-proof.test.ts",
+    "src/__tests__/device-lab-real-tracing.test.ts",
+    "src/__tests__/device-lab-result-matrix.test.ts",
+    "src/__tests__/device-lab-stabilization-inputs.test.ts",
+    "src/__tests__/device-lab-stabilization-macos.test.ts",
+    "src/__tests__/device-lab-state-optimization.test.ts",
+    "src/__tests__/device-lab-tool-contracts.test.ts",
+    "src/__tests__/device-lab-unknown-input.test.ts",
+    "src/__tests__/device-lab.real-android-emulator-e2e.test.ts",
+    "src/__tests__/device-lab.real-capability-coverage.test.ts",
+    "src/__tests__/device-lab.real-destructive.test.ts",
+    "src/__tests__/device-lab.real-ios-e2e.test.ts",
+    "src/__tests__/device-lab.real-macos-vm-e2e.test.ts",
+    "src/__tests__/device-lab.real-windows-sandbox.test.ts",
+    "src/__tests__/fake-ios-sdk-node-portability.test.ts",
+    "src/__tests__/hyper-v-windows-device-lab-adapter.test.ts",
+    "src/__tests__/hyper-v-windows-guest-boot-type-contracts.ts",
+    "src/__tests__/hyper-v-windows-lifecycle.test.ts",
+    "src/__tests__/hyper-v-windows-network-adapter.test.ts",
+    "src/__tests__/hyper-v-windows-network-lifecycle.test.ts",
+    "src/__tests__/level3-host-broker-status.test.ts",
+    "src/__tests__/nested-hyper-v-development.test.ts",
+    "src/__tests__/nested-hyper-v-source.test.ts",
+    "src/__tests__/nested-powershell-sources.test.ts",
+    "src/__tests__/package.test.ts",
+    "src/__tests__/physical-lease-store.test.ts",
+    "src/__tests__/shared-mutation-lock.test.ts",
+    "src/__tests__/test-level-runner.test.ts"
+  ]
 }

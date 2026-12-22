@@ -196,7 +196,7 @@ describe("container command asynchronous native boundary", () => {
         expect(listeners.indexOf(owned)).toBeLessThan(listeners.indexOf(cleanup));
         child.kill.mockImplementation(target => { order.push(`owned-client:${target}`); return true; });
         // Invoke only fixture-owned handlers; never signal the test host.
-        owned();
+        owned(signal);
         cleanup();
         child.emit("close", null, "SIGKILL");
         expect(await pending).toBe(1);
@@ -214,7 +214,7 @@ describe("container command asynchronous native boundary", () => {
             if (outcome === "throw") throw new Error("already exited");
             return false;
         });
-        process.listeners("SIGTERM").find(listener => !baseline.get("SIGTERM")!.includes(listener))!();
+        process.listeners("SIGTERM").find(listener => !baseline.get("SIGTERM")!.includes(listener))!("SIGTERM");
         expectTerminalRestored(terminal.output());
         const writes = terminal.write.mock.calls.length;
         child.emit("close", 9, null);
@@ -289,7 +289,7 @@ describe("inherited interactive terminal lifetime", () => {
         const listeners = process.listeners(signal);
         const owned = listeners.find(listener => !baseline.get(signal)!.includes(listener) && listener !== cleanup)!;
         expect(listeners.indexOf(owned)).toBeLessThan(listeners.indexOf(cleanup));
-        owned();
+        owned(signal);
         cleanup();
         const writes = terminal.write.mock.calls.length;
         child.emit("close", 0, null);
@@ -345,7 +345,7 @@ describe("inherited interactive terminal lifetime", () => {
     });
 });
 
-async function until(predicate: () => boolean, timeout = 4000): Promise<void> {
+async function until(predicate: () => boolean, timeout = 60000): Promise<void> {
     const end = Date.now() + timeout;
     while (!predicate()) {
         if (Date.now() >= end) throw new Error("owned fixture did not reach its readiness/teardown barrier");
@@ -408,7 +408,7 @@ describe.skipIf(process.platform === "win32")("real isolated parent signal respo
                 if (childPid !== undefined) await until(() => !live(childPid!));
             } finally { rmSync(directory, { recursive: true, force: true }); }
         }
-    }, 15000);
+    });
 });
 
 describe.skipIf(process.platform === "win32")("real inherited POSIX terminal restoration", () => {
@@ -503,7 +503,7 @@ finally:
 print(json.dumps(result))
 `;
         try {
-            const run = spawnSync("python3", ["-c", controller, process.execPath, parentPath, releasePath, startPath, loaderUrl], { encoding: "utf8", timeout: 11000, killSignal: "SIGKILL" });
+            const run = spawnSync("python3", ["-c", controller, process.execPath, parentPath, releasePath, startPath, loaderUrl], { encoding: "utf8", timeout: 120000, killSignal: "SIGKILL" });
             expect(run.error, run.stderr).toBeUndefined();
             expect(run.status, run.stderr).toBe(0);
             const result = JSON.parse(run.stdout) as {

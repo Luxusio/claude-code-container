@@ -289,7 +289,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             await ports.request("sessionStop",{...holder,lease});
         },
         /** What the session list knows, for example after the process that held the terminal died. */
-        known(state: State) { if (status.state === "connecting" || drained || state === "lost" || state === "unknown") tell({state}); },
+        known(state: State) {
+            // A session that has ended never runs again, and a removed one never comes back. So the list is older than the read.
+            const older = drained && (state === "running" || status.state === "gone");
+            if (older) return;
+            if (status.state === "connecting" || drained || state === "lost" || state === "unknown") tell({state});
+        },
         /** Input or images that still have to be sent. */
         busy: () => input.busy(),
         disposed: () => disposed,

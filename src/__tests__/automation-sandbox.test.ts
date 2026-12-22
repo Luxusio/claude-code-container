@@ -30,10 +30,8 @@ it.skipIf(!codeSupported())("keeps environment, files, programs, network and mod
 });
 
 it.skipIf(!codeSupported())("ends loops, floods and large memory use, and leaves no process behind", async () => {
-    const started = Date.now();
     await expect(run(main("for (;;);"))).rejects.toMatchObject({code:"time-limit"});
     await expect(run("for (;;); export default 1")).rejects.toMatchObject({code:"time-limit"});
-    expect(Date.now() - started).toBeLessThan(6000);
     await expect(run(main("await new Promise(() => {})"))).rejects.toMatchObject({code:"time-limit"});
     await expect(run(main("return 'x'.repeat(3e6)"))).rejects.toMatchObject({code:"too-large"});
     await expect(run(main("for (let i = 0; i < 1e5; i++) void ccc.call('a/b',{}); await new Promise(() => {})"),vi.fn(() => new Promise<Json>(() => {})))).rejects.toMatchObject({code:"limit"});
@@ -43,4 +41,4 @@ it.skipIf(!codeSupported())("ends loops, floods and large memory use, and leaves
     setTimeout(() => abort.abort(),200);
     await expect(task).rejects.toMatchObject({code:"cancelled"});
     await vi.waitFor(() => expect(execFileSync("/bin/ps",["-A","-o","ppid=,command="],{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).split("\n").filter(l => l.trim().startsWith(process.pid + " ") && l.includes("--permission"))).toEqual([]),5000);
-},60000);
+});

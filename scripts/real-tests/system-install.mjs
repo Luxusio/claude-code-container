@@ -116,7 +116,7 @@ try {
     const later = edit => {
         edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;");
         for (const helper of ["extension","environment","session"]) edit("dist/system/domain/helpers.js",helper + ": 1",helper + ": 2");
-        edit("dist/project/adapters/store.js","const { value } = found;","const { value } = found; if (value.version === 2) value.version = 1;");
+        edit("dist/project/adapters/store.js","const { value } = found;","const { value } = found; if (value?.version === 2) value.version = 1;");
         edit("dist/project/adapters/store.js","writeJsonFileAtomically(file, value)","writeJsonFileAtomically(file, { ...value, version: 2 })");
     };
     const versions = Object.fromEntries(await Promise.all([["9.0.1"],["9.0.2"],["9.0.3",later],["9.0.4",later]].map(async ([version,change]) => [version,await pack(version,change)])));

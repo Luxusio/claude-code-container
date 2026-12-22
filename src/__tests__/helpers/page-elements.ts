@@ -24,13 +24,13 @@ export class StandInElement extends EventTarget {
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
     get classList() {
+        const names = () => this.className.split(" ").filter(Boolean);
         return {
-            add:(...names: string[]) => { this.className = [this.className,...names].filter(Boolean).join(" "); },
-            toggle:(name: string, on: boolean) => {
-                this.className = [...this.className.split(" ").filter(n => n && n !== name),...(on ? [name] : [])].join(" ");
-            },
+            add:(...more: string[]) => { this.className = [...names(),...more].join(" "); },
+            toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
         };
     }
+    contains(other: unknown) { return other === this || this.all.includes(other as StandInElement); }
     matches() { return false; }
     checkValidity() { return true; }
     closest(tag: string): StandInElement | null { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }

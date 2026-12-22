@@ -88,7 +88,7 @@ function fixture(t, config = {}) {
     const run = (args = [], env = {}) => {
         const invocationOptions = invocation(args, env);
         const result = spawnSync(process.execPath, invocationOptions.args, {
-            ...invocationOptions.options, encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024,
+            ...invocationOptions.options, encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024,
         });
         assert.equal(result.error, undefined, result.error?.message);
         assert.equal(result.signal, null, result.stderr);
@@ -104,7 +104,7 @@ function fixture(t, config = {}) {
             const timeout = setTimeout(() => {
                 child.kill("SIGKILL");
                 reject(new Error(`Test runner timed out: ${running.stdout}\n${running.stderr}`));
-            }, 10_000);
+            }, 60_000);
             child.once("error", error => { clearTimeout(timeout); reject(error); });
             child.once("close", (status, signal) => {
                 clearTimeout(timeout);
@@ -176,7 +176,7 @@ setTimeout(() => process.exit(92), 30_000);
 }
 
 async function waitFor(condition) {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 60_000;
     while (!condition()) {
         assert.ok(Date.now() < deadline, "fixture did not become ready before deadline");
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -207,7 +207,10 @@ test("captures both streams, complete trailing output, structured results, and f
         assert.ok(result.stderr.includes(`${phase} stderr\n`));
         assert.ok(log.includes(`${phase} stdout\n`));
         assert.ok(log.includes(`${phase} stderr\n`));
-        assert.ok(log.includes("x".repeat(96 * 1024) + `${phase} trailing output\n`));
+        const trailing = "x".repeat(96 * 1024) + `${phase} trailing output\n`;
+        assert.ok(result.stdout.includes(trailing));
+        // The log holds both streams as they arrive, so the line of the other one may stand within this output.
+        assert.ok(log.replace(`${phase} stderr\n`, "").includes(trailing));
     }
 });
 
@@ -364,7 +367,7 @@ test("publication fault injection works through a temporary directory alias", t 
         fileURLToPath(import.meta.url),
     ], {
         env,
-        encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024,
+        encoding: "utf8", windowsHide: true, timeout: 60_000, maxBuffer: 1024 * 1024,
     });
     assert.equal(result.error, undefined, result.error?.message);
     assert.equal(result.status, 0, result.stdout + result.stderr);

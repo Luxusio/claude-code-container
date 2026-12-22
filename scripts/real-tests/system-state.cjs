@@ -8,6 +8,17 @@ const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
+/** Whether the settings take the focus or a click, by default those that the server keeps. Fails if they are only partly blocked. */
+const usable = async (general, which = ".controls :is(input,select:not([name=theme]))") => {
+    const found = await general.evaluate((root, selector) => [...root.querySelectorAll(selector)].map(control => {
+        control.scrollIntoView({block:"center"});
+        const {x,y,width,height} = control.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2,y + height / 2);
+        control.focus();
+        return [document.activeElement === control,!!hit && (hit === control || !!hit.closest("label")?.contains(control))];
+    }).flat(),which);
+    assert(found.length >= (which.includes("input") ? 10 : 2) && new Set(found).size === 1,"all settings alike: " + found);
+    return found[0];
+};
 
 void sandbox(async t => {
     const root = t.folder("app"), state = join(t.home,".ccc/server/state"), config = join(t.home,".ccc/config.json");
@@ -71,13 +82,14 @@ void sandbox(async t => {
     const general = page.locator(".general");
     await general.getByText("저장된 설정을 읽을 수 없어 기본값을 보여 줍니다.").waitFor();
     // The theme belongs to this browser and can still be changed.
-    const tool = general.locator("select:not([name=theme])"), blocked = () => tool.evaluate(e => e.closest("[inert]") !== null);
-    assert.equal(await blocked(),true);
+    const tool = general.locator("select:not([name=theme])").first();
+    assert.equal(await usable(general),false,"nothing that the server keeps can be changed, neither with the pointer nor with the keyboard");
+    assert.equal(await usable(general,".controls [name=theme]"),true,"the theme can still be changed");
     if (shots) await page.screenshot({path:join(shots,"settings.png")});
     writeFileSync(config,'{"defaultTool":"codex"}');
     await page.locator('[data-key="v:inbox"]').click();
     await page.locator("#settings").click();
-    await t.until(async () => !await blocked(),"settings can be changed again");
+    await t.until(() => usable(general),"settings can be changed again");
     assert.equal(await tool.inputValue(),"codex");
     assert.equal(await general.getByText("저장된 설정을 읽을 수 없어").count(),0);
 

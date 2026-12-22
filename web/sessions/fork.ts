@@ -1,7 +1,7 @@
 import type { App } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Session } from "../app/store";
-import { button, effects, form, h } from "../ui";
+import { button, effects, form, h, leaveDialog } from "../ui";
 import { runtimes } from "./parts/state";
 import { placeOf, samePlace, whyNot } from "./resume";
 import { startSession, undecided } from "./start";
@@ -17,8 +17,7 @@ export function forkBlocked({fork,refs,state}: Session) {
 export async function forkSession(app: App, session: Session) {
     let start = startSession({...samePlace(session),forkOf:session.id}), made: Session | undefined;
     const copy = button("새 작업 사본 만들기",() => {
-        copy.closest("dialog")?.close();
-        app.open("repositories",{project:session.project,checkout:session.refs.cwdRef});
+        if (leaveDialog(copy)) app.open("repositories",{project:session.project,checkout:session.refs.cwdRef});
     });
     const accepted = await form({title:"세션을 포크할까요?",action:"포크",body:[
         h("p",{},"지금까지의 대화를 복사한 새 세션을 이 세션 아래에 엽니다. 원래 세션은 그대로 계속됩니다."),

@@ -13,7 +13,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 /** Lets everything happen that needs no time. */
-const rest = () => new Promise(done => setImmediate(done));
+const rest = () => new Promise<void>(done => setImmediate(done));
 async function pass(milliseconds: number) {
     vi.advanceTimersByTime(milliseconds);
     await rest();
@@ -366,9 +366,8 @@ function world(): World {
         place:place as unknown as HTMLElement,
         async read(of,signal) {
             if (!visible) throw new Error("A hidden panel asked.");
-            const request = Promise.withResolvers<number>();
-            open.push({of,signal,done:request.resolve,refuse:request.reject});
-            return {of:meant(of),n:await request.promise};
+            const n = await new Promise<number>((done,refuse) => { open.push({of,signal,done,refuse}); });
+            return {of:meant(of),n};
         },
         draw(value) {
             // An error of a drawing is shown to the user, so it would not end the walk.
