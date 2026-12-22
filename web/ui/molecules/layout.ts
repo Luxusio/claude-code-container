@@ -1,12 +1,14 @@
 import { button, dot, type Tone } from "../atoms";
 import { h, newId, type Child } from "../element";
 
-/** One entry of a list. With `open` the whole line is a button. Other actions stand behind it, never inside it. */
-export function row({title,detail,lead,tone,state,selected,open,
-    actions = []}: {title: string; detail?: Child; lead?: Node; tone?: Tone; state?: string; selected?: boolean; open?(): unknown; actions?: Child[]}) {
+/** One entry of a list. With `open` the whole line is a button. Other actions stand behind it, never inside it.
+ *  `stacked`: the detail stands below the title and is never cut off, for a narrow list. */
+export function row({title,detail,lead,tone,state,selected,open,stacked,
+    actions = []}: {title: string; detail?: Child; lead?: Node; tone?: Tone; state?: string; selected?: boolean; open?(): unknown; stacked?: boolean;
+    actions?: Child[]}) {
     const content = [tone && dot(tone,state),lead,h("span",{class:"ui-row-text"},h("span",{class:"ui-clip"},title),
         detail && h("span",{class:"ui-quiet ui-clip"},detail))];
-    return h("div",{class:"ui-row"},open ? h("button",{type:"button",class:"ui-row-main",onclick:() => void open(),
+    return h("div",{class:"ui-row" + (stacked ? " stacked" : "")},open ? h("button",{type:"button",class:"ui-row-main",onclick:() => void open(),
         ...(selected ? {attrs:{"aria-current":"true"}} : {})},...content) : h("div",{class:"ui-row-main"},...content),...actions);
 }
 /** What an action will do, before the user agrees to it. */
