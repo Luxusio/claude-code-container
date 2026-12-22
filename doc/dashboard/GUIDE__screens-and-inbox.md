@@ -72,8 +72,11 @@ npx vitest run src/__tests__/inbox-delivery.test.ts src/__tests__/dashboard-docu
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-panels.mjs
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-failures.mjs
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-page.mjs
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-changes.mjs
 ```
 
 브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, Jira, 세션 200개는 대역이다. `dashboard-failures.mjs`는 실제 자동화와 Git 기능을 사용한다. `dashboard-panels.mjs`의 실행 버튼 검사는 응답 유실을 만들기 위해 대역을 쓴다. `dashboard-page.mjs`는 대역 없이 빌드한 페이지를 열어 Git 패널을 연 전후의 모양을 1440px과 700px에서 비교한다. 이어서 창을 좁히거나 넓히고 좁은 창에서 새로고침해도 패널 크기와 변경이 남는지 확인한다.
+
+`dashboard-changes.mjs`는 빌드한 페이지에서 프로젝트 보관과 복원, 스크롤한 세션 관계의 갱신, 조회와 배치 저장의 실패를 검사한다. 세션 40개와 실패 응답은 대역이다.
 
 이 영역의 CSS 클래스는 모두 `dash-`로 시작한다. 한 페이지에 모든 패널의 스타일이 함께 있으므로 `web-styles.test.ts`가 두 영역이 같은 클래스를 정의하는지 검사한다. `div .bar`처럼 요소로만 감싼 클래스도 겹친 것으로 본다.

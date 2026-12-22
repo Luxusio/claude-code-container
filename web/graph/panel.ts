@@ -2,7 +2,7 @@ import "./panel.css";
 import type { EdgeKind, Graph } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
-import { readingFailure } from "../dashboard/failure";
+import { showReadingFailure } from "../dashboard/failure";
 import { button, dot, empty, h, iconButton, input, loading, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 
@@ -11,13 +11,15 @@ const everyProject = {value:"",label:"모든 프로젝트"};
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first, visible = false, timer = 0, abort: AbortController | undefined, last = "", selected = "", zoom = 1, showEnded = false, told = false;
+    /** The project whose relations were read last, "" for all. Undefined while there is nothing to draw. */
+    let shownFor: string | undefined;
     let graph: Graph = {sessions:[],checkouts:[],edges:[]};
     let projects: Map<string,string> | undefined, drawn: ReturnType<typeof drawGraph> | undefined;
     const kinds = new Set<EdgeKind>(["created","talks"]);
     const canvas = h("div",{class:"graph-canvas"},loading());
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
     const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => draw()});
-    const project = select([everyProject],{label:"프로젝트",onchange:() => void read()});
+    const project = select([everyProject],{label:"프로젝트",onchange:() => void read(true)});
     const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; draw(); }});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const filters = relations.map(([kind,label]) => {
@@ -36,13 +38,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),
         h("div",{class:"graph-body"},canvas,side)));
 
+    function size({svg,drawing}: ReturnType<typeof drawGraph>) {
+        // As a style: the page gives every svg the size of an icon, and that wins over attributes.
+        svg.style.width = drawing.width * zoom + "px";
+        svg.style.height = drawing.height * zoom + "px";
+    }
     function scale(next: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
         if (!drawn) return;
         const before = zoom;
         zoom = Math.max(.2,Math.min(2.5,next));
-        // As a style: the page gives every svg the size of an icon, and that wins over attributes.
-        drawn.svg.style.width = drawn.drawing.width * zoom + "px";
-        drawn.svg.style.height = drawn.drawing.height * zoom + "px";
+        size(drawn);
         canvas.scrollLeft = (canvas.scrollLeft + x) * zoom / before - x;
         canvas.scrollTop = (canvas.scrollTop + y) * zoom / before - y;
     }
@@ -64,15 +69,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return empty("실행 중인 세션이 없습니다.",{action:{label:"끝난 세션 표시",run() { ended.querySelector("input")!.click(); }}});
     }
     function draw() {
+        // Until something was read, the loading state or the failure stays.
+        if (shownFor === undefined) return;
         const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
+        const {scrollLeft,scrollTop} = canvas;
         drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map()});
         const {drawing} = drawn, {hidden} = drawing, all = graph.sessions.length;
         const shown = "세션 " + (all - hidden) + "개" + (hidden ? " · 숨김 " + hidden + "개" : "");
         if (count.textContent !== shown) count.textContent = shown;
+        size(drawn);
         canvas.replaceChildren(drawing.nodes.length ? drawn.svg : nothing(all > 0));
-        scale(zoom);
         choose(find(selected) ? selected : "");
-        if (focused) find(focused)?.focus();
+        if (focused) find(focused)?.focus({preventScroll:true});
+        canvas.scrollTo(scrollLeft,scrollTop);
     }
     function choose(id: string) {
         selected = id;
@@ -156,10 +165,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         scale(zoom * Math.exp(-event.deltaY / 200),event.clientX - r.left,event.clientY - r.top);
     },{passive:false});
 
-    async function read() {
+    /** Nothing on the screen may belong to another project than the chosen one. */
+    function clear() {
+        shownFor = drawn = undefined;
+        last = selected = count.textContent = "";
+        side.hidden = true;
+    }
+    /** `asked` by the user, who then hears about a failure again. */
+    async function read(asked = false) {
         clearTimeout(timer);
         abort?.abort();
         if (!visible) return;
+        if (asked) told = false;
         const mine = abort = new AbortController();
         try {
             const {projects:list} = await app.request<{projects: {id: string; name: string}[]}>("projectList",{},mine.signal);
@@ -175,14 +192,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (mine.signal.aborted) return;
             told = false;
             const now = JSON.stringify(next);
+            if (shownFor !== project.value) {
+                shownFor = project.value;
+                last = "";
+                canvas.scrollTo(0,0);
+            }
             if (now !== last) { last = now; graph = next; draw(); }
         } catch (error) {
             if (mine.signal.aborted) return;
-            const shown = last ? undefined : readingFailure(app,error,read);
-            if (shown) canvas.replaceChildren(shown);
-            // It is read again all the time. Told once is enough.
-            else if (!told) app.failed(error,{again:read});
-            told = true;
+            const again = () => read(true);
+            if (shownFor !== project.value) {
+                clear();
+                showReadingFailure(canvas,app,error,again);
+            } else if (!told) {
+                // It is read again all the time. Told once is enough.
+                told = true;
+                app.failed(error,{again});
+            }
         }
         // Links between agents and their helpers change without an event.
         if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),5000);
@@ -195,7 +221,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             scope = next;
             if (!moved) return;
             project.value = next.project!;
-            if (visible) void read();
+            if (visible) void read(true);
         },
         dispose() { visible = false; abort?.abort(); clearTimeout(timer); unwatch(); root.replaceChildren(); },
     };

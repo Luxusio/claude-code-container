@@ -6,7 +6,7 @@ import { states, type Status } from "../automation/model";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
-import { readingFailure } from "./failure";
+import { showReadingFailure } from "./failure";
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
@@ -182,7 +182,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
 
     let visible = false, timer = 0, soon = 0, last = "", abort: AbortController | undefined, current = scope;
     if (typeof entry.project === "string" && !catalog.projects.some(p => p.id === entry.project))
-        return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 편집에서 범위를 고르세요.");
+        return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 편집에서 다른 범위를 고르세요.");
     const project = () => typeof entry.project === "string" ? entry.project : entry.scope === "project" ? current.project : undefined;
     async function read() {
         clearTimeout(timer); clearTimeout(soon);
@@ -196,16 +196,17 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
             if (mine.signal.aborted) return;
             const now = JSON.stringify(answer);
             if (now === last) return;
-            const top = body.scrollTop, {setup} = answer, {action} = setup ?? {};
+            const top = body.scrollTop, left = body.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
             last = now;
             body.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
                 : view(answer,app,catalog)));
             body.scrollTop = top;
+            // The drawing of the relations scrolls sideways by itself.
+            if (left) body.querySelector(".graph-canvas")?.scrollTo({left});
         } catch (error) {
             if (mine.signal.aborted) return;
             last = "";
-            const shown = readingFailure(app,error,read);
-            if (shown) body.replaceChildren(shown);
+            showReadingFailure(body,app,error,read);
         } finally {
             if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),own ? 60000 : intervals[query]);
         }

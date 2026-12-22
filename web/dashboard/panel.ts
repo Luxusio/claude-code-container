@@ -3,7 +3,7 @@ import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDo
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { button, dialog, empty, field, form, h, iconButton, input, loading, menu, select, setButton, setOptions, textarea, toggle, type Child,
     type MenuItem, type Option } from "../ui";
-import { readingFailure, refuse } from "./failure";
+import { refuse, showReadingFailure } from "./failure";
 import { createGrid, type Grid } from "./grid";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme, panelTitles } from "./scheme";
@@ -420,8 +420,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             } while (again);
             if (draft && (kind !== "layout" || scheme)) drawBar(); else draw();
         } catch (error) {
-            const shown = listing ? undefined : readingFailure(app,error,read);
-            if (shown) main.replaceChildren(shown); else app.failed(error,{again:read});
+            if (listing) app.failed(error,{again:read}); else showReadingFailure(main,app,error,read);
         } finally { reading = undefined; }
     }
     const keys = (event: KeyboardEvent) => {

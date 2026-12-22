@@ -108,7 +108,10 @@ export function createGrid(app: App, options: GridOptions) {
             catalog = about;
             const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
             for (const w of next.widgets) {
-                const {rect:_rect,...rest} = w, key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0]), old = parts.get(w.id);
+                const {rect:_rect,...rest} = w, old = parts.get(w.id);
+                // A project can be archived and restored while its widget is on the screen.
+                const there = about.projects.some(p => p.id === w.project);
+                const key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0,there]);
                 if (old?.key === key) continue;
                 old?.content.dispose();
                 const made = build(w);
