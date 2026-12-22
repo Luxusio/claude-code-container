@@ -77,7 +77,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, edits hidden with skip-worktree or assume-unchanged, work in a submodule, or commits that no branch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
-  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
+  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
+  missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
@@ -103,7 +104,11 @@ is no exception. The same command in the user's own global settings needs no que
   submodule stands before its command.
 - Until then the panel only reads, without these commands, and nothing is written, fetched or pushed.
 - Never used, allowed or not: a program in `core.fsmonitor` and an address of the form `ext::<command>`.
-- Reading uses a copy of the settings from the moment of the check, so a command that is added later has no effect. Fetch
+- Settings can count for one folder or branch only (`includeIf`). So a new working copy is made without files first, and
+  its own settings are checked. If they name a command that is not allowed, the files are written without it and without
+  hooks, the answer names it, and the new copy asks when it is opened. Files then lack the work of such a filter.
+- Reading uses a copy of the settings from the moment of the check, so a command that is added later has no effect. The
+  copy lies in the temporary folder. The next start of CCC removes those of a process that was killed. Fetch
   and push do not enter submodules.
 
 What still runs without this question when the user stages, commits, switches, merges, rebases, fetches or pushes, also in

@@ -34,6 +34,8 @@ export interface Git {
     locked(directory: string): boolean;
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
+    /** Work in submodules that only the registration of a worktree still holds, for a folder that is gone. */
+    registeredWork(common: string, path: string): Promise<string[]>;
     /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */
     foreign(path: string, commit: string): Promise<{added: string[]; changed: string[]}>;
     /** Git holds the index of this worktree, as during its first checkout. */

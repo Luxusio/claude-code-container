@@ -7,7 +7,8 @@ import { usedBy } from "./branches.js";
 import { parseWorktrees } from "../domain/porcelain.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
-import { readLink } from "./files.js";
+import { linked, readLink } from "./files.js";
+import { surviving } from "./lock.js";
 import { blocked, branchName, must, names, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
@@ -56,9 +57,37 @@ async function made(repo: Repository, around: Surroundings, path: string, sha: s
     const {checkout,note} = around.connect(real);
     return {state:"done",head:sha,branch:name,checkout,...(note ? {note} : {})};
 }
+const withNote = (outcome: Outcome, note?: string): Outcome => note ? {...outcome,note:[note,outcome.note].filter(Boolean).join(" ")} : outcome;
+const noFiles = "작업 사본은 만들었지만 파일을 쓰지 못했습니다. 그 폴더의 터미널에서 git reset --hard를 실행하세요.";
+/** Git writes the index last, once all files are there. */
+const filled = (path: string) => existsSync(join(linked(path).directory,"index"));
 /** After a lost answer. Connecting a folder again changes nothing. */
-export const addedWorktree = (repo: Repository, around: Surroundings, request: Of<"worktree-add">, seen: Record<string,string>) =>
-    seen.path && seen.from ? made(repo,around,seen.path,seen.from,request.branch) : undefined;
+export async function addedWorktree(repo: Repository, around: Surroundings, request: Of<"worktree-add">, seen: Record<string,string>) {
+    if (!seen.path || !seen.from) return undefined;
+    // Git goes on without the server that started it.
+    if (surviving(repo.commonDir)) return undefined;
+    const result = await made(repo,around,seen.path,seen.from,request.branch);
+    return result && withNote(result,filled(seen.path) ? undefined : noFiles);
+}
+/**
+ * Writes the files of a new worktree and runs its hook, as `git worktree add` does. Settings can count for this folder
+ * or its branch only (`includeIf`), so the user may never have been asked about their commands. Those are left out.
+ * Answers what the user has to know.
+ */
+async function fill(path: string, sha: string): Promise<string | undefined> {
+    const opened = await openRepository(path).catch(() => undefined);
+    if (!opened) return noFiles;
+    const {refused,view} = opened;
+    const written = await write(path,["reset","--hard","--quiet","--no-recurse-submodules"],{env:refused.length ? view : {}});
+    if (!filled(path)) return noFiles;
+    if (refused.length) return "저장소 설정에 이 사본에서만 쓰이는 명령이 있습니다. 실행하지 않고 파일을 만들었으니 사본을 열어 확인하세요: "
+        + names(refused.map(([key]) => key));
+    let hook = await write(path,["hook","run","--ignore-missing","post-checkout","--","0".repeat(sha.length),sha,"1"]);
+    // Git before 2.36 cannot run a hook by itself.
+    if (/is not a git command/.test(hook.output)) hook = await write(path,["checkout","--quiet","--no-recurse-submodules"]);
+    const failed = written.code !== 0 || hook.code !== 0;
+    return failed ? "작업 사본은 만들었지만 Git이 마지막에 오류를 알렸습니다. post-checkout 훅을 확인하세요." : undefined;
+}
 
 export async function addWorktree({repo,around}: Context, request: Of<"worktree-add">): Promise<Plan> {
     const list = await around.worktrees(repo);
@@ -69,11 +98,16 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const label = (name ?? from?.slice(0,8) ?? "copy").replace(/[^\p{L}\p{N}._-]+/gu,"-");
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
-        const written = await write(repo.cwd,["worktree","add","--no-guess-remote",...(name ? existing ? [] : ["--no-track","-b",name] : ["--detach"]),"--",path,existing ? name! : from!]);
+        // Older versions start another Git inside the new folder already here, where other hooks could count.
+        const hooks = await maybe(repo,["config","--get","core.hooksPath"]) ?? join(repo.commonDir,"hooks");
+        const start = name ? existing ? [] : ["--no-track","-b",name] : ["--detach"];
+        const written = await write(repo.cwd,["worktree","add","--no-checkout","--no-guess-remote",...start,"--",path,existing ? name! : from!],
+            {config:["core.hooksPath=" + hooks]});
+        if (written.code !== 0) throw refused("worktree-failed","작업 사본을 만들지 못했습니다.",written);
+        const note = await fill(path,from!);
         const result = await made(repo,around,path,from!,name);
         if (!result) throw refused("worktree-failed","작업 사본을 만들지 못했습니다.",written);
-        const hook = written.code === 0 ? undefined : "작업 사본은 만들었지만 Git이 마지막에 오류를 알렸습니다. post-checkout 훅을 확인하세요.";
-        return hook ? {...result,note:[hook,result.note].filter(Boolean).join(" ")} : result;
+        return withNote(result,note);
     },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
         : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
@@ -109,7 +143,10 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     if (needed) return plan(ids,facts,run,blocked("in-use",needed));
     if (found.missing) {
         const kept = /^0*$/.test(found.head) || (await read(repo,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
-        return plan(ids,facts,run,!kept ? blocked("lost-commits",lostText + found.head) : {confirm:{field:"missing",
+        if (!kept) return plan(ids,facts,run,blocked("lost-commits",lostText + found.head));
+        const seen = await around.copies.look(path,{gone:repo.commonDir}), [objection] = objections(seen.facts);
+        if (objection) return plan(ids,facts,run,refusal(objection,seen,0));
+        return plan(ids,facts,run,{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."}});
     }
     const target = await openRepository(path), links = readLink(path);
