@@ -39,15 +39,19 @@ async function api(action, params) {
     return value;
 }
 
-const bundle = async minify => (await build({stdin:{contents:`import {mount} from "./web/git/panel"; import {RequestError} from "./web/app/contract"; window.start = (scope) => {
+const bundle = async minify => {
+    const {outputFiles} = await build({stdin:{contents:`import "./web/app/tokens.css"; import {mount} from "./web/git/panel"; import {RequestError} from "./web/app/contract"; window.start = (scope) => {
     const root = document.querySelector("#panel"); let after = 0, alive = true; const listeners = new Set(); window.calls = [];
     const request = async (action,params,signal) => { window.calls.push(action); const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params}),signal}); const v = await r.json(); if (!r.ok) throw new RequestError(v.code,v.message,v.details); return v; };
     (async () => { while (alive) try { const r = await (await fetch("/api",{method:"POST",body:JSON.stringify({action:"eventList",after,wait:5000})})).json(); if (r.sequence === undefined) throw 0; after = r.sequence; if (r.events.length || r.gap) for (const l of listeners) { const e = r.events.filter(e => l.types.includes(e.type)); if (e.length || r.gap) l.handle(e,r.gap); } } catch { await new Promise(r => setTimeout(r,200)); } })();
     const app = {request,onEvents(types,handle) { const l = {types,handle}; listeners.add(l); return () => listeners.delete(l); },open() {},select(s) { window.selected = s; },say() {},confirm:async q => window.confirm(q.text)};
-    window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,minify})).outputFiles[0].text;
-const script = await bundle(false);
-console.log("  panel, minified",Math.round((await bundle(true)).length / 1024) + " KiB");
-const page0 = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;background:#111}#panel{height:100vh;width:100%}</style><div id=panel></div><script type=module src=/s.js></script>`;
+    window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,outdir:"out",minify});
+    const [script,style] = [".js",".css"].map(kind => outputFiles.find(file => file.path.endsWith(kind)).text);
+    return {script,style};
+};
+const {script,style} = await bundle(false);
+console.log("  panel, minified",Math.round((await bundle(true)).script.length / 1024) + " KiB");
+const page0 = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;background:#111}#panel{height:100vh;width:100%}${style}</style><div id=panel></div><script type=module src=/s.js></script>`;
 const front = createServer(async (req,res) => {
     if (req.url === "/api") {
         let body = ""; for await (const c of req) body += c;
