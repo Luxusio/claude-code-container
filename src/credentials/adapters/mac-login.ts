@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import type { BoundNativeRuntimeRunner } from "../../container-runtime.js";
-import { DEFAULT_PROFILE_NAME, profileClaudeJsonFile } from "../../home-layout.js";
+import { profileClaudeJsonFile } from "../../home-layout.js";
 import { sessionClaudeState } from "../domain/session-account.js";
 import { reportKept, reportUnsaved } from "./kept-work.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
@@ -73,7 +73,7 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
 }
 
 /** Moves the work of earlier sessions. Neither the start nor the end of this session waits for it. If it is broken off, the next start goes on. */
-function retry(runner: BoundNativeRuntimeRunner, target: string, profile?: string) {
+function retry(runner: BoundNativeRuntimeRunner, target: string) {
     let child: ChildProcess;
     try {
         child = runner.spawn(["exec", target, "/bin/sh", "-c", retryEarlier, "ccc-login"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
@@ -86,7 +86,7 @@ function retry(runner: BoundNativeRuntimeRunner, target: string, profile?: strin
     output.unref();
     const lines: string[] = [];
     createInterface({ input: output }).on("line", line => { lines.push(line); }).once("close", () => {
-        reportKept(lines.filter(line => line !== stillUnsaved), "an earlier session", profile);
+        reportKept(lines.filter(line => line !== stillUnsaved), "an earlier session", runner.spawnSync, target);
         if (lines.includes(stillUnsaved)) reportUnsaved("an earlier session");
     });
 }
@@ -101,7 +101,6 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     const directory = "/home/ccc/.ccc-session-" + id;
     // Antigravity keeps conversations per account. How it would treat those of another account was never checked.
     const store = shared && layout.home ? layout.home : "/home/ccc/.ccc-mac-" + identity;
-    const mounted = shared ? profile ?? DEFAULT_PROFILE_NAME : undefined;
     const environment: [string, string][] = [[layout.variable, directory]];
     const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unreadable"}));
     // Stage with exclusive creation and an atomic rename. Never forward token
@@ -121,7 +120,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
     const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool), [memory, directory, store])
         .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
-    retry(runner, target, mounted);
+    retry(runner, target);
     const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
     if (written !== 0) {
         release();
@@ -163,7 +162,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
                 lines = ended.stdout.split("\n");
             } catch { /* Reported below. */ }
             release();
-            reportKept(lines.filter(line => line !== loginRemoved), "this session", mounted);
+            reportKept(lines.filter(line => line !== loginRemoved), "this session", runner.spawnSync, target);
             if (status === unsaved) return reportUnsaved("this session");
             if (status === 0) return;
             if (!lines.includes(loginRemoved)) {

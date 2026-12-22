@@ -77,7 +77,7 @@ ends. CCC never deletes work of a session because its name is taken:
 | Files that the CLI itself writes again and again: `settings.json`, `config.toml`, histories (`rewritten` in the table) | Only the newest version, in `ccc-kept/latest/`, so they do not pile up |
 | A folder in which a program had a socket or pipe | Moves to `ccc-kept/<day>-<session ID>/`, so later sessions do not share it |
 | Logins, caches, databases, logs and process state (`ended` in the table), names with a leading dot | Ends with the session |
-| Files in the home folder of Antigravity (`~`) | Move to `/home/ccc` of the container, or to `ccc-kept` there |
+| Files in the home folder of Antigravity (`~`) | Move to `ccc-kept/<day>-<session ID>-home/` in `~/.gemini`. The next session does not see them in its `~` |
 
 The profile folder is `~/.ccc/profiles/<name>/claude` or `codex`, for Antigravity `~/.gemini` and
 `~/.gemini/antigravity-cli`. CCC names the place when it uses `ccc-kept`. This message is only information: it can come late or be
@@ -89,11 +89,13 @@ on from there. If a file cannot be copied, for example because the disk is full 
 read-only, it stays in the session folder in the container. CCC says so, and the next start with an account
 in this container tries again. The session does not wait for that. The login is removed from that folder in any case.
 
-Before CCC removes a container (a replacement at the start, `ccc rm`, the environment page), it looks in the
+Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean`, the environment page), it looks in the
 container for work of sessions. If there is any, it starts the container once and moves it, also the conversations that
 Antigravity keeps per account: to `ccc-kept/<day>-<container ID>/account-<login hash>/`. They are not lost then,
 but CCC cannot continue them. If something is left or CCC cannot tell, the container stays and
-the message names the folders. `ccc rm --force` and the confirmed replacement on the page remove it in any case.
+the message names the folders. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed
+replacement on the page also try to move the work first, then remove the container in any case and say what was still in it.
+`ccc @<branch> rm` does not look for work yet.
 
 While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
 broken off, the next cleanup of the same session removes it and copies again. If the container was

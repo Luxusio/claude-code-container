@@ -1,6 +1,6 @@
-import { dirname } from "node:path";
+import { posix } from "node:path";
 import type { BoundNativeSpawnSync } from "../../container-runtime.js";
-import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
+import { containerChanges } from "../../container/adapters/container-changes.js";
 import { emptyContainer } from "./session-folder.js";
 
 export function reportUnsaved(whose: string) {
@@ -8,48 +8,72 @@ export function reportUnsaved(whose: string) {
         + "They are still in the container, and the next session with an account of its own tries again.");
 }
 
-/** Tells where work is that could not get its own name. The names come from the container. They are only shown.
- *  `profile`: the one whose folders the container mounts. Without it only the place in the container is known. */
-export function reportKept(lines: string[], whose: string, profile?: string) {
-    const folders = new Map<string, string[]>();
-    for (const line of lines.filter(line => line.startsWith("/"))) {
-        const path = line.replace(/[^\w.@+ /-]/g, "?"), folder = dirname(path);
-        folders.set(folder, [...folders.get(folder) ?? [], path.slice(folder.length + 1).slice(0, 80)]);
-    }
-    for (const [folder, names] of folders) {
-        const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
-        console.error(`[ccc] ${shown} of ${whose} could not get its own name, because something else has it. It is kept in ${hostPlace(folder, profile)}.`);
-    }
+interface Mount { Destination: string; Source: string }
+/** The container itself knows best which folders of this computer it has. Settings can have changed since it was created. */
+function mountsOf(spawnSync: BoundNativeSpawnSync, container: string): Mount[] {
+    try {
+        const {error, status, stdout} = spawnSync(["container", "inspect", "--format", "{{json .Mounts}}", container],
+            { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, killSignal: "SIGKILL" });
+        return error || status !== 0 ? [] : JSON.parse(stdout) as Mount[] ?? [];
+    } catch { return []; }
 }
-function hostPlace(folder: string, profile?: string): string {
-    const mounts = profile ? [["/home/ccc/.claude/", profileClaudeDir(profile)], ["/home/ccc/.codex/", profileCodexDir(profile)]] : [];
-    const mount = mounts.find(([inside]) => folder.startsWith(inside));
-    return mount ? `${mount[1]}/${folder.slice(mount[0].length)}` : `${folder} in the container`;
+/** Undefined: only the container has this folder. */
+function hostPlace(folder: string, mounts: Mount[]): string | undefined {
+    const mount = mounts.filter(({Destination}) => folder.startsWith(Destination + "/"))
+        .sort((a, b) => b.Destination.length - a.Destination.length)[0];
+    if (!mount) return undefined;
+    // Docker Desktop can put the folder of its virtual machine first.
+    const source = process.platform === "darwin" ? mount.Source.replace(/^\/host_mnt(?=\/)/, "") : mount.Source;
+    return source + folder.slice(mount.Destination.length);
 }
 
-/** Folders in a container that can hold the only copy of what a session wrote. */
-const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/]+|\.ccc-mac-[^/]+|ccc-kept))$/gm;
+/** Tells where work is that has no name of its own in the profile. The names come from the container. They are only shown.
+ *  `removed`: the container goes away, so a place inside it is none where work is kept. */
+export function reportKept(lines: string[], whose: string, spawnSync: BoundNativeSpawnSync, container: string, removed = false) {
+    const folders = new Map<string, string[]>();
+    for (const line of lines.filter(line => line.startsWith("/"))) {
+        const path = line.replace(/[^\w.@+ /-]/g, "?"), folder = posix.dirname(path);
+        folders.set(folder, [...folders.get(folder) ?? [], path.slice(folder.length + 1).slice(0, 80)]);
+    }
+    if (!folders.size) return;
+    const mounts = mountsOf(spawnSync, container);
+    for (const [folder, names] of folders) {
+        const place = hostPlace(folder, mounts);
+        if (removed && !place) continue;
+        const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+        console.error(`[ccc] ${shown} of ${whose} did not get its own name in the profile. It is kept in ${place ?? `${folder} in the container`}.`);
+    }
+}
+
+/** Folders that can hold the only copy of what a session wrote. A mounted folder is never among the changes of a container,
+ *  so `ccc-kept` below a profile folder is listed only if the container does not have the one of this computer. */
+const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/\n]+|\.ccc-mac-[^/\n]+|(?:\.(?:claude|codex|gemini|gemini\/antigravity-cli)\/)?ccc-kept))$/gm;
 
 /** Moves the work of sessions out of a stopped container that is about to be removed. Nothing but its own files tells whether
  *  it has any. Throws if some would be lost, unless the user asked to remove the container in any case. */
-export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, profile: string, force = false): void {
+export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, force = false): void {
     const run = (args: string[], timeout = 30_000) => {
-        const {error, status, stdout} = spawnSync(args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, killSignal: "SIGKILL" });
+        const {error, status, stdout} = spawnSync(args,
+            { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
         return { ok: !error && status === 0, output: String(stdout ?? "") };
     };
     const left = () => {
-        const changes = run(["diff", container]);
-        return changes.ok ? [...changes.output.matchAll(own)].map(([, path]) => path) : undefined;
+        const changes = containerChanges(spawnSync, container);
+        return changes === undefined ? undefined : [...changes.matchAll(own)].map(([, path]) => path);
     };
     let paths = left();
-    if (paths?.length && run(["start", container]).ok) {
+    // Without an answer, a container that will be removed in any case may still have work.
+    const worthMoving = paths ? paths.length > 0 : force;
+    if (worthMoving && run(["start", container]).ok) {
         const day = new Date().toISOString().slice(0, 10);
         const moved = run(["exec", container, "/bin/sh", "-c", emptyContainer, "ccc-login", `${day}-${container.slice(0, 12)}`], 600_000);
         const stopped = run(["stop", container]);
-        reportKept(moved.output.split("\n").filter(line => line.startsWith("/home/")), "an earlier session", profile);
+        reportKept(moved.output.split("\n").filter(line => line.startsWith("/home/")), "an earlier session", spawnSync, container, true);
         paths = stopped.ok ? left() : undefined;
     }
-    if (force || paths?.length === 0) return;
-    throw new Error((paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. ` : "CCC could not check whether the container still has work of earlier sessions. ")
-        + "It was not removed. Copy what you need out of it, then remove it with `ccc rm --force`.");
+    if (paths?.length === 0) return;
+    const found = paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
+        : "CCC could not check whether the container still has work of earlier sessions. ";
+    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then remove it with `ccc rm --force`.");
+    console.error(`[ccc] ${found}${paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }

@@ -39,16 +39,20 @@ const functions = [
         + 'if [ -d "$1" ] && [ ! -L "$1" ]; then /bin/chmod -R u+rwX "$1" 2>/dev/null; fi; /bin/rm -rf -- "$1"; }',
     // One rename, so nobody finds half of it at its old place and takes that for work.
     'discard() { wipe "$over"; /bin/mv -fT "$1" "$over"; wipe "$over"; }',
-    // $1 what to move, $2 its folder in the profile, $3 the folder for a second name, $4 not empty: only the newest version stays there,
-    // $5 another name. The profile is another file system, so the copy gets its name only when it is complete.
+    // $1 what to move, $2 its folder in the profile or nothing if it has none, $3 the folder for a second name,
+    // $4 not empty: only the newest version stays there, $5 another name.
+    // The profile is another file system, so the copy gets its name only when it is complete.
     "save() { " + [
-        'n="${5:-${1##*/}}"; place="$2"; p="$2/.ccc-keep-$id"',
+        'n="${5:-${1##*/}}"; place="${2:-$3}"; p="$place/.ccc-keep-$id"; second="${1%/*}/.ccc-second/$n"',
         // Under its own name later sessions would share it, and with it a process of this account. The process is over.
-        `if ${holdsPipes("$1")}; then /usr/bin/find "$1" '(' -type s -o -type p ')' -exec /bin/rm -f '{}' +; place="$3"; fi`,
+        // The mark is there before the first of them is gone, so a cleanup that goes on later decides the same.
+        `if ${holdsPipes("$1")}; then if ! /bin/mkdir -p "$second"; then unsaved=1; return; fi; `
+            + `/usr/bin/find "$1" '(' -type s -o -type p ')' -exec /bin/rm -f '{}' +; fi`,
+        'if [ -d "$second" ]; then place="$3"; fi',
         // A folder without write permission cannot move, and on Docker Desktop its copy in the profile cannot be filled.
         `/usr/bin/find "$1" -type d ! -perm -700 -exec /bin/chmod u+rwx '{}' ';'`,
         'wipe "$p"',
-        'if [ -e "$p" ] || ! /bin/mkdir -p "$2" || ! /bin/cp -RPp "$1" "$p"; then wipe "$p"; unsaved=1; return; fi',
+        'if [ -e "$p" ] || ! /bin/mkdir -p "${p%/*}" || ! /bin/cp -RPp "$1" "$p"; then wipe "$p"; unsaved=1; return; fi',
         "while :; do " + [
             '/bin/mkdir -p "$place"; /bin/mv -nT "$p" "$place/$n"',
             'if [ ! -e "$p" ]; then break; fi',
@@ -67,19 +71,22 @@ const functions = [
 ].join("; ") + "; ";
 
 /** Moves what the CLI created itself. Links lead to the profile already. */
-function keep(from: string, to: string, tool?: Tool): string {
+function keep(from: string, to: string, tool?: Tool, second = to + "/ccc-kept/$id"): string {
     const rewritten = tool ? sessionFolders[tool].rewritten : [];
+    const copy = (to || second) + "/.ccc-keep-$id";
     // An earlier CCC added a process number to the name of a copy.
-    return `for p in "${to}/.ccc-keep-$id" "${to}/.ccc-keep-$id"-*; do wipe "$p"; done; for f in "${from}"/*; do n="\${f##*/}"; `
+    return `for p in "${copy}" "${copy}"-*; do wipe "$p"; done; for f in "${from}"/*; do n="\${f##*/}"; `
         + 'if [ -L "$f" ] || [ ! -e "$f" ] || [ -S "$f" ] || [ -p "$f" ]; then continue; fi; '
         + (tool ? skipEnded(tool) : "")
         + (rewritten.length ? `case "$n" in ${rewritten.join("|")}) save "$f" "${to}" "${to}/ccc-kept/latest" newest; continue;; esac; ` : "")
-        + `save "$f" "${to}" "${to}/ccc-kept/$id"; done; `;
+        + `save "$f" "${to}" "${second}"; done; `;
 }
 const keepAll = (tool: Tool) => tool === "agy"
     // An earlier CCC did not write the link.
     ? `g="$(/usr/bin/readlink "$session/${settings}")" || g=${gemini}; ` + keep("$session/.gemini","$g",tool)
-        + keep(`$session/${cli}`,"$g/antigravity-cli",tool) + keep("$session",home)
+        + keep(`$session/${cli}`,"$g/antigravity-cli",tool)
+        // The home of the CLI. That of the container would end with the container.
+        + keep("$session","",undefined,"$g/ccc-kept/$id-home")
     : keep("$session","$store",tool);
 
 const named = `id="\${session##*.ccc-session-}"; over="${home}/.ccc-over-$id"; `;
@@ -113,7 +120,7 @@ export const retryEarlier = prelude
 export const emptyContainer = retryEarlier + `; id="$1"; over="${home}/.ccc-over-$id"; for f in ${home}/.ccc-mac-*; do `
     + 'if [ ! -d "$f" ]; then continue; fi; if [ -z "$(/usr/bin/find "$f" -type f)" ]; then discard "$f"; continue; fi; '
     + 'to=; if [ -d "$f/projects" ]; then to=.claude; elif [ -d "$f/sessions" ]; then to=.codex; elif [ -d "$f/conversations" ]; then to=.gemini; fi; '
-    + `if [ -z "$to" ]; then continue; fi; to="${home}/$to/ccc-kept/$id"; save "$f" "$to" "$to-more" "" "account-\${f##*.ccc-mac-}"; done`;
+    + `if [ -z "$to" ]; then continue; fi; to="${home}/$to/ccc-kept/$id"; save "$f" "" "$to" "" "account-\${f##*.ccc-mac-}"; done`;
 
 /** Creates the folder with links, so a credential write cannot reach the shared profile.
  *  $1 the folder in shared memory with the login, $2 the folder of the session, $3 where the shared folders are. */
@@ -132,7 +139,7 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
         ...(files.length ? [`for f in ${files.join(" ")}; do /bin/ln -s "$3/$f" "$2/$f"; done`] : []),
         ...(tool !== "agy" ? [link('"$3"',"$2",tool)] : []),
         ...(tool === "agy" && shared ? [`if [ -e ${home}/.agents ]; then /bin/ln -s ${home}/.agents "$2/.agents"; fi`] : []),
-        // This folder is the home of the CLI. What it writes there belongs to the home of the container.
+        // This folder is the home of the CLI. It also sees what is in the home of the container.
         ...(tool === "agy" ? [link(`"${own}"`,"$2/.gemini",tool),link(`"${own}/antigravity-cli"`,inside,tool),link(home,"$2")] : []),
         `/bin/ln -s "$1/${secret}" "$2/${loginFiles[tool]}"`,
     ].join("; ");

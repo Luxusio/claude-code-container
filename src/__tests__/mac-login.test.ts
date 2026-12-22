@@ -128,6 +128,7 @@ it("never links what belongs to a running process of the profile, such as the Co
 });
 
 it("gives Antigravity the settings of the profile and its own login", async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
     const security = join(home,"bin/agy-login");
     writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",expiry:new Date(Date.now() + hour).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});
     const gemini = box.path("/home/ccc/.gemini");
@@ -142,7 +143,13 @@ it("gives Antigravity the settings of the profile and its own login", async () =
     writeFileSync(join(session,".gemini/antigravity-cli/keybindings.json"),"keys");
     writeFileSync(join(session,".gemini/trusted.json"),"trust");
     writeFileSync(join(session,".gemini/antigravity-cli/conversations/1"),"turn");
+    // Its home is that of the session. The container's own would end with the container.
+    writeFileSync(join(session,"report.md"),"report");
     staged.dispose();
+    const kept = second(session) + "-home";
+    expect(readFileSync(join(gemini,kept,"report.md"),"utf8")).toBe("report");
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("report.md of this session did not get its own name in the profile."));
+    expect(readdirSync(box.path("/home/ccc")).sort()).toEqual([".agents",".ccc-mac-" + loginIdentity("a@example.invalid","agy"),".gemini"]);
     expect(existsSync(session)).toBe(false);
     expect([readFileSync(join(gemini,"antigravity-cli/keybindings.json"),"utf8"),readFileSync(join(gemini,"trusted.json"),"utf8")]).toEqual(["keys","trust"]);
     expect(existsSync(join(gemini,"antigravity-cli/conversations"))).toBe(false);
@@ -186,7 +193,7 @@ it("keeps work that a CLI creates for the first time, although the profile did n
     expect(second(session)).toMatch(/^ccc-kept\/\d{4}-\d\d-\d\d-/);
     expect(readdirSync(profile).sort()).toEqual(["agents","both.md","ccc-kept","commands","file-history","future-work","history.jsonl","notes.md",
         "output-styles","plans","plugins","projects","rules","settings.json","skills","tasks","todos"]);
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("both.md of this session could not get its own name"));
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("both.md of this session did not get its own name in the profile"));
     expect(warn.mock.calls[0][0]).toContain(join(profile,second(session)));
     expect(existsSync(session)).toBe(false);
 });
@@ -314,7 +321,7 @@ it("moves work of earlier sessions to a second name if the profile has its own b
     const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2),{timeout:5000});
     expect(warn.mock.calls.flat()).toEqual(all.map(({session},n) => expect.stringContaining(
-        `notes-${n}.md of an earlier session could not get its own name, because something else has it. It is kept in ${join(profile,second(session))} `)));
+        `notes-${n}.md of an earlier session did not get its own name in the profile. It is kept in ${join(profile,second(session))} `)));
     for (const [n,{session}] of all.entries()) {
         expect(existsSync(session)).toBe(false);
         expect(readFileSync(join(profile,second(session),`notes-${n}.md`),"utf8")).toBe("only copy");
@@ -375,11 +382,11 @@ it("says that work is still on its way if the end of a session takes too long, a
 /** Every file below a folder with its text, without copies that are not complete. */
 function filesOf(root: string, name = ""): Record<string, string> {
     return Object.assign({},...readdirSync(join(root,name),{withFileTypes:true}).filter(e => !e.name.startsWith(".ccc-keep-") && !e.isSymbolicLink())
-        .map(e => e.isDirectory() ? filesOf(root,join(name,e.name)) : {[join(name,e.name)]:readFileSync(join(root,name,e.name),"utf8")}));
+        .filter(e => e.isDirectory() || e.isFile()).map(e => e.isDirectory() ? filesOf(root,join(name,e.name)) : {[join(name,e.name)]:readFileSync(join(root,name,e.name),"utf8")}));
 }
 
 it("has the source or the finished copy after an interruption at any step", {timeout:110000}, async () => {
-    const work = {"new/deep/a":"a","taken/c":"mine","settings.json":"mine"};
+    const work = {"new/deep/a":"a","taken/c":"mine","settings.json":"mine","tool/notes.md":"of a process"};
     /** Ends the shell after the change with this number. 0: never. Returns how many there were. */
     async function interrupted(at: number) {
         const root = join(home,"step-" + at), container = folderContainer(root), count = join(root,"count");
@@ -391,6 +398,7 @@ it("has the source or the finished copy after an interruption at any step", {tim
             return text.replaceAll(new RegExp(`/bin/${name}(?= )`,"g"),join(root,name));
         },endFolder("claude"));
         for (const [name,text] of Object.entries(work)) { mkdirSync(join(session,name,".."),{recursive:true}); writeFileSync(join(session,name),text); }
+        execFileSync("/usr/bin/mkfifo",[join(session,"tool/control")]);
         writeFileSync(join(session,".credentials.json"),"login");
         mkdirSync(join(profile,"taken"));
         for (const name of ["taken/c","settings.json"]) writeFileSync(join(profile,name),"other");
@@ -405,7 +413,7 @@ it("has the source or the finished copy after an interruption at any step", {tim
         }
         // A later start of another session does the rest.
         await run(retryEarlier);
-        expect(filesOf(profile),`profile at ${at}`).toEqual({"new/deep/a":"a","taken/c":"other",[join(second(session),"taken/c")]:"mine",
+        expect(filesOf(profile),`profile at ${at}`).toEqual({"new/deep/a":"a","taken/c":"other",[join(second(session),"taken/c")]:"mine",[join(second(session),"tool/notes.md")]:"of a process",
             "settings.json":"other","ccc-kept/latest/settings.json":"mine"});
         expect(readdirSync(profile).filter(name => name.startsWith(".")),`incomplete at ${at}`).toEqual([]);
         expect(readdirSync(container.path("/home/ccc")),`home at ${at}`).toEqual([".claude"]);

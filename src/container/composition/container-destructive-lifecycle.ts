@@ -2,7 +2,6 @@ import { createContainerDestructiveLifecycle } from "../application/container-de
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
-import { DEFAULT_PROFILE_NAME } from "../../home-layout.js";
 import type {
     ContainerDestructiveCommandObservation,
     ContainerDestructiveLifecycleOutcome,
@@ -43,7 +42,7 @@ export function createNativeContainerDestructiveLifecycle(
                 return commandObservation(stopped);
             }),
             remove: (id) => inRuntime(() => {
-                rescueWork(runtimeSpawnSync, id, profile ?? DEFAULT_PROFILE_NAME, force);
+                rescueWork(runtimeSpawnSync, id, force);
                 const removed = runtimeSpawnSync(["rm", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
                 return commandObservation(removed);
             }),

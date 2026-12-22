@@ -109,7 +109,7 @@ fs.appendFileSync(process.env.FIXTURE_TRACE,JSON.stringify({kind:'result',guarde
             const options = rows.filter(row => row.kind === "options");
             expect(options.map(row => row.operation)).toEqual(operation === "rm" ? ["stop", "diff", "rm"] : [operation]);
             for (const row of options) {
-                expect(row.timeout).toBe(row.operation === "info" ? 10_000 : 30_000);
+                expect(row.timeout).toBe(row.operation === "info" ? 10_000 : row.operation === "diff" ? 60_000 : 30_000);
                 expect(row.killSignal).toBe("SIGKILL");
                 expect(row.shell).toBe(false);
             }

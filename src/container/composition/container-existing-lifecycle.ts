@@ -2,7 +2,6 @@ import { createContainerExistingLifecycle } from "../application/container-exist
 import { getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
-import { DEFAULT_PROFILE_NAME } from "../../home-layout.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
 
 type NativeLifecyclePorts = "start" | "stop" | "remove" | "reportContractMismatch"
@@ -49,7 +48,7 @@ export function createNativeContainerExistingLifecycle(
         },
         remove: (id) => {
             context.beforeRemove?.();
-            rescueWork(runner.spawnSync, id, context.profile ?? DEFAULT_PROFILE_NAME);
+            rescueWork(runner.spawnSync, id);
             // Ordinary rm refuses removal if an external actor starts the container.
             // Layer and bind-mount cleanup can exceed 30 seconds on Docker Desktop.
             const removed = runner.spawnSync(["rm", id], {

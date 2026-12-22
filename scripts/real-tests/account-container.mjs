@@ -31,10 +31,12 @@ if (child) {
     const containers = [];
     const docker = (...args) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
     const profile = join(home,".ccc/profiles/work/codex");
+    const gemini = join(home,".gemini");
+    mkdirSync(gemini);
     const start = () => {
         const name = "ccc-account-test-" + randomUUID().slice(0,8);
         containers.push(name);
-        docker("run","-d","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","--entrypoint","sleep",image,"600");
+        docker("run","-d","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","-v",gemini + ":/home/ccc/.gemini","--entrypoint","sleep",image,"600");
         return name;
     };
     const inside = (name,script) => docker("exec",name,"sh","-c",script);
@@ -145,14 +147,23 @@ if (child) {
 
         // The container is about to be removed and still has work, also of an account of Antigravity.
         inside(first,`mkdir ${left} /home/ccc/.ccc-mac-one /home/ccc/.ccc-mac-one/conversations; ln -s /home/ccc/.codex/sessions ${left}/sessions; `
-            + `echo last > ${left}/last.md; echo turn > /home/ccc/.ccc-mac-one/conversations/1`);
+            + `echo last > ${left}/last.md; echo turn > /home/ccc/.ccc-mac-one/conversations/1; `
+            // An Antigravity session with a file in its home, and more changed paths than Node reads by default.
+            + `mkdir -p ${left}0/.gemini/antigravity-cli; ln -s /home/ccc/.ccc-mac-one/conversations ${left}0/.gemini/antigravity-cli/conversations; `
+            + `echo report > ${left}0/report.md; mkdir /home/ccc/many; cd /home/ccc/many; seq -f 'file-with-a-long-name-as-in-a-cache-of-packages-%06g' 20000 | xargs touch`);
         docker("stop","-t","0",first);
-        rescueWork(runner().spawnSync,first,"work");
+        const said = [], {error} = console;
+        console.error = line => { said.push(line); };
+        try { rescueWork(runner().spawnSync,first); } finally { console.error = error; }
+        assert.equal(readFileSync(join(gemini,"ccc-kept",id + "0-home/report.md"),"utf8"),"report\n");
+        assert.equal(said.length,2);
+        for (const line of said) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
         assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
         assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
         docker("start",first);
         assert.equal(inside(first,"cat /home/ccc/.gemini/ccc-kept/*/account-one/conversations/1; ls -d /home/ccc/.ccc-* 2>/dev/null || true"),"turn");
-        rescueWork(runner().spawnSync,first,"work");
+        docker("stop","-t","0",first);
+        rescueWork(runner().spawnSync,first);
         console.log("ok a container that is about to be removed gives its work to the profile first");
 
         docker("rm","-f",first);

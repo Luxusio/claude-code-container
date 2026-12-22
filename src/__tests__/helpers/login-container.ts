@@ -23,7 +23,11 @@ export function folderContainer(root: string) {
     };
     const runner = {
         spawn(args: readonly string[], options?: SpawnOptions) { const {file,rest} = command(args); return spawn(file,rest,options ?? {}); },
-        spawnSync(args: readonly string[], options?: SpawnSyncOptions) { const {file,rest} = command(args); return spawnSync(file,rest,options); },
+        spawnSync(args: readonly string[], options?: SpawnSyncOptions) {
+            // This container mounts nothing.
+            if (args[0] === "container") return {status:0,stdout:"[]"};
+            const {file,rest} = command(args); return spawnSync(file,rest,options);
+        },
     } as unknown as BoundNativeRuntimeRunner;
     return {runner,calls,path:here};
 }
