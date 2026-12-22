@@ -196,7 +196,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
     vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
     const projects = nativeProjects(), {id} = projects.open(join(home,"app")).project, agents = coordinator(() => () => {});
     let code: "restart-needed" | "unconfirmed" = "restart-needed";
-    const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
+    const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : method === "opened" ? "owner-unresponsive" : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
     const hosted = {coordinator:agents,port:1,watch:vi.fn()}, sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => hosted,host:async () => hosted});
     const start = () => sessions.start({project:id,environment:"local",runtime:"claude",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     try {

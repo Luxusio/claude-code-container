@@ -35,8 +35,11 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - Only an explicit start opens a shell. Listing, reading and server starts never do.
 - One client may type. A claim gives a new lease, and input from an older lease is refused. Numbered input that is repeated is acknowledged without typing it again.
-- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts and extension versions of that session stay reserved until the list shows whether it runs.
-- Repeating the request of an ended session returns that session. Once it was removed, the answer is `exited`. The owner and the server each remember recent request IDs in memory.
+- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts, folders and extension versions of that session stay reserved until the owner says what became of the start (`opened`).
+  If it opened nothing under that session ID, it refuses the ID from then on, so its answer is final and the same request may start again.
+  If another owner had received the start and is gone, nobody has the terminal, and whether it ran stays unknown.
+  An owner of an earlier version cannot say it. The session is then `unknown` until that owner lists it or ends, or until the user removes it.
+- Repeating the request of an ended session returns that session. Once it was removed, the answer is `exited`. The owner and the server each remember all request IDs in memory as long as they run.
 - Projects of an earlier version are read from its coordinator files with IDs made from the path, and stored when the server starts.
 - An owner of an earlier version removes a session when it is stopped. This stays so until that owner ends.
 - An owner that cannot save its list of sessions tries again every second. Until then a crash of the owner would lose sight of new sessions.

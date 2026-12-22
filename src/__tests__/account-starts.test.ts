@@ -19,27 +19,32 @@ import { createSessions, type Sessions, type StartSession } from "../server/comp
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import type { Hold } from "../terminal/application/hold.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { UnansweredRequest } from "../terminal/domain/session.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
 let invocation: PreparedDocker["invocation"], container: string;
-let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never";
+let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never", suspended: boolean;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
+    if (method === "opened") {
+        if (suspended) throw new UnansweredRequest("owner");
+        const session = open.find(s => s.id === params.id);
+        return {owner:"owner",opened:session !== undefined,...(session ? {session} : {})};
+    }
     if (method !== "start") throw new Error("Unexpected " + method);
     const session = {id:params.id,project:params.project,pid:process.ppid,state:"running",requestId:params.requestId,refs:params.refs,title:params.label + " " + (open.length + 1),args:params.command.args,env:params.command.env};
     if (confirm !== "never") open.push(session);
-    if (confirm !== "yes") throw new TerminalError("unconfirmed","The terminal did not confirm this request.");
+    if (confirm !== "yes") throw new UnansweredRequest("owner");
     return session;
 }} as unknown as OwnerClient;
 const hour = 3600_000;
 
 beforeEach(async () => {
-    home = temporaryHome(); open = []; confirm = "yes"; invocation = {} as never; container = "a".repeat(64);
+    home = temporaryHome(); open = []; confirm = "yes"; suspended = false; invocation = {} as never; container = "a".repeat(64);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     logins = await standinLogins(home,0);
@@ -71,9 +76,10 @@ function start(extra: Partial<StartSession> = {}) {
 
 it("settles the count of a start that nobody confirmed", {timeout:20000}, async () => {
     await connect();
-    confirm = "never";
+    confirm = "never"; suspended = true;
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
     expect(accountsInUse("codex")).toHaveLength(1);
+    suspended = false;
     await vi.waitFor(() => expect(accountsInUse("codex")).toEqual([]),{timeout:12000});
     confirm = "late";
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
@@ -96,8 +102,8 @@ it("settles delegated work in the same way", {timeout:20000}, async () => {
     expect(finish).not.toHaveBeenCalled();
     confirm = "never";
     delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare);
-    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)),{timeout:12000});
-    expect(never).toHaveBeenCalledExactlyOnceWith();
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(false,expect.stringContaining("nothing was started")),{timeout:12000});
+    expect(never).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"undelivered"}));
     expect(opened).toHaveBeenCalledOnce();
 });
 

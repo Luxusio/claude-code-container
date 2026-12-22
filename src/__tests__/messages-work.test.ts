@@ -14,7 +14,7 @@ import { createSessions, type HostedProject } from "../server/composition/sessio
 import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
@@ -312,8 +312,9 @@ it.skipIf(process.platform === "win32")("forgets agents that were lost with the 
 });
 
 it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until the user removes it, and no start that never happened", {timeout:40000}, async () => {
-    let unanswered = false;
+    let unanswered = false, readable = false;
     const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
+        if (method === "opened" && !readable) throw new TerminalError("owner-unresponsive","no answer");
         if (method === "start" && unanswered) throw new TerminalError("unconfirmed","no answer");
         return owner.call(method as "start",params,launch);
     }}) as unknown as OwnerClient);
@@ -329,7 +330,8 @@ it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until th
     unanswered = true;
     const start = s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID()});
     await expect(start).rejects.toMatchObject({code:"unconfirmed"});
-    expect(await listed()).toHaveLength(1);
+    expect(await listed()).toEqual([[expect.any(String),"unknown"]]);
+    readable = true;
     await vi.waitFor(async () => expect(await listed()).toEqual([]),{timeout:15000,interval:200});
     const {session} = await s.service.start(work());
     expect(await s.service.wait(project,session)).toMatchObject({state:"unknown"});
@@ -413,8 +415,12 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
 it.skipIf(process.platform === "win32")("claims no success for a delegated terminal until it is certain that it opened", {timeout:60000}, async () => {
     let answer: "before" | "after" | "given" = "before", readable = true;
     const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
-        if (method === "list" && !readable) throw new TerminalError("unconfirmed","no answer");
-        if (method === "start" && answer === "before") throw new TerminalError("unconfirmed","no answer");
+        if ((method === "list" && answer === "after" || method === "opened") && !readable) throw new TerminalError("unconfirmed","no answer");
+        if (method === "start" && answer === "before") {
+            await owner.call("list",{project},true);
+            readable = false;
+            throw new UnansweredRequest((await owner.current())!.id);
+        }
         const value = await owner.call(method as "start",params,launch);
         if (method === "start" && answer === "after") {
             readable = false;
@@ -426,12 +432,13 @@ it.skipIf(process.platform === "win32")("claims no success for a delegated termi
     registry.placed(parent,{checkout});
     const child = () => registry.list().find(x => x.parent === parent);
     const ask = (task: string, request: string = randomUUID()) => ({provider:"codex",task,mode:"terminal" as const,request});
-    // Nothing was opened, and only the list can tell.
+    // Nothing was opened, and only the terminal owner can tell.
     const first = ask("hold a");
     await expect(registry.delegate(parent,first)).rejects.toMatchObject({code:"unconfirmed"});
     await expect(registry.delegate(parent,first)).rejects.toMatchObject({code:"uncertain"});
     expect(child()).toMatchObject({unconfirmed:true});
     expect((await s.sessions.list(project)).sessions.find(x => x.id === child()!.id)).toMatchObject({source:"external",state:"unknown"});
+    readable = true;
     // Certain now, so the same request may try again.
     await vi.waitFor(() => expect(child()).toBeUndefined(),{timeout:9000});
     expect(runs()).toHaveLength(0);

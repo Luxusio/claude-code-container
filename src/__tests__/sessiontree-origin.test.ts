@@ -206,7 +206,7 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
 
 it("repeats a start only for an earlier owner that refused the new fields, and leaves every other failure as it is", async () => {
     const refs = {checkouts:[],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"}, without = vi.fn();
-    const request = (more: object = {}) => ({project,client:"c",refs:{...refs,...more}}) as unknown as Start;
+    const request = (more: object = {}) => ({project,id:"s",client:"c",refs:{...refs,...more}}) as unknown as Start;
     const opened = vi.fn(), never = vi.fn();
     const send = (used: unknown, params: Start) => Hold.during(async hold => {
         hold.take({opened,never});
@@ -214,7 +214,7 @@ it("repeats a start only for an earlier owner that refused the new fields, and l
     });
     const failing = (error: Error) => vi.fn(async (method: string) => {
         // Whether it was opened after all is not the question here.
-        if (method === "list") throw new TerminalError("closing","");
+        if (method === "opened") throw new TerminalError("closing","");
         throw error;
     });
     const refused = new TerminalError("bad-request","unrecognized key");

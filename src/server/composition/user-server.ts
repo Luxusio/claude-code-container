@@ -7,7 +7,7 @@ import { namesFromPrompt } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
-import { ownerClient } from "../../terminal/adapters/owner-client.js";
+import { fateOfStart, ownerClient } from "../../terminal/adapters/owner-client.js";
 import { serverProcess } from "../../system/adapters/installation.js";
 import { replaceServer } from "../../system/adapters/supervisor.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -83,7 +83,9 @@ async function become(entry: string, folder?: string) {
         for (const s of agents.registry.saved()) if (s.phase === "open") {
             const terminal = external.get(s.id);
             // The server ended before this one opened. Whoever asked repeats the request. Delegated ones stay, because an agent would otherwise start them twice.
-            if (!external.has(s.id) && !s.request && present && !present.has(s.id)) agents.close(s.id,"never");
+            const missing = !external.has(s.id) && !s.request && present && !present.has(s.id);
+            const fate = missing ? await fateOfStart(owner,{project,id:s.id}).catch(() => undefined) : undefined;
+            if (fate && fate.kind !== "opened") agents.close(s.id,"never");
             else if (!external.has(s.id)) watch(s.id);
             else if (terminal && survivor(terminal) === "gone") agents.close(s.id);
         }

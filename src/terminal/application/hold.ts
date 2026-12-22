@@ -1,16 +1,35 @@
+import { TerminalError } from "../domain/session.js";
 import type { TerminalSummary } from "./sessions.js";
+
+/** What became of a start that nobody confirmed. `never`: for certain, also later.
+ *  `gone`: nobody has its terminal. Whether it was open for a while is not known. */
+export type Fate = {kind: "opened"; session: TerminalSummary} | {kind: "never"} | {kind: "gone"};
 
 /** What happens to something that a start has taken: an account, a folder, a place in a list. */
 export interface Taken {
-    /** Nobody confirmed the start. One of the other two follows as soon as it is certain. */
+    /** Nobody confirmed the start. One of the last three follows as soon as it is certain. */
     unclear?(): void;
+    /** The terminal owner is of an earlier version and cannot say what happened. The rest may follow much later, so nobody should wait for it. */
+    unknown?(): void;
     opened?(session: TerminalSummary): void;
-    /** `reason` is missing if only the list showed that nothing was opened. */
-    never?(reason?: unknown): void;
+    /** Nothing was opened, and this start opens nothing any more. */
+    never?(reason: unknown): void;
+    /** See `Fate`. Missing: the same as `never`. */
+    gone?(): void;
 }
+export interface Handover {
+    id: string;
+    open(): Promise<TerminalSummary>;
+    /** Whether it may have been opened although `open` failed like this. */
+    unclear(error: unknown): boolean;
+    /** Finds out later what became of it. Never resolves if this server ends before that: the next one looks itself. */
+    settle(error: unknown, unknown: () => void): Promise<Fate>;
+}
+const notStarted = () => new TerminalError("undelivered","The terminal owner did not get this request, so nothing was started.");
+const lostTrack = () => new TerminalError("unconfirmed","CCC cannot tell whether this was started.");
 
-/** Everything a start has taken before its process exists. It ends exactly once, in one of two ways, and nobody can end it by hand:
- *  if the preparation fails, all of it is given back. From `hand` on only the answer of the owner decides, and without an answer its list. */
+/** Everything a start has taken before its process exists. It ends exactly once, and nobody can end it by hand:
+ *  if the preparation fails, all of it is given back. From `hand` on only the terminal owner decides. */
 export class Hold {
     private readonly all: Taken[] = [];
     private phase: "taking" | "handed" | "over" = "taking";
@@ -37,9 +56,14 @@ export class Hold {
         catch (error) { reason = error; throw error; }
         finally { if (hold.phase === "taking") hold.end(taken => taken.never?.(reason)); }
     }
-    /** `settle` finds out later what became of an unclear start. It never resolves if this server ends before that: the next one looks itself. */
-    static async hand(hold: Hold, open: () => Promise<TerminalSummary>, unclear: (error: unknown) => boolean,
-        settle: () => Promise<TerminalSummary | undefined>) {
+    private finish(fate: Fate) {
+        this.end(taken => {
+            if (fate.kind === "opened") return taken.opened?.(fate.session);
+            if (fate.kind === "gone" && taken.gone) return taken.gone();
+            taken.never?.(fate.kind === "gone" ? lostTrack() : notStarted());
+        });
+    }
+    static async hand(hold: Hold, {id,open,unclear,settle}: Handover) {
         if (hold.phase !== "taking") throw new Error("This was already sent.");
         hold.phase = "handed";
         let session: TerminalSummary;
@@ -48,11 +72,13 @@ export class Hold {
             if (!unclear(error)) hold.end(taken => taken.never?.(error));
             else {
                 hold.each(taken => taken.unclear?.());
-                void settle().then(found => hold.end(taken => found ? taken.opened?.(found) : taken.never?.()));
+                void settle(error,() => hold.each(taken => taken.unknown?.())).then(fate => hold.finish(fate));
             }
             throw error;
         }
-        hold.end(taken => taken.opened?.(session));
+        // An unconfirmed attempt of the same request was first. What this one has taken belongs to no session.
+        if (session.id !== id) hold.end(taken => taken.never?.(new TerminalError("conflict","An earlier attempt of this request opened the session.")));
+        else hold.end(taken => taken.opened?.(session));
         return session;
     }
 }

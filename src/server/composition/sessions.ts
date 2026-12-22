@@ -150,10 +150,6 @@ export function createSessions(ports: SessionPorts) {
     const holdFolder = (path: string) => keepOut(start => start.folders.some(folder => inside(path,folder)));
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
     const answered = new Set<string>();
-    function remember(requestId: string) {
-        answered.add(requestId);
-        if (answered.size > 1024) answered.delete(answered.values().next().value!);
-    }
     const conversationsOf = (all: {id: string}[]) => ports.accounts?.()?.conversationsOf?.(all.map(s => s.id)) ?? new Map<string,string>();
     /** Conversations that starts have taken and no list shows yet. */
     const opening = new Set<{request: string; conversation: string}>();
@@ -249,7 +245,9 @@ export function createSessions(ports: SessionPorts) {
             const unlisted = error instanceof TerminalError && (error.code === "not-found" || error.code === "owner-absent");
             // The owner has no such terminal, but the list still shows its agent.
             const agent = registry?.list().find(a => a.id === request.id);
-            if (!unlisted || !agent || active(agent)) throw error;
+            if (!unlisted || !agent || (active(agent) && !agent.unconfirmed)) throw error;
+            // Nobody can tell whether it ever opened. The user decided not to wait for that.
+            if (agent.unconfirmed) ports.hosted(request.project)?.coordinator.close(agent.id,"unknown");
         }
         registry?.remove(request.id);
     }
@@ -291,7 +289,7 @@ export function createSessions(ports: SessionPorts) {
         return Hold.during(async taking => {
             reserve(taking,project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
             taking.take({opened(session) {
-                remember(request.requestId);
+                answered.add(request.requestId);
                 ports.started?.(session);
             }});
             return openIn(request,{project,checkout,cwd,others},taking);
@@ -361,6 +359,10 @@ export function createSessions(ports: SessionPorts) {
                 host.watch(id);
             },
             never:() => host.coordinator.close(id,"never"),
+            gone() {
+                registry.over(id);
+                host.coordinator.close(id,"unknown");
+            },
         });
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
         const container = command.env[preparedContainerVariable];
@@ -397,7 +399,7 @@ export function createSessions(ports: SessionPorts) {
                     await protect(session);
                     return session;
                 }
-                remember(request.requestId);
+                answered.add(request.requestId);
                 const r = earlier.refs;
                 if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== sessionProfile(request) || r.folder !== request.folder
                     || (r.forkOf !== undefined && r.forkOf !== request.forkOf)

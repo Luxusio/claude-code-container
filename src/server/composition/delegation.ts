@@ -72,13 +72,11 @@ export function delegation(ports: DelegationPorts) {
                     observe(project,session,provider);
                     beginning?.done();
                 },never(reason) {
-                    // Without a reason: nobody confirmed the start, and the owner does not list it.
-                    if (reason === undefined) return agents.registry.over(session);
                     if (!beginning) return;
                     // Nothing was started, so nothing is recorded and the same request may try again.
                     agents.close(session,"never");
                     beginning.fail(reason as Error);
-                }});
+                },gone:() => agents.registry.over(session)});
                 const {inherited,...at} = await place(project,parent,wanted,work);
                 ports.sessions().reserve(hold,project,[at.checkout.id,...at.others.map(o => o.checkout.id)],at.folder);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
