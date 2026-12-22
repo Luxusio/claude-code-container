@@ -144,4 +144,14 @@ sandbox(async t => {
         assert.equal(await widget.locator("#note").inputValue(),"typed");
     }
     console.log("PASS widgets keep their pages in another order");
+
+    // Another window changes the arrangement while this one shows a page. Every panel has its size when the user returns.
+    const layout = await saved();
+    const below = {split:"column",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]};
+    await server.api("dashboardSave",{kind:"layout",id:layout.doc.id,base:layout.revision,doc:{...layout.doc,root:below}});
+    await t.delay(1000);
+    await l(".tree .session").first().click();
+    for (const part of [center + " .stage",'[data-panel="test.kit/board"] iframe'])
+        await t.until(async () => ((await l(part).boundingBox())?.width ?? 0) > 100,part + " in view");
+    console.log("PASS panels are in view after their arrangement changed behind a page");
 });
