@@ -15,9 +15,10 @@ const rounds = Number(process.argv[2] ?? 8);
 assert(Number.isInteger(rounds) && rounds >= 4,"rounds: a whole number from 4");
 const only = process.argv[3]?.split(",");
 const probe = pathToFileURL(join(import.meta.dirname,"fixtures/endurance-probe.mjs")).href;
-/** Growth per round that is no leak: noise of the garbage collection and of what is kept up to a limit. */
+/** Growth per round that is no leak: noise of the garbage collection and of what is kept up to a limit. The heap of the page
+ *  fills for about 20 rounds and then stays. Its nodes and listeners show a leak sooner. */
 const allowed = {fds:0.2,children:0.1,ptys:0.1,timers:0.2,handles:0.2,listeners:0.1,functions:20,promises:10,heap:60e3,external:30e3,
-    files:0.2,bytes:3000,pageHeap:100e3,pageNodes:10,pageListeners:5,pageIntervals:0.1};
+    files:0.2,bytes:3000,pageHeap:200e3,pageNodes:10,pageListeners:5,pageIntervals:0.1};
 const standIn = `const args=process.argv.slice(2),name=require("node:path").basename(process.argv[1]);
 if(args.includes("-p")||args[0]==="exec"){const text="done";
 console.log(JSON.stringify(name==="claude"?{type:"result",result:text}:name==="codex"?{type:"item.completed",item:{type:"agent_message",text}}:{response:text}))}
@@ -135,7 +136,11 @@ await sandbox(async t => {
         async extension() {
             const next = `1.0.${++version}`;
             publish(next);
-            await t.until(async () => { const e = await current(); return e.versions.find(v => v.revision === e.active)?.version === next; },"the new version runs");
+            await t.until(async () => { const e = await current(); return e.versions.find(v => v.revision === e.active)?.version === next; },"the new version runs").catch(async error => {
+                const {state,problem,waiting,active,versions} = await current();
+                const seen = versions.slice(0,3).map(v => v.version + (v.revision === active ? " active" : ""));
+                throw new Error(error.message + " " + JSON.stringify({next,state,problem:problem?.code,waiting:!!waiting,seen}),{cause:error});
+            });
             for (const enabled of [false,true]) await api("extensionEnable",{extension,enabled});
         },
         async panels() {
@@ -168,6 +173,9 @@ await sandbox(async t => {
             catch (error) { throw new Error(name + ": " + error.message,{cause:error}); }
             times[name] = (times[name] ?? 0) + performance.now() - from;
         }
+        // macOS has 511 terminal devices for all programs together. A leak must not take them from the user.
+        const {ptys} = descriptors(Number(readFileSync(join(t.home,"probe-owner.pid"),"utf8")));
+        assert(ptys < 150,"the terminal owner holds " + ptys + " terminal devices");
     };
 
     const asked = {server:0,owner:0};
