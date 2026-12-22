@@ -82,7 +82,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-A failure inside a panel or dialog: `failure(app, error, {again, check, scope})` of `web/app/failure.ts`. Its next step closes the dialog and opens the place that `scope` is about. `form` and `dialog` take `back` for what gets the focus at the end. `web/app/dialogs.ts` is only a bridge to `web/ui` for the side bar and the session view; remove it with the last of them.
+A failure inside a panel or dialog: `failure(app, error, {again, check, scope})` of `web/app/failure.ts`. Its next step closes the dialog and opens the place that `scope` is about. `form` and `dialog` take `back` for what gets the focus at the end. `web/app/dialogs.ts` is only a bridge to `web/ui` for the side bar, the session view and the file list; remove it with the last of them.
 
 The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `confirm` and `form` follow right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
 

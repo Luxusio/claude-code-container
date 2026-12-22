@@ -8,8 +8,8 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `projectOpen` | `path` | The project of this folder, created if needed |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
-| `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `origin?`, `pinned?`, `agent?`, `activity?`, `resumable?` |
-| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, account?, resumeOf?, forkOf?, signIn?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. |
+| `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?`, `resumable?` |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client, open?` | `lease`. With `open`, the open tabs of the asking browser, it answers `not-owner` unless the holder is none of them and was silent for 20 seconds. |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
@@ -21,6 +21,8 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `sessionPin` | `project, session, pinned` | Lists a session of an agent like one of the user, see [the session tree](../ui/DESIGN__session-tree.md) |
 | `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
+
+`sessionStart` also takes `account?` (a connected account, otherwise the profile chooses), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
 
 `resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. Sessions from before this record are tried as before.
 
