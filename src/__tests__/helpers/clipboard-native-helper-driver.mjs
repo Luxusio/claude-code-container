@@ -127,8 +127,9 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         if (ready.failure) throw new Error(ready.failure);
         fact.ready = ready;
         if (compilerCases) {
+            // Usually two seconds. The first use after a while on a busy computer took more than fifteen.
             await eventually(() => events().some(event => event.kind === "compiler" && event.event === "close"),
-                15000, "Real compiler completion was not observed");
+                60_000, "Real compiler completion was not observed");
             // Compiler close listeners run synchronously; observe the product's
             // publication/cleanup effect, not just the probe's preceding log.
             if (kind === "safe-missing-helper") {
