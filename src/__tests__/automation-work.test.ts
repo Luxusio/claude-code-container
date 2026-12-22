@@ -41,3 +41,18 @@ it("a new rule is unsaved until the server has it", () => {
     answered(w,rule(),content(w));
     expect(edited(w)).toBe(false);
 });
+
+it("names every output format that gets lost, in the order of the steps", () => {
+    const steps = ["one","two","three"].map(id => ({id,type:"code",input:{}}));
+    const w = begin({rule:rule(),name:"규칙",draft:{...blank(),steps}});
+    w.formats.set(w.draft.steps[2],"{");
+    w.formats.set(w.draft.steps[0],"{");
+    expect(leftBehind(w,"code")).toContain("단계 one, three의 출력 형식");
+    expect(unreadIn(w)).toContain("단계 one, three의 출력 형식");
+});
+
+it("hands the example, the project and the secret on to the same rule, and to no other one", () => {
+    const w = {...begin({rule:rule(),name:"규칙",draft:blank()}),sample:"1",startIn:"p",secret:{text:"s",shown:true}};
+    expect(begin({rule:rule(),name:"규칙",draft:blank()},w)).toMatchObject({sample:"1",startIn:"p",secret:{text:"s"}});
+    expect(begin({name:"새 자동화",draft:blank()}).secret).toBeUndefined();
+});

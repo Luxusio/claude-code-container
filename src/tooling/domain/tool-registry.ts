@@ -71,16 +71,16 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
             installCommand: "curl -fsSL https://claude.ai/install.sh | bash",
         },
         {
-            name: "agy",
-            displayName: "Antigravity CLI",
-            binary: "agy",
-            defaultFlags: [],
+            name: "gemini",
+            displayName: "Gemini CLI",
+            binary: "gemini",
+            defaultFlags: ["--yolo"],
             credentialMounts: [
                 { hostDir: ".gemini", containerDir: "/home/ccc/.gemini" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["agy", "update"],
-            installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin",
+            updateCommand: ["gemini", "update"],
+            installCommand: "npm install -g @google/gemini-cli",
         },
         {
             name: "codex",
@@ -114,6 +114,18 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
             updateCommand: ["opencode", "update"],
             installCommand: "npm install -g opencode-ai",
         },
+        {
+            name: "agy",
+            displayName: "Antigravity CLI",
+            binary: "agy",
+            defaultFlags: [],
+            credentialMounts: [
+                { hostDir: ".gemini", containerDir: "/home/ccc/.gemini" },
+            ],
+            needsNodeRuntime: false,
+            updateCommand: ["agy", "update"],
+            installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin",
+        },
     ];
 }
 
@@ -125,8 +137,10 @@ export function findDefaultTool(catalog: ToolDefinition[]): ToolDefinition | und
     return catalog.find((t) => t.name === "claude");
 }
 
+/** Each container folder once: Gemini and Antigravity share theirs, and Docker refuses the same target twice. */
 export function getAllCredentialMounts(catalog: ToolDefinition[]): CredentialMount[] {
-    return catalog.flatMap((t) => t.credentialMounts);
+    const seen = new Set<string>();
+    return catalog.flatMap((t) => t.credentialMounts).filter(({containerDir}) => !seen.has(containerDir) && seen.add(containerDir));
 }
 
 export function getNpmTools(catalog: ToolDefinition[]): Array<{ cmd: string; pkg: string }> {

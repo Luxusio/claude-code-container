@@ -5,6 +5,12 @@ import { profileCodexDir } from "../../home-layout.js";
 import { profileOf, unusedSources, withoutProfile } from "../domain/index.js";
 import { connectionStore, copiedStore } from "./store.js";
 
+/** Throws if the state that a removal must change cannot be read. Ask before the folder of the profile is deleted. */
+export function checkForgettable() {
+    connectionStore.read();
+    copiedStore.read();
+}
+
 /** Drops what CCC keeps about a profile outside its folder. A later profile of that name must not inherit it. */
 export function forgetProfile(name: string) {
     forgetLogin(name);

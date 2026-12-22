@@ -457,7 +457,8 @@ and join/restart remains pending; portable tests alone do not certify those path
 Use `ccc agy` or `ccc antigravity`. Run `ccc agy login` for interactive sign-in.
 CCC installs Google's native CLI on first use and retains the existing
 `~/.gemini` mount because Antigravity keeps data under `~/.gemini/antigravity-cli`.
-A saved Gemini preference resolves to agy. Use `ccc --default agy` to save it explicitly.
+`ccc gemini` still runs Gemini CLI, and both tools use the same `~/.gemini`. Use
+`ccc --default agy` to make Antigravity the default tool.
 
 ## CCC Web
 
@@ -581,7 +582,7 @@ Each workspace has its own container and can run simultaneously.
 SSH keys and agent are auto-mounted from host. No setup required.
 
 Every local container invocation mounts the registered credential directories
-for all supported coding tools (Claude, Codex, Gemini, and OpenCode), regardless
+for all supported coding tools (Claude, Codex, Gemini, Antigravity and OpenCode), regardless
 of which tool or shell command starts the container.
 
 ```bash
