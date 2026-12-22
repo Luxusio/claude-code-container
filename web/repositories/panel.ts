@@ -137,9 +137,9 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     const left = (project?: string) => disposed || scope.project !== project || !visible && !document.hidden;
     /** `about` names what it changes, for a user who is somewhere else at the end. */
     function change(about: string, text: string, run: (send: Send) => Promise<Outcome>, options?: Work) {
-        const {project} = scope, done = (outcome: Outcome) => typeof outcome === "object" ? outcome.content : outcome;
+        const {project} = scope, here = () => scope.project === project, done = (outcome: Outcome) => typeof outcome === "object" ? outcome.content : outcome;
         return work(text,async (hold,latest) => {
-            const {value} = await app.change({about,of:{project},shown:latest,done,run:send => hold(() => run(send))});
+            const {value} = await app.change({about,of:{project},shown:() => here() && latest(),done,run:send => hold(() => run(send))});
             return value;
         },options);
     }
