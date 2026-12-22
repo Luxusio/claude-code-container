@@ -368,7 +368,10 @@ sandbox(async t => {
     // The pointer is still on the button that the save has blocked. Its look is that of any blocked button.
     assert.equal(await save.getAttribute("aria-disabled"),"true");
     assert.equal(await save.evaluate(b => b.matches(":hover")),true);
-    assert.equal(await save.evaluate(b => getComputedStyle(b).backgroundColor),"rgba(0, 0, 0, 0)");
+    const color = () => save.evaluate(b => getComputedStyle(b).backgroundColor), under = await color();
+    await page.mouse.move(0,0);
+    assert.equal(await save.evaluate(b => b.matches(":hover")),false);
+    assert.equal(under,await color());
 
     // A look at the disk is on its way while the user saves. Its late answer says nothing about the time after the save.
     const overlap = async (words, {answer, after}) => {

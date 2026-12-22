@@ -352,7 +352,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
     // A notice has a heading and a sentence.
-    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
+    await l('[data-panel="git"]').getByText(/요청을 보내지 못했습니다/).first().waitFor();
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
@@ -381,7 +381,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
     // Panels that could not be read come back without a click.
-    await l('[data-panel="git"]').getByText(/연결되어 있지 않습니다/).first().waitFor({state:"detached"});
+    await l('[data-panel="git"]').getByText(/요청을 보내지 못했습니다/).first().waitFor({state:"detached"});
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path]').first().waitFor();
     assert.equal(page.url().split("#")[0],server.url);

@@ -255,7 +255,7 @@ sandbox(async t => {
         }
         const told = text => late.locator(".ui-toast .ui-notice").getByText(text).waitFor();
         await off(late).click();
-        await told(/서버에 연결되어 있지 않습니다/);
+        await told(/요청을 보내지 못했습니다/);
         server = await t.serve(t.home);
         await late.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
         // The browser does not ask again for a file that was missing. The button still answers.
