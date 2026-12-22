@@ -80,15 +80,16 @@ export class History {
         const words = this.search.value.trim();
         if (words.length < 2) return this.show("graph");
         this.git.showTab("graph");
+        // The user may go on to something else.
+        const wanted = () => this.git.main.dataset.tab === "graph";
         return this.git.attempt("search",async () => {
             const {commits} = await this.git.folder.read<{commits: Found[]}>("gitSearch",{words});
-            // The user went on to something else.
-            if (this.git.main.dataset.tab !== "graph") return;
+            if (!wanted()) return;
             if (commits.length === 1) return void this.locate(commits[0].sha);
             if (!commits.length) return this.git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
             this.git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
                 ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})));
-        });
+        },{wanted});
     }
     async locate(sha: string) {
         this.show("graph");

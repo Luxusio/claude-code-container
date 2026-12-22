@@ -74,7 +74,7 @@ sandbox(async t => {
         await choose(first);
         await page.locator('[data-tool="git"]').click();
         await panel.locator(".git-bar").waitFor();
-        return {context,page,panel,sent,show,tab,sheet:page.locator(".git-sheet"),notice:panel.locator(".git-notice"),
+        return {context,page,panel,sent,choose,show,tab,sheet:page.locator(".git-sheet"),notice:panel.locator(".git-notice"),
             button:name => panel.getByRole("button",{name,exact:true}),
             row:name => panel.locator(".git-work .git-row",{hasText:name}),
             subject:name => panel.locator(".git-graph .subject",{hasText:name}),
@@ -203,6 +203,133 @@ sandbox(async t => {
             await v.tab("기록");
             await v.subject("first of one").waitFor({timeout:15000});
             await t.until(async () => await v.button("Push").getAttribute("aria-description") !== "브랜치를 아직 읽지 못했습니다.","branches");
+        },
+        async "a file, a commit and the rows of the history that were cut off are read when the panel is shown"() {
+            const {git,put} = one, answers = {}, v = await open(answers);
+            git("commit","-q","--allow-empty","-m","cut off");
+            put("a.txt","cut off\n" + lines.join("\n") + "\n");
+            /** Hides the panel while `action` is on its way. Afterwards nothing is held any more. */
+            const cut = async (action, begin, only = () => true) => {
+                const gate = holding();
+                answers[action] = (route, body) => only(body) ? gate.answer(route) : route.continue();
+                await begin();
+                await t.until(() => gate.waiting,action + " on its way");
+                await t.hidden(v.page,true);
+                await t.delay(300);
+                delete answers[action];
+                gate.go();
+                await t.hidden(v.page,false);
+            };
+            await cut("gitDiff",() => v.row("a.txt").click());
+            await v.panel.locator(".git-code .plus",{hasText:"cut off"}).first().waitFor({timeout:15000});
+            await v.tab("기록");
+            await v.subject("cut off").waitFor();
+            await cut("gitCommitDetail",() => v.subject("cut off").click());
+            await v.panel.locator(".git-detail",{hasText:"cut off"}).waitFor({timeout:15000});
+            await v.panel.getByRole("button",{name:"커밋 상세 닫기"}).click();
+            // A page of the graph, not the request that opens it.
+            await cut("gitGraph",() => v.button("현재 브랜치만").click(),body => !!body.graph);
+            await v.subject("cut off").waitFor({timeout:15000});
+            // What nobody waits for any more is not read again.
+            const before = v.count("gitCommitDetail");
+            await cut("gitCommitDetail",async () => {
+                await v.subject("cut off").click();
+                await t.until(() => v.count("gitCommitDetail") > before,"asked");
+                await v.panel.locator(".git-graph .changes").click();
+            });
+            await t.delay(4000);
+            assert.equal(v.count("gitCommitDetail"),before + 1);
+            git("reset","-q","--hard");
+        },
+        async "trying again repeats the last reading, not an earlier one"() {
+            const {git} = one, fault = breaking(), answers = {gitCommitDetail:fault.answer};
+            for (const name of ["earlier pick","later pick"]) git("commit","-q","--allow-empty","-m",name);
+            const later = git("rev-parse","HEAD"), v = await open(answers), again = v.notice.getByRole("button",{name:"다시 시도"});
+            const answered = async (action, begin) => {
+                const answer = v.page.waitForResponse(r => r.request().postDataJSON()?.action === action);
+                await begin();
+                await answer;
+                await t.delay(200);
+            };
+            await v.tab("기록");
+            await answered("gitCommitDetail",() => v.subject("earlier pick").click());
+            await again.waitFor();
+            await answered("gitCommitDetail",() => v.subject("later pick").click());
+            fault.broken = false;
+            await again.click();
+            await v.panel.locator(".git-detail",{hasText:"later pick"}).waitFor({timeout:5000});
+            assert.equal(v.sent.filter(b => b.action === "gitCommitDetail").at(-1).commit,later);
+            await v.notice.waitFor({state:"hidden"});
+            // The same while the later one is still on its way.
+            fault.broken = true;
+            await answered("gitCommitDetail",() => v.subject("earlier pick").click());
+            await again.waitFor();
+            const gate = holding();
+            answers.gitCommitDetail = gate.answer;
+            await v.subject("later pick").click();
+            await t.until(() => gate.waiting,"held");
+            await again.click();
+            await t.until(() => gate.waiting > 1,"asked again");
+            assert.equal(v.sent.filter(b => b.action === "gitCommitDetail").at(-1).commit,later);
+            gate.go();
+            await v.panel.locator(".git-detail",{hasText:"later pick"}).waitFor();
+            const search = breaking(), field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});
+            answers.gitSearch = search.answer;
+            for (const words of ["earlier pick","later pick"]) {
+                await field.fill(words);
+                await answered("gitSearch",() => field.press("Enter"));
+                await again.waitFor();
+            }
+            search.broken = false;
+            await answered("gitSearch",() => again.click());
+            assert.equal(v.sent.filter(b => b.action === "gitSearch").at(-1).words,"later pick");
+        },
+        async "nobody hears of the failure of a commit that was left"() {
+            const {git} = one, answers = {};
+            git("commit","-q","--allow-empty","-m","left behind");
+            const v = await open(answers);
+            await v.tab("기록");
+            let release, waiting = false;
+            const opened = new Promise(done => { release = done; });
+            answers.gitCommitDetail = async route => {
+                waiting = true;
+                await opened;
+                await fail(route);
+            };
+            await v.subject("left behind").click();
+            await t.until(() => waiting,"held");
+            await v.panel.locator(".git-graph .changes").click();
+            const answer = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitCommitDetail");
+            release();
+            await answer;
+            await t.delay(500);
+            assert(!await v.notice.isVisible());
+        },
+        async "a message typed before the folder is known stays with its project"() {
+            for (const held of ["gitRepositories","gitStatus"]) for (const next of ["p:" + id("two"),"s:" + sessions.two.id]) {
+                const gate = holding(), answers = {[held]:(route, body) => body.project === id("one") ? gate.answer(route) : route.continue()};
+                const v = await open(answers,"p:" + id("one")), field = v.panel.locator(".git-commit textarea"), name = held + " " + next.slice(0,1);
+                const known = project => v.panel.locator(".git-bar select option",{hasText:project + " —"}).first().waitFor({state:"attached"});
+                await t.until(() => gate.waiting,"held");
+                await field.fill("message for one");
+                await v.choose(next);
+                await known("two");
+                await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
+                await t.delay(300);
+                assert.equal(await field.inputValue(),"",name);
+                await field.fill("message for two");
+                delete answers[held];
+                gate.go();
+                await v.choose("p:" + id("one"));
+                await known("one");
+                await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
+                await t.delay(300);
+                assert.equal(await field.inputValue(),"message for one",name);
+                await v.choose(next);
+                await known("two");
+                await t.until(async () => await field.inputValue() === "message for two",name + ": the draft of the other one");
+                await v.context.close();
+            }
         },
         async "a message typed before the first state stays"() {
             const gate = holding(), v = await open({gitStatus:gate.answer},"p:" + id("one")), field = v.panel.locator(".git-commit textarea");

@@ -124,3 +124,16 @@ it("keeps the notice of a failed reading until that was read, and offers to read
     message.fail(broken(),{about:"branches",again,repeat:true});
     expect(root.hidden).toBe(false);
 });
+
+it("repeats the latest reading of a kind, not the one whose failure is shown", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), first = vi.fn(), second = vi.fn(), other = vi.fn();
+    const press = () => root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    message.fail(broken(),{about:"commit",again:first});
+    message.reads("search",other);
+    message.reads("commit",second);
+    press();
+    // It fails in the same way, and the notice stays as it is.
+    message.fail(broken(),{about:"commit",again:second});
+    press();
+    expect([first.mock.calls.length,second.mock.calls.length,other.mock.calls.length]).toEqual([0,2,0]);
+});

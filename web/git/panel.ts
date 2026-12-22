@@ -44,6 +44,8 @@ class GitPanel implements Panel, Git {
     private readonly stopEvents: () => void;
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
+    /** Readings that hiding the panel cut off. */
+    private cut: {current(): boolean; again(): unknown}[] = [];
 
     private readonly folders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
     private readonly branch = button("",() => this.branchMenu(),{icon:"git"});
@@ -54,14 +56,21 @@ class GitPanel implements Panel, Git {
 
     constructor(private readonly root: HTMLElement, readonly app: App, scope: Scope) {
         this.folder = new Folder(app,scope,{
-            draw:() => this.drawBar(),
+            draw:() => {
+                this.drawBar();
+                this.commit.draw();
+            },
             status:(before,own) => this.follow(before,own),
             references:() => {
                 this.branches.draw();
                 this.history.drawStashes();
                 this.drawBar();
             },
-            same:() => this.look(false),
+            same:() => {
+                const reading = this.look(false);
+                this.resume();
+                return reading;
+            },
             readable:() => this.message.done("state"),
             failed:error => this.message.fail(error,{about:"state",again:() => this.folder.poll()}),
             attempt:(about,work,options) => this.attempt(about,work,options),
@@ -100,20 +109,29 @@ class GitPanel implements Panel, Git {
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
-    attempt: Git["attempt"] = async (about,work,{again = () => this.attempt(about,work),wanted = () => true,repeat} = {}) => {
-        const here = this.folder.here(), turn = (this.turns.get(about) ?? 0) + 1;
+    attempt: Git["attempt"] = async (about,work,{again,wanted = () => true,repeat} = {}) => {
+        const here = this.folder.here(), {signal} = this.folder, turn = (this.turns.get(about) ?? 0) + 1;
         this.turns.set(about,turn);
         // The same thing may have been asked for again. Then only the later answer counts.
         const current = () => here() && wanted() && this.turns.get(about) === turn;
+        const repeated = again ?? (() => this.attempt(about,work,{wanted}));
+        if (!repeat) this.message.reads(about,repeated);
         try {
             await work();
             if (current()) this.message.done(about);
             return true;
         } catch (error) {
-            if (current()) this.message.fail(error,{about,again,repeat});
+            if (signal.aborted) this.cut.push({current,again:repeated});
+            else if (current()) this.message.fail(error,{about,again:repeated,repeat});
             return false;
         }
     };
+    /** Reads what was cut off, unless it was read since or nobody wants it any more. The new state is known by now. */
+    private resume() {
+        const {cut} = this;
+        this.cut = [];
+        for (const {current,again} of cut) if (current()) void again();
+    }
     async run(request: Request, seen: Record<string,string>, done?: string) {
         try {
             this.report(await this.folder.write(request,seen),done);
@@ -171,6 +189,7 @@ class GitPanel implements Panel, Git {
         folder.scope = scope;
         if (same) {
             if (scope.session !== session) this.history.resetPoints();
+            this.commit.draw();
             return this.drawBar();
         }
         this.leave(scope.checkout);
@@ -202,12 +221,14 @@ class GitPanel implements Panel, Git {
         this.changes.keep(next.changes);
         this.draw();
         this.history.graph.setChanges(this.folder.changes);
-        await Promise.all([
+        const reading = Promise.all([
             this.look(before?.refs !== next.refs),
             this.compare.follow(before,next,own),
             // Whether it exists is asked again after the next change.
             this.commit.recall().catch(() => undefined),
         ]);
+        this.resume();
+        await reading;
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
     private look(moved: boolean) {

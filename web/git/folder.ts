@@ -49,6 +49,8 @@ export class Folder {
         const mine = this.generation;
         return () => mine === this.generation;
     }
+    /** Aborted as soon as the panel is hidden or shows another folder. */
+    get signal() { return this.reads.signal; }
     get busy() { return this.writing > 0; }
     /** Git still works in this folder, or may not run here yet. The server refuses every change then. */
     locked(status = this.status) { return !!status && (!!status.running || !!status.untrusted); }
@@ -162,13 +164,16 @@ export class Folder {
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }
     /** `repeat`: nobody asked for it, it only failed before. */
     async loadReferences(repeat = false) {
-        const here = this.here();
+        const here = this.here(), {signal} = this;
         if (!this.checkout) return;
         const read = await this.host.attempt("branches",async () => {
             const refs = await this.read<References>("gitReferences");
             // Without the extension area there are simply no extra commands.
             const {contributions} = await this.app.request<{contributions: {gitActions?: ExtensionAction[]}}>("extensionContributed",{kinds:["gitActions"]},
-                this.reads.signal).catch(() => ({contributions:{gitActions:[]}}));
+                signal).catch(error => {
+                if (signal.aborted) throw error;
+                return {contributions:{gitActions:[]}};
+            });
             if (!here()) return;
             this.actions = contributions.gitActions ?? [];
             this.refs = refs;

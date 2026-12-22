@@ -39,6 +39,7 @@ export class Detail {
         if (!this.awaited) return;
         clearTimeout(this.timer);
         this.awaited = false;
+        this.git.message.done("commit");
         this.git.history.graph.mark(this.shown?.picked);
     }
     async load(sha: string, other?: string, parent?: string) {
@@ -55,8 +56,9 @@ export class Detail {
             // Beside the changes the lines of a file stay in view.
             if (this.git.main.dataset.tab === "graph" || this.git.compare.showsCommit()) this.git.compare.close();
             this.draw();
-        },{again:() => this.load(sha,other,parent)});
-        if (!read && here() && mine === this.loads) this.awaited = false;
+        },{again:() => this.load(sha,other,parent),wanted:current});
+        // Cut off by hiding the panel, it is read again later.
+        if (!read && this.git.folder.visible && here() && mine === this.loads) this.awaited = false;
     }
     private async between(from: string, to: string): Promise<Chosen> {
         return {picked:from,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};

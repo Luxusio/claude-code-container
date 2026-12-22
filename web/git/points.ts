@@ -51,7 +51,7 @@ export class Points {
                 h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
                 ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
                     session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
-        },{again:() => this.load(),repeat});
+        },{again:() => this.load(),wanted:here,repeat});
         waiting.remove();
     }
     private card(point: Point) {

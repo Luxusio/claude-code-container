@@ -30,6 +30,8 @@ export class Message {
     readonly root = h("div",{class:"git-notice",hidden:true});
     /** The reading that the shown failure is about. */
     private about = "";
+    /** Reads that again. */
+    private again: Reading["again"];
     private text = "";
     private code = "";
     /** Readings whose failure the user has heard of. */
@@ -50,13 +52,16 @@ export class Message {
         if (!shown || (repeat && this.told.has(about))) return;
         // Drawn again, it would take the focus from its buttons.
         if (about && about === this.about && shown.text === this.text) return;
-        const {next} = shown;
-        this.show(shown,{check:again ?? this.check,...(again ? {again} : {}),
+        const {next} = shown, repeated = again && (() => this.again?.());
+        this.again = again;
+        this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
             ...(next ? {next:{label:next.label,run:() => this.app.open(next.panel,next.scope)}} : {})},outputOf(error));
         this.about = about;
         if (about) this.told.add(about);
         this.code = error instanceof RequestError ? error.code : "";
     }
+    /** The user reads something else of the same kind. The button of an earlier failure must not bring the former one back. */
+    reads(about: string, again: () => unknown) { if (this.about === about) this.again = again; }
     /** This was read, so its earlier failure is over. */
     done(about: string) {
         this.told.delete(about);

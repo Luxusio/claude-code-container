@@ -8,13 +8,14 @@ const plain = (text: string) => text.replace(/\s+/g," ").trim();
 
 /** The message, and the commit of what is staged. */
 export class CommitBox {
-    /** Messages that are not committed yet, by folder. */
+    /** Messages that are not committed yet, by place. */
     private readonly drafts = new Map<string,string>();
-    private place: string | undefined;
+    /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
+    private place = "";
     /** A commit whose answer was lost. */
     private unanswered: {place: string; message: string; amend: boolean; head: string} | undefined;
     private readonly message = textarea({label:"커밋 메시지",placeholder:"커밋 메시지",oninput:text => {
-        if (this.place) this.drafts.set(this.place,text);
+        this.drafts.set(this.place,text);
         this.draw();
     }});
     private readonly amendLabel = checkbox("마지막 커밋 고치기",{onchange:() => void this.fillAmend()});
@@ -24,16 +25,18 @@ export class CommitBox {
     readonly root = h("div",{class:"git-commit"},this.message,h("div",{class:"git-line"},this.amendLabel,this.commitButton,this.stashButton));
     constructor(private readonly git: Git) {}
 
-    get written() { return [this.place ? "" : this.message.value,...this.drafts.values()].some(text => text.trim()); }
+    get written() { return [...this.drafts.values()].some(text => text.trim()); }
     /** The message belongs to the folder that is shown. */
     private follow() {
-        const {checkout} = this.git.folder;
-        if (checkout === this.place) return;
-        // Typed while the folder was not known yet, so it is meant for this one.
-        const early = this.place ? "" : this.message.value, kept = checkout && this.drafts.get(checkout) || "";
+        const {checkout,scope} = this.git.folder, project = "project " + scope.project, place = checkout ?? scope.checkout ?? project;
+        if (place === this.place) return;
+        // Typed before the folder of this project was known. A folder that was chosen since then is not the one it was meant for.
+        const found = this.place === project && !scope.checkout, early = found ? this.drafts.get(project) ?? "" : "";
+        const kept = this.drafts.get(place) ?? "";
         const text = early.trim() ? [kept,early].filter(Boolean).join("\n\n") : kept;
-        this.place = checkout;
-        if (checkout && text) this.drafts.set(checkout,text);
+        this.place = place;
+        if (found) this.drafts.delete(project);
+        if (text) this.drafts.set(place,text);
         // Written again, it would disturb somebody who is typing.
         if (this.message.value !== text) this.message.value = text;
         this.amend.checked = false;
@@ -58,13 +61,13 @@ export class CommitBox {
             await this.git.attempt("last message",async () => {
                 const last = await this.detail(status.head);
                 if (wanted()) this.message.value = messageOf(last);
-            },{again:() => this.fillAmend()});
+            },{again:() => this.fillAmend(),wanted});
         }
         this.draw();
     }
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     private commit() {
-        const status = this.git.folder.status!, place = this.place!, message = this.message.value, amend = this.amend.checked;
+        const status = this.git.folder.status!, place = this.place, message = this.message.value, amend = this.amend.checked;
         const staged = status.changes.filter(r => r.layer === "staged");
         this.unanswered = undefined;
         this.git.ask({

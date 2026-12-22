@@ -44,6 +44,12 @@ End move the line, Enter opens it, Shift+F10 opens its menu.
 What only reads goes through `attempt(about, work)`. A failure is shown with 다시 시도, and only the next success of the same
 reading, or closing what it was for, removes it. Branches, graph, list of moves and recorded points that could not be read
 are read again with the next look at the state. The user hears of these repeats only once.
+다시 시도 always repeats the latest reading of its kind. A failure of something that the user has left (`wanted`) is not shown.
+Hiding the panel cuts off every reading. `attempt` remembers those and repeats the ones that are still wanted after the next
+look at the state.
+
+A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
+folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
 
 ## Rules for changes
 
