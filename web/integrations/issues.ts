@@ -60,17 +60,16 @@ export function issuesView(host: Host): View {
     }
     async function save(d: Draft) {
         if (d.enabled && d.autoStart && !await agreed(d)) return;
-        const next = await host.request<Watch>("integrationWatchSave",d);
+        const next = await host.carryOut("이슈 조건","조건을 저장했습니다.",send => send<Watch>("integrationWatchSave",d));
         draft = {...d,id:next.id};
         saved = JSON.stringify(draft);
         await host.reload();
         drawForm();
-        host.say("조건을 저장했습니다.");
     }
     async function removeWatch(id: string) {
         const text = "이 조건으로 더 이상 이슈를 찾지 않습니다. 시작한 세션은 유지합니다.";
         if (!await host.confirm({title:"조건 삭제",text,action:"삭제",danger:true})) return;
-        await host.request("integrationWatchRemove",{id});
+        await host.carryOut("이슈 조건","조건을 지웠습니다.",send => send("integrationWatchRemove",{id}));
         draft = undefined;
         await host.reload();
     }
@@ -124,7 +123,7 @@ export function issuesView(host: Host): View {
         let limit = state!.limit;
         const number = input({type:"number",value:String(limit),oninput(value) { limit = Number(value); most.error(); }}), most = field("동시에 개발할 이슈 수",number);
         async function save() {
-            await host.request("integrationLimitSave",{limit});
+            await host.carryOut("동시에 개발할 이슈 수","적용했습니다.",send => send("integrationLimitSave",{limit}));
             await host.reload();
         }
         function apply() {
@@ -136,15 +135,20 @@ export function issuesView(host: Host): View {
             h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply)),topProblem);
     }
     async function start(connection: string, key: string, copy?: Copy) {
-        const record = await host.request<IssueRecord>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})});
+        const {value:record,told} = await host.change<IssueRecord>({about:key + " 이슈",done:r => r.state === "started" ? "세션을 시작했습니다." : r.text,
+            run:send => send<IssueRecord>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})})});
         await host.reload();
+        // Who looks at something else by then stays there.
+        if (told) return;
         if (record.state === "started" && record.plan && record.session) host.select(record.plan.project,record.session);
         else if (record.text) host.say(key + ": " + record.text);
     }
     async function cancel(r: IssueRecord) {
-        const now = await host.request<IssueRecord>("integrationIssueCancel",{id:r.id});
+        const open = "세션이 이미 열려 있어 취소하지 않고 이슈에 연결했습니다.", about = r.key + " 이슈";
+        const {value:now,told} = await host.change<IssueRecord>({about,done:end => end.state === "started" ? open : "취소했습니다.",
+            run:send => send<IssueRecord>("integrationIssueCancel",{id:r.id})});
         await host.reload();
-        if (now.state === "started") host.say(r.key + "의 세션이 이미 열려 있어 취소하지 않고 이슈에 연결했습니다.");
+        if (now.state === "started" && !told) host.say(about + ": " + open);
     }
     function problemOf(id: string) {
         const known = problems.get(id) ?? h("div",{class:"ig-wide ig-problem"});
@@ -205,9 +209,9 @@ export function issuesView(host: Host): View {
         const rules = repositories.flatMap(x => x.mode === "fork" ? x.bases : []).filter(b => b.branch === r.bases!.base);
         if (!rules.length) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
         for (const rule of rules) rule.branch = name;
-        await host.request("integrationMappingSave",{mapping,revision:state!.revision});
+        await host.carryOut("솔루션 매핑","매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.",
+            send => send("integrationMappingSave",{mapping,revision:state!.revision}));
         await host.reload();
-        host.say("매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.");
     }
     const linksOf = (r: IssueRecord) => host.request<{repositories: Linked[]}>("integrationMergeRequests",{id:r.id});
     async function links(r: IssueRecord, issue?: Issue) {
@@ -233,8 +237,8 @@ export function issuesView(host: Host): View {
             ids.set(to,requestId);
             const {checkout,connection,repository,source} = l;
             try {
-                box.append(show(await host.request<MergeRequest>("integrationMergeCreate",
-                    {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId})));
+                box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => send<MergeRequest>("integrationMergeCreate",
+                    {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId}))));
                 fresh.remove();
             } catch (error) {
                 if (!undecided.has((error as {code?: string}).code)) ids.delete(to);
@@ -278,9 +282,15 @@ export function issuesView(host: Host): View {
     }
     function drawList() {
         if (!state) return;
-        const records = new Map(state.records.map(r => [r.id,r])), shown = new Set(found?.issues.map(i => i.id));
+        const records = new Map(state.records.map(r => [r.id,r])), shown = new Set<string>();
+        /** Its record, also one that was made after the list was read. An issue without one is known by its connection and key. */
+        function own(issue: Issue, connection: string) {
+            const r = records.get(issue.record ?? "") ?? state!.records.find(x => x.connection === connection && x.key === issue.key);
+            if (r) shown.add(r.id);
+            return line(r?.id ?? connection + " " + issue.key,connection,issue.key,r,issue);
+        }
         list.replaceChildren(...found ? [h("h3",{},"이슈 " + found.issues.length + (found.complete ? "" : "개 이상")),
-            ...found.issues.map(i => line(i.id,searched!.connection,i.key,records.get(i.id),i)),
+            ...found.issues.map(i => own(i,searched!.connection)),
             !found.issues.length && h("p",{class:"ui-quiet"},"조건에 맞는 이슈가 없습니다.")].filter(e => e !== false) : []);
         const rest = state.records.filter(r => !shown.has(r.id) && r.state !== "dismissed" && r.state !== "left").sort((a,b) => b.at - a.at).slice(0,100);
         const title = found ? "시작했거나 대기 중인 다른 이슈" : "시작했거나 대기 중인 이슈";

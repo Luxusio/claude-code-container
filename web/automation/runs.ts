@@ -28,7 +28,7 @@ const exactly = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"nume
 export const raw = (label: string, value: unknown) => h("div",{class:"auto-raw"},h("small",{class:"ui-quiet"},label),
     h("pre",{},typeof value === "string" ? value : JSON.stringify(value,null,2)));
 
-/** What the run is about comes first. The ID of the event is in the detail. */
+/** What the run is about comes first. The content of the event is in the detail. */
 export const runList = (runs: RunSummary[], named: boolean, startedBy: RunPorts["startedBy"], open: (id: string) => void) =>
     runs.length ? h("div",{class:"auto-runs"},...runs.map(r => runRow({title:[named && r.name,about(r) || startedBy(r.event.type)].filter(Boolean).join(" · "),
         status:r.status,wait:r.wait,at:r.createdAt,open:() => open(r.id)}))) : empty("실행 기록이 없습니다.");
@@ -120,7 +120,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     const go = r.status === "paused" ? button("계속",() => act("automationResume"),first()) : button("일시정지",() => act("automationPause"));
     const cancelling = button("실행 취소",cancel);
     cancelling.classList.add("auto-end");
-    const origin = details("이벤트 내용과 ID",[raw("이벤트 내용",r.event.data),raw("ID",`이벤트 ${r.event.id}\n실행 ${r.id}`)]);
+    const origin = details("이벤트 내용과 실행 ID",[raw("이벤트 내용",r.event.data),raw("실행 ID",r.id)]);
     origin.dataset.key = "event";
     return [
         h("div",{class:"auto-bar"},button("← 목록",leave,{kind:"quiet"}),h("h3",{},[r.name,about(r)].filter(Boolean).join(" · ")),runBadge(r)),

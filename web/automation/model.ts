@@ -19,8 +19,12 @@ export interface RuleSummary { id: string; name: string; project?: string; enabl
     /** Why it cannot start by itself now. */
     trouble?: string }
 export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: (Review & {hash: string})[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
-export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
-export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
+export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
+export interface RunDetail extends Omit<RunSummary,"event"> {
+    event: Omit<RunEvent,"id">;
+    retried: boolean;
+    steps: {id: string; type: string; title?: string; activity?: Activity}[];
+}
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const isTests = (v: unknown) => v === undefined || Array.isArray(v) && v.every(isObject);
