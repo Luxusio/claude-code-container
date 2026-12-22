@@ -80,7 +80,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         await read();
         return true;
     }
-    /** Until the lists are read again nobody can open what was there before an import or a removal. */
+    /** Until the lists are read again nobody can open what was there before an import, a removal or a change of the kind. */
     function renew() { listing = undefined; clear(); drawBar(); return read(); }
     function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); main.replaceChildren(); }
 
@@ -236,7 +236,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         shownBar = key;
         const focus = rest.contains(document.activeElement) ? document.activeElement?.getAttribute("data-key") : undefined, mark = <T extends HTMLElement>(key: string, e: T) => { e.dataset.key = key; return e; };
         if (!d) {
-            const kinds = (["dashboard","layout"] as const).map(k => { const b = mark("k" + k,button(area_[k],() => { if (kind !== k) { kind = k; current = ""; listing = undefined; clear(); void read(); } })); b.ariaPressed = String(kind === k); return b; });
+            const kinds = (["dashboard","layout"] as const).map(k => { const b = mark("k" + k,button(area_[k],() => { if (kind !== k) { kind = k; current = ""; void renew(); } })); b.ariaPressed = String(kind === k); return b; });
             const pick = mark("pick",h("select",{ariaLabel:area_[kind] + " 선택",onchange:() => { current = pick.value; clear(); draw(); void app.request("dashboardSelect",{kind,id:current}).catch(error => app.say(message(error),"error")); }},...(listing?.items ?? []).map(i => h("option",{value:i.id},title(i.doc)))));
             if (now) pick.value = now.id;
             const actions = [button("편집",() => now && edit(now),"dash-button main"),button("코드",() => now && edit(now,"code")),button("복제",() => {
