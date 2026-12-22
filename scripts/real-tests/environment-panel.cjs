@@ -18,11 +18,11 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.goto("http://127.0.0.1/");
   await page.addScriptTag({content:outputFiles[0].text});
   await page.evaluate(({projects})=>{
-   const w=window;w.log=[];w.said=[];w.failures=[];
+   const w=window,handlers=new Set();w.log=[];w.emit=(events,gap)=>{for(const {types,handle} of [...handlers]){const own=events.filter(e=>types.includes(e.type));if(gap||own.length)handle(own,gap);}};w.listeners=()=>handlers.size;w.said=[];w.failures=[];
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    let own=null,standard={environment:"docker",profile:"default"};
-   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
+   w.app={onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      w.log.push([action,params]);
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
@@ -258,7 +258,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await picture("narrow");
   await page.evaluate(()=>window.view.dispose());
   assert.equal(await root.innerHTML(),"");
-  assert.equal(await page.evaluate(()=>window.emit),undefined);
+  assert.equal(await page.evaluate(()=>window.listeners()),0);
   assert.deepEqual(errors,[]);
   console.log("PASS outdated, socket, unavailable, narrow width and disposal");
  }finally{await browser.close();}
