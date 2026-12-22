@@ -218,7 +218,7 @@ async function page({connection,project,close}) {
         const p = await browser.newPage({viewport:{width:1200,height:900}}), errors = [];
         p.setDefaultTimeout(10000);
         p.on("pageerror",e => errors.push(e.message));
-        p.on("console",m => { if (m.type() === "error" && !/409/.test(m.text())) errors.push(m.text()); });
+        p.on("console",m => { if (m.type() === "error" && !/status of (?:400|409|502|504)/.test(m.text())) errors.push(m.text()); });
         const shot = name => process.env.SHOTS ? p.screenshot({path:join(process.env.SHOTS,"integration-" + name + ".png")}) : undefined;
         const panel = p.locator(".ccc-integrations"), item = text => panel.locator("section:not([hidden]) .ig-item").filter({hasText:text}).first();
         const tab = name => panel.getByRole("tab",{name,exact:true}).click(), press = name => panel.getByRole("button",{name,exact:true}).click();

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { accept, sandbox } = require("./web-support.cjs");
 
 sandbox(async t => {
     const root = t.folder("app"), lib = t.folder("lib"), env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
@@ -65,14 +65,14 @@ sandbox(async t => {
 
     at(made.path)("worktree","remove","--force",nested);
     await page.locator('[data-tool="repositories"]').click();
-    const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await dialog.locator("button[type=submit]").waitFor(); return dialog.locator("p").first().textContent(); };
+    const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await page.locator(accept).waitFor(); return dialog.locator("p").first().textContent(); };
     assert.doesNotMatch(await clean(),/\.env/);
     put(join(made.path,".env"),"KEY");
-    await dialog.locator("button[type=submit]").click();
+    await page.locator(accept).click();
     await repos.locator(".repos-status",{hasText:"확인한 뒤 내용이 바뀌었습니다"}).waitFor();
     assert.equal(readFileSync(join(made.path,".env"),"utf8"),"KEY");
     assert.match(await clean(),/무시하는 파일 \d+개 항목.*\.env/); await shot("ignored");
-    await dialog.locator("button[type=submit]").click();
+    await page.locator(accept).click();
     await repos.locator(".repos-status",{hasText:"작업 사본을 정리했습니다"}).waitFor();
     assert(!existsSync(made.path));
     console.log("PASS an ignored file that appeared late is named before it is deleted");

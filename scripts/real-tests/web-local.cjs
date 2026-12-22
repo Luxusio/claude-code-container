@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center, below, alive } = require("./web-support.cjs");
+const { sandbox, accept, center, below, alive } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), two = t.folder("two");
@@ -197,7 +197,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await show(page,s1);
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator(accept).click();
     await page.locator(".tree .gone").waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);

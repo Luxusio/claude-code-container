@@ -38,10 +38,13 @@ async function serve() {
     };
     return {url,call,text:() => text,async end(signal = "SIGTERM") { const closed = once(child,"exit"); child.kill(signal); await closed; running.delete(child); }};
 }
-const processes = () => execFileSync("/bin/ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(l => l.includes(join(process.cwd(),"dist/extension/composition/host-process.js"))).map(l => Number(l.trim().split(" ")[0]));
+/** Extension processes of the servers of this run. Another check may run on the same checkout at the same time. */
+const processes = () => [...running].flatMap(({pid}) => {
+    try { return execFileSync("/usr/bin/pgrep",["-P",String(pid),"-f","extension/composition/host-process"],{encoding:"utf8"}).trim().split("\n").map(Number); }
+    catch { return []; }
+});
 let browser;
 try {
-    assert.deepEqual(processes(),[],"no other extension process of this checkout");
     let server = await serve();
     const sample = join(home,"sample"), hostile = join(home,"hostile"), tools = join(home,"tools");
     cpSync(join(process.cwd(),"examples/extension-sample"),sample,{recursive:true});

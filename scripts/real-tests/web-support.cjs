@@ -107,5 +107,7 @@ async function sandbox(run, extra = {}) {
         rmSync(home,{recursive:true,force:true});
     }
 }
+/** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
+const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,center,below,alive};
+module.exports = {sandbox,accept,center,below,alive};

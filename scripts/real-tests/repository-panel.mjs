@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
+const {accept,sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 await sandbox(async t => {
     const {home} = t, at = (...p) => join(home,...p);
     const git = (cwd,...args) => execFileSync("git",args,{cwd,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
@@ -35,7 +35,7 @@ await sandbox(async t => {
     /** Answers the question of the page and returns its text. */
     async function agree() {
         const dialog = page.locator("dialog[open]"), text = await dialog.locator("p").first().textContent();
-        await dialog.locator("button[type=submit]").click();
+        await page.locator(accept).click();
         return text;
     }
     /** Styles of every panel are on one page. No rule of another one may reach into this one by a class name. */

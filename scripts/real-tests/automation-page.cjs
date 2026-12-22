@@ -5,7 +5,7 @@ const { createServer } = require("node:net");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
-const { sandbox } = require("./web-support.cjs");
+const { accept, sandbox } = require("./web-support.cjs");
 
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more});
 sandbox(async t => {
@@ -82,7 +82,7 @@ sandbox(async t => {
     await rule("외부 알림");
     await main.getByText("이전 주소: " + next).waitFor();
     await page.getByRole("button",{name:"비밀 값 다시 만들기"}).click();
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator(accept).click();
     await main.getByText("Authorization: Bearer").waitFor();
     await main.getByText("이전 주소:",{exact:false}).waitFor({state:"detached"});
     assert.deepEqual([await moved.count(),await main.getByText("주소가 바뀌었습니다",{exact:false}).count()],[0,0]);
@@ -121,7 +121,7 @@ sandbox(async t => {
     await page.locator("dialog").waitFor();
     await shot("review");
     assert.match(await page.locator("dialog").evaluate(e => e.innerText),/\{\n {4}return \{n: 1\};\n\}/);
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator(accept).click();
     await main.getByText("적용한 버전 1").waitFor();
 
     // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
@@ -152,7 +152,7 @@ sandbox(async t => {
     await page.getByRole("button",{name:"적용하고 켜기"}).click();
     await main.getByText("적용한 버전 1").waitFor();
     await page.getByRole("button",{name:"직접 시작"}).click();
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator(accept).click();
     await page.locator(".auto-bar .auto-state",{hasText:"맡긴 작업 대기"}).waitFor();
     await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
     await shot("job-waits"); await fits("waiting job");
@@ -225,7 +225,7 @@ export function activate(context) {
     await dialog.waitFor({state:"detached"});
     assert.equal(await enabled(),false);
     await apply.click();
-    await dialog.locator("button[type=submit]").click();
+    await page.locator(accept).click();
     await main.getByText("적용한 버전 1").waitFor();
     assert.equal(await enabled(),true);
     // The form stays open while the settings change.
@@ -235,7 +235,7 @@ export function activate(context) {
     await shot("sent-again"); await fits("sent again");
     await apply.click();
     await dialog.getByText("사이트: evil (Extension 설정: next)",{exact:false}).waitFor();
-    await dialog.locator("button[type=submit]").click();
+    await page.locator(accept).click();
     await differs.waitFor({state:"hidden"});
 
     for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
