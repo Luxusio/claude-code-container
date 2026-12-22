@@ -3,10 +3,11 @@ import { RequestError } from "../../web/app/contract.js";
 import { explain } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 import type { Session } from "../../web/app/store.js";
-import { aboutConversation } from "../../web/sessions/resume.js";
+import { whyNot } from "../../web/sessions/resume.js";
 
+const explained = (session: Session, error: unknown) => explain(error,"",whyNot(session,error));
 const shown = (code: string, refs: Session["refs"], kind: "state" | "outside" | "defect" = "state") =>
-    explain(aboutConversation({refs} as Session,new RequestError(code,"x",undefined,{kind,action:"sessionStart",incident:"1-2"})));
+    explained({refs} as Session,new RequestError(code,"x",undefined,{kind,action:"sessionStart",incident:"1-2"}));
 
 it("explains a refused conversation by where and with what it was started", () => {
     const docker = {runtime:"claude",environment:"docker"}, local = {runtime:"claude",environment:"local"}, last = {runtime:"antigravity",environment:"local"};
@@ -21,6 +22,5 @@ it("explains a refused conversation by where and with what it was started", () =
 
 it("keeps the request that failed in the report of a defect", () => {
     expect(shown("internal",{runtime:"claude"},"defect")?.copy).toContain("sessionStart");
-    const other = new Error("x");
-    expect(aboutConversation({refs:{runtime:"claude"}} as Session,other)).toBe(other);
+    expect(explained({refs:{runtime:"claude"}} as Session,new Error("x"))?.text).toContain("화면에서 오류가 났습니다");
 });

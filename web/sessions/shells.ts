@@ -47,7 +47,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         wanted ??= startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
         try {
-            const started = await wanted();
+            const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) {

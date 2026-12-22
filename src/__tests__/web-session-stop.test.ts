@@ -8,9 +8,16 @@ vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop
 vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now}})}));
 import { stopLabel, stopSession } from "../../web/sessions/stop.js";
 
-const session = (state: string, runtime = "codex") => ({id:"s",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
-let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>};
-beforeEach(() => { vi.clearAllMocks(); listed.now = []; listed.one = undefined; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),failed:vi.fn()}; });
+const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
+type Run = {run(send: unknown): Promise<unknown>};
+let app: Record<"confirm" | "request" | "failed" | "change",ReturnType<typeof vi.fn>>;
+beforeEach(() => {
+    vi.clearAllMocks();
+    listed.now = [];
+    listed.one = undefined;
+    const request = vi.fn(async () => ({}));
+    app = {confirm:vi.fn(async () => true),request,failed:vi.fn(),change:vi.fn(async ({run}: Run) => ({value:await run(request),told:false}))};
+});
 const act = (value: Session) => stopSession(app as unknown as App,value);
 
 it("ends a running session without removing its output or its place", async () => {
@@ -39,9 +46,10 @@ it("removes an ended session only as an action of its own that says what is lost
     // Someone else removed it already.
     app.request.mockRejectedValueOnce(Object.assign(new Error(),{code:"not-found"}));
     expect(await act(session("lost"))).toBe(true);
-    app.request.mockRejectedValueOnce(Object.assign(new Error("no"),{code:"invalid"}));
+    const refused = Object.assign(new Error("no"),{code:"invalid"});
+    app.request.mockRejectedValueOnce(refused);
     expect(await act(session("lost"))).toBe(false);
-    expect(app.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"invalid"}));
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused,{about:"‘작업’ 세션 제거:"});
 });
 
 it("removes an entry without a terminal, and says when nobody knows whether it ended", async () => {
@@ -64,7 +72,7 @@ it("explains a failure of the removal that follows an end nobody could confirm",
     expect(await act(session("running"))).toBe(false);
     expect(app.confirm.mock.calls[1][0]).toMatchObject({action:"목록에서만 제거",danger:true});
     expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionForget",{project:"p",id:"s"});
-    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused);
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused,{about:"‘작업’ 세션 종료:"});
     expect(terminal.forget).not.toHaveBeenCalled();
 });
 

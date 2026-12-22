@@ -1,5 +1,5 @@
 import { RequestError, type App } from "../app/contract";
-import { register } from "../app/errors";
+import { explain, register } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
@@ -35,11 +35,11 @@ export function samePlace({project,refs}: Session): StartChoice {
     const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
-/** The failure of a start that should have continued a conversation. The same refusal means something else there. */
-export function aboutConversation({refs:{runtime,environment = "local"}}: Session, error: unknown) {
-    if (!(error instanceof RequestError) || error.kind === "defect") return error;
+/** Why the conversation of this session could not be opened. The same refusal of a start means something else there. */
+export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
+    if (!(error instanceof RequestError) || error.kind === "defect") return undefined;
     const action = runtime === "antigravity" ? "resumeAntigravity" : environment === "local" ? "resumeLocal" : "resume";
-    return new RequestError(error.code,error.original,error.details,{...error,action});
+    return explain(new RequestError(error.code,error.original,error.details,{...error,action}))?.text;
 }
 
 let busy = false;
@@ -48,9 +48,13 @@ export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
     try {
-        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
-        app.select({project,session:id});
+        const start = startSession({...samePlace(session),resumeOf:session.id});
+        const {value:{project,id},told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
+            of:{project:session.project,session:session.id},done:() => "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            why:error => whyNot(session,error),run:start});
+        // Who went on to something else stays there.
+        if (!told) app.select({project,session:id});
     } catch (error) {
-        app.failed(aboutConversation(session,error));
+        app.failed(error,{why:whyNot(session,error)});
     } finally { busy = false; }
 }

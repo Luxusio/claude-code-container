@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ruleActions, type ActionPorts } from "../../web/automation/actions.js";
 import type { RuleDetail } from "../../web/automation/model.js";
 import { answered, begin, blank, type Work } from "../../web/automation/work.js";
-import { RequestError } from "../../web/app/contract.js";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type Send } from "../../web/app/contract.js";
 
 const rule = (id: string, more: Partial<RuleDetail> = {}) => ({id,name:id,enabled:false,revision:1,versions:[],reviewed:[],since:0,problems:[],unread:[],
     definition:blank(),...more}) as unknown as RuleDetail;
@@ -22,8 +23,9 @@ afterEach(() => { vi.clearAllMocks(); });
 /** Every request but the one for the list waits until the test answers it. */
 function setup() {
     const request = (action: string, params: object) => new Promise((answer,refuse) => { calls.push({action,params:structuredClone(params),answer,refuse}); });
+    const change = createChange({send:request as Send,failed,say,tell:vi.fn(),projectName:() => undefined});
     return ruleActions({
-        app:{request,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
+        app:{request,change,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
         onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,
         showProblems,started,renewed,moved:vi.fn(),removed:vi.fn(),list:async () => undefined,refresh:vi.fn(),failed,
     } as unknown as ActionPorts);
@@ -133,7 +135,7 @@ it("says whether the user did something since the request, so that an answer doe
 it("tells the outcome of a rule that was left", async () => {
     const actions = setup(), w = saved("a",{problems:[{text:"x"}] as RuleDetail["problems"]});
     await actions.apply(w);
-    expect(say).toHaveBeenCalledWith(expect.stringContaining("‘a’ 자동화는 고칠 문제가 있어 적용하지 않았습니다."));
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("‘a’ 자동화: 고칠 문제가 있어 적용하지 않았습니다."));
     const running = actions.save(w);
     calls[0].refuse(new RequestError("changed",""));
     await running;

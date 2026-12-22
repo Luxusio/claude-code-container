@@ -49,23 +49,26 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
         for (const [name,{meant}] of drafts) if (meant !== known.get(name)) drafts.delete(name);
     }
     /** Every write answers with the new list. */
-    async function change(action: string, params: object) {
-        const mine = ++sequence, next = await app.request<List>(action,params);
+    async function change(about: string, action: string, params: object, done: (next: List) => string | undefined) {
+        const mine = ++sequence, {value:next,told} = await app.change({about,done,run:send => send<List>(action,params)});
         if (!disposed && mine === sequence) accept(next);
-        return next;
+        return {next,told};
     }
     async function act(key: string, action: string, params: object, done?: string | ((next: List) => string)) {
         if (busy.has(key)) return false;
         busy.add(key);
         draw();
+        const id = key.split("/")[0], name = list?.extensions.find(e => e.id === id)?.name ?? id;
         try {
-            const next = await change(action,params);
-            if (done && !disposed) app.say(typeof done === "string" ? done : done(next));
+            const end = (next: List) => typeof done === "function" ? done(next) : done;
+            const {next,told} = await change("확장 ‘" + name + "’",action,params,next => end(next) ?? "처리했습니다.");
+            const words = end(next);
+            if (words && !told) app.say(words);
             return true;
         } catch (error) {
             // Turning off, returning or removing ends a check for updates. The user did that.
             const ended = error instanceof RequestError && error.code === "cancelled";
-            if (!disposed && !ended) app.failed(error,{check:refresh});
+            if (!ended) app.failed(error,{check:refresh});
             return false;
         } finally {
             busy.delete(key);
@@ -95,7 +98,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     }
     async function openAdding() {
         const before = new Set(list?.extensions.map(e => e.id + e.waiting?.revision));
-        const added = await addExtension(app,{kit:list?.kit,add:change,check:refresh});
+        const added = await addExtension(app,{kit:list?.kit,add:(action,params) => change("확장 추가",action,params,() => undefined),check:refresh});
         if (!added || disposed) return;
         draw();
         const fresh = list?.extensions.find(e => !before.has(e.id + e.waiting?.revision));

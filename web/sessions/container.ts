@@ -60,10 +60,10 @@ export function createContainer(app: App, target: () => {project: string; checko
         return known ? unusable(problems[code]) : {...unusable(""),trouble:failure(app,error,{scope:place()})};
     }
     /** Calls `run` with the answer unless the user chose another container meanwhile. */
-    async function ask<T>(action: string, params: object, run: (answer: T) => void) {
+    async function ask<T>(asked: Promise<T>, run: (answer: T) => void) {
         const mine = turn;
         try {
-            const answer = await app.request<T>(action,params);
+            const answer = await asked;
             if (mine === turn) run(answer);
         } catch (error) {
             if (!undecided(error)) request = undefined;
@@ -74,7 +74,7 @@ export function createContainer(app: App, target: () => {project: string; checko
         clearTimeout(timer);
         turn++;
         show(checking);
-        void ask<Ready>("environmentReady",{...target(),environment:"docker"},answer => {
+        void ask(app.request<Ready>("environmentReady",{...target(),environment:"docker"}),answer => {
             const next = containerOf(answer);
             if (next.state === "working") return follow();
             if (next.state === "blocked") return refuse(next,answer.reason === "unavailable");
@@ -85,12 +85,16 @@ export function createContainer(app: App, target: () => {project: string; checko
         show({state:"working",label:"준비 중",text:working.prepare},instead());
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
-        void ask("environmentPrepare",{...target(),requestId:request},() => { request = undefined; follow(); });
+        const params = {...target(),requestId:request};
+        // Whoever closes the dialog knows that the preparation goes on, but not that it failed.
+        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => root.isConnected,done:() => undefined,
+            run:send => send("environmentPrepare",params)});
+        void ask(asked,() => { request = undefined; follow(); });
     }
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
         clearTimeout(timer);
-        void ask<{operation: Preparation | null}>("environmentOperation",target(),({operation}) => {
+        void ask(app.request<{operation: Preparation | null}>("environmentOperation",target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";

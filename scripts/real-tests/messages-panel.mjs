@@ -32,6 +32,7 @@ await sandbox(async ({serve,home}) => {
             window.said = []; window.asked = []; window.selected = [];
             const app = {
                 async request(action,params,signal) { const {status,value} = await window.call(action,params ?? {}); signal?.throwIfAborted(); if (status !== 200) throw Object.assign(new Error(value.message),value); return value; },
+                async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
                 onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
                 select: s => window.selected.push(s), open() {}, say: text => window.said.push(text), failed: error => window.said.push(error.message), async confirm(q) { window.asked.push(q.title); return true; },
             };

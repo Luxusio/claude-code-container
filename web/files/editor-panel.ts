@@ -1,8 +1,8 @@
 import "./files.css";
-import { RequestError, type PanelModule, type Scope } from "../app/contract";
+import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
 import { load, page } from "../app/page";
-import { button, empty, h, notice, setButton, toast, type NoticeContent, type NoticeStep } from "../ui";
+import { button, empty, h, notice, setButton, type NoticeContent, type NoticeStep } from "../ui";
 import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
@@ -20,6 +20,8 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     saving?: string;
     /** The user closed the file. A save that still runs goes on, and how it fails is told beside the page. */
     gone?: boolean;
+    /** The user is asked whether to give it up, so what the panel says about it is out of sight. */
+    asked?: boolean;
     /** Goes up when a save starts or ends and when the page and the disk agree. An answer of the disk from before is out of date. */
     turn: number;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
@@ -39,8 +41,6 @@ const stillMissing: NoticeContent = {kind:"state",text:"이 위치에 만들지 
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, timer = 0, wanted = 0;
     const documents = new Map<string,Document>();
-    // Not through `app`, which drops the requests of a closed panel. A save goes on then, and its failure has to be told.
-    const {request} = page().connection;
     const name = h("strong",{class:"ui-clip"}), copy = h("small",{class:"ui-quiet ui-clip"});
     const save = button("저장",() => { void store(); },{kind:"main",data:{action:"save"}});
     const bar = h("div",{class:"file-bar"},name,copy,save), buffer = h("div",{class:"buffer"});
@@ -67,17 +67,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         d.editor.dispose();
         d.root.remove();
     }
-    /** Why the last save of a closed file did not get through. Its text is not on the page any more, so nothing can be repeated. */
-    function report(d: Document) {
-        // The page and the disk agree.
-        if (!d.sent.size) return;
-        const {path} = d.target, where = folder(d.target)?.label ?? page().store.project(d.target.project)?.name;
+    /** Why the last save did not get through, for a user who does not see the file. Nothing if the page and the disk agree. */
+    function report(d: Document): NoticeContent | undefined {
+        if (!d.sent.size) return undefined;
         const content: NoticeContent = d.outside === null ? {kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌어 저장하지 않았습니다."}
             : d.outside !== undefined ? {kind:"state",text:"다른 프로그램이 이 파일을 먼저 바꿔서 저장하지 않았습니다. 디스크의 내용은 그대로입니다."}
                 : d.refused ?? d.unread ?? unknown;
         const title = content.kind === "unsure" ? unknown.title : "파일을 저장하지 못했습니다";
-        const text = "닫은 파일: " + path + (where ? " (" + where + ")" : "") + "\n" + content.text;
-        toast(notice({...content,title,text}),{stay:true,key:place(d.target) + "/" + path});
+        return {...content,title,text:content.text + (d.gone ? " 파일은 닫혔습니다." : " 편집한 내용은 에디터에 그대로 있습니다.")};
     }
     /** What stands in the way, with every way out that is safe: what the disk has, then what went wrong. */
     function problemsOf(d: Document): Problem[] {
@@ -119,7 +116,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         tell(d);
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
-    const read = (target: FileTarget, known?: string) => request<Content>("fileRead",{...address(target),...(known ? {known} : {})});
+    const read = (target: FileTarget, known?: string, send: Send = app.request) => send<Content>("fileRead",{...address(target),...(known ? {known} : {})});
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
@@ -163,15 +160,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before && unsettled(before)) {
                 const text = before.target.path + (saving ? "을(를) 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
                     + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?" : "의 변경을 버리고 다른 파일을 열까요?");
-                if (!await app.confirm({title:"저장하지 않은 변경이 있습니다",text,action:"변경을 버리고 열기",danger:true})) return taken();
+                before.asked = true;
+                const sure = await app.confirm({title:"저장하지 않은 변경이 있습니다",text,action:"변경을 버리고 열기",danger:true});
+                before.asked = false;
+                if (!sure) return taken();
             }
             if (late()) return;
             const next = decode(content.text!);
-            if (before) {
-                discard(before);
-                // It ended behind the question.
-                if (saving && before.saving === undefined) report(before);
-            }
+            if (before) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
             const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
@@ -196,43 +192,52 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const d = current(), decided = over !== undefined;
         if (!d || d.saving !== undefined || (!decided && !dirty(d))) return;
         const snapshot = d.editor.text();
+        const {path,project} = d.target, copy = folder(d.target);
         d.saving = snapshot;
         d.turn++;
         draw();
+        const shown = () => !d.gone && !d.asked && current() === d;
+        try {
+            await app.change({about:path + (copy ? " · " + copy.label : ""),of:{project},shown,done:() => report(d),
+                run:send => write(d,snapshot,over,send)});
+        } finally {
+            d.saving = undefined;
+            d.turn++;
+            draw();
+        }
+    }
+    /** What becomes of it is kept with the file. */
+    async function write(d: Document, snapshot: string, over: string | null | undefined, send: Send) {
+        const decided = over !== undefined;
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
-                await check(d);
+                await check(d,false,send);
                 if (d.outside !== undefined || snapshot === d.saved) return;
             }
             const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
-            const {revision} = await request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
+            const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
             // Believe the disk, not the answer.
-            const after = await read(d.target);
+            const after = await read(d.target,undefined,send);
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
             stored(d,revision,snapshot);
         } catch (error) {
             const {code} = error as RequestError;
             const seen = ["changed","file-missing","file-unreadable"].includes(code);
             d.refused = seen ? undefined : explain(error);
-            if (seen) await check(d,decided);
-        } finally {
-            if (d.gone) report(d);
-            d.saving = undefined;
-            d.turn++;
-            draw();
+            if (seen) await check(d,decided,send);
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */
-    async function check(d = current(), decided = false): Promise<void> {
+    async function check(d = current(), decided = false, send: Send = app.request): Promise<void> {
         if (!d) return;
         const {turn} = d;
         // After a save that is still running the next look follows by itself.
-        const again = () => d.saving !== undefined ? undefined : check(d,decided);
+        const again = () => d.saving !== undefined ? undefined : check(d,decided,send);
         const over = () => d.gone && d.saving === undefined;
         try {
-            const content = await read(d.target,d.revision);
+            const content = await read(d.target,d.revision,send);
             if (over()) return;
             if (d.turn !== turn) return again();
             const found = [...d.sent].find(text => encode(d,text) === content.text);
