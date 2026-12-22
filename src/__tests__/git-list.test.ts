@@ -89,9 +89,14 @@ it("goes on from no line as long as nobody knows where the cursor is", () => {
 it("starts again for other contents, also while it has no height", () => {
     const {list,scroll,height} = open(100);
     scroll(400);
+    list.host.scrollLeft = 70;
     height(0);
     list.home();
     list.reset(50);
     height(100);
-    expect([screen.top,list.at]).toEqual([0,0]);
+    expect([screen.top,list.host.scrollLeft,list.at]).toEqual([0,0,0]);
+    // Only once: the user may go to the right again.
+    list.host.scrollLeft = 70;
+    list.go(30);
+    expect(list.host.scrollLeft).toBe(70);
 });

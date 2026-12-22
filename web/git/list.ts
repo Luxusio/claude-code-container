@@ -13,6 +13,8 @@ export class VirtualList {
     private top = 0;
     /** The screen does not show `top` yet. */
     private owed = false;
+    /** Lines longer than the list begin at their first letter again. Owed as well. */
+    private left = false;
     /** The cursor has to come into view: at the nearest edge or in the middle. */
     private wanted: "near" | "middle" | undefined;
     count = 0;
@@ -54,7 +56,8 @@ export class VirtualList {
         }
         if (!this.owed) return;
         this.host.scrollTop = this.top;
-        this.owed = false;
+        if (this.left) this.host.scrollLeft = 0;
+        this.owed = this.left = false;
         // There may be fewer lines than that.
         this.look();
     }
@@ -114,7 +117,7 @@ export class VirtualList {
     home() {
         this.at = 0;
         this.top = 0;
-        this.owed = true;
+        this.owed = this.left = true;
         this.lost = false;
         this.wanted = undefined;
     }

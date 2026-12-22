@@ -9,6 +9,12 @@ export interface ExtensionAction { id: string; title: string; target: "checkout"
 /** Requests that only read. They end with the panel, so nothing that changes something may be sent like this. */
 type Question = "gitStatus" | "gitRepositories" | "gitReferences" | "gitGraph" | "gitSearch" | "gitCommitDetail" | "gitCompare" | "gitCommitDiff" | "gitDiff"
     | "gitConflict" | "gitReflog" | "gitLost" | "gitPointList";
+/** One request of a change, with what the user saw of its objects. */
+export interface Step { request: Request; seen: Record<string,string> }
+interface Write extends Pick<Change<Outcome>,"done" | "why"> {
+    /** One step went well. */
+    went?(): void;
+}
 interface Host {
     /** Something that the buttons depend on is different. */
     draw(): void;
@@ -64,32 +70,51 @@ export class Folder {
         return this.app.request<T>(action,{project:this.scope.project,checkout:this.checkout,...params},this.reads.signal);
     }
     /** Changes something in the shown folder. It goes on when the panel is closed or shows another folder. Then the page tells the
-     *  end (`told`), and nothing here says it again. */
-    change<T>(what: string, done: Change<T>["done"], run: (send: Send, at: {project?: string; checkout?: string}) => Promise<T>) {
-        const {checkout} = this, {project} = this.scope, name = this.repositories.find(r => r.checkout === checkout)?.name;
+     *  end (`told`), and nothing here says it again. `at` is the folder of now, for everything that `run` sends. */
+    async change<T>(what: string, done: Change<T>["done"], run: (send: Send, at: {project: string; checkout: string}) => Promise<T>, why?: Change<T>["why"]) {
+        const {checkout} = this, {project} = this.scope;
+        // Without a folder the server would take the first one of the project.
+        if (!project || !checkout) throw new RequestError("unknown-checkout","No folder is shown.");
+        const name = this.repositories.find(r => r.checkout === checkout)?.name;
         return this.app.change<T>({
             about:(name ? "‘" + name + "’ 저장소의 " : "") + what,
             of:{project},
             shown:() => this.checkout === checkout && this.scope.project === project,
             done,
+            why,
             run:send => run(send,{project,checkout}),
         });
     }
-    /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    async write(request: Request, seen: Record<string,string>, done: Change<Outcome>["done"]) {
-        const requestId = crypto.randomUUID();
+    /** One change of one or more steps, all in the folder that is shown now. The first failure ends it. Answers the last outcome. */
+    async write(steps: Step[], {done,why,went}: Write) {
+        const what = [...new Set(steps.map(({request}) => requests[request.kind]))].join(", ");
         // Nothing in this folder waits for a remote that may never answer.
-        if (request.kind === "fetch") this.fetches.set(requestId,request.remote);
-        else {
+        const holds = steps.some(({request}) => request.kind !== "fetch");
+        if (holds) {
             this.writing++;
             this.own = true;
         }
-        this.host.draw();
-        try { return await this.change(requests[request.kind],done,(send,at) => send<Outcome>("gitRun",{...at,requestId,request,seen})); }
-        finally {
-            if (!this.fetches.delete(requestId)) this.writing--;
+        try {
+            return await this.change<Outcome>(what,done,async (send,at) => {
+                let outcome: Outcome = {state:"done"};
+                for (const step of steps) {
+                    outcome = await this.step(step,send,at);
+                    went?.();
+                }
+                return outcome;
+            },why);
+        } finally {
+            if (holds) this.writing--;
             this.host.draw();
         }
+    }
+    /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
+    private async step({request,seen}: Step, send: Send, at: object) {
+        const requestId = crypto.randomUUID();
+        if (request.kind === "fetch") this.fetches.set(requestId,request.remote);
+        this.host.draw();
+        try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
+        finally { this.fetches.delete(requestId); }
     }
 
     show(visible: boolean) {

@@ -9,7 +9,7 @@ import type { CommitBox } from "./commit";
 import type { Compare } from "./compare";
 import type { Detail } from "./detail";
 import type { ExtensionActions } from "./extension-actions";
-import type { Folder } from "./folder";
+import type { Folder, Step } from "./folder";
 import type { History } from "./history";
 import type { Message, Reading } from "./message";
 import type { SheetOptions } from "./sheet";
@@ -41,6 +41,9 @@ export interface Git {
     ask(options: SheetOptions): void;
     /** Runs at once. True if it went well. */
     run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
+    /** The same for several requests that belong together. They all run in the folder that is shown now, one after the other,
+     *  until one fails. `missed` adds to the failure what is said about the requests that did not go well. */
+    runAll(steps: Step[], options?: {done?: string; missed?(left: Request[]): string}): Promise<boolean>;
     openFolder(checkout: string): void;
     /** Of a change. For what only reads there is `attempt`. */
     failed(error: unknown): void;

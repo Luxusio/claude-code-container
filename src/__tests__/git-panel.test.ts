@@ -62,6 +62,30 @@ it("does not go back to an older state whose answer arrives late", async () => {
     expect([shown,folder.status]).toEqual([["new"],undefined]);
 });
 
+it("sends every step of a change for the folder where it began, and none without a folder", async () => {
+    const {folder} = open(), sent: object[] = [], went = vi.fn();
+    const app = (folder as unknown as {app: App}).app;
+    let answer: (() => void) | undefined;
+    const send = (_action: string, {project,checkout,request}: {project?: string; checkout?: string; request?: {remote: string}}) => {
+        sent.push([project,checkout,request?.remote]);
+        return new Promise(done => { answer = () => done({state:"done"}); });
+    };
+    app.change = async change => ({value:await change.run(send as never),told:false});
+    const steps = ["ra","rb"].map(remote => ({request:{kind:"fetch" as const,remote},seen:{}}));
+    await expect(folder.write(steps,{done:() => undefined})).rejects.toMatchObject({code:"unknown-checkout"});
+    expect([sent,folder.busy,folder.fetches.size]).toEqual([[],false,0]);
+    folder.checkout = "c";
+    const written = folder.write(steps,{done:() => undefined,went});
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    folder.leave();
+    folder.scope = {project:"other"};
+    answer!();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    answer!();
+    await written;
+    expect([sent,went.mock.calls.length,folder.fetches.size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
+});
+
 it("says why nothing can be changed", () => {
     const {folder} = open();
     expect(folder.blocked).toContain("아직 읽지 못했습니다");

@@ -2,6 +2,7 @@ import "../app/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
+import { explain } from "../app/errors";
 import { button, h, select, setButton, setOptions, tabs } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
@@ -11,7 +12,7 @@ import { CommitBox } from "./commit";
 import { Compare } from "./compare";
 import { Detail } from "./detail";
 import { ExtensionActions } from "./extension-actions";
-import { Folder } from "./folder";
+import { Folder, type Step } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
 import { createMenu } from "./menu";
@@ -159,16 +160,19 @@ class GitPanel implements Panel, Git {
         }
         return resumed;
     }
-    async run(request: Request, seen: Record<string,string>, done?: string) {
-        const here = this.choices.now("folder"), said = done ? {text:done} : undefined;
+    run(request: Request, seen: Record<string,string>, done?: string) { return this.runAll([{request,seen}],{done}); }
+    async runAll(steps: Step[], {done,missed}: {done?: string; missed?(left: Request[]): string} = {}) {
+        const here = this.choices.now("folder"), said = done ? {text:done} : undefined, left = steps.map(({request}) => request);
+        const more = (text = "") => missed && text + " " + missed(left), why = (error: unknown) => more(explain(error)?.text);
         try {
-            const {value,told} = await this.folder.write(request,seen,outcome => toldOf(outcome,said));
+            const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:() => left.shift()});
             if (!told) this.report(value,said);
             return true;
         } catch (error) {
             // The user wanted it to end.
-            if (here() && error instanceof RequestError && error.code === "cancelled") this.message.say("가져오기를 취소했습니다.");
-            else this.failed(error);
+            const cancelled = "가져오기를 취소했습니다.";
+            if (here() && error instanceof RequestError && error.code === "cancelled") this.message.say(more(cancelled) ?? cancelled);
+            else this.message.fail(error,{why:why(error)});
             return false;
         } finally { await this.folder.poll(); }
     }
@@ -181,7 +185,7 @@ class GitPanel implements Panel, Git {
             async run(request,seen) {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
-                const ended = await folder.write(request,seen,outcome => toldOf(outcome,options.says?.(outcome)));
+                const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome))});
                 ({told} = ended);
                 return ended.value;
             },
