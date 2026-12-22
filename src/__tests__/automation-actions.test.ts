@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ruleActions, type ActionPorts } from "../../web/automation/actions.js";
 import type { RuleDetail } from "../../web/automation/model.js";
 import { answered, begin, blank, type Work } from "../../web/automation/work.js";
-import { RequestError, type Change, type Send } from "../../web/app/contract.js";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type Send } from "../../web/app/contract.js";
 
 const rule = (id: string, more: Partial<RuleDetail> = {}) => ({id,name:id,enabled:false,revision:1,versions:[],reviewed:[],since:0,problems:[],unread:[],
     definition:blank(),...more}) as unknown as RuleDetail;
@@ -11,7 +12,7 @@ const created = (name: string) => begin({name,draft:blank()});
 
 interface Call { action: string; params: Record<string,any>; answer(value: unknown): void; refuse(error: unknown): void }
 let calls: Call[], onScreen: Work | undefined, used: number, listed: string[];
-const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn(), change = vi.fn();
+const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn();
 beforeEach(() => {
     calls = [];
     used = 0;
@@ -22,7 +23,7 @@ afterEach(() => { vi.clearAllMocks(); });
 /** Every request but the one for the list waits until the test answers it. */
 function setup() {
     const request = (action: string, params: object) => new Promise((answer,refuse) => { calls.push({action,params:structuredClone(params),answer,refuse}); });
-    change.mockImplementation(async ({run}: Change<unknown>) => ({value:await run(request as Send),told:false}));
+    const change = createChange({send:request as Send,failed,say,tell:vi.fn(),projectName:() => undefined});
     return ruleActions({
         app:{request,change,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
         onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,
@@ -134,12 +135,9 @@ it("says whether the user did something since the request, so that an answer doe
 it("tells the outcome of a rule that was left", async () => {
     const actions = setup(), w = saved("a",{problems:[{text:"x"}] as RuleDetail["problems"]});
     await actions.apply(w);
-    expect(say).toHaveBeenCalledWith(expect.stringContaining("‘a’ 자동화는 고칠 문제가 있어 적용하지 않았습니다."));
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("‘a’ 자동화: 고칠 문제가 있어 적용하지 않았습니다."));
     const running = actions.save(w);
     calls[0].refuse(new RequestError("changed",""));
     await running;
-    // The page tells the end of a change by its name when its place is not shown.
-    const sent = change.mock.calls[0][0] as Change<unknown>;
-    expect(sent.about).toContain("‘a’");
-    expect(sent.shown?.()).toBe(false);
+    expect(failed).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({about:expect.stringContaining("‘a’")}));
 });
