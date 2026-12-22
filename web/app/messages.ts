@@ -1,4 +1,5 @@
-import { timeText } from "../ui/atoms/time";
+import { blockedBy, blockedReasons } from "../../src/account/domain/index.js";
+import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { common, steps, titlesByCode, type Next } from "./errors";
 
 /** Loaded with the first refusal of the server. */
@@ -24,10 +25,6 @@ Object.assign(common,{
     "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치로 '이 컴퓨터'를 고르세요.",
     "environment-running":"이 폴더의 Docker 컨테이너가 계속 실행되도록 설정돼 있습니다. 실행 환경에서 먼저 중지하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
-    "account-login":"이 프로필에 연결된 계정이 로그인되어 있지 않습니다. 다시 로그인하거나 설정의 프로필과 계정에서 다른 계정을 연결하세요.",
-    "account-renewal":"연결된 계정의 로그인을 지금 갱신하지 못했습니다. 네트워크를 확인하고 다시 시도하세요. 계속 실패하면 다시 로그인하세요.",
-    "account-limit":({retryAt}: Record<string,unknown>) => "이 프로필에 연결된 계정의 한도를 모두 사용했습니다. 초기화된 뒤 다시 시도하거나 다른 계정을 연결하세요."
-        + (typeof retryAt === "number" ? " 가장 이른 초기화: " + timeText(retryAt) : ""),
     "unknown-account":"선택한 계정이 이 프로필에 연결되어 있지 않습니다. 계정을 다시 고르세요.",
     "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 누르면 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 왼쪽 목록에 있습니다.",
     "runtime-missing":"선택한 도구가 이 컴퓨터에 설치되어 있지 않습니다.",
@@ -75,6 +72,10 @@ titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-"
     ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","원격 저장소에 연결하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크 문제로 끝내지 못했습니다"],
     ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["extension-","확장이 요청을 끝내지 못했습니다"]);
 
-const accounts: Next = {label:"프로필과 계정 열기",panel:"accounts"}, environments: Next = {label:"실행 환경 열기",panel:"environments"};
-Object.assign(steps,{"account-login":accounts,"account-limit":accounts,"account-renewal":accounts,"environment-not-ready":environments,
+for (const code of blockedReasons.map(reason => "account-" + reason)) {
+    common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text + " 이 프로필에 다른 계정을 연결해도 됩니다.";
+    steps[code] = accountsNext;
+}
+const environments: Next = {label:"실행 환경 열기",panel:"environments"};
+Object.assign(steps,{"environment-not-ready":environments,
     "replace-needed":environments,"restart-needed":{label:"서버 설정 열기",panel:"system"}} satisfies Record<string,Next>);

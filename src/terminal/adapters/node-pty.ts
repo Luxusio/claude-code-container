@@ -64,33 +64,44 @@ function keepDarwinHelper(directory: string) {
     module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
 }
 
-function signal(pid: number, name: NodeJS.Signals) {
-    try { process.kill(pid,name); return true; }
-    catch { return false; }
+/** `unknown`: something is there, but it did not take the signal, for example a job that was started with sudo. */
+function signal(pid: number, name: NodeJS.Signals | 0): "sent" | "gone" | "unknown" {
+    try {
+        process.kill(pid,name);
+        return "sent";
+    } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown"; }
 }
-function run(file: string, args: string[]) {
-    return new Promise<string | undefined>(done => {
-        execFile(file,args,{timeout:8000,killSignal:"SIGKILL",windowsHide:true},(error,stdout) => done(error ? undefined : stdout.trim()));
+function ask(file: string, args: string[]) {
+    return new Promise<{code: unknown; out: string}>(done => {
+        execFile(file,args,{timeout:8000,killSignal:"SIGKILL",windowsHide:true},(error,stdout) => done({code:error ? error.code : 0,out:stdout.trim()}));
     });
 }
-
-/** The job currently in the foreground of the terminal led by this shell. */
-async function foreground(pid: number) {
-    const group = Number(await run("/bin/ps",["-o","tpgid=","-p",String(pid)]));
-    return Number.isSafeInteger(group) && group > 1 && group !== pid ? group : undefined;
+async function run(file: string, args: string[]) {
+    const {code,out} = await ask(file,args);
+    return code === 0 ? out : undefined;
 }
 
-/** Hang up, allow a moment to save, then end the shell and its foreground job.
+/** The job currently in the foreground of the terminal led by this shell. Undefined if nobody can tell. */
+async function foreground(pid: number): Promise<{job?: number} | undefined> {
+    const {code,out} = await ask("/bin/ps",["-o","tpgid=","-p",String(pid)]);
+    // This is how `ps` says that there is no such process. A terminal without its shell has no foreground.
+    if (code === 1 && !out) return {};
+    const group = Number(out);
+    if (code !== 0 || !out || !Number.isSafeInteger(group)) return undefined;
+    return group > 1 && group !== pid ? {job:group} : {};
+}
+
+/** Hang up, allow a moment to save, then end the shell and its foreground job. True only if both are known to be gone.
  *  Jobs the user detached with nohup or setsid survive, as in any terminal. */
 async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
-    const job = windows ? undefined : await foreground(pid);
+    const front = windows ? {} : await foreground(pid), job = front?.job;
     hangup();
-    const jobAlive = () => job !== undefined && signal(-job,0 as unknown as NodeJS.Signals);
-    for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 50) await new Promise(next => setTimeout(next,50));
+    const jobGone = () => job === undefined || signal(-job,0) === "gone";
+    for (let waited = 0; waited < graceMs && !(exited() && jobGone()); waited += 50) await new Promise(next => setTimeout(next,50));
     if (!exited()) signal(pid,"SIGKILL");
-    if (job !== undefined && jobAlive()) signal(-job,"SIGKILL");
-    for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 20) await new Promise(next => setTimeout(next,20));
-    return exited() && !jobAlive();
+    if (job !== undefined && !jobGone()) signal(-job,"SIGKILL");
+    for (let waited = 0; waited < graceMs && !(exited() && jobGone()); waited += 20) await new Promise(next => setTimeout(next,20));
+    return front !== undefined && exited() && jobGone();
 }
 
 async function clean(command: Pick<Command,"cleanup">) {

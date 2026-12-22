@@ -1,5 +1,8 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
+import type { Blocked } from "../../src/account/domain/index.js";
 import { settingValues } from "../../src/extension/domain/index.js";
+import { accountProblem, accountsNext } from "../accounts/parts/blocked";
+import { usageProblems, type UsageState } from "../accounts/parts/usage";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
@@ -7,7 +10,7 @@ import { createReading } from "../app/reading";
 import { runRow } from "../automation/parts/run";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
-import { button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
+import { badge, button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
@@ -17,7 +20,7 @@ export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; t
     panels?: {id: string; title: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
 interface Alarm { kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
-interface Quota { provider: string; profile: string; state: string; windows: {label: string; remaining: number; reset?: number}[] }
+interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
 type Answer = {rows?: Row[]; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
     /** Something has to be set up before there is anything to read. No failure. */
     setup?: {text: string; action?: {label: string; panel: string}}} & Partial<Graph>;
@@ -26,17 +29,22 @@ const text = (value: unknown) => value === undefined ? "" : String(value);
 /** Examples have no real time. */
 const when = (at: number) => at ? timeText(at) : "예시";
 const joined = (...parts: unknown[]) => parts.filter(Boolean).map(String).join(" · ");
-/** States of an account, no codes of failures. */
-const quota = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["limited","조회가 잠시 제한됨"]]);
 const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이스 중","cherry-pick":"체리픽 중",revert:"되돌리는 중"};
 const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [empty(none)];
 
-function usageOf({provider,profile,state,windows}: Quota, warning: number) {
+/** Leads out of the widget. It stays in view below long content, away from the border. */
+const further = (label: string, open: () => void) => h("div",{class:"dash-further"},button(label,open,{kind:"quiet"}));
+
+function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
     const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? provider;
     const meters = windows.map(w => h("div",{class:"dash-meter",title:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
         h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < warning ? "low" : "",ariaLabel:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
-    return h("section",{class:"dash-usage"},h("header",{},h("b",{},name),h("span",{class:"ui-quiet ui-clip"},profile)),
-        ...(meters.length ? meters : [h("p",{class:"ui-quiet"},quota.get(state) ?? "잔여량 미제공")]));
+    // The numbers can be older than what is known about the login, so they never stand alone then.
+    const problem = blocked && accountProblem(blocked);
+    const lookup = state === "ready" ? meters.length ? "" : usageProblems.unsupported[0] : usageProblems[state][0];
+    const said = problem ? [h("p",{class:"ui-quiet"},problem.text)] : lookup ? [h("p",{class:"ui-quiet"},lookup)] : [];
+    return h("section",{class:"dash-usage"},h("header",{},h("b",{},name),h("span",{class:"ui-quiet ui-clip"},profile),problem && badge(problem.badge,"wait")),
+        ...meters,...said);
 }
 
 const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[]> = {
@@ -61,10 +69,11 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         };
         const canvas = h("div",{class:"graph-canvas",onclick:open,onkeydown:e => { if (e.key === "Enter") open(e); }});
         canvas.append(svg);
-        return [canvas,button("세션 관계 모두 보기",() => app.open("graph"),{kind:"quiet"})];
+        return [canvas,further("세션 관계 모두 보기",() => app.open("graph"))];
     },
-    usage:({rows = [],at,warningPercent = 20}) => rows.length ? [...(rows as unknown as Quota[]).map(r => usageOf(r,warningPercent)),
-        ...(at ? [h("p",{class:"ui-quiet dash-foot"},timeText(at) + " 기준")] : [])] : list([],"조회할 계정이 없습니다."),
+    usage:({rows = [],at,warningPercent = 20},app) => rows.length ? [...(rows as unknown as Quota[]).map(r => usageOf(r,warningPercent)),
+        ...(at ? [h("p",{class:"ui-quiet dash-foot"},timeText(at) + " 기준")] : []),
+        ...(rows.some(r => r.blocked) ? [further(accountsNext.label,() => app.open(accountsNext.panel))] : [])] : list([],"조회할 계정이 없습니다."),
     changedRepositories:({rows = [],checked = 0,failed = 0},app) => {
         const found = rows.map(r => {
             const folder = r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : "";

@@ -1,3 +1,5 @@
+import { blockedBy } from "../../src/account/domain/index.js";
+import { accountProblem } from "../accounts/parts/blocked";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import type { Session } from "../app/store";
@@ -10,9 +12,6 @@ const reasons: Record<string,string> = {
     "unknown-account":"이 대화를 시작한 계정이 프로필에 연결되어 있지 않습니다. 설정의 프로필과 계정에서 다시 연결하세요. 다른 계정으로 이어갈 수 있는지는 확인되지 않아 열지 않았습니다.",
     "conversation-account":"이 대화를 어느 계정으로 시작했는지 확인하지 못해 열지 않았습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
     "other-account":"이 프로필은 지금 이 대화를 시작한 계정과 다른 로그인을 쓰거나, 어느 계정인지 알 수 없습니다. 그 계정으로 다시 로그인하세요.",
-    "account-renewal":"이 대화를 시작한 계정의 로그인을 지금 갱신하지 못했습니다. 네트워크를 확인하고 다시 시도하세요. 계속 실패하면 다시 로그인하세요.",
-    "account-login":"이 대화를 시작한 계정이 로그인되어 있지 않습니다. 설정의 프로필과 계정에서 다시 로그인하세요.",
-    "account-limit":"이 대화를 시작한 계정의 한도를 모두 사용했습니다. 초기화된 뒤 다시 시도하세요.",
     unconfirmed:"새 세션이 열렸는지 확인하지 못했습니다. 세션 목록을 확인하세요.",
 };
 const onComputer: Record<string,string> = {
@@ -37,7 +36,8 @@ export function samePlace({project,refs}: Session): StartChoice {
 }
 /** Why the conversation of this session could not be opened. Nothing for a failure that is not about the conversation. */
 function reasonOf({refs:{runtime,environment = "local"}}: Session, error: unknown): string | undefined {
-    const {code = ""} = error as {code?: string};
+    const {code = "",details} = error as {code?: string; details?: unknown}, blocked = blockedBy(code,details);
+    if (blocked) return accountProblem(blocked,"이 대화를 시작한 계정").text;
     return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code];
 }
 /** The same for every failure. */
