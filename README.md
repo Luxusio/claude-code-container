@@ -549,7 +549,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 ├── profiles/<name>/       # claude/, claude.json, codex/ — one folder per account
 ├── run/                   # locks and clipboard files; safe to delete when no session runs
 ├── server/                # CCC Web: projects, sessions, inbox, automations, extensions
-├── repositories/          # repositories that CCC Web cloned, and its working copies
+├── repositories/          # repositories that CCC Web cloned
 ├── devices/               # device lab state shared with containers (read-only)
 └── device-broker-private/ # host-only device broker state (keys, VM images)
 ```
@@ -561,7 +561,7 @@ Profiles are for **credential directory isolation** only. For environment variab
 ```toml
 # mise.toml
 [env]
-ANTHROPIC_BASE_URL = "http://host.docker.internal:11434/v1"
+ANTHROPIC_BASE_URL = "http://localhost:11434"
 ANTHROPIC_API_KEY = "dummy"
 ```
 
