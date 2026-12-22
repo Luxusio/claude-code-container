@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
+import { containerChanges } from "../../container/adapters/container-changes.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
@@ -126,9 +127,9 @@ function ownGitConfig(id: string) {
 }
 export function containerFiles(id: string): Files | null {
     const details = inspect(id);
-    const result = runtimeSpawnSync(["diff",id],{encoding:"utf8",timeout:60000,killSignal:"SIGKILL",maxBuffer:64 * 1024 * 1024});
-    if (!details || result.error || result.status !== 0) return null;
+    const changes = containerChanges(runtimeSpawnSync,id);
+    if (!details || changes === undefined) return null;
     // CCC writes this file again only if the computer has one to copy. Otherwise settings made in the container are lost with it.
     const copied = existsSync(join(homedir(),".gitconfig")) || ownGitConfig(id) ? [gitConfig] : [];
-    return changedFiles(result.stdout,(details.Mounts ?? []).map(m => m.Destination),copied);
+    return changedFiles(changes,(details.Mounts ?? []).map(m => m.Destination),copied);
 }

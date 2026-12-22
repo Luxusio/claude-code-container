@@ -121,7 +121,8 @@ function lifecycle(job: Job) {
     });
 }
 function guarded(job: Job, operation: "stop" | "remove") {
-    const change = () => lifecycle(job)[operation](job.root,normalizeProfile(job.profile));
+    // The page named what a replacement loses, and the user agreed. Work of sessions still moves to the profile if it can.
+    const change = () => lifecycle(job)[operation](job.root,normalizeProfile(job.profile),{force:operation === "remove"});
     if (!job.left && isWorktreeWorkspace(job.root)) runWorktreeLifecycleOperation(job.root,change); else change();
 }
 /** A command may time out although Docker finishes it. The container decides. */
