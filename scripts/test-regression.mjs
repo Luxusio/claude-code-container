@@ -5,6 +5,7 @@ import { closeSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, read
 import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPart } from "./regression-report.mjs";
 
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const filesPerPart = 40;
@@ -93,31 +94,19 @@ function run(name, command) {
 const problems = [];
 const skipped = [];
 const total = { passed: 0, failed: 0, skipped: 0 };
-const firstLine = text => (text ?? "").split("\n")[0].slice(0, 300);
 
 function readReport(name, partFiles, outcome) {
-    const path = join(results, `${name}.json`);
-    const report = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
-    let found = 0;
-    for (const file of partFiles) {
-        const result = report?.testResults.find(entry => entry.name === join(root, file));
-        if (!result) {
-            problems.push(`${file}\n    no result: ${name} ${outcome.ending}`);
-            found++;
-            continue;
-        }
-        const failed = result.assertionResults.filter(test => test.status === "failed");
-        total.passed += result.assertionResults.filter(test => test.status === "passed").length;
-        total.failed += failed.length;
-        const left = result.assertionResults.filter(test => !["passed", "failed"].includes(test.status));
-        total.skipped += left.length;
-        if (left.length > 0) skipped.push(`${file}: ${left.length} of ${result.assertionResults.length}`, ...left.map(test => `    ${test.fullName}`));
-        for (const test of failed) problems.push(`${file}\n    ${test.fullName}\n    ${firstLine(test.failureMessages[0])}`);
-        if (failed.length === 0 && result.status === "failed") problems.push(`${file}\n    ${firstLine(result.message)}`);
-        if (result.status === "failed") found++;
-    }
-    // Vitest also fails for an error outside of every test, which belongs to no file of its report.
-    if (found === 0 && outcome.code !== 0) problems.push(`${name}\n    ${outcome.ending}, but no test failed: see ${join(results, `${name}.log`)}`);
+    const read = suffix => {
+        const path = join(results, `${name}${suffix}`);
+        return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+    };
+    const part = readPart({
+        root, files: partFiles, report: read(".json"), outside: read(".outside.json"),
+        ending: `${name} ${outcome.ending}`, failed: outcome.code !== 0, log: join(results, `${name}.log`),
+    });
+    for (const kind of Object.keys(total)) total[kind] += part.total[kind];
+    problems.push(...part.problems);
+    skipped.push(...part.skipped);
 }
 
 const started = Date.now();
@@ -140,7 +129,9 @@ if (build.code !== 0) {
         const name = `part-${String(index + 1).padStart(2, "0")}`;
         const before = problems.length;
         const outcome = await run(name, [process.execPath, "node_modules/vitest/vitest.mjs", "run", `--maxWorkers=${workers}`,
-            "--exclude", "src/__tests__/e2e*.test.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${join(results, `${name}.json`)}`, ...partFiles]);
+            "--exclude", "src/__tests__/e2e*.test.ts",
+            "--reporter=default", "--reporter=json", "--reporter=./scripts/regression-report.mjs",
+            `--outputFile.json=${join(results, `${name}.json`)}`, `--outputFile.outside=${join(results, `${name}.outside.json`)}`, ...partFiles]);
         if (interrupted) break;
         readReport(name, partFiles, outcome);
         console.log(`${name} of ${parts.length}: ${problems.length - before} problems, ${minutes()}`);

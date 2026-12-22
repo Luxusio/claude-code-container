@@ -20,9 +20,10 @@ The answer is one short summary with every failure, and exit code 1 if there is 
 | `summary.txt` | Totals and every failure: file, test, first line of the reason |
 | `skipped.txt` | What this computer could not test, by file |
 | `part-01.log`, `part-01.json` | Output and report of one part |
+| `part-01.outside.json` | Errors outside of every test: unhandled ones and workers that died |
 | `build.log`, `scripts.log` | Output of the build and of the tests of step 1 |
 
-A file without a result counts as a failure. So does an error outside of every test.
+A file without a result counts as a failure. So do a test that never finished, for example because its worker died, and every error outside of the tests, also next to other failures.
 
 ## What it cannot touch
 
