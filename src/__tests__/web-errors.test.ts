@@ -68,11 +68,11 @@ const withoutText = `
     permission-denied permission-review place-unknown prepare-failed project-needed protocol provider-failed push-refused raced redirected refused
     remote-unreachable replace-needed replay repository-empty repository-invalid resolve-failed review-needed running same sessions setting-invalid
     several-addresses source-missing stage-failed staged stash-failed stash-partial step-missing stopped submodule-work switch-refused target-folder
-    time-limit timeout too-large unauthorized unavailable uncertain unfinished unknown-copy unknown-operation unknown-profile unknown-provider
+    time-limit timeout too-large unauthorized uncertain unfinished unknown-copy unknown-operation unknown-profile unknown-provider
     unknown-repository unknown-session unknown-state unpushed unreachable unstage-failed untrusted up-to-date upload-incomplete url-invalid whole-file
     worktree-failed
 `.trim().split(/\s+/);
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => code !== "aborted" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(165);
+    expect(withoutText.length).toBeLessThanOrEqual(164);
 });
