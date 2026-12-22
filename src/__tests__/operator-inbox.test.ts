@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { portableSettings } from "../home/presentation/settings.js";
 
-it("opens the web panel with legacy Gemini defaults", () => {
-    expect(portableSettings({defaultTool:"gemini"}).defaultTool).toBe("agy");
+it("keeps Gemini CLI as the default tool", () => {
+    expect(portableSettings({defaultTool:"gemini"}).defaultTool).toBe("gemini");
 });
 
 it("exports only whitelisted portable fields", () => {
