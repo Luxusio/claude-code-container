@@ -35,7 +35,7 @@ now return or throw the two apart, so a caller cannot mix them up by accident.
 
 Sorted by damage. All of them are read, not run.
 
-### 2.1 `src/terminal/composition/owner-process.ts` `shutdown` (worktree `account`)
+### 2.1 `src/terminal/composition/owner-process.ts` `shutdown` (worktrees `messages`, `system`)
 
 - Guess: `(journalOwner(directory) ?? id) === id`. A journal that cannot be read belongs to this owner.
 - Wrong: a successor's journal is damaged or unreadable for a moment. The old owner deletes or overwrites it, and the list
@@ -43,7 +43,7 @@ Sorted by damage. All of them are read, not run.
 - Proposal: `journalOwner` returns `{state:"missing"} | {state:"unreadable"} | {state:"owner",id}`. Write or delete only for
   `missing` and for the own `id`. Rename an `unreadable` one to `<name>.unreadable-<time>` and never delete it.
 
-### 2.2 `src/terminal/adapters/node-pty.ts` `signal`, `foreground`, `hangUp` (worktrees `account`, `acceptance2`)
+### 2.2 `src/terminal/adapters/node-pty.ts` `signal`, `foreground`, `hangUp` (worktrees `acceptance2`, `messages`, `system`)
 
 - Guess: every error of `process.kill` means that the process is gone, and a failed `ps` means that there is no foreground job.
 - Wrong: a job started with `sudo` gives `EPERM`. The session is reported as ended while the job runs.
@@ -144,7 +144,7 @@ Test, in a temporary repository: a folder without a repository gives `{}`. A det
 - Proposal: accept only exit code 1 of `config --get`, `symbolic-ref --quiet` and `merge-base --is-ancestor` as "no". Throw
   the usual failure for every other code.
 
-### 2.8 `src/terminal/adapters/owner-client.ts` `ownerStatus` (worktrees `account`, `acceptance2`, `panel-automation`, `system`)
+### 2.8 `src/terminal/adapters/owner-client.ts` `ownerStatus` (worktrees `acceptance2`, `messages`, `system`)
 
 - Guess: `message.startsWith("Expected a private")` tells an unsafe folder from a damaged address.
 - Wrong: another wording of that message makes CCC go on in a folder that other users can write to.
@@ -155,7 +155,7 @@ Test, in a temporary repository: a folder without a repository gives `{}`. A det
 | Where | Guess and result | Proposal |
 |---|---|---|
 | `web/accounts/panel.ts` (`panel-dashboard`) | Shows "로그인 필요" for a login that could not be read. | The list now has `unread:true`. Show "로그인을 읽지 못함" with the hint to unlock the Keychain, and no button to sign in. |
-| `src/terminal/application/sessions.ts` (`account`) | 20 seconds of silence mean a closed window. Only the right to type moves. | Keep it. The lease is given back when the window answers. |
+| `src/terminal/application/sessions.ts` (`messages`, `system`) | 20 seconds of silence mean a closed window. Only the right to type moves. | Keep it. The lease is given back when the window answers. |
 | `src/server/adapters/session-folders.ts` (`messages`, `repository`) | A terminal of the user works in the first folder of the project. | Store the folder at the start, and show "unknown" without it. |
 | `scripts/real-tests/account-panel.mjs` line 172 (`panel-dashboard`) | Not a guess: it expects a start without `origin:"user"`, which the server adds now. | Add `origin:"user"` to the expected value. All other steps passed with that change. |
 
