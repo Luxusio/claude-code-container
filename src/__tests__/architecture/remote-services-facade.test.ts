@@ -731,18 +731,37 @@ describe("remote native observations and effects", () => {
         expect(exit).toHaveBeenCalledExactlyOnceWith(1); expect(error.mock.calls.flat().join(" ")).toMatch(/release/i);
     });
 
-    it("encodes literal UTF-8 arguments and ordered environment with the container marker first", () => {
+    it("encodes literal UTF-8 arguments, and sends the environment without putting a value in an argument", async () => {
+        const actualProcess = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+        const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
         const ports = preparedPorts();
         const child = Object.assign(new EventEmitter(), { kill: vi.fn(() => true) });
         native.spawn.mockReturnValue(child);
         const arguments_ = ["--continue", "", "雪 café ' $(touch /tmp/ccc-never-run) `whoami`", "line\nbreak"];
         const environment: Array<[string, string]> = [["FIRST", "雪 ' $(never)"], ["SECOND", "line\nvalue"]];
+        native.sync.mockClear();
+        native.sync.mockReturnValue(execution(0, "ccc-env=/tmp/ccc-env.Ab12\n"));
         const channel = ports.startInteractiveSession({ config, containerId, projectId: "project-id", arguments: arguments_, environment });
-        const program = `cd '/project/project-id' && mise trust . 2>/dev/null; mise install -y || true; exec claude ${arguments_.map(shellEscapeArg).join(" ")}`;
+        const program = `. /tmp/ccc-env.Ab12; rm -f /tmp/ccc-env.Ab12; cd '/project/project-id' && mise trust . 2>/dev/null; mise install -y || true; exec claude ${arguments_.map(shellEscapeArg).join(" ")}`;
         const encoded = Buffer.from(program, "utf8").toString("base64");
-        const command = `docker exec -e 'container=docker' -e ${shellEscapeArg("FIRST=雪 ' $(never)")} -e ${shellEscapeArg("SECOND=line\nvalue")} -it ${containerId} sh -c ${shellEscapeArg(`printf %s '${encoded}' | base64 -d | sh`)}`;
+        const command = `docker exec -e 'container=docker' -it ${containerId} sh -c ${shellEscapeArg(`printf %s '${encoded}' | base64 -d | sh`)}`;
         expect(native.spawn).toHaveBeenLastCalledWith("ssh", ["-t", "user@host", pinnedDocker() + command], capturedOptions({ stdio: "inherit" }));
         expect(command).not.toContain("touch /tmp/ccc-never-run");
+        // Arguments can be read by every user of both computers. Values travel only through the input of ssh.
+        const [sent] = native.sync.mock.calls as unknown as [string, string[], {input: string}][];
+        for (const text of ["never", "SECOND", "line\nvalue"]) expect(JSON.stringify([sent[1], native.spawn.mock.calls.at(-1)![1]])).not.toContain(text);
+        if (process.platform !== "win32") {
+            // Both programs in a real shell. The stand-in for docker runs what the container would run.
+            const bin = actualFs.mkdtempSync("/tmp/ccc-remote-");
+            try {
+                actualFs.writeFileSync(join(bin, "docker"), '#!/bin/sh\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n', { mode: 0o700 });
+                const run = (program: string, input?: string) => actualProcess.spawnSync("/bin/sh", ["-c", program], { input, encoding: "utf8", env: { PATH: bin + ":/usr/bin:/bin" } }).stdout;
+                const file = run(sent[1].at(-1)!, sent[2].input).trim().slice("ccc-env=".length);
+                expect(actualFs.statSync(file).mode & 0o777).toBe(0o600);
+                expect(run(program.split("cd ")[0].replaceAll("/tmp/ccc-env.Ab12", file) + 'printf "%s|%s" "$FIRST" "$SECOND"')).toBe("雪 ' $(never)|line\nvalue");
+                expect(actualFs.existsSync(file)).toBe(false);
+            } finally { actualFs.rmSync(bin, { recursive: true, force: true }); }
+        }
         const close = vi.fn(); const error = vi.fn();
         expect(channel.onClose(close)).toBeUndefined();
         expect(channel.onError(error)).toBeUndefined();
@@ -753,6 +772,12 @@ describe("remote native observations and effects", () => {
         expect(error).toHaveBeenCalledExactlyOnceWith(fault);
         expect(channel.kill("SIGTERM")).toBe(true);
         expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+        for (const failed of [execution(255, ""), execution(0, "ccc-env=/tmp/x; id\n")]) {
+            native.spawn.mockClear();
+            native.sync.mockReturnValue(failed);
+            expect(() => ports.startInteractiveSession({ config, containerId, projectId: "project-id", arguments: [], environment })).toThrow("could not be sent");
+            expect(native.spawn).not.toHaveBeenCalled();
+        }
         ports.startInteractiveSession({ config, containerId, projectId: "project-id", arguments: [], environment: [] });
         const defaultProgram = "cd '/project/project-id' && mise trust . 2>/dev/null; mise install -y || true; exec claude --dangerously-skip-permissions";
         const defaultDecoder = `printf %s '${Buffer.from(defaultProgram, "utf8").toString("base64")}' | base64 -d | sh`;
