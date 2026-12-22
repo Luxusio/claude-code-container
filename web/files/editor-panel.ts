@@ -11,7 +11,9 @@ interface Content { revision: string; text?: string }
 interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n";
     saved: string; message: string;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
-    outside?: string | null }
+    outside?: string | null;
+    /** Why the last decision about that could not be carried out. */
+    refused?: string }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
 const watchMs = 4000;
 
@@ -50,7 +52,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const gone = d?.outside === null, changed = !!d?.outside;
         const problem = gone ? "파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다."
             : changed ? "다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다." : undefined;
-        text.textContent = problem ?? d?.message ?? "";
+        text.textContent = problem ? [problem,d?.refused].filter(Boolean).join(" ") : d?.message ?? "";
         reread.hidden = keep.hidden = !changed;
         again.hidden = !gone;
         reread.disabled = keep.disabled = again.disabled = busy;
@@ -62,6 +64,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (d.editor.text() !== next.text) d.editor.replace(next.text);
         Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,message});
+        draw();
+    }
+    /** The reason of a refusal stays only as long as the disk has what the user decided about. */
+    function differs(d: Document, outside: Document["outside"]) {
+        if (d.outside !== outside) d.refused = undefined;
+        d.outside = outside;
         draw();
     }
     async function open(target: FileTarget) {
@@ -100,6 +108,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const d = current(), decided = over !== undefined;
         if (!d || busy || (!decided && !dirty(d))) return;
         busy = true;
+        d.refused = undefined;
         draw();
         const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
         try {
@@ -111,6 +120,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             const {code,message} = error as RequestError;
             if (code === "changed" || code === "file-missing") await check(d,decided);
+            else if (decided) d.refused = message;
             else d.message = message;
         } finally { busy = false; draw(); }
     }
@@ -120,18 +130,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             const content = await read(d.target,d.revision);
             if (content.text === undefined) {
-                if (d.outside !== undefined) {
-                    d.outside = undefined;
-                    draw();
-                }
+                if (d.outside !== undefined) differs(d,undefined);
                 return;
             }
-            if (decided || dirty(d)) { d.outside = content.revision; draw(); }
+            if (decided || dirty(d)) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
         } catch (error) {
             const {code,message} = error as RequestError;
             if (code === "offline" || code === "aborted") return;
-            if (code === "file-missing") d.outside = null; else d.message = message;
+            if (code === "file-missing") return differs(d,null);
+            if (decided) d.refused = message; else d.message = message;
             draw();
         }
     }
