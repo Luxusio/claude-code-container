@@ -315,6 +315,27 @@ await sandbox(async t => {
     assert.equal(asked[0],asked[1],"the same request after a lost answer");
     await page.unroute("**/api");
 
+    // Cloning can take minutes. Meanwhile the user looks at another project, and still hears how it ended.
+    const {id:elsewhere} = await api("projectOpen",{path:t.folder("elsewhere")}), cloned = Promise.withResolvers();
+    await page.route("**/api",async route => {
+        if (route.request().postDataJSON()?.action !== "repositoryAdd") return route.continue();
+        await cloned.promise;
+        await route.fulfill({json:{name:"slow"}});
+    });
+    await panel.getByRole("button",{name:"원격 저장소 추가"}).click();
+    await panel.getByLabel("저장소 주소").fill("https://host.invalid/slow.git");
+    await panel.getByRole("button",{name:"추가",exact:true}).click();
+    await status(/복제하는 중입니다/);
+    await page.locator(`.tree [data-key="p:${elsewhere}"]`).click();
+    if (!await panel.isVisible()) await back();
+    await panel.getByText(at("elsewhere")).waitFor();
+    cloned.resolve();
+    await page.getByText("slow 저장소를 추가했습니다.").waitFor();
+    await page.unroute("**/api");
+    await page.locator(`.tree [data-key="p:${project}"]`).click();
+    if (!await panel.isVisible()) await back();
+    await section("work").waitFor();
+
     const fits = () => page.evaluate(() => { const box = document.querySelector(".repos"); return box.clientWidth > 0 && box.scrollWidth <= box.clientWidth; });
     assert.equal(await fits(),true,"no sideways scrolling");
     await page.setViewportSize({width:420,height:900});

@@ -267,7 +267,7 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
     await remove(repositories,p,copy);
     expect([existsSync(folder),git(work,"branch","--format=%(refname:short)"),git(work,"worktree","list").split("\n").length]).toEqual([false,"main",1]);
     expect((await repositories.overview(p)).others).toEqual([]);
-},90000);
+});
 
 it("sets the upstream also when the first attempt ended right after creating the branch", async () => {
     const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
@@ -283,7 +283,7 @@ it("sets the upstream also when the first attempt ended right after creating the
     git(home,"--git-dir=" + original,"config","--unset","branch.develop.merge");
     const {checkouts:[copy]} = await repositories.prepare(request);
     expect(git(copy.path,"rev-parse","--abbrev-ref","develop@{upstream}")).toBe("origin/develop");
-},60000);
+});
 
 describe("what Git passes on to a new worktree", () => {
     const trees = ["big","small"];

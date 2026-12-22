@@ -52,7 +52,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 ## What is on disk
 
-All of it, except images in containers, is below `~/.ccc/server`, in files that only this user can read.
+All of it, except images in containers and the coordinator addresses in `~/.ccc/run/agents`, is below `~/.ccc/server`, in files that only this user can read. Paths without a beginning are below that folder.
 
 | About sessions | Where | Until |
 | --- | --- | --- |
@@ -70,7 +70,10 @@ Other features store what they need, which can be such text or a secret:
 - The Inbox keeps the text of a notice until it is answered or closed, and an answer until it is delivered (`inbox/notices.json`).
 - An automation run keeps its event, its steps with their prompts, and their results (`automation-runs/`).
 - The record of requests keeps what was asked and the answer, for the newest 2000 (`operations/records.json`). Of a Git request it keeps a hash instead of the messages.
-- The keys and the private address with which a browser and `ccc` reach the running server are in `state/server.json` and `state/page.json`.
+- Usable keys are in these files:
+  - `state/server.json` and `state/page.json`: the keys and the private address of the server, for a browser and `ccc`.
+  - `~/.ccc/run/agents/<hash>.json`: port and control key of the coordinator of one project. `ccc agent` uses it. The server writes it again if it is missing, and removes it when it stops.
+  - `pty/owner.json`: the key of the terminal owner. Whoever has it can type into every session.
 - Secrets that the user entered or CCC made for a service are in `integration/secrets.json`, `extensions/secrets.json` and `automation/webhooks.json`. The Codex login of a connected profile is in `account/logins/`.
 
 ## Limits

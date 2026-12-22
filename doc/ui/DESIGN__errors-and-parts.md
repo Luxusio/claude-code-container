@@ -120,3 +120,46 @@ Only what this change touched was split: a wrongly built request is `bad-request
 | `unavailable` | a function is off; something could not be stored |
 | `in-use`, `last-folder` | the last folder of a project is refused under both |
 | `limit`, `not-found`, `missing`, `unfinished`, `extension-stopped` | different things with the same kind; only the text differs |
+
+## 7. Reading: `web/app/reading.ts`
+
+Every panel that shows something of the server reads it through this module. It starts, repeats, stops and forgets, so a panel has no timer, no `AbortController`, no turn number, no `stale` and no own notice for a failed reading.
+
+```ts
+const reading = createReading(app);
+const list = reading.reader({
+    of: () => scope.project,                 // what the panel shows now; undefined: read nothing
+    read: (project, signal) => app.request<List>("exampleList", {project}, signal),
+    draw(value) { value ? rows(value) : root.replaceChildren(); },
+    place: problem,                          // an empty element above the content
+    events: ["example.changed"], about: e => !e.project || e.project === scope.project,
+    every: 5000,                             // only if no event reports the change
+});
+return reading.panel({setScope(next) { scope = next; }, dispose() { root.replaceChildren(); }});
+```
+
+What a panel has to know:
+
+- **`of` names what is shown**: project, folder, filter, open entry. An answer reaches `draw` only while `of` still says the same. `read` uses its argument, not the variables of the panel.
+- **`draw(undefined)`** comes first, and whenever `of` changed. What belongs to the former project goes there. After that `draw` runs only when the answer is another one, so the focus, an open menu and the scroll position stay.
+- **`moved()`** after the panel itself changed what `of` answers, for example in the picker of a project. After `setScope`, and after each reading, it happens by itself. `draw` may settle such a choice (the first project, if the wanted one is gone). The answer counts for what `draw` chose, and `value()` gives it during the drawing already. A variable that `of` uses holds only what the user chose; what follows from the answer (the usual profile) is derived from `value()` each time, or it stays when the answer changes.
+- **One reader per thing that changes by itself.** A reader may depend on another one: `of: () => list.value() && ...`. Do not chain requests by hand.
+- **Events** are gathered for 200 ms. An event during a reading leads to another reading. Hidden panels do nothing, and read when they are shown. After a lost connection every panel is told that it may have missed something (`gap`), also when the same server is back, so a notice about it goes by itself.
+- **`refresh()`** for "새로고침" and 상태 확인. It drops an answer that is on its way and tells whether the present state is drawn.
+- **Own writes** go through `list.during(() => app.request("exampleSave", ...))`. What is known about the thing it was started for is not read again meanwhile, and it ends when the effect was read too. If the user turns to another project, that one is read as always. So nothing jumps back to the state before the write. What only has to wait for the write (a lock, a busy button) ends inside: `during(() => run().finally(free))`.
+- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
+- **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
+
+Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
+
+Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system. The others, with what they have today:
+
+| Area | Goes | Readers |
+| --- | --- | --- |
+| git | `generation`, `reads`, `stale`, `looks`, `timer`, `poll` in `panel.ts`; `generation` in `graph.ts`; the timer of `count.ts` | repositories; state of the chosen folder (`every` as a function, from the measured duration); references; graph (`of` with branch filter); the chosen commit or file; recovery and points while their tab is open |
+| extensions | own `onEvents` with `refresh` in `panel.ts` | the list. `frame.ts` stays: it passes events on |
+| automation | `turn`, `stale`, `timer`, `accountsKnown` | rules; runs; the open run (`of: () => run id`); accounts for the pickers |
+| integrations | `stale`, `loading`, the loop in `load` | the state with the projects; list of the open connection |
+| files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
+| messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
+| sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |

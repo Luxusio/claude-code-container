@@ -50,19 +50,17 @@ sandbox(async t => {
         const s = getComputedStyle(element);
         return {scheme:s.colorScheme,background:s.getPropertyValue("--bg").trim()};
     });
+    await page.emulateMedia({colorScheme:"dark"});
+    await t.until(async () => (await own()).scheme === "dark","the page is dark");
+    await t.until(async () => (await colors()).background === (await own()).background,"the frame is dark");
     const dark = await colors();
     assert.equal(dark.background,(await own()).background);
-    await page.evaluate(() => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(":root[data-theme=light]{color-scheme:light;--bg:#fdfdfe;--text:#26262b}");
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets,sheet];
-        document.documentElement.dataset.theme = "light";
-    });
+    await page.emulateMedia({colorScheme:"light"});
     await t.until(async () => (await colors()).background === "#fdfdfe","the frame takes the light colors");
     assert.deepEqual(await colors(),{text:"rgb(38, 38, 43)",scheme:"light",background:"#fdfdfe"});
     assert.equal(await panel.locator("iframe").evaluate(f => getComputedStyle(f).colorScheme),"light");
     await kept("another theme");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await page.emulateMedia({colorScheme:"dark"});
     await t.until(async () => (await colors()).background === dark.background,"the frame takes the dark colors again");
     assert.deepEqual(await colors(),dark);
     console.log("PASS the frame of an extension follows the theme and keeps what was typed");

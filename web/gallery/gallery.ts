@@ -1,4 +1,6 @@
+import "../app/theme";
 import "../app/tokens.css";
+import "../app/work-tokens.css";
 import "../app/app.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
