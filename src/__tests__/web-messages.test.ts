@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App, ServerEvent } from "../../web/app/contract.js";
+import type { Page } from "../../web/app/page.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => {
@@ -13,19 +14,26 @@ const settle = () => new Promise(done => setTimeout(done));
 
 it("says that a result is being read only if the server says so, and shows the text when it is there", async () => {
     const {mount} = await import("../../web/messages/panel.js");
-    const job = {id:"job",title:"일",runtime:"codex",state:"exited",phase:"completed",job:true,receives:false,linked:false,relation:"child"};
-    const view = {session:{id:"s",title:"s",runtime:"claude",state:"running",phase:"open",receives:true,queued:0,delegates:false,parentMissing:false},
-        others:[job],messages:[]};
+    const {setPage} = await import("../../web/app/page.js");
+    const listed = [{id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}},
+        {id:"job",title:"일",state:"exited",refs:{runtime:"codex"},agent:{phase:"completed",job:true,queued:0}}];
+    setPage({store:{on:() => () => undefined,session:(_project: string, id: string) => listed.find(s => s.id === id)}} as unknown as Page);
+    const view = {session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},
+        others:[{id:"job",receives:false,linked:false,relation:"child"}],messages:[]};
     const answers: ((answer: object) => void)[] = [];
-    let heard: (events: ServerEvent[], gap: boolean) => void = () => undefined;
-    const app = {failed:vi.fn(),onEvents(_types: string[], handle: typeof heard) { heard = handle; return () => undefined; },
+    const listeners = new Set<(events: ServerEvent[], gap: boolean) => void>();
+    const onEvents = (_types: string[], handle: (events: ServerEvent[], gap: boolean) => void) => {
+        listeners.add(handle);
+        return () => { listeners.delete(handle); };
+    };
+    const app = {failed:vi.fn(),onEvents,
         request:(action: string) => action === "messageList" ? Promise.resolve(view) : new Promise(done => answers.push(done))};
     const root = inPage(document.createElement("div"));
     const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p",session:"s"});
     panel.setVisible(true);
     await settle();
     root.all.find(e => e.tag === "button" && e.textContent === "결과")!.press();
-    const changed = () => heard([{sequence:1,at:1,type:"delegate.changed",project:"p",session:"job"}],false);
+    const changed = () => { for (const heard of listeners) heard([{sequence:1,at:1,type:"delegate.changed",project:"p",session:"job"}],false); };
     const shown = () => root.all.filter(e => e.className === "msgs-body").map(e => e.textContent);
     answers[0]({phase:"completed",reading:true});
     await settle();
@@ -43,5 +51,16 @@ it("says that a result is being read only if the server says so, and shows the t
     await settle();
     expect(shown()).toEqual(["남긴 내용이 없습니다."]);
     expect(app.failed).not.toHaveBeenCalled();
+    // Another session has no question about this result, and an answer that is still on its way is not for it.
+    changed();
+    panel.setScope!({project:"p",session:"job"});
+    answers[4]({phase:"completed",result:"TOO LATE"});
+    await settle();
+    changed();
+    expect(answers).toHaveLength(5);
+    panel.setScope!({project:"p",session:"s"});
+    await settle();
+    expect(shown()).toEqual([]);
     panel.dispose();
+    expect(listeners.size).toBe(0);
 });

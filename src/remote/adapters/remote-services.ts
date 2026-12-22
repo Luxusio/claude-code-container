@@ -7,7 +7,8 @@ import { hashPath, getProjectId, IMAGE_NAME, COMMON_IGNORE_DIRS, collectForwarde
 import { getContainerName } from "../../docker.js";
 import { legacyRemoteConfigDir, readCccConfig, updateCccConfig } from "../../home-layout.js";
 import { createSessionLock, removeSessionLock, removeSessionLockInHeldLifecycleLock, withContainerLifecycleLock, withContainerLifecycleLockAsync } from "../../session.js";
-import { remoteContainerStartScript, remoteSessionReservationShell, remoteRefreshSessionShell, remoteReleaseSessionShell, remoteStopShell, shellEscapeArg } from "./remote-shell.js";
+import { remoteContainerStartScript, remoteSessionReservationShell, remoteRefreshSessionShell, remoteReleaseSessionShell, remoteStopShell, shellEscapeArg, remoteSocketAccess } from "./remote-shell.js";
+import { remoteSocketAccessGuidance } from "../../container-restart-guidance.js";
 import { isValidHostOrUser, type RemoteCleanupFailure, type RemoteConfig, type RemoteEvent, type RemoteExecutionOutcome, type RemoteFailureKind, type RemoteObservedSync, type RemotePrompt, type RemoteSyncAuthority, type RemoteSyncBinding, type RemoteSyncInventory, type RemoteTerminateOutcome } from "../domain/remote-services.js";
 import type { RemoteServicesPorts } from "../ports/remote-services.js";
 import { captureInteractiveTerminal } from "../../tooling/adapters/interactive-terminal.js";
@@ -16,6 +17,8 @@ import { captureInteractiveTerminal } from "../../tooling/adapters/interactive-t
 export interface NativeEvidence {
     execution?: { status: number | null; stderr?: string | Buffer | null; error?: Error };
     syncStatus?: string;
+    /** The container that can control Docker on `target`. */
+    refused?: { target: string; container: string };
 }
 
 export function getProjectHash(projectPath: string): string { return hashPath(resolve(projectPath)); }
@@ -296,6 +299,7 @@ function failureError(kind: RemoteFailureKind, evidence?: NativeEvidence): Error
         case "config-invalid": return new Error("Saved remote configuration contains an invalid host or user");
         case "runtime-unavailable": return new Error(`Remote Docker runtime could not be established: ${result?.stderr || result?.error?.message || evidence?.syncStatus || "unsupported or unavailable endpoint"}`);
         case "start-failed": return new Error(`Failed to start remote container: ${result?.stderr}`);
+        case "socket-access": return new Error(remoteSocketAccessGuidance(evidence!.refused!.target, evidence!.refused!.container));
         case "missing-container-id": return new Error("Failed to start remote container: stable container ID was not returned");
         case "project-prepare-failed": return new Error(`Failed to prepare remote container project directory: ${result?.stderr || result?.error?.message || "unknown error"}`);
         case "sync-terminate-failed": return new Error("Failed to terminate sync session");
@@ -446,6 +450,8 @@ export function createNativeRemoteServicesPorts(): RemoteServicesPorts<NativeEvi
             const command = remoteContainerStartScript(request.projectPath, request.profile, true);
             const body = remoteSessionReservationShell(name, request.token, request.leaseSeconds, command, true);
             const result = spawnSync("ssh", [`${runtime.user}@${runtime.host}`, pinnedDockerProgram(runtime, body)], { ...mutagenOptions, encoding: "utf-8", timeout: 60000 });
+            if (result.status !== 0 && result.stderr?.split("\n").includes(remoteSocketAccess))
+                return { kind: "failed", reason: "socket-access", evidence: { refused: { target: `${runtime.user}@${runtime.host}`, container: name } } };
             if (result.status !== 0) return { kind: "failed", reason: "start-failed", evidence: { execution: result } };
             const match = (result.stdout ?? "").match(/^ccc-container-id=([a-fA-F0-9]{12,64})$/m);
             if (!match) return { kind: "failed", reason: "missing-container-id", evidence: { execution: result } };

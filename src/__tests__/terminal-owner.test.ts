@@ -221,10 +221,20 @@ local("accepts one writer, refuses late input and never types a retry twice", as
     await type(client,id,"printf '한글 %s\\n' 입력\r",{lease,sequence:1});
     await until(client,id,"한글 입력");
 
+    // The answer to an input was lost. The fence tells whether it arrived, once, and keeps it from arriving later.
+    const about = {project:"a",id,client:me,lease,sequence:2}, fenced = await client.call("fence",about);
+    expect(fenced).toEqual({lease:lease + 1,arrived:false});
+    await expect(type(client,id,"late",{lease,sequence:2})).rejects.toMatchObject({code:"stale-lease"});
+    expect(await client.call("fence",about)).toEqual({});
+    expect(await client.call("fence",{...about,client:other,lease:fenced.lease!})).toEqual({});
+    await type(client,id,"printf 'fe%s\\n' nce\r",{lease:fenced.lease,sequence:1});
+    await until(client,id,"fence");
+    expect(await client.call("fence",{...about,lease:fenced.lease!,sequence:1})).toEqual({lease:lease + 2,arrived:true});
+
     // A repeated stop is acknowledged. It cannot reach the next session.
     const next = await start(client);
-    await client.call("stop",{project:"a",id,client:me,lease});
-    await client.call("stop",{project:"a",id,client:me,lease});
+    await client.call("stop",{project:"a",id,client:me,lease:lease + 2});
+    await client.call("stop",{project:"a",id,client:me,lease:lease + 2});
     expect(await gone(first.pid)).toBe(true);
     expect(alive(next.pid)).toBe(true);
 });
