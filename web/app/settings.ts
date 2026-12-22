@@ -6,7 +6,7 @@ import { page } from "./page";
 import { panels } from "./panels";
 import "./settings.css";
 
-interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
+interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number}; problem?: string }
 const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
 /** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
 const opencode = h("option",{value:"opencode"},"OpenCode (터미널 전용, 웹에서는 Shell)");
@@ -43,7 +43,13 @@ function general(root: HTMLElement, app: App): Panel {
             const next = await app.request<Settings>("pageSettings");
             if (preview && JSON.stringify(next) === JSON.stringify(saved)) return true;
             const outdated = Boolean(preview);
-            const before = saved; saved = next; fill(next,before); controls.disabled = false;
+            const before = saved; saved = next; fill(next,before);
+            // The file cannot be written either until the user repairs it.
+            controls.disabled = next.problem !== undefined;
+            if (next.problem) {
+                reset(next.problem);
+                return false;
+            }
             reset(outdated ? "그 사이 설정이 바뀌었습니다. 변경을 다시 검토하세요." : "");
             return true;
         }

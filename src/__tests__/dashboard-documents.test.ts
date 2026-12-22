@@ -285,3 +285,14 @@ it("a connected folder without Git is neither a failure nor a repository without
         expect(await changed()).toEqual({rows:[],checked:1,failed:0});
     } finally { box.close(); }
 });
+
+it("settings of an unreadable file come with the problem", async () => {
+    const {call} = feature(), damaged = '{"defaultTool":"cod';
+    expect(await call("settingsRead")).not.toHaveProperty("problem");
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    writeFileSync(join(home,".ccc/config.json"),damaged);
+    const {problem,...expected} = await call("settingsRead");
+    expect(problem).toContain("~/.ccc/config.json");
+    await expect(call("settingsSave",{change:{defaultTool:"codex"},expected})).rejects.toThrow();
+    expect(readFileSync(join(home,".ccc/config.json"),"utf8")).toBe(damaged);
+});

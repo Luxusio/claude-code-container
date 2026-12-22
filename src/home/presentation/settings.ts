@@ -1,6 +1,6 @@
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { z } from "zod";
-import { configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
+import { cccConfigIsUnreadable, configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
 import { withoutPrivate } from "../../dashboard/domain/index.js";
 import type { Entry } from "../../dashboard/application/index.js";
 import { getDefaultTool } from "../../tool-registry.js";
@@ -39,6 +39,10 @@ export function portableSettings(config = readCccConfig()) {
         inbox: config.inbox ?? {}, usage: config.usage ?? {},
     });
 }
+
+/** Goes with settings that are shown, because an unreadable file looks like the usual values. */
+export const settingsProblem = (): {problem?: string} => cccConfigIsUnreadable()
+    ? {problem: "저장된 설정을 읽을 수 없어 기본값을 보여 줍니다. ~/.ccc/config.json 파일을 고치거나 지운 뒤 다시 여세요."} : {};
 
 export function previewSettings(candidate: unknown) {
     return { current: portableSettings(), incoming: fileSchema.parse(candidate) };

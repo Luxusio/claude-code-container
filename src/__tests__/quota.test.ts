@@ -94,3 +94,13 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     expect(read()).toEqual({...original,defaultTool:"codex",inbox:current.inbox,usage:current.usage});
     expect(await call("pageOptions",{})).toMatchObject({defaultTool:"codex",profiles:[{id:"default",name:"default"}]});
 });
+
+it("says that the saved settings could not be read, instead of passing the defaults off as them", async () => {
+    const {call} = page(async () => []);
+    expect(await call("pageSettings",{})).not.toHaveProperty("problem");
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    for (const text of ['{"defaultTool":"cod',"[]",""]) {
+        writeFileSync(join(home,".ccc/config.json"),text);
+        expect(await call("pageSettings",{})).toMatchObject({defaultTool:"claude",problem:expect.stringContaining("~/.ccc/config.json")});
+    }
+});
