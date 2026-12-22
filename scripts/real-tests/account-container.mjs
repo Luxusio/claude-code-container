@@ -11,6 +11,7 @@ const image = process.argv[2] ?? "ccc:latest";
 const child = process.argv[3] === "session" ? JSON.parse(process.argv[4]) : undefined;
 const {stageLogin} = await import("../../src/credentials/adapters/mac-login.ts");
 const {takeLogin} = await import("../../src/credentials/adapters/login.ts");
+const {rescueWork} = await import("../../src/credentials/adapters/kept-work.ts");
 const {bindNativeRuntimeInvocation,captureNativeRuntimeInvocation} = await import("../../src/container-runtime.ts");
 const runner = () => bindNativeRuntimeInvocation(captureNativeRuntimeInvocation("docker"));
 
@@ -33,7 +34,7 @@ if (child) {
     const start = () => {
         const name = "ccc-account-test-" + randomUUID().slice(0,8);
         containers.push(name);
-        docker("run","-d","--rm","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","--entrypoint","sleep",image,"600");
+        docker("run","-d","--network","none","--name",name,"-v",profile + ":/home/ccc/.codex","--entrypoint","sleep",image,"600");
         return name;
     };
     const inside = (name,script) => docker("exec",name,"sh","-c",script);
@@ -42,7 +43,13 @@ if (child) {
             request:{tool:"codex",identity:loginIdentity(account,account),sources,shared:true,profile:"work"}})],{stdio:["ignore","pipe","inherit"]});
         return {process:process_,folder:String((await once(process_.stdout,"data"))[0]).trim()};
     };
-    const eventually = async check => { for (let i = 0; i < 50; i++) { if (check()) return; await new Promise(done => setTimeout(done,100)); } assert.fail("Not reached in five seconds"); };
+    const eventually = async check => {
+        for (let i = 0; i < 150; i++) {
+            if (check()) return;
+            await new Promise(done => setTimeout(done,100));
+        }
+        assert.fail("Not reached in 15 seconds");
+    };
     try {
         logins.codex("work","B",Date.now() + 3600_000);
         logins.codex("mac","A",Date.now() + 3600_000);
@@ -114,6 +121,39 @@ if (child) {
         for (const {process} of [early,late]) process.kill("SIGKILL");
         await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
         console.log("ok a copy that was broken off is replaced, but not while somebody works on that session folder");
+
+        // The real programs of the image: a name that is taken, a folder without write permission, a file written again and again,
+        // and a cleanup that is killed in the middle. Nothing of it may be lost, and nobody reads what is printed.
+        const taken = await session(first,"A",["mac"]), kept = "/home/ccc/.codex/ccc-kept/" + taken.folder.split(".ccc-session-")[1];
+        inside(first,`cd ${taken.folder}; mkdir -p locked/deep; echo mine > locked/deep/file; chmod -R a-w locked; echo mine > notes.md; `
+            + "rm config.toml; echo mine > config.toml; mkdir -p new; head -c 200000000 /dev/zero > new/large; "
+            + "cd /home/ccc/.codex; echo other > notes.md; mkdir locked");
+        taken.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls -d /home/ccc/.codex/.ccc-keep-* 2>/dev/null || true") !== "");
+        // The container stops in the middle of the copy, as at the end of its last session.
+        docker("restart","-t","0",first);
+        assert.equal(inside(first,`cat ${taken.folder}/notes.md; ls ${kept} 2>/dev/null || true`).split("\n")[0],"mine");
+        const next = await session(first,"A",["mac"]);
+        await eventually(() => inside(first,`ls -d ${taken.folder} 2>/dev/null || true`) === "");
+        assert.equal(inside(first,`cat ${kept}/notes.md ${kept}/locked/deep/file /home/ccc/.codex/ccc-kept/latest/config.toml /home/ccc/.codex/notes.md; `
+            + "stat -c %s /home/ccc/.codex/new/large; cat /home/ccc/.codex/config.toml"),"mine\nmine\nmine\nother\n200000000\nmodel = \"shared\"");
+        assert.equal(inside(first,"grep -rl access- /home/ccc/.codex/ccc-kept || true; "
+            + "ls -d /home/ccc/.codex/.ccc-keep-* /home/ccc/.ccc-over-* 2>/dev/null || true"),"");
+        next.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm") === "");
+        console.log("ok work whose name is taken is in ccc-kept, also after the container stopped in the middle of the move");
+
+        // The container is about to be removed and still has work, also of an account of Antigravity.
+        inside(first,`mkdir ${left} /home/ccc/.ccc-mac-one /home/ccc/.ccc-mac-one/conversations; ln -s /home/ccc/.codex/sessions ${left}/sessions; `
+            + `echo last > ${left}/last.md; echo turn > /home/ccc/.ccc-mac-one/conversations/1`);
+        docker("stop","-t","0",first);
+        rescueWork(runner().spawnSync,first,"work");
+        assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
+        assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
+        docker("start",first);
+        assert.equal(inside(first,"cat /home/ccc/.gemini/ccc-kept/*/account-one/conversations/1; ls -d /home/ccc/.ccc-* 2>/dev/null || true"),"turn");
+        rescueWork(runner().spawnSync,first,"work");
+        console.log("ok a container that is about to be removed gives its work to the profile first");
 
         docker("rm","-f",first);
         const second = start(), again = await session(second,"A",["mac"]);

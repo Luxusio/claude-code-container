@@ -266,7 +266,8 @@ try {
     assert.deepEqual(moved,["stopped","work","turn","one"]);
     const remains = "/home/ccc/.ccc-session-* /home/ccc/.codex/new-token.json /home/ccc/.codex/state.sqlite /home/ccc/.codex/.ccc-keep*";
     assert.equal(inside("sh","-c",`ls -A /dev/shm; ls -d ${remains} 2>/dev/null || true`),"");
-    assert.match(complaints,/already has its own both\.md\./);
+    assert.match(complaints,/both\.md of this session could not get its own name/);
+    assert.equal(readFileSync(join(codex,"ccc-kept",folder.split(".ccc-session-")[1],"both.md"),"utf8"),"two\n");
     rmSync(codexLogin);
     pass("new work of a session with its own login moves to the profile at its end, also after its container was stopped; its login does not");
 

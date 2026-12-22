@@ -16,7 +16,11 @@ const native = vi.hoisted(() => ({
     order: [] as string[],
 }));
 vi.mock("child_process", async original => ({
-    ...await original<typeof import("node:child_process")>(), spawnSync: (...args: unknown[]) => native.spawn(...logicalNativeCall(args)),
+    ...await original<typeof import("node:child_process")>(), spawnSync(...args: unknown[]) {
+        const call = logicalNativeCall(args);
+        // The question before a removal: none of these containers has work of a session.
+        return (call[1] as string[])[0] === "diff" ? { status: 0, stdout: "" } : native.spawn(...call);
+    },
 }));
 vi.mock("../../container-runtime.js", async original => {
     const actual = await original<typeof import("../../container-runtime.js")>();
