@@ -51,14 +51,13 @@ Sorted by damage. All of them are read, not run.
   `{job?: number} | undefined`, undefined if `ps` gave no answer. `hangUp` returns true only if the shell exited, the job was
   known and it is `gone`. False already means "not confirmed" for its caller.
 
-### 2.3 `src/server/adapters/jobs.ts` `settleStart` (worktree `system`)
+### 2.3 `src/server/adapters/jobs.ts` `settleStart` (worktree `system`): solved there
 
 - Guess: five looks, one second apart, do not show the session, so it never started.
 - Wrong: the owner is busy for longer. The job is reported as failed and its account is given back, then the CLI starts. The
   user starts the job again and it runs twice.
-- Proposal: the owner keeps the request ID from the moment it receives a start. A new call `startState {project,id}` answers
-  `running`, `refused`, `pending` or `unknown`. `settleStart` repeats while `pending` and calls `opened()` only for `refused`,
-  or for `unknown` from an owner that started after the request, because that one can no longer start it.
+- Commit `61f23360` of `claude/ccc-system` removes the function. The job now waits until the owner confirms the start or
+  shows that nothing was opened. Nothing is left to do after that branch is merged.
 
 ### 2.4 `src/git/adapters/remotes.ts` push (worktree `git`)
 
