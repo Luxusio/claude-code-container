@@ -50,8 +50,8 @@ beforeEach(() => {
 });
 afterEach(() => box.close());
 
-const start = (checkout: string, folder?: string, of = project, checkouts?: string[]) => sessions.start({project:of,checkout,checkouts,folder,environment:"local",runtime:"shell",
-    client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+const start = (checkout: string, folder?: string, of = project, checkouts?: string[]) =>
+    sessions.start({project:of,checkout,checkouts,folder,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 const context = () => ({projects,sessions,events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report() {},
     holdFolder:sessions.holdFolder}) as unknown as FeatureContext;
 const connected = () => projects.list()[0].checkouts.map(c => c.id);

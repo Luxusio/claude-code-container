@@ -26,8 +26,9 @@ export function resolveFolders(projects: Pick<Projects,"resolve">, id: string, {
 /** Every connected folder that it works in. It starts in the first one. */
 export const checkoutsOf = ({checkout,others}: Pick<Folders,"checkout" | "others">) => [checkout.id,...others.map(o => o.checkout.id)];
 
+type OfPlace = "checkouts" | "cwdRef" | "folder" | "startFolder" | "otherFolders";
 /** What the terminal owner keeps about a session. */
-export function referencesOf(folders: Folders, about: Omit<SessionReferences,"checkouts" | "cwdRef" | "folder" | "startFolder" | "otherFolders">): SessionReferences {
+export function referencesOf(folders: Folders, about: Omit<SessionReferences,OfPlace>): SessionReferences {
     const {environment,profile,runtime,parent,origin,forkOf} = about, {folder,startFolder,checkout,others} = folders;
     return {
         checkouts:checkoutsOf(folders),

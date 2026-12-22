@@ -1,4 +1,5 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, relink, type KnownFolder, type Project } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, relink } from "../domain/registry.js";
+import type { KnownFolder, Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {

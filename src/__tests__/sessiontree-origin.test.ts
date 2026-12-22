@@ -24,7 +24,19 @@ import { TerminalError, type SessionReferences } from "../terminal/domain/sessio
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 type Start = OwnerRequests["start"];
-interface Listed { id: string; refs: SessionReferences; title: string; state: string; resumable?: true; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
+interface Listed {
+    id: string;
+    refs: SessionReferences;
+    title: string;
+    state: string;
+    resumable?: true;
+    parent?: string;
+    origin?: string;
+    forkOf?: string;
+    pinned?: true;
+    fork?: string;
+    agent?: {job: boolean};
+}
 let home: string, project: string, earlier: boolean, open: {id: string; state: string; refs: SessionReferences; args: string[]}[], asked: Start[];
 const talks = new Map<string,string>(), servers: (() => void)[] = [];
 const owner = {leftovers:() => [],call:async (method: string, params: Start) => {
@@ -37,7 +49,8 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     if (method !== "start") throw new Error("Unexpected " + method);
     asked.push(params);
     // What the schema of an owner of the version before origins answers, before it starts anything.
-    if (earlier && ["origin","forkOf","startFolder","otherFolders"].some(name => name in params.refs)) throw new TerminalError("bad-request","unrecognized key");
+    const isLater = ["origin","forkOf","startFolder","otherFolders"].some(name => name in params.refs);
+    if (earlier && isLater) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
