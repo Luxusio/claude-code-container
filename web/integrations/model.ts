@@ -27,7 +27,7 @@ export interface Linked { checkout: string; repository?: string; source?: string
 export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
 export const kindNames: Record<BuiltinKind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
 export const isAdded = (kind: Kind): kind is AddedKind["kind"] => kind.includes("/");
-export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 Extension" : kindNames[kind];
+export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 확장" : kindNames[kind];
 export const queryHelp = (kind: Kind) => isAdded(kind) ? {label:"검색 조건",initial:""} : queries[kind];
 const queries: Record<BuiltinKind,{label: string; initial: string}> = {
     "jira-cloud":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},

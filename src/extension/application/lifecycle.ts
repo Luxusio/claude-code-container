@@ -24,7 +24,7 @@ function problemOf(error: unknown): {code: string; message: string} {
     if (failure instanceof CccError) return failure;
     if (disk.has(codeOf(failure))) return {code:"disk",message:"CCC가 디스크에 쓰지 못했습니다. 남은 공간과 권한을 확인한 뒤 다시 시도하세요."};
     if (codeOf(failure) === "shared-mutation-lock-timeout") return {code:"busy",message:"다른 CCC 프로세스가 아직 상태를 바꾸고 있습니다. 잠시 뒤 다시 시도하세요."};
-    return {code:"internal",message:"CCC 내부 오류로 끝내지 못했습니다. Extension의 잘못이 아닙니다."};
+    return {code:"internal",message:"CCC 내부 오류로 끝내지 못했습니다. 확장의 잘못이 아닙니다."};
 }
 /** Leaves room for the rest of a message to the process, which is limited to 1 MB. */
 const settingsLimit = 250000;

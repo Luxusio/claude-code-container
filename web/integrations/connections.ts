@@ -21,7 +21,7 @@ export function connectionsView(host: Host): View {
             if (type === "boolean") return h("div",{className:"ig-field"},check(title,(value ?? initial) === true,v => put(key,v)),description ? h("small",{},description) : undefined);
             if (type === "choice") return field(title,select(String(value ?? ""),[["",hint || "선택"],...choices.map((c): [string,string] => [c,c])],v => put(key,v)),description);
             if (type === "secret") return field(title,input(secrets[key] ?? "",v => { if (v) secrets[key] = v; else delete secrets[key]; touched = true; },{type:"password",autocomplete:"off",placeholder:saved.includes(key) ? "바꿀 때만 입력" : ""}),
-                [description,"이 컴퓨터에만 저장합니다. 비워 두면 Extension 설정에 저장한 값을 씁니다."].filter(Boolean).join(" "));
+                [description,"이 컴퓨터에만 저장합니다. 비워 두면 확장 설정에 저장한 값을 씁니다."].filter(Boolean).join(" "));
             return field(title,input(String(value ?? ""),v => put(key,type === "number" ? v.trim() ? Number(v) : undefined : v),{placeholder:hint,...(type === "number" ? {type:"number",step:"any"} : {})}),description);
         });
     }
@@ -42,7 +42,7 @@ export function connectionsView(host: Host): View {
         },save),"ig-main");
         save.disabled = !builtin && !added;
         form.replaceChildren(h("div",{className:"ig-card"},h("div",{className:"ig-grid"},
-            field("서비스",select<Kind>(d.kind,[...Object.entries(kindNames) as [Kind,string][],...kinds.map((k): [Kind,string] => [k.kind,k.title + " (Extension)"])],value => {
+            field("서비스",select<Kind>(d.kind,[...Object.entries(kindNames) as [Kind,string][],...kinds.map((k): [Kind,string] => [k.kind,k.title + " (확장)"])],value => {
                 if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
                 d.kind = value as Kind; d.settings = {}; d.secrets = {}; touched = true; drawForm();
             })),
@@ -52,13 +52,13 @@ export function connectionsView(host: Host): View {
                 builtin === "jira-cloud" ? field("계정 이메일",input(d.email,set("email"),{inputMode:"email"})) : undefined,
                 field("토큰",input(d.secret,set("secret"),{type:"password",autocomplete:"off",placeholder:d.id ? "바꿀 때만 입력" : ""}),tokens[builtin] + ". 이 컴퓨터에만 저장합니다."),
             ] : added ? asked(d,added) : []),
-        ),!builtin && h("p",{},added ? "이 연결은 Extension이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : "이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켜세요."),
+        ),!builtin && h("p",{},added ? "이 연결은 확장이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : "이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켜세요."),
         h("div",{className:"ig-row"},save,button("취소",() => edit(undefined)))));
     }
     drawForm();
     function status(c: Connection): [string,string] {
         if (!isAdded(c.kind)) return c.token ? ["ig-good","토큰 저장됨"] : ["ig-wait","토큰 필요"];
-        if (!c.token) return ["ig-bad","Extension 꺼짐"];
+        if (!c.token) return ["ig-bad","확장 꺼짐"];
         const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
         return missing.length ? ["ig-wait",missing.map(s => s.title).join(", ") + " 없음"] : ["ig-good","준비됨"];
     }
