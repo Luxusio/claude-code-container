@@ -1,4 +1,5 @@
-/* Every color, size and radius of the page. The names say what a value is for, not how it looks.
+/* Colors, sizes and radii of the page. The names say what a value is for, not how it looks. The first view carries all of this,
+   so colors that only some panels draw with are in work-tokens.css.
    Each color needs a value in both themes; src/__tests__/web-theme.test.ts checks that and the contrast.
    `.theme-dark` keeps a panel dark that still has colors of its own, see web/app/theme.ts. */
 :root,.theme-dark{
@@ -6,7 +7,7 @@ color-scheme:dark;
 --bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#262627;--bg-filter:#303032;--bg-code:#111113;
 --hover:#ffffff0e;--active:#ffffff17;--chip:#ffffff14;
 --border:#323234;--border-side:#343436;--border-faint:#ffffff12;--border-field:#7e7e85;--border-strong:#454548;
---text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#a2a2a7;
+--text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#a8a8ad;
 --focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#88888e;
 --yellow-soft:#e6be6126;--yellow-line:#6a5c35;
 --main:#e4e4e6;--main-hover:#fff;--on-main:#151515;
@@ -20,13 +21,7 @@ color-scheme:dark;
 --size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
 --radius-small:5px;--radius:6px;--radius-card:8px;--radius-dialog:12px;
 --target:28px;
---blue:#7db3ff;--talks:#c39bf2;--uses:#6da9c4;--border-control:#86868e;--knob:#fff;--selected:#2b384f;
---info:#202d42;--info-line:#38507a;--on-info:#95bfee;
---terminal:#171719;--terminal-text:#dedee3;--terminal-cursor:#eeeeef;--terminal-selection:#495367;
---match:#5a4a1a;--editor-text:#abb2bf;--editor-selected:#1d2f4c;
---code-keyword:#cf8ce3;--code-name:#ec8a91;--code-function:#6db6f2;--code-constant:#d9a876;--code-type:#e5c07b;--code-operator:#66bfca;--code-comment:#9ca5b5;--code-string:#9fca82;
---diff-added:#1b3229;--on-diff-added:#a0dfba;--diff-removed:#3a252a;--on-diff-removed:#f1acb4;--diff-none:#161617;
---lane-1:#8db7fb;--lane-2:#83cba4;--lane-3:#e6be61;--lane-4:#d79af0;--lane-5:#f29c9e;--lane-6:#71d0d8;--lane-7:#c5cc6b;--lane-8:#f0a56b;
+--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }
 .theme-dark{background:var(--bg);color:var(--text)}
 :root[data-theme=light]{
@@ -44,11 +39,5 @@ color-scheme:light;
 --folder:#73560f;--claude:#9b4120;--codex:#35657f;--antigravity:#5256bd;--extension:#256e5d;--shell:#5a5a63;
 --tab:#f2f2f4;--tab-shown:#fff;--group:#fbfbfc;--divider:#d3d3d9;
 --backdrop:#0006;--shadow:0 20px 70px #0004;--shadow-small:0 10px 34px #0003;--shadow-side:20px 0 80px #0004;
---blue:#1a5abd;--talks:#7a3fb0;--uses:#1f6f8c;--border-control:#7e7e86;--knob:#fff;--selected:#d9e6fb;
---info:#e8f0fd;--info-line:#b5cdf3;--on-info:#1b4f9e;
---terminal:#fff;--terminal-text:#26262b;--terminal-cursor:#26262b;--terminal-selection:#c4d8f8;
---match:#ffe9a8;--editor-text:#26262b;--editor-selected:#d3e3fb;
---code-keyword:#7a28a3;--code-name:#a8323b;--code-function:#1a56b0;--code-constant:#8a4b08;--code-type:#76560a;--code-operator:#0b6572;--code-comment:#565d6a;--code-string:#2f6b1e;
---diff-added:#e2f4e8;--on-diff-added:#14532d;--diff-removed:#fde9ea;--on-diff-removed:#8c1d25;--diff-none:#f3f3f5;
---lane-1:#1a5abd;--lane-2:#17693c;--lane-3:#7d5200;--lane-4:#823aa6;--lane-5:#ad2f38;--lane-6:#0b6572;--lane-7:#5c6110;--lane-8:#9a4712;
+--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
 }

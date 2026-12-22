@@ -1,3 +1,5 @@
+import "../app/work-tokens.css";
+
 /** Everything is inside of the panel, so nothing here restyles the page. The page styles plain elements and a few short
  *  names, therefore the display of buttons, the size of drawings and the space around empty cells are set here too. */
 export const css = `

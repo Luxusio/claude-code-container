@@ -206,6 +206,8 @@ sandbox(async t => {
     await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
     const start = l("dialog button[type=submit]");
     await t.until(() => start.isEnabled(),"a session can be started");
+    assert.deepEqual(await faint(page),[],"the dialog for a new session");
+    await shot("light-create");
     await tabTo(start);
     await visible("ring of start",start,"ring");
     await page.keyboard.press("Escape");

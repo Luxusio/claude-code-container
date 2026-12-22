@@ -150,7 +150,8 @@ function general(root: HTMLElement, app: App): Panel {
         number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
     root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
         h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),
-        first,controls,h("div",{class:"saved"},message,undo),trouble,h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
+        first,controls,h("div",{class:"saved"},message,undo),trouble,
+        h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
         button("설정 파일",() => page().store.show({page:"settings-file"}))));
     return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
 }

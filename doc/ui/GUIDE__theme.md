@@ -2,7 +2,9 @@
 
 `화면 테마` in the settings: system (default), dark or light. Like the other settings it applies at once, says what changed and can be taken back. It is kept in `localStorage` of the browser under `ccc-theme`, so it belongs to the address (host and port) of the page, needs no server and is not part of an exported settings file.
 
-- `web/app/tokens.css` has both sets. Every color needs a value in both; `src/__tests__/web-theme.test.ts` compares them and computes the contrast (4.5 for text, 3 for fields, buttons, dots and focus) of the pairs it finds in the sources and of a list for what libraries draw. `--yellow-line` and `--border-strong` are for lines that only decorate, not for the edge of a button or a field.
+- `web/app/tokens.css` has both sets for the page and the shared parts. `web/app/work-tokens.css` has those that only the terminal, the editor, diffs, the history and the session relations draw with. Each of these areas imports it, so the first view does not carry it.
+- Every color in `web` is a token, also in code. Only panels on the list below may have colors of their own. A new token must be measured by the test or be on its list `decorative`.
+- Every color needs a value in both themes; `src/__tests__/web-theme.test.ts` compares them and computes the contrast (4.5 for text, 3 for fields, buttons, dots and focus) of the pairs it finds in the sources and of a list for what libraries draw. `--yellow-line` and `--border-strong` are for lines that only decorate, not for the edge of a button or a field.
 - The ring of the focus lies inside of an element, because lists cut off what is outside. Around a filled button (`.primary`, `.danger`) it lies outside, with `outline-offset:1px`: it has no contrast to the fill. An input without a ring of its own (`outline:none`) needs one on its frame, as `.filter` has.
 - Hints in empty fields get their color from one `::placeholder` rule in `web/app/app.css`.
 - `web/editor.ts` has the Korean words of the editor libraries. The test reads the installed packages and names each one that is missing.
@@ -15,7 +17,7 @@
 
 ## Check the real page
 
-`scripts/real-tests/web-theme.cjs [picture folder]` opens every page, tool and section at 1440 and 390 px and measures text, marks, dots and edges in both themes. It also clicks inside of quiet boxes of the session relations. `THEME_LOOK=<file>` makes every other check that uses `web-support.cjs` write down what is hard to see in the states it walks through:
+`scripts/real-tests/web-theme.cjs [picture folder]` opens every page, tool and section at 1440 and 390 px and measures text, marks, dots and edges in both themes. It also clicks inside of quiet boxes of the session relations. `scripts/real-tests/ui-parts.mjs` measures every shared part in every state, with the notices and a dialog, in both themes. `THEME_LOOK=<file>` makes every other check that uses `web-support.cjs` write down what is hard to see in the states it walks through:
 
 ```sh
 THEME_LOOK=/tmp/faint.txt PW=<playwright-core> BIN=<chromium> node scripts/real-tests/automation-page.cjs

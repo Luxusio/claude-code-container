@@ -6,6 +6,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { onTheme, theme } from "./app/theme";
+import "./app/work-tokens.css";
 
 const code = syntaxHighlighting(HighlightStyle.define([
     {tag:t.keyword,color:"var(--code-keyword)"},

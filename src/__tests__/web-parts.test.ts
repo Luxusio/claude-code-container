@@ -93,8 +93,9 @@ function circles(files: Files): string[] {
 
 it("panels bring no parts, colors or texts for failures of their own", () => {
     const areas = new Map<string,string[]>();
+    const tokens = ["app/tokens.css","app/work-tokens.css"];
     // The editor library, the parts themselves and the page that shows them for development.
-    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && file !== "app/tokens.css") {
+    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && !tokens.includes(file)) {
         // The one place that interprets failures, and its texts.
         const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"]
             // The bridge for the areas on the list. It goes with the last of them that uses it.
