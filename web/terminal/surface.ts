@@ -23,7 +23,13 @@ function standing(s: TerminalStatus, session: Session): NoticeContent | undefine
 export function createSurface(app: App) {
     const stage = h("div",{class:"stage"});
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
-    const claim: NoticeStep = {label:"입력권 가져오기",data:{action:"claim"},run:() => view?.claim().catch(error => app.failed(error))};
+    const claim: NoticeStep = {label:"입력권 가져오기",data:{action:"claim"},run:take};
+    /** The user may look at another session when the answer arrives, so a failure names the one it is about. */
+    async function take() {
+        const about = session?.title;
+        try { await view?.claim(); }
+        catch (error) { app.failed(error,{about:about && "‘" + about + "’ 세션의 입력권:"}); }
+    }
     const again: NoticeStep = {label:"다시 연결",data:{action:"reconnect"},run() { void page().connection.start(); view?.wake(); }};
     let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
