@@ -21,7 +21,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
     /** Dockview throws its elements away when it is arranged anew. The panels lie in these places and wait in `aside`
      *  meanwhile, so that they never leave the document. */
-    const places = new Map<string,HTMLElement>(), aside = h("div",{hidden:true});
+    const places = new Map<string,HTMLElement>(), aside = h("div",{class:"dock-aside",hidden:true});
     document.body.append(aside);
     /** The wide arrangement as the saved document or the user left it. In a narrow window all panels share one tab strip,
      *  and what the user opens or closes there changes this one. The size of the window never does. */
@@ -82,9 +82,16 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     /** For every change that makes Dockview build its elements anew. */
     function rebuild(run: () => void) {
-        for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
-        rearrange(run);
-        settlePlaces();
+        // All of it in `rearrange`, which has to see the focused field while that is still in the dock.
+        rearrange(() => {
+            // Without a layout, what is scrolled in a panel would return to its start.
+            aside.hidden = false;
+            try {
+                for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
+                run();
+                settlePlaces();
+            } finally { aside.hidden = true; }
+        });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. */

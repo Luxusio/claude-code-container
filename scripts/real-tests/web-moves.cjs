@@ -1,8 +1,9 @@
 // The page moves panels in the document: tabs change and are dragged, the window becomes narrow, widgets change their order.
 // A page of an extension stays what it is and keeps what the user typed there, and follows new versions.
+// Someone who types in the editor meanwhile keeps the focus, the cursor and the place in the file.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-moves.cjs
 const assert = require("node:assert/strict");
-const { writeFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -154,4 +155,62 @@ sandbox(async t => {
     for (const part of [center + " .stage",'[data-panel="test.kit/board"] iframe'])
         await t.until(async () => ((await l(part).boundingBox())?.width ?? 0) > 100,part + " in view");
     console.log("PASS panels are in view after their arrangement changed behind a page");
+
+    // The user types in the middle of a long file while the window and the arrangement change.
+    const lines = Array.from({length:300},(_,n) => "line " + n);
+    writeFileSync(join(one,"long.txt"),lines.join("\n"));
+    for (let n = 100; n < 180; n++) writeFileSync(join(one,"a-" + n),"");
+    const arrange = async sizes => {
+        const now = await saved();
+        const root = {split:"row",children:[{tabs:["session"]},{tabs:["files"]},{tabs:["editor"]}],sizes};
+        await server.api("dashboardSave",{kind:"layout",id:now.doc.id,base:now.revision,doc:{...now.doc,root}});
+        await t.until(async () => await l(".dv-groupview").count() === 3,"three groups");
+        await t.delay(1000);
+    };
+    await arrange([.3,.3,.4]);
+    const files = l('[data-panel="files"] .file-list'), scroller = l('[data-panel="editor"] .document:not([hidden]) .cm-scroller');
+    const top = part => part.evaluate(element => element.scrollTop);
+    await files.locator('[data-path="long.txt"]').click();
+    await scroller.waitFor();
+    await scroller.hover();
+    await page.mouse.wheel(0,1200);
+    const target = scroller.locator(".cm-line").getByText("line 80",{exact:true});
+    await target.waitFor();
+    await target.click();
+    await page.keyboard.press("End");
+    await files.evaluate(element => { element.scrollTop = 300; });
+    await t.delay(300);
+    const place = await top(scroller), listed = await top(files);
+    assert(place > 500 && listed > 100,"both are scrolled: " + place + " " + listed);
+    let typed = "";
+    const types = async what => {
+        assert.equal(await page.evaluate(() => document.activeElement.className.includes("cm-content")),true,what + ": the focus");
+        await page.keyboard.insertText("Q");
+        typed += "Q";
+        await t.delay(100);
+        assert.equal(await scroller.locator(".cm-line").getByText("line 80",{exact:false}).textContent(),"line 80" + typed,what);
+    };
+    await types("before");
+    await arrange([.4,.2,.4]);
+    await types("arranged by another window");
+    assert(Math.abs(await top(scroller) - place) < 60,"the place in the file: " + place + " " + await top(scroller));
+    assert(Math.abs(await top(files) - listed) < 60,"the place in the file list: " + listed + " " + await top(files));
+    for (const width of [600,1360]) {
+        await page.setViewportSize({width,height:860});
+        await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
+        await t.delay(500);
+        await types("window of " + width);
+        assert(Math.abs(await top(scroller) - place) < 60,"the place in the file at " + width);
+    }
+    // A syllable that is being composed is completed, and the next one follows it.
+    await t.compose(page,["ㅎ","하","한"]);
+    await arrange([.3,.3,.4]);
+    await t.commit(page,"글");
+    typed += "한글";
+    await types("composed");
+    await page.keyboard.press("ControlOrMeta+s");
+    await l('[data-panel="editor"] .file-status').getByText(/디스크 내용을 확인/).waitFor();
+    lines[80] += typed;
+    assert.equal(readFileSync(join(one,"long.txt"),"utf8"),lines.join("\n"));
+    console.log("PASS typing in the editor goes on at its place while the arrangement changes");
 });
