@@ -36,7 +36,7 @@ mkdirSync(results, { recursive: true });
 const home = realpathSync(mkdtempSync("/tmp/ccc-rg-"));
 
 // Only what programs need to run. Secrets and settings of the user's shell stay out, so they cannot change a result either.
-const environment = { HOME: home, CCC_TEST_SHARED_HOME: home, DOCKER_HOST: "unix:///nonexistent", CONTAINER_HOST: "unix:///nonexistent", CCC_E2E_SKIP_BUILD: "1" };
+const environment = { HOME: home, CCC_TEST_SHARED_HOME: home, DOCKER_HOST: "unix:///nonexistent", CONTAINER_HOST: "unix:///nonexistent", CCC_E2E_SKIP_BUILD: "1", npm_config_update_notifier: "false" };
 for (const name of ["PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"]) {
     if (process.env[name] !== undefined) environment[name] = process.env[name];
 }
