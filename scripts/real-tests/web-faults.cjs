@@ -16,10 +16,10 @@ async function stranger(origin) {
             : req.method === "GET" ? ["text/html","<title>STRANGER</title>"] : ["application/json",'{"sealed":"' + "A".repeat(200) + '"}'];
         res.writeHead(200,{"Content-Type":type,"Cache-Control":"no-store"}).end(body);
     });
-    // A check that fails before it ends this server must still end itself.
-    server.unref();
-    server.on("connection",s => { sockets.add(s); s.on("close",() => sockets.delete(s)); });
+    server.on("connection",s => { s.unref(); sockets.add(s); s.on("close",() => sockets.delete(s)); });
     await new Promise((done,failed) => { server.once("error",failed); server.listen(new URL(origin).port,"127.0.0.1",done); });
+    // A failed check must end although nobody calls `end`.
+    server.unref();
     return {seen,end:() => new Promise(done => { server.close(done); for (const s of sockets) s.destroy(); })};
 }
 
@@ -195,6 +195,26 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.equal(await l(center + " .stage").getAttribute("data-owner"),"true");
     console.log("PASS input right over a reload, not in a copy of the tab");
 
+    // Nobody knows who may type before the server has said it. A slow one must not make the page blame another window.
+    const late = async route => {
+        if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await t.delay(800);
+        await route.continue().catch(() => undefined);
+    };
+    await page.route(/\/api/,late);
+    await page.addInitScript(() => {
+        window.notes = [];
+        new MutationObserver(() => window.notes.push(document.querySelector(".note:not([hidden])")?.textContent ?? "")).observe(document,{subtree:true,childList:true,attributes:true});
+    });
+    await page.reload();
+    await l(center + " .term-screen:not([hidden]) textarea").focus();
+    await page.keyboard.press("x");
+    await l(center + " .note").getByText(/아직 연결하는 중/).waitFor();
+    await l(center + " .stage[data-owner=true]").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.notes.filter(text => text.includes("다른 창"))),[]);
+    assert.equal(await l(center + " .note").isHidden(),true);
+    await page.unroute(/\/api/,late);
+    console.log("PASS a slow answer about the input is not shown as another window");
+
     // Settings, profiles and default tool reach the dialog without a reload.
     const open = async name => { await page.getByLabel(name + "에 새 세션").click(); await l("dialog").waitFor(); };
     const settings = await server.api("pageSettings");
@@ -334,7 +354,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
     // A notice has a heading and a sentence.
-    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
+    await l('[data-panel="git"]').getByText(/요청을 보내지 못했습니다/).first().waitFor();
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
@@ -365,7 +385,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
     // Panels that could not be read come back without a click.
-    await l('[data-panel="git"]').getByText(/연결되어 있지 않습니다/).first().waitFor({state:"detached"});
+    await l('[data-panel="git"]').getByText(/요청을 보내지 못했습니다/).first().waitFor({state:"detached"});
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path]').first().waitFor();
     assert.equal(page.url().split("#")[0],server.url);

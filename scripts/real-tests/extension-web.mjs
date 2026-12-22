@@ -38,15 +38,12 @@ async function serve() {
     };
     return {url,call,text:() => text,async end(signal = "SIGTERM") { const closed = once(child,"exit"); child.kill(signal); await closed; running.delete(child); }};
 }
-/** Those of the servers of this check. Another check of the same checkout can have its own at the same time.
- *  By number only: the command lines of other processes can be large and may hold private values. */
-function processes() {
-    const servers = [...running].map(child => child.pid);
-    if (!servers.length) return [];
-    const found = spawnSync("/usr/bin/pgrep",["-P",servers.join(),"-f",join(process.cwd(),"dist/extension/composition/host-process.js")],{encoding:"utf8"});
+/** Extension processes of the servers of this run. Another check may run on the same checkout at the same time. */
+const processes = () => [...running].flatMap(({pid}) => {
+    const found = spawnSync("/usr/bin/pgrep",["-P",String(pid),"-f","extension/composition/host-process"],{encoding:"utf8"});
     assert(found.status === 0 || found.status === 1,"pgrep works");
     return found.stdout.split("\n").filter(Boolean).map(Number);
-}
+});
 let browser;
 try {
     let server = await serve();

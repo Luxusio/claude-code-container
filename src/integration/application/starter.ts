@@ -1,5 +1,5 @@
 import { refusal } from "../../automation/domain/index.js";
-import { IntegrationError, accountObstacle, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
+import { IntegrationError, accountObstacle, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, serviceOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
     type MainSession, type Obstacle, type PlannedRepository } from "../domain/index.js";
 import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
 
@@ -39,7 +39,7 @@ export function createStarter(ports: StartPorts) {
     const background = (work: Promise<unknown>) => void work.catch(ports.report);
     const one = (id: string) => records.read().find(r => r.id === id);
     /** One write and one report for all of them. Nothing at all when nothing changed. */
-    function write(next: IssueRecord[], gone: string[] = [], asked = false) {
+    function write(next: IssueRecord[], gone: string[] = [], {asked,moved}: Pick<RecordChange,"asked" | "moved"> = {}) {
         if (ports.ended() || !next.length && !gone.length) return;
         const changes = records.update(all => {
             const result: RecordChange[] = [];
@@ -51,13 +51,13 @@ export function createStarter(ports: StartPorts) {
             }
             for (const id of gone) {
                 const at = all.findIndex(r => r.id === id);
-                if (at >= 0) result.push({before:all.splice(at,1)[0]});
+                if (at >= 0) result.push({before:all.splice(at,1)[0],...(moved ? {moved} : {})});
             }
             return result;
         });
         if (changes.length) ports.changed(changes);
     }
-    function save(record: IssueRecord, asked = false) { write([record],[],asked); return record; }
+    function save(record: IssueRecord, asked = false) { write([record],[],{asked}); return record; }
     /** Out of the queue until an automation asks again. Its folders stay for then. */
     const release = (record: IssueRecord) => save({...settled(record),state:"dismissed",withdrawn:true});
     /** Takes issues out of the queue. Folders that were made for one stay linked to it, so a later start continues in them. */
@@ -71,45 +71,96 @@ export function createStarter(ports: StartPorts) {
     /** Goes on waiting for something else: nothing of the earlier reason stays, but what the user decided does. */
     const waitsFor = (r: IssueRecord, reason: Pick<IssueRecord,"reason" | "text" | "until" | "repair">): IssueRecord =>
         ({...settled(r),choice:r.choice,withdrawn:r.withdrawn,...reason});
-    /** Also by a key that the issue had before it was moved. */
-    function find(connection: string, key: string) {
-        const at = trackers.connection(connection), id = issueId(at,key);
-        return one(id) ?? records.read().find(r => r.id === issueId(at,r.key) && r.earlier?.some(k => issueId(at,k) === id));
+    /** The records of the service that a connection leads to now. They may have been made through another connection, also a removed one. */
+    function recordsAt(connection: string) {
+        const at = trackers.connection(connection), services = new Map(ports.config().connections.map(c => [c.id,serviceOf(c)]));
+        const has = (r: IssueRecord) => (services.get(r.connection) ?? r.service) === serviceOf(at), idOf = (key: string) => issueId(at,key);
+        /** Also by a key that the issue had before it was moved. Several records are left when two connections turn out to lead to one service. */
+        function of(key: string, all: IssueRecord[]) {
+            const here = all.filter(has), now = here.filter(r => idOf(r.key) === idOf(key));
+            return now.length ? now : here.filter(r => r.earlier?.some(k => idOf(k) === idOf(key)));
+        }
+        return {has,idOf,of};
     }
-    /** A service answers with the present key of an issue that was moved to another project. The record goes along and stays reachable by both. */
-    function follow(connection: string, key: string, issue: Issue) {
-        const at = trackers.connection(connection), record = find(connection,key), id = issueId(at,issue.key);
-        if (!record || record.id === id) return;
-        // A start on its way keeps its ID until it ends.
-        const starting = record.state === "starting", other = one(id);
-        const kept = starting ? record : other && (record.state !== "started" || other.state === "started") ? other : {...record,id,key:issue.key};
-        const earlier = [...new Set([...(kept.earlier ?? []),...(record.earlier ?? []),starting ? issue.key : record.key])].filter(k => k !== kept.key);
-        write([{...kept,earlier}],starting ? [] : [record.id]);
+    /** The one that counts: work that goes on, then a wish that still waits. Among equals that of the connection itself, then the latest. */
+    function leading(all: IssueRecord[], connection: string, sessions: Sessions): IssueRecord | undefined {
+        const rank = (r: IssueRecord) => sessions.works(r) ? 0 : r.state === "waiting" ? 1 : 2;
+        const foreign = (r: IssueRecord) => Number(r.connection !== connection);
+        return [...all].sort((a,b) => rank(a) - rank(b) || foreign(a) - foreign(b) || b.at - a.at)[0];
+    }
+    async function known(connection: string, keys: string[]) {
+        const {of} = recordsAt(connection), all = records.read(), found = keys.map(key => of(key,all));
+        // Only several records of one issue need a comparison.
+        const sessions = found.some(records => records.length > 1) ? await mainSessions() : undefined;
+        return found.map(records => sessions ? leading(records,connection,sessions) : records.at(0));
+    }
+    const find = async (connection: string, key: string) => (await known(connection,[key]))[0];
+    /** Whether a record of a moved issue stays instead of the one that has the present key already. */
+    function prevails(record: IssueRecord, present: IssueRecord, {works}: Sessions) {
+        if (works(present)) return false;
+        if (works(record)) return true;
+        // A wait that is left over does not start again what ended or what the user cancelled. An automation that gave up decided nothing for others.
+        if (record.state === "waiting") return !!present.withdrawn || present.state === "left";
+        // Folders under the present key hold later work than what ended under the old one.
+        return record.state === "started" && !present.checkouts && present.state !== "started" && present.state !== "waiting";
+    }
+    /** Two records of one issue become one. Both keep being found by all their keys, and what the user asked for stays his.
+     *  Folders go along to one that has none and is not started. */
+    function merge(record: IssueRecord, into: IssueRecord) {
+        const origin = record.origin === "manual" && !into.watch ? record.origin : into.origin;
+        const earlier = [...new Set([...into.earlier ?? [],...record.earlier ?? [],record.key])].filter(k => k !== into.key);
+        const {plan,checkouts,copy} = record, isStarted = into.state === "starting" || into.state === "started";
+        const work = checkouts && !into.checkouts && !isStarted ? {plan,checkouts,...(copy ? {copy} : {})} : {};
+        write([{...into,...work,origin,...(earlier.length ? {earlier} : {})}],[record.id],{moved:true});
+    }
+    /** A service answers with the present key of an issue that was moved to another project. The record goes along and stays reachable by both.
+     *  `connection` is the one that answered. That of the record may be gone. */
+    async function follow(connection: string, id: string, issue: Issue) {
+        const {idOf} = recordsAt(connection), found = await find(connection,issue.key);
+        const sessions = found && found.id !== id ? await mainSessions() : undefined;
+        const record = one(id), other = sessions && one(found!.id);
+        if (!record || idOf(record.key) === idOf(issue.key)) return;
+        const isStarting = record.state === "starting", keys = new Set([...record.earlier ?? [],record.key,issue.key]);
+        // A start on its way keeps its key until it ends.
+        const key = isStarting ? record.key : issue.key;
+        const next = {...record,key,earlier:[...keys].filter(k => k !== key)};
+        if (!sessions || !other) return write([next]);
+        if (prevails(record,other,sessions)) return merge(other,next);
+        // Both work, and a start that is under way would store its record again.
+        if (isStarting) return write([next]);
+        merge(record,other);
     }
     /** A moved issue whose new key the service does not tell. Nobody knows whether that one is worked on already. */
     function present(issue: Issue) {
         if (issue.movedTo !== undefined) throw new IntegrationError("not-found",issue.key + "은(는) 다른 프로젝트로 옮겨졌습니다. 옮겨진 이슈에서 시작하세요.");
         return issue;
     }
-    /** Which of these issues CCC knows under another key. Only the service can tell, so it is asked before an unknown key is started.
-     *  Waiting issues need no question: each one is asked for when its turn comes. */
-    async function moves(connection: string, issues: Issue[]): Promise<{from: string; issue: Issue}[]> {
-        const at = trackers.connection(connection), own = records.read().filter(r => r.id === issueId(at,r.key));
-        const listed = new Map(issues.map(i => [issueId(at,i.key),i])), unknown = new Map(listed), result: {from: string; issue: Issue}[] = [];
-        for (const {id} of own) unknown.delete(id);
-        function match(from: string, id: string) {
-            const issue = unknown.get(id);
-            if (issue) { unknown.delete(id); result.push({from,issue}); }
+    /** Which of these issues CCC knows under another key. Only the service can tell, so it is asked before a session may be opened for one.
+     *  An issue with a record was compared when that was made, but its connection may lead to another service since. So work that goes on is asked for again.
+     *  Waiting issues need no question: each one is asked for when its turn comes.
+     *  `called`: the key that was asked for. `canStart`: not so for a record that keeps its issue from being started. `ask` may remember answers. */
+    async function moves(connection: string, issues: Issue[], {called,canStart = () => true,ask = (c,key) => trackers.get(c,key)}:
+        {called?: string; canStart?: (r: IssueRecord) => boolean; ask?: StartPorts["trackers"]["get"]}): Promise<{from: string; issue: Issue}[]> {
+        const {works} = await mainSessions(), {has,idOf,of} = recordsAt(connection), own = records.read().filter(has);
+        const result: {from: string; issue: Issue}[] = [], listed = new Set(issues.map(i => idOf(i.key)));
+        const named = called === undefined ? [] : of(called,own);
+        const recordsOf = (issue: Issue) => [...named,...own.filter(r => idOf(r.key) === idOf(issue.key))];
+        const isNew = (issue: Issue) => !recordsOf(issue).length;
+        const open = new Map(issues.filter(i => recordsOf(i).every(r => !works(r) && canStart(r))).map(i => [idOf(i.key),i]));
+        function match(record: IssueRecord, key: string) {
+            const issue = open.get(idOf(key));
+            if (!issue || !works(record) && !isNew(issue)) return;
+            open.delete(idOf(key));
+            result.push({from:record.id,issue});
         }
-        for (const r of own) for (const k of r.earlier ?? []) match(r.key,issueId(at,k));
-        if (!unknown.size) return result;
-        const sessions = await mainSessions(), others = own.filter(r => r.state !== "waiting" && !listed.has(r.id)).sort((a,b) => b.at - a.at);
-        const works = (r: IssueRecord) => r.state === "starting" || (r.state === "started" && sessions.of(r) !== "ended");
-        const asked = [...others.filter(works),...others.filter(r => !works(r)).slice(0,recent)];
-        for (let i = 0; i < asked.length && unknown.size; i += 5) await Promise.all(asked.slice(i,i + 5).map(async r => {
+        const working = own.filter(works), rest = own.filter(r => !works(r));
+        for (const r of [...working,...rest]) for (const k of r.earlier ?? []) match(r,k);
+        const others = rest.filter(r => r.state !== "waiting" && !listed.has(idOf(r.key))).sort((a,b) => b.at - a.at).slice(0,recent);
+        const asked = [...working.filter(r => !listed.has(idOf(r.key))),...([...open.values()].some(isNew) ? others : [])];
+        for (let i = 0; i < asked.length && open.size; i += 5) await Promise.all(asked.slice(i,i + 5).map(async r => {
             try {
-                const {key,movedTo} = await trackers.get(connection,r.key), next = movedTo === undefined ? undefined : issues.find(i => i.uid === movedTo);
-                match(r.key,issueId(at,next?.key ?? key));
+                const {key,movedTo} = await ask(connection,r.key), next = movedTo === undefined ? undefined : issues.find(i => i.uid === movedTo);
+                match(r,next?.key ?? key);
             } catch (error) {
                 if (!(error instanceof IntegrationError)) throw error;
                 // Without a clear answer nobody knows, and a second main session would be worse than waiting.
@@ -118,21 +169,27 @@ export function createStarter(ports: StartPorts) {
         }));
         return result;
     }
+    type Sessions = Awaited<ReturnType<typeof mainSessions>>;
+    /** A start without an answer may have opened a session after all. */
+    const isLost = (r: IssueRecord) => r.startId !== undefined && !r.session && r.plan !== undefined && r.state !== "starting";
     async function mainSessions(more: string[] = []) {
         const projects = new Map<string,Awaited<ReturnType<StartPorts["sessions"]>>>();
-        for (const project of new Set([...more,...records.read().flatMap(r => r.state === "started" && r.plan ? [r.plan.project] : [])])) projects.set(project,await ports.sessions(project));
+        const wanted = records.read().flatMap(r => r.plan && (r.state === "started" || isLost(r)) ? [r.plan.project] : []);
+        for (const project of new Set([...more,...wanted])) projects.set(project,await ports.sessions(project));
+        const opened = (r: IssueRecord) => projects.get(r.plan!.project)?.find(s => s.requestId === r.startId && s.state !== "ended");
+        function of(record: IssueRecord): MainSession | undefined {
+            if (record.state !== "started" || !record.session || !record.plan) return undefined;
+            const known = projects.get(record.plan.project);
+            // Unknown counts as running: a second main session would be worse than waiting.
+            return known ? known.find(s => s.id === record.session)?.state ?? "ended" : "running";
+        }
         return {
-            of(record: IssueRecord): MainSession | undefined {
-                if (record.state !== "started" || !record.session || !record.plan) return undefined;
-                const known = projects.get(record.plan.project);
-                // Unknown counts as running: a second main session would be worse than waiting.
-                return known ? known.find(s => s.id === record.session)?.state ?? "ended" : "running";
-            },
-            /** A start without an answer may have opened a session after all. */
+            of,
+            works:(r: IssueRecord) => r.state === "starting" || (isLost(r) ? !projects.get(r.plan!.project) || opened(r) !== undefined
+                : r.state === "started" && of(r) !== "ended"),
             begun(record: IssueRecord) {
-                const known = projects.get(record.plan!.project);
-                if (!known) throw new IntegrationError("in-use","열린 세션을 지금 확인할 수 없습니다. 잠시 뒤 다시 시도하세요.");
-                const found = known.find(s => s.requestId === record.startId && s.state !== "ended");
+                if (!projects.get(record.plan!.project)) throw new IntegrationError("in-use","열린 세션을 지금 확인할 수 없습니다. 잠시 뒤 다시 시도하세요.");
+                const found = opened(record);
                 if (!found) return undefined;
                 const {reason:_reason,text:_text,until:_until,withdrawn:_withdrawn,...rest} = record;
                 return {...rest,state:"started" as const,session:found.id};
@@ -145,16 +202,16 @@ export function createStarter(ports: StartPorts) {
     async function settle(asks: Ask[], force = false): Promise<IssueRecord[]> {
         if (!asks.length) return [];
         const all = new Map(records.read().map(r => [r.id,r])), {mapping,limit} = ports.config(), now = ports.now();
-        const idOf = (ask: Ask) => issueId(trackers.connection(ask.connection),ask.issue.key);
-        const lost = (r: IssueRecord | undefined) => r?.startId && !r.session && r.plan && r.state !== "starting" ? r : undefined;
-        const sessions = await mainSessions(asks.flatMap(a => lost(all.get(idOf(a)))?.plan!.project ?? []));
+        const places = new Map([...new Set(asks.map(a => a.connection))].map(c => [c,recordsAt(c)]));
+        const known = ({connection,issue}: Ask) => places.get(connection)!.of(issue.key,[...all.values()]);
+        const sessions = await mainSessions();
         const rooms = new Map<string,ReturnType<StartPorts["capacity"]>>();
-        async function judge({connection,issue,asked,watch,choice:chosen}: Ask, id: string): Promise<IssueRecord> {
-            const old = all.get(id);
+        async function judge({connection,issue,asked,watch,choice:chosen}: Ask, old: IssueRecord | undefined): Promise<IssueRecord> {
+            const id = old?.id ?? ports.id();
             if (old?.state === "starting") return old;
             if (old && old.state !== "waiting" && old.state !== "left" && asked !== "manual" && !(asked === "auto" && (old.state === "failed" || old.withdrawn))) return old;
             if (old?.state === "started" && sessions.of(old) !== "ended") return old;
-            const begun = lost(old) && sessions.begun(old!);
+            const begun = old && isLost(old) && sessions.begun(old);
             if (begun) return begun;
             const queued = old?.state === "waiting" ? old : undefined;
             const watched = watch ?? queued?.watch, choice = chosen ?? queued?.choice;
@@ -205,13 +262,14 @@ export function createStarter(ports: StartPorts) {
         }
         const result: IssueRecord[] = [];
         for (const ask of asks) {
-            const id = idOf(ask), {called} = ask;
-            let next = await judge(ask,id);
-            if (called !== undefined && issueId(trackers.connection(ask.connection),called) !== id && !next.earlier?.includes(called)) next = {...next,earlier:[...(next.earlier ?? []),called]};
-            all.set(id,next);
+            const {called,connection,issue} = ask, {idOf} = places.get(connection)!;
+            let next = await judge(ask,leading(known(ask),connection,sessions));
+            const isOther = called !== undefined && idOf(called) !== idOf(issue.key);
+            if (isOther && !next.earlier?.includes(called)) next = {...next,earlier:[...(next.earlier ?? []),called]};
+            all.set(next.id,next);
             result.push(next);
         }
-        write(result,[],asks.every(a => a.asked === "auto"));
+        write(result,[],{asked:asks.every(a => a.asked === "auto")});
         return result;
     }
     /** `asked`: an automation waits for the answer. */
@@ -230,7 +288,8 @@ export function createStarter(ports: StartPorts) {
         const recalled = () => !!one(record.id)?.withdrawn;
         /** The only way to store this start. Others may have written these in the meantime: the user asked for it, its automation took it back, or it was moved. */
         function keep(next: IssueRecord) {
-            const {origin,earlier,withdrawn} = one(record.id) ?? next, now = {...next,origin,...(earlier ? {earlier} : {})};
+            const {origin,connection,service,earlier,withdrawn} = one(record.id) ?? next;
+            const now = {...next,origin,connection,service,...(earlier ? {earlier} : {})};
             // A session that is open stays. Anything else ends here when nobody wants it any more.
             if (!withdrawn || next.state === "started") return save(now,asked);
             return next.state === "starting" ? save({...now,withdrawn},asked) : release(now);
@@ -257,7 +316,8 @@ export function createStarter(ports: StartPorts) {
                 const given = await giveUp();
                 if (given) return given;
             }
-            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url:record.url ?? issueUrl(trackers.connection(record.connection),record.key)});
+            const {connection} = one(record.id) ?? record, url = record.url ?? issueUrl(trackers.connection(connection),record.key);
+            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url});
             const session = await ports.open(record.startId!,plan,current.checkouts!.map(c => c.checkout),prompt,record.key + (record.title ? " " + record.title : ""));
             blocked.delete(meaning(plan));
             return keep({...current,state:"started",session});
@@ -287,6 +347,13 @@ export function createStarter(ports: StartPorts) {
         await prune();
         const sessions = await mainSessions(), silent = new Map<string,unknown>();
         const all = records.read(), {limit} = ports.config();
+        const answers = new Map<string,Promise<Issue>>();
+        /** Each issue is asked for once per round. */
+        function ask(connection: string, key: string) {
+            const id = meaning([connection,key]), answer = answers.get(id) ?? trackers.get(connection,key);
+            answers.set(id,answer);
+            return answer;
+        }
         let free = limit - all.filter(r => takesPlace(r,sessions.of(r))).length;
         for (const record of all.sort((a,b) => a.at - b.at)) {
             if (ports.ended()) return;
@@ -301,17 +368,25 @@ export function createStarter(ports: StartPorts) {
                 if (now?.state === "waiting" && now.reason === record.reason) save(waitsFor(now,{reason:"limit",text:full(limit)}));
             });
             if (record.state !== "waiting" || !due || (!needsUser && free <= 0)) continue;
-            let issue: Issue | undefined, failure = silent.get(record.connection);
-            if (!failure) try { issue = present(await trackers.get(record.connection,record.key)); } catch (error) { failure = error; }
+            let issue: Issue | undefined, failure = silent.get(record.connection), moved: Awaited<ReturnType<typeof moves>> = [];
+            if (!failure) try {
+                const answer = present(await ask(record.connection,record.key));
+                moved = await moves(record.connection,[answer],{called:record.key,ask});
+                issue = answer;
+            } catch (error) { failure = error; }
             const next = await serial(async () => {
                 // The user may have cancelled it in the meantime.
                 const waiting = one(record.id);
                 if (waiting?.state !== "waiting") return undefined;
                 if (issue) {
-                    follow(record.connection,record.key,issue);
-                    const now = find(record.connection,record.key);
+                    for (const m of moved) await follow(record.connection,m.from,m.issue);
+                    await follow(record.connection,record.id,issue);
+                    const now = one(record.id) ?? await find(record.connection,record.key);
                     if (now && held(now) && decide(ports.config().mapping,issue,record.connection).state !== "waiting") return release(now);
-                    return (await settle([{connection:record.connection,issue,called:record.key}],force))[0];
+                    const [next] = await settle([{connection:record.connection,issue,called:record.key}],force), rest = one(record.id);
+                    // Somebody works on it through another connection to the same service.
+                    if (rest && rest.id !== next.id) merge(rest,one(next.id) ?? next);
+                    return next;
                 }
                 const known = failure instanceof IntegrationError ? failure : undefined;
                 if (known?.code === "not-found") return save({...settled(waiting),state:"failed",text:known.message || "이슈를 찾을 수 없습니다."});
@@ -335,14 +410,6 @@ export function createStarter(ports: StartPorts) {
         })().finally(() => { pumping = undefined; });
         return pumping;
     }
-    const exists = (connection: string) => { try { return !!trackers.connection(connection); } catch { return false; } };
-    /** After a change of the address the records belong to the same issues. Those of a removed connection go to one with the same address. */
-    function align(connection: Connection) {
-        const all = records.read(), ids = new Set(all.map(r => r.id));
-        const moved = all.filter(r => r.connection === connection.id && !ids.has(issueId(connection,r.key)));
-        const orphans = all.filter(r => r.connection !== connection.id && r.id === issueId(connection,r.key) && !flights.has(r.id) && !exists(r.connection));
-        write([...moved.map(r => ({...r,id:issueId(connection,r.key)})),...orphans.map(r => ({...r,connection:connection.id}))],moved.map(r => r.id));
-    }
     /** Takes back what only an automation wants. It may ask for it again, a watch does not. */
     async function withdraw(id: string) {
         const own = () => { const r = one(id); return r?.origin === "auto" && !r.watch ? r : undefined; };
@@ -355,29 +422,34 @@ export function createStarter(ports: StartPorts) {
         if (left?.withdrawn && left.state === "starting" && left.reason === "unconfirmed") await launch(left);
     }
     return {
-        pump,prune,align,withdraw,
-        /** With `connections` that stay or were added: records of removed ones go on there. */
-        adopt:(connections: Connection[]) => serial(async () => connections.forEach(align)),
+        pump,prune,withdraw,
+        /** The issues of a removed connection go on with one that leads to the same service. */
+        adopt(connection: Connection) {
+            const known = new Set(ports.config().connections.map(c => c.id)), service = serviceOf(connection);
+            const free = records.read().filter(r => !known.has(r.connection) && r.service === service);
+            write(free.map(({service:_service,...r}) => ({...r,connection:connection.id})));
+        },
         /** `signal` ends the wish of an automation. A session that is already open stays. */
         async start(connection: string, key: string, asked: "manual" | "auto" = "manual", choice?: CopyChoice, signal?: AbortSignal) {
             let issue: Issue, moved: Awaited<ReturnType<typeof moves>>;
             try {
                 issue = await trackers.get(connection,key);
-                const known = find(connection,key);
+                const known = await find(connection,key);
                 if (known?.state !== "started" && known?.state !== "starting") present(issue);
-                moved = known ? [] : await moves(connection,[issue]);
+                moved = await moves(connection,[issue],{called:key});
             }
             catch (error) {
                 // The queue keeps the issue and asks again by itself.
-                const known = asked === "auto" && !(error instanceof IntegrationError && error.code === "not-found") ? find(connection,key) : undefined;
+                const known = asked === "auto" && !(error instanceof IntegrationError && error.code === "not-found") ? await find(connection,key) : undefined;
                 if (known && (known.state === "waiting" || known.state === "starting" || known.state === "started")) return known;
                 throw error;
             }
             const [record] = await serial(async () => {
                 signal?.throwIfAborted();
-                for (const m of moved) follow(connection,m.from,m.issue);
-                follow(connection,key,issue);
-                const old = find(connection,key);
+                for (const m of moved) await follow(connection,m.from,m.issue);
+                const own = await find(connection,key);
+                if (own) await follow(connection,own.id,issue);
+                const old = await find(connection,key);
                 // It is wanted again, also if its automation gave it up. From now on the user wants it too, whatever happens to the automation.
                 if (old?.state === "starting") return [save({...old,withdrawn:undefined,...(asked === "manual" ? {origin:asked} : {})})];
                 return settle([{connection,issue,called:key,asked,...(choice ? {choice} : {})}]);
@@ -391,24 +463,26 @@ export function createStarter(ports: StartPorts) {
         /** Result of an enabled watch. */
         async offer(connection: string, watch: string, {issues,complete}: IssuePage) {
             if (!active(watch)) return;
-            const moved = await moves(connection,issues);
+            const isOpen = (r: IssueRecord) => r.state === "left" || r.state === "waiting" && r.reason === "mapping";
+            const moved = await moves(connection,issues,{canStart:isOpen});
             const claimed = await serial(async () => {
                 if (!active(watch)) return [];
-                for (const m of moved) follow(connection,m.from,m.issue);
-                const tracker = trackers.connection(connection), all = new Map(records.read().flatMap(r => [r.id,...(r.id === issueId(tracker,r.key) ? r.earlier ?? [] : []).map(k => issueId(tracker,k))].map(id => [id,r] as const)));
-                const ids = new Set(issues.map(i => issueId(tracker,i.key)));
+                for (const m of moved) await follow(connection,m.from,m.issue);
+                const {has,idOf,of} = recordsAt(connection), ids = new Set(issues.map(i => idOf(i.key))), all = records.read();
+                const isGone = (r: IssueRecord) => !has(r) || !ids.has(idOf(r.key));
                 // Somebody else took it before its turn came.
-                if (complete) drop([...all.values()].filter(r => r.state === "waiting" && r.origin === "auto" && r.watch === watch && !ids.has(r.id)));
-                return settle(issues.filter(i => {
-                    const known = all.get(issueId(tracker,i.key));
-                    return !known || known.state === "left" || (known.state === "waiting" && known.reason === "mapping");
-                }).map(issue => ({connection,issue,asked:"watch",watch})));
+                if (complete) drop(all.filter(r => r.state === "waiting" && r.origin === "auto" && r.watch === watch && isGone(r)));
+                return settle(issues.filter(i => of(i.key,all).every(isOpen)).map(issue => ({connection,issue,asked:"watch",watch})));
             });
             for (const record of claimed) background(launch(record));
         },
-        find,
-        /** Not settled issues with this key at any connection, for when the connection itself is not there any more. */
-        open:(key: string) => records.read().filter(r => (r.state === "waiting" || r.state === "starting") && [r.key,...(r.earlier ?? [])].some(k => k.toLowerCase() === key.trim().toLowerCase())),
+        find,known,
+        /** Not settled issues with this key at the service of one connection, or at any. */
+        open(key: string, connection?: string) {
+            const has = connection === undefined ? () => true : recordsAt(connection).has, wanted = key.trim().toLowerCase();
+            return records.read().filter(r => (r.state === "waiting" || r.state === "starting") && has(r)
+                && [r.key,...(r.earlier ?? [])].some(k => k.toLowerCase() === wanted));
+        },
         /** Takes an issue out of the queue. A watch does not add it again. */
         dismiss: (id: string) => serial(async () => {
             const record = one(id);
@@ -421,18 +495,14 @@ export function createStarter(ports: StartPorts) {
             if (busy()) throw new IntegrationError("in-use","이미 시작한 이슈입니다.");
             return save({...settled(record),state:"dismissed"});
         }),
-        forget: (connection: string) => serial(async () => drop(records.read().filter(r => r.connection === connection && r.state === "waiting"))),
-        /** Changes a connection together with the IDs that contain its address. */
-        move: (before: Connection, next: Connection, commit: () => void) => serial(async () => {
-            const all = records.read(), own = all.filter(r => r.connection === next.id);
-            const service = ({kind}: Connection) => kind === "jira-cloud" || kind === "jira-server" ? "jira" : kind;
-            if (own.length && service(before) !== service(next))
-                throw new IntegrationError("invalid","이슈 기록이 있는 연결은 다른 서비스로 바꿀 수 없습니다. 연결을 새로 추가하세요.");
-            if (own.some(r => flights.has(r.id))) throw new IntegrationError("in-use","이슈를 시작하고 있습니다. 잠시 뒤 다시 저장하세요.");
-            const taken = new Set(own.map(r => issueId(next,r.key)));
-            if (all.some(r => r.connection !== next.id && taken.has(r.id))) throw new IntegrationError("invalid","이 주소의 같은 이슈를 다른 연결에서 이미 시작했습니다. 그 연결을 사용하세요.");
+        /** A connection goes. What waits for it leaves the queue, and the rest remembers its service or goes on with another connection to it. */
+        forget: (connection: Connection, commit: () => void) => serial(async () => {
+            const own = records.read().filter(r => r.connection === connection.id), service = serviceOf(connection);
+            const heir = ports.config().connections.find(c => c.id !== connection.id && serviceOf(c) === service);
+            const rest = own.map(r => heir ? {...r,connection:heir.id} : {...r,service});
+            write(rest);
+            drop(rest.filter(r => r.state === "waiting"));
             commit();
-            align(next);
         }),
         async overview() {
             const sessions = await mainSessions();

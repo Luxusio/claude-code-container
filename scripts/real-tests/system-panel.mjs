@@ -132,7 +132,7 @@ try {
     await page.getByText("서버 연결 끊김").waitFor({timeout:40000});
     await panel.locator("input[type=checkbox]").focus();
     await page.keyboard.press("Space");
-    await shows("CCC 서버에 연결되어 있지 않습니다");
+    await shows("CCC 서버와 연결이 끊겨 요청을 보내지 못했습니다");
     await free();
     assert.equal(await panel.locator(".ui-notice").count(),1);
     assert.equal(await panel.locator("input[type=checkbox]").isChecked(),true,"the switch shows what is saved");

@@ -223,7 +223,8 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
         return !keys.length && sessions.length === 2 && sessions.every(s => s.over);
     },"the end of both sessions is stored");
     const files = () => execFileSync("/usr/bin/find",[home,"-type","f","-newer",join(home,"mark")],{encoding:"utf8"}).split("\n").filter(Boolean);
-    await delay(1100); writeFileSync(join(home,"mark"),""); await delay(1100);
+    // The server still notes the ends of the sessions. The preview comes after three quiet seconds.
+    await until(async () => { writeFileSync(join(home,"mark"),""); await delay(3000); return !files().length; },"the server writes nothing more");
     const sessions = (await server.api("sessionList",{project})).sessions.length;
     const shown = await server.api("automationPreview",{rule:rule.id,project,draft:rule.definition,event:{type:"webhook",data:{issue:{key:"P-1",title:"미리"}}}});
     assert.deepEqual(shown.steps.map(s => s.state),["waits","ready","later","ready"]);

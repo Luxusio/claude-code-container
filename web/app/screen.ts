@@ -4,5 +4,6 @@ import "./screen.css";
 export { watchChanges } from "../git/count";
 export { extensionPanels } from "./extensions";
 export { mountDock, type Dock } from "./dock";
+export { followMarked } from "./follow";
 export { createToolbar, type Toolbar } from "./toolbar";
 export { createUsage, type Usage } from "./usage";

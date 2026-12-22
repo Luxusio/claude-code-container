@@ -9,12 +9,13 @@ export interface Trackers {
     get(connection: string, key: string): Promise<Issue>;
 }
 export interface RecordStore { read(): IssueRecord[]; update<T>(change: (records: IssueRecord[]) => T): T }
-/** Without `after` the record was removed. `asked`: an automation asked for the issue and gets the answer itself. */
-export interface RecordChange { before?: IssueRecord; after?: IssueRecord; asked?: boolean }
+/** Without `after` the record was removed. `asked`: an automation asked for the issue and gets the answer itself.
+ *  `moved`: another record goes on with the issue. */
+export interface RecordChange { before?: IssueRecord; after?: IssueRecord; asked?: boolean; moved?: boolean }
 export interface StartPorts {
     trackers: Trackers;
     records: RecordStore;
-    config(): {mapping: Mapping; limit: number; watches: Pick<Watch,"id" | "enabled" | "autoStart">[]};
+    config(): {connections: Connection[]; mapping: Mapping; limit: number; watches: Pick<Watch,"id" | "enabled" | "autoStart">[]};
     /** Sessions of a project. Undefined when nobody can tell now. */
     sessions(project: string): Promise<{id: string; requestId?: string; state: MainSession}[] | undefined>;
     /** Whether this folder still belongs to the project and can be used. */

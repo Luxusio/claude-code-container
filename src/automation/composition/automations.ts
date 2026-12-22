@@ -1,4 +1,4 @@
-import type { AutomationStep, AutomationTrigger, Contributed, EarlierEvents, StepContext } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, Contributed, StepContext } from "@ccc/extension-sdk";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext, HookRequest } from "../../server/presentation/feature.js";
 import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platform.js";
@@ -257,9 +257,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         let heard = false;
         try {
             trigger.watch(values.values,event => {
-                // An installed extension says this of its events only by its IDs.
-                const earlier = trigger.extension.revision ? undefined : event.earlier;
-                reported.push(() => { if (current()) offer(rule,{id:type + ":" + event.id,type,data:event.data as Json},earlier); });
+                reported.push(() => { if (current()) offer(rule,{id:type + ":" + event.id,type,data:event.data as Json}); });
                 void feed();
             },signal,problem => {
                 if (!current()) return;
@@ -276,16 +274,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             troubled(rule,(error as Error).message,0);
         }
     }
-    /** Whether the rule has a run of this event under an ID that it had before. */
-    const repeated = (rule: string, type: string, {ids,same}: EarlierEvents) => ids.some(id => {
-        const run = rules.runOf(rule,type + ":" + id), known = runs.read(run);
-        return known ? same(id,known.event.data) : runs.wasRemoved(run);
-    });
-    function offer(rule: Rule, event: Incoming, earlier?: EarlierEvents) {
-        try {
-            if (earlier && repeated(rule.id,event.type,earlier)) return;
-            begin(event,undefined,rule.id);
-        }
+    function offer(rule: Rule, event: Incoming) {
+        try { begin(event,undefined,rule.id); }
         catch (error) {
             const {code} = error as {code?: string};
             if (code === "too-large") tooLarge(rule);

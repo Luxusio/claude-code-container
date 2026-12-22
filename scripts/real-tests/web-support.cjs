@@ -10,7 +10,9 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { follow } = require("./theme-look.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 30000) {
+/** A loaded computer is slow, and that is not what these checks look for. */
+const patience = 60000;
+async function until(check, what, timeout = patience) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(30)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -66,7 +68,13 @@ async function sandbox(run, extra = {}) {
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
             };
-            return {url,api,async end(signal) { const closed = once(child,"exit"); child.kill(signal); await closed; }};
+            return {url,api,async end(signal) {
+                // Ended already, for example by a check that failed after it had killed the server.
+                if (child.exitCode !== null || child.signalCode !== null) return;
+                const closed = once(child,"exit");
+                child.kill(signal);
+                await closed;
+            }};
         },
         async browser() {
             // launchServer gives the process, so the check can kill it like a crash.
@@ -82,8 +90,7 @@ async function sandbox(run, extra = {}) {
                 await follow(context,process.env.THEME_LOOK);
             }
             const page = last = await context.newPage();
-            // Long enough for a busy computer. Every wait ends as soon as what it waits for is there.
-            page.setDefaultTimeout(30000);
+            page.setDefaultTimeout(patience);
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"
@@ -112,6 +119,12 @@ async function sandbox(run, extra = {}) {
         async start(page, project, runtime) {
             await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
+        },
+        /** The choices of the new-session dialog that are folded away unless they matter. */
+        async advanced(page) {
+            const more = page.locator("dialog .further");
+            await more.waitFor();
+            if (!await more.evaluate(e => e.open)) await more.locator("summary").click();
         },
         /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
         async tool(page, name) {
@@ -148,5 +161,7 @@ async function sandbox(run, extra = {}) {
         rmSync(home,{recursive:true,force:true});
     }
 }
+/** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
+const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,center,below,alive,small,staysOpen};
+module.exports = {sandbox,accept,center,below,alive,small,staysOpen};

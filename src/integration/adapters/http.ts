@@ -1,14 +1,18 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { withoutLogin } from "../../automation/domain/index.js";
 import { IntegrationError, type Connection } from "../domain/index.js";
 
+/** The address of a built-in service, for the rules that tell what an address is. */
+export const builtinAddress = {key:"baseUrl",type:"text",address:true} as const;
 const loopback = new Set(["127.0.0.1","[::1]","localhost"]);
 /** The only addresses a token is ever sent to. */
 export function serviceAddress(value: string) {
     const refused = (message: string) => new IntegrationError("invalid",message,undefined,"baseUrl");
+    const login = withoutLogin(builtinAddress,value) !== undefined;
     let url: URL;
     try { url = new URL(value.trim()); }
-    catch { throw refused("https://로 시작하는 주소를 입력하세요."); }
-    if (url.username || url.password || url.search || url.hash) throw refused("주소에 로그인 정보나 매개변수를 넣지 마세요.");
+    catch { throw refused(login ? "주소에 로그인 정보를 넣지 마세요." : "https://로 시작하는 주소를 입력하세요."); }
+    if (login || url.search || url.hash) throw refused("주소에 로그인 정보나 매개변수를 넣지 마세요.");
     if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback.has(url.hostname))) throw refused("https 주소만 사용할 수 있습니다.");
     return url.origin + url.pathname.replace(/\/+$/,"");
 }

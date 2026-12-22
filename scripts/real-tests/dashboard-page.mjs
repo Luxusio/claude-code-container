@@ -61,11 +61,18 @@ await sandbox(async t => {
                 if (name === "graph") { await l(".graph-canvas .node:visible").first().click(); await l(".graph-side").waitFor(); }
                 // The page sizes every svg like an icon.
                 if (name === "graph" || name === "dashboard") assert((await l(".graph-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
-                await t.delay(700);
                 await t.until(async () => await l(".ui-spinner:visible").count() === 0,name + " has read everything");
+                // Widgets get their data one after the other. Only what stopped changing can be compared.
+                let now = await look();
+                for (let quiet = 0; quiet < 3;) {
+                    await t.delay(500);
+                    const next = await look();
+                    quiet = JSON.stringify(next) === JSON.stringify(now) ? quiet + 1 : 0;
+                    now = next;
+                }
                 await shot([name,width,when].join("-"));
                 assert.deepEqual(await small(),[],name + " can be read and pressed at " + width + " px");
-                const now = await look(), key = name + width;
+                const key = name + width;
                 assert(now.length > 3);
                 if (when === "before") seen[key] = now; else assert.deepEqual(now,seen[key],name + " at " + width + " px looks the same after the Git panel was open");
                 // Nothing is wider than the window, and nothing that belongs to the panel is cut off at its side.
