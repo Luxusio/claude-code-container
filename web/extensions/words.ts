@@ -3,7 +3,6 @@ import { register } from "../app/errors";
 /** Both the settings section and the frames of extensions load this. The server names every other failure itself, in Korean. */
 register("extension",{
     "extension-stopped":{text:"이 확장은 꺼져 있습니다. 설정에서 켜세요.",next:{label:"확장 설정 열기",panel:"extensions"}},
-    "extension-replaced":"확장이 업데이트되었습니다. 페이지를 새로고침하세요.",
 });
 
 const permissions: Record<string,string> = {

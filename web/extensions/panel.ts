@@ -26,7 +26,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     const drafts = new Map<string,{value: string | boolean; meant: string}>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
     const cardList = h("div",{class:"ext-list"},loading());
-    const adding = button("확장 추가",() => openAdding(),{icon:"plus"});
+    const adding = button("확장 추가",() => { void openAdding(); },{icon:"plus"});
     root.replaceChildren(h("div",{class:"ext"},h("div",{class:"ext-bar"},
         h("p",{class:"ui-quiet"},"확장은 CCC에 기능을 더하는 프로그램입니다. 내 계정으로 할 수 있는 일을 모두 할 수 있으니, 만든 사람을 믿을 때만 추가하세요."),
         adding),cardList));
