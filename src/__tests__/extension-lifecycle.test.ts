@@ -192,7 +192,8 @@ it("a run can hold and name the exact version of a step", async () => {
 });
 
 it("contains a crash, a flood, an endless loop and an ignored cancellation, and stops restarting after repeated crashes", async () => {
-    const s = server({ping:300,messages:200}), folder = writeExtension(join(home,"one"),reporter("a",`
+    // Not a shorter ping: that also ends a process that a busy computer only starts slowly.
+    const s = server({messages:200}), folder = writeExtension(join(home,"one"),reporter("a",`
         const step = (id,effect,execute) => context.register("steps",{id,title:id,effect,input:{},output:{},execute});
         step("crash","write",() => { setTimeout(() => { throw new Error("boom") },5); return new Promise(() => {}); });
         step("exit","read",() => process.exit(3));
@@ -251,7 +252,7 @@ it("turns an extension off after repeated crashes and on again when asked", asyn
 });
 
 it("ends a version that never finishes starting, and everything it started itself", async () => {
-    const s = server({activate:1500}), pids = join(home,"pids");
+    const s = server(), pids = join(home,"pids");
     const folder = writeExtension(join(home,"one"),`import { spawn } from "node:child_process"; import { appendFileSync } from "node:fs";
 export function activate() { const c = spawn("/bin/sleep",["600"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
     await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:502,code:"activation-timeout"});

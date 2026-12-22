@@ -6,6 +6,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 type Event = Record<string,unknown> & {hook_event_name: string};
 interface Group { matcher?: string; hooks: {command: string; timeout?: number; async?: boolean}[] }
@@ -77,7 +80,7 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
     expect(host.registry.list()[0].activity).toBeUndefined();
     await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},
         {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
-},20000);
+});
 
 it("sends event names only, in the background, and gives up without a word", async () => {
     const seen: unknown[] = [];
@@ -108,7 +111,7 @@ it("sends event names only, in the background, and gives up without a word", asy
          expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(host.registry.list()[0].activity).toBeUndefined();
     for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
-},20000);
+});
 
 it("waits for the user while a question is open, whatever the CLI does meanwhile", async () => {
     let now = 1000;

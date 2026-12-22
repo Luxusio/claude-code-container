@@ -25,6 +25,9 @@ beforeEach(() => {
     // Stands in for the separate process. The real one is measured by scripts/real-tests/environment-container.mjs.
     writeFileSync(join(home,"worker.mjs"),`
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
 else if(mode==="files") console.log(JSON.stringify({total:1,groups:[{path:"/tmp",count:1}]}));
@@ -166,7 +169,7 @@ it("reports a process that died as unknown instead of repeating its work", async
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     // A new request may start new work.
     expect((await ask("environmentPrepare",{project,requestId:randomUUID()})).operation).toBeDefined();
-},15000);
+});
 
 it("stops and replaces only what the user has seen", async () => {
     const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
@@ -233,7 +236,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
-},15000);
+});
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
     const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];
