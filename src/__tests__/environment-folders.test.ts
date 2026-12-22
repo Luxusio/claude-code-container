@@ -56,7 +56,7 @@ function server() {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), made: Feature[] = [];
     const sessions = {list:async () => ({sessions:[]})};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
-        beforeDisconnect:(project: string, checkout: string) => askBeforeDisconnect(made,project,checkout)} as unknown as FeatureContext;
+        beforeRemove:(path: string) => askBeforeDisconnect(made,path)} as unknown as FeatureContext;
     made.push(...[createRepositoryFeature,gitFeature(async () => 0),environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})].map(create => create(context)));
     features.push(...made);
     const api = sessionApi({projects,sessions,events,features:made,changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
@@ -93,6 +93,46 @@ it("neither cleaning a working copy nor removing a worktree takes a running cont
     expect((await clean(copies[0].path)).removed).toBe(copies[0].path);
     expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toBeUndefined();
     expect(connected()).toHaveLength(2);
+});
+
+it.each([
+    ["nobody can look at",{state:"unavailable",reason:"engine-unavailable",kept:true},"environment-unknown"],
+    ["runs on",{state:"running",id,kept:true},"environment-running"],
+])("deletes no disconnected folder whose container %s", async (_title,seen,code) => {
+    const {ask,projects} = server(), project = projects.open(repository("app")).project.id;
+    const {repositories:[{id:source}]} = await ask("repositoryList",{project});
+    const {checkout,path} = await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch:"one",offline:true});
+    keep(project,checkout,path);
+    container({state:"unavailable",reason:"engine-unavailable",kept:true,claims:[]});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    container({...seen,claims:[]});
+    const {copy} = (await ask("repositoryList",{project})).others.find((c: {path: string}) => c.path === path);
+    const head = git(join(home,"app"),"rev-parse","HEAD");
+    const clean = () => ask("repositoryClean",{project,requestId:randomUUID(),copy,head});
+    expect((await clean()).refused).toBe(code);
+    const main = projects.list()[0].checkouts[0].id, {worktrees} = await ask("gitReferences",{project,checkout:main});
+    const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === path).id};
+    const preview = () => ask("gitPreview",{project,checkout:main,request});
+    expect((await preview()).blocked).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect(existsSync(path)).toBe(true);
+    container({state:"stopped",id,claims:[]});
+    expect((await preview()).blocked).toBeUndefined();
+    expect((await clean()).removed).toBe(path);
+    expect(existsSync(path)).toBe(false);
+});
+
+it("deletes no folder around one whose container runs on", async () => {
+    const {ask,projects} = server(), project = projects.open(repository("app")).project.id;
+    const {repositories:[{id:source}]} = await ask("repositoryList",{project});
+    const {path} = await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch:"one",offline:true});
+    // A folder inside was connected and prepared, then disconnected.
+    keep(project,randomUUID(),join(path,"part"));
+    const copy = (await ask("repositoryList",{project})).folders.find((f: {path: string}) => f.path === path).copy;
+    const clean = () => ask("repositoryClean",{project,requestId:randomUUID(),copy,head:git(join(home,"app"),"rev-parse","HEAD")});
+    expect((await clean()).refused).toBe("environment-running");
+    expect(existsSync(path)).toBe(true);
+    container({state:"stopped",id,claims:[]});
+    expect((await clean()).removed).toBe(path);
 });
 
 it("tells other features where new sessions run and whether one could start there now", async () => {

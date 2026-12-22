@@ -159,7 +159,9 @@ is connected.
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
 server if CCC ended in between. A login that is being renewed at that start does not hold up the
-others, and the server tries it again every 30 seconds. If the folder of a profile is missing, CCC
+others, and the server tries it again every 30 seconds. The same holds after a disconnect if the
+folder of the profile cannot take the login, for example because it is not writable: the account
+leaves the list, and CCC holds the login until it can go back. If the folder of a profile is missing, CCC
 keeps the login it holds for it, because the folder can come back. `ccc profile rm` deletes that
 login, also after the folder was deleted by hand. `ccc codex logout` also puts it back first, so Codex signs out
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the

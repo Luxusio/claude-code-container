@@ -24,7 +24,7 @@ The dialog for a new session starts with this choice. Before the user chooses an
 | `environmentReview` | What stopping or replacing ends: sessions of the page and of terminals, and files that a replacement loses. |
 | `environmentPrepare` | Creates or starts the container and keeps it running. |
 | `environmentStop`, `environmentReplace` | Need the reviewed container ID and session keys. New sessions or another container give `changed`. |
-| `environmentLeft`, `environmentStopLeft` | Running containers of folders that were disconnected, moved or deleted, and stopping one of them. |
+| `environmentLeft`, `environmentStopLeft` | Containers of folders that were disconnected, moved or deleted, if they run or CCC cannot find out whether they do, and stopping one of them. |
 
 The writes answer at once with an operation ID. `environment.changed` reports the end. The panel asks before stopping or replacing in a dialog that stays open and shows the new state after `changed`.
 
@@ -39,7 +39,7 @@ The writes answer at once with an operation ID. `environment.changed` reports th
 - Stop and replace compare the claims again under the container lock that every new session needs. Replacing stops and removes under one lock, so `changed` always means that nothing was ended.
 - Before a replacement the page says for each session whether its conversation stays. Claude and Codex keep theirs in the profile. Antigravity keeps those of a connected account in the container, so they cannot be continued afterwards, also those of ended sessions, which are counted among the files. CCC tries to move them and other work of sessions into the profile first ([where](../account/GUIDE__profiles-and-accounts.md#settings-and-login-are-apart)). Without a connected account, or for a session of a terminal, CCC does not know the folder and says so. Stopping loses none.
 - Every start of a container names its `replacementGuard` (`ContainerStartOptions`). Jobs and agents of the page pass one that always refuses. Without a guard a replacement fails.
-- A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
+- A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. If CCC cannot find out whether the container runs, because its own check fails or Docker does not answer, the folder can still be disconnected: its files stay, and `environmentLeft` lists the container as `unverified` or `unavailable`. It is not deleted then (`environment-unknown`), neither while it is connected nor after it was disconnected. The same holds for a folder around it. Without an answer of Docker the claim named `environment` decides: if no process holds it, nothing keeps the container running, so switching Docker off does not block a folder forever. A claim of a living process that cannot be read may be that one, so then it is unknown whether the container runs on. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
 - If the process dies during an operation, the result is `unconfirmed`. Nothing is repeated. The container itself shows what happened.
 
 ## mise files of a project

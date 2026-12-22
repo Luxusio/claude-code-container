@@ -72,6 +72,6 @@ it("keeps a copy usable whose removal Git refused", async () => {
     await refusal(clean());
     expect(readFileSync(join(path,"new.txt"),"utf8")).toBe("mine");
     renameSync(join(path,"new.txt"),at("new.txt"));
-    expect(await clean()).toEqual({removed:path});
+    expect(await clean()).toEqual({removed:path,branch:"deleted"});
     expect(await state()).toEqual([]);
 });

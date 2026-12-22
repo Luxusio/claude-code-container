@@ -10,6 +10,8 @@ export interface EnvironmentPorts {
     projects(): string[];
     /** Connected folders that exist. */
     roots(): string[];
+    /** Whether `path` is this folder or lies below it. */
+    inside(folder: string, path: string): boolean;
     profiles(): string[];
     /** Whether an extension that is switched on provides this environment. */
     extended(environment: string): boolean;
