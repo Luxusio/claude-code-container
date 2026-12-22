@@ -334,7 +334,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     other.on("console",m => { if (/integrity/i.test(m.text())) errors.push(m.text()); });
     await other.route("**/assets/panel-*.js",route => route.fulfill({contentType:"text/javascript",body:"document.title='STRANGER'"}));
     await other.goto(server.url + "#p/%");
-    await other.locator(".pages .empty").getByText(/화면을 불러오지 못했습니다/).waitFor(); // a damaged address opens the Inbox
+    await other.locator(".pages .panel-failed").getByText(/화면을 불러오지 못했습니다/).waitFor(); // a damaged address opens the Inbox
     assert(errors.length > 0);
     assert.doesNotMatch(await other.title(),/STRANGER/);
     await other.close();

@@ -140,6 +140,15 @@ sandbox(async t => {
     await t.sees(page,"cells");
     console.log("PASS Ctrl+C after a reload of a flooding session, and text of a copy with a picture");
 
+    // Another theme changes the terminal while it is open.
+    const colors = () => page.evaluate(where => getComputedStyle(document.querySelector(where + " .term-screen:not([hidden]) .xterm-rows")).color,center);
+    const dark = await colors();
+    await page.evaluate(() => { const {style} = document.documentElement; style.setProperty("--terminal","#ffffff"); style.setProperty("--terminal-text","#112233"); });
+    await t.until(async () => await colors() === "rgb(17, 34, 51)","the colors of the other theme");
+    await page.evaluate(() => document.documentElement.removeAttribute("style"));
+    await t.until(async () => await colors() === dark,"the colors of before");
+    console.log("PASS an open terminal follows the theme");
+
     // 5. Without the server, then without the terminal owner.
     await t.line(page,"while :; do echo tick; sleep .05; done");
     await t.sees(page,"tick");

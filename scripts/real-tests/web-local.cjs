@@ -197,7 +197,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await show(page,s1);
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
     await page.locator(".tree .gone").waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
