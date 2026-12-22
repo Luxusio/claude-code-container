@@ -66,16 +66,20 @@ let build = "";
 export const setBuild = (value: string) => { build = value; };
 const lines = (...values: [string,string | undefined][]) => values.filter(([,value]) => value).map(([name,value]) => name + ": " + value).join("\n");
 
+/** Failures that the page has told already, because the panel that asked was not in front of the user. */
+const told = new WeakSet<object>();
+export const markTold = (error: unknown) => { if (typeof error === "object" && error) told.add(error); };
+const wasTold = (error: unknown) => typeof error === "object" && error !== null && told.has(error);
 const cancelled = (error: unknown) => error instanceof RequestError ? error.code === "aborted" : error instanceof DOMException && error.name === "AbortError";
 
-/** The only place that turns a failure into words. Nothing for what the user cancelled.
+/** The only place that turns a failure into words. Nothing for what the user cancelled or was told already.
  *  `about` comes before the text of every kind. */
 export function explain(error: unknown, about = ""): Explained | undefined {
     const shown = describe(error);
     return shown && about ? {...shown,text:about + " " + shown.text} : shown;
 }
 function describe(error: unknown): Explained | undefined {
-    if (cancelled(error)) return undefined;
+    if (cancelled(error) || wasTold(error)) return undefined;
     if (!(error instanceof RequestError)) {
         const {incident,at,name,places} = defectOf(error);
         return {kind:"defect",title:titles.defect,text:"화면에서 오류가 났습니다. 사용자의 잘못이 아닙니다. 계속되면 페이지를 새로고침하세요.",incident,

@@ -1,0 +1,35 @@
+import type { NoticeContent } from "../ui/molecules/notice";
+import type { App, Change, Send } from "./contract";
+import { markTold } from "./errors";
+
+export interface ChangePorts extends Pick<App,"failed" | "say"> {
+    send: Send;
+    /** The name of a project, if it is known. */
+    projectName(id: string): string | undefined;
+    /** Shows it until the user closes it, in place of an earlier one about the same object. */
+    tell(content: NoticeContent, object: string): void;
+}
+/** Carries out what the user asked for, and tells the end wherever they are by then. Panels get there through their host,
+ *  which knows whether they are still there. */
+export function createChange({send,failed,say,tell,projectName}: ChangePorts): App["change"] {
+    return async <T>({about,of,shown = () => true,visible = () => true,done,run}: Change<T>) => {
+        const unseen = () => !shown() || !visible();
+        const named = () => {
+            const project = of?.project && projectName(of.project);
+            return about + (project ? " (프로젝트 " + project + ")" : "") + ": ";
+        };
+        let value: T;
+        try { value = await run(send); }
+        catch (error) {
+            if (unseen()) {
+                failed(error,{about:named().trimEnd()});
+                markTold(error);
+            }
+            throw error;
+        }
+        const told = unseen(), words = told ? done(value) : undefined;
+        if (typeof words === "string") say(named() + words);
+        else if (words) tell({...words,text:named() + words.text},named());
+        return {value,told};
+    };
+}
