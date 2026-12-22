@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ProjectError } from "../project/domain/registry.js";
+import { ServerError } from "../server/adapters/errors.js";
+import { TerminalError } from "../terminal/domain/session.js";
 import { ContainerRestartRequiredError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
 
 const roots: string[] = [];
@@ -99,6 +102,14 @@ describe("container restart guidance", () => {
         const escapedProfile = "work\u0027\u0027; \u2018\u2018$(Get-Date)\u2019\u2019; \u201A\u201A`whoami`\u201B\u201B & #";
         const message = String(formatContainerStartupError(new ContainerRestartRequiredError("bind mismatch", "C:\\Work Space\\repo", "podman", profile), false, "win32"));
         expect(message).toContain(`$env:CCC_PROFILE = '${escapedProfile}'; ccc --runtime podman stop`);
+    });
+
+    it("prints an expected refusal without a stack and says what to do about a damaged file", () => {
+        const damaged = new ServerError("state-unreadable", "This saved state is damaged. It was left unchanged: /state.json");
+        expect(formatContainerStartupError(damaged)).toMatch(/^\[ccc\] This saved state is damaged\. .*\/state\.json\nRepair this file, or move it/);
+        expect(formatContainerStartupError(new ProjectError("state-newer", "Update CCC."))).toBe("[ccc] Update CCC.");
+        expect(formatContainerStartupError(new TerminalError("invalid", "No terminal."))).toBe("[ccc] No terminal.");
+        expect(formatContainerStartupError(damaged, true)).toBe(damaged);
     });
 
     it("retains original errors in debug mode and for unexpected failures", () => {
