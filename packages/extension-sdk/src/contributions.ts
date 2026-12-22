@@ -8,7 +8,8 @@ export interface Setting {
     description?: string;
     /** Whether this value decides which service is asked, for example an address or the name of a site. Saved secrets
      *  are never used with another value than the saved one. `false` for a filter or a name. Without it CCC goes by the
-     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation. */
+     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation.
+     *  A connection also goes by a text that looks like a host name, such as `a.example`. */
     address?: boolean;
 }
 

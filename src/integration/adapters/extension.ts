@@ -1,5 +1,5 @@
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
-import { leadsElsewhere } from "../../automation/domain/index.js";
+import { leadingValues, leadsElsewhere } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
@@ -32,25 +32,31 @@ export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
-/** The values that the user entered, checked. Addresses among them tell what the secrets are meant for. */
-export function readSettings({settings}: AddedKind, entered: Record<string,Value>) {
+const isWebAddress = ({type}: Setting, value: unknown) => type === "text" && typeof value === "string" && /^\s*https?:\/\//i.test(value);
+/** What else than web addresses decides where the service is, such as a host name or a marked site. */
+export function placeOf({settings}: AddedKind, entered: Record<string,Value>) {
+    const values = leadingValues(settings.filter(s => !isWebAddress(s,entered[s.key])),entered);
+    return values.length ? JSON.stringify(values) : undefined;
+}
+/** The values that the user entered, checked. `address` and `place` tell what the secrets are meant for. */
+export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
     const kept: Record<string,Value> = {}, addresses: string[] = [];
-    for (const setting of settings) {
+    for (const setting of kind.settings) {
         const value = entered[setting.key];
         if (value === undefined || setting.type === "secret") continue;
         if (!fits(setting,value)) throw new IntegrationError("invalid",setting.title + " 값을 확인하세요.");
         kept[setting.key] = value;
-        if (setting.type === "text" && /^\s*https?:\/\//i.test(value as string)) addresses.push((value as string).trim().replace(/\/+$/,""));
+        if (isWebAddress(setting,value)) addresses.push((value as string).trim().replace(/\/+$/,""));
     }
-    return {settings:kept,address:addresses.join(" ")};
+    return {settings:kept,address:addresses.join(" "),place:placeOf(kind,kept)};
 }
 type Values = Readonly<Record<string,unknown>>;
 /** What a service gets: the values of the connection, then those saved for the whole extension, then the defaults. */
 const given = (settings: Setting[], own: Values, shared: Values) =>
     Object.fromEntries(settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
 /** Everything that may decide where the service of this connection is, also what only the extension itself reads.
- *  A secret, a number and a switch say nothing about that. */
-const names = (s: {type: string}) => !["secret","number","boolean"].includes(s.type);
+ *  A secret says nothing about that, and a number or a switch only if the extension marks it. */
+const names = (s: {type: string; address?: boolean}) => s.type !== "secret" && (s.address === true || !["number","boolean"].includes(s.type));
 export function placeValues({settings: own = {}}: Connection, kind: AddedKind, extensions: Pick<ExtensionService,"list" | "settings">): Values {
     const saved = extensions.settings(kind.extension), shared = Object.fromEntries(extensions.list("settings").filter(s => s.extension.id === kind.extension && names(s)).map(s => [s.key,saved[s.key]]));
     return {...shared,...given(kind.settings.filter(names),own,shared)};

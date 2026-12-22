@@ -19,32 +19,55 @@ export interface Sent {
     kept: boolean;
 }
 
-/** The last part of a word: `baseUrl`, `server_name`, but not `security` or `original`. */
-const addressName = /(?:ur[li]|host|address|(?<!ob)server|endpoint|domain|proxy|origin)s?$/i;
+/** The last part of a word: `baseUrl`, `hostname`, `server_name`, but not `security` or `original`. */
+const addressName = /(?:ur[li]|(?:host|address|(?<!ob)server|endpoint|domain|proxy|origin)(?:name)?)s?$/i;
 const namesAddress = (key: string) => key.split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).some(word => addressName.test(word));
 /** Parsers of addresses accept the first group also without slashes. */
 const scheme = /^(?:(?:https?|wss?|ftp):|[a-z][a-z0-9+.-]*:[/\\]{2}|[/\\]{2})/i;
-/** Parsers of addresses ignore tabs, line breaks and space around the text. */
-const written = (value: unknown) => typeof value === "string" ? value.replace(/[\t\n\r]/g,"").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,"") : "";
+/** A whole text that can be the name of a computer: dots, a port or an IP address, perhaps with a path. */
+const hostName = new RegExp("^(?:" + [
+    String.raw`\[[0-9a-f:.]+\]`,"localhost",String.raw`\d{1,3}(?:\.\d{1,3}){3}`,
+    String.raw`(?:[\p{L}\p{N}_-]+\.)+\p{L}[\p{L}\p{N}-]*\.?`,
+    String.raw`[\p{L}\p{N}_-]+(?=:\d)`,
+].join("|") + String.raw`)(?::\d+)?(?:[/?#]\S*)?$`,"iu");
+/** Parsers of addresses ignore tabs, line breaks and space around the text. A number may stand for a service too. */
+function written(value: unknown) {
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    return typeof value === "string" ? value.replace(/[\t\n\r]/g,"").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,"") : "";
+}
 const place = (value: unknown) => written(value).replace(/\/+$/,"");
 type Placed = Pick<Declared,"key" | "type" | "default" | "address">;
+const matters = ({type,address}: Placed) => type === "text" ? address !== false : address === true;
 
 /** The settings in which `given` differs from what the saved secrets were entered for.
  *  `elsewhere`: they lead to another service. `unsure`: only the extension knows what they mean. */
 function differences<T extends Placed>(declared: T[], saved: Values, given: Values) {
     const elsewhere: T[] = [], unsure: T[] = [];
     for (const setting of declared) {
-        const {key,type,address} = setting;
-        const matters = type === "text" ? address !== false : address === true;
+        const {key,address} = setting;
         const value = given[key], usual = saved[key] ?? setting.default;
-        if (!matters || !written(value) || place(value) === place(usual)) continue;
+        if (!matters(setting) || !written(value) || place(value) === place(usual)) continue;
         const known = address === true || namesAddress(key) || scheme.test(written(value)) || scheme.test(written(usual));
         (known ? elsewhere : unsure).push(setting);
     }
     return {elsewhere,unsure};
 }
-/** Whether `given` leads to another service than the one that the saved secrets were entered for. */
-export const leadsElsewhere = (declared: Placed[], saved: Values, given: Values) => differences(declared,saved,given).elsewhere.length > 0;
+const isHost = (value: unknown) => hostName.test(written(value));
+/** Whether the values of a connection lead to another service than the one that the saved secrets were entered for.
+ *  Nobody confirms these values like those of a rule, so a text that looks like a host name counts as well. */
+export function leadsElsewhere(declared: Placed[], saved: Values, given: Values) {
+    const {elsewhere,unsure} = differences(declared,saved,given);
+    return elsewhere.length > 0 || unsure.some(({key,default:usual}) => isHost(given[key]) || isHost(saved[key] ?? usual));
+}
+/** The values that decide where a connection leads, by the same rule as `leadsElsewhere`. Its own secrets are bound to them. */
+export function leadingValues(declared: Placed[], given: Values): [key: string, value: string][] {
+    return declared.flatMap((setting): [string,string][] => {
+        const value = place(given[setting.key]);
+        if (!matters(setting) || !value) return [];
+        const leads = setting.address === true || namesAddress(setting.key) || scheme.test(value) || isHost(value);
+        return leads ? [[setting.key,value]] : [];
+    });
+}
 /** What the user confirms: exactly these values next to exactly these settings of the extension. */
 export const sentText = (trigger: string, sent: Sent[]) => JSON.stringify(["trigger",trigger,sent.map(s => [s.title,s.value,s.usual])]);
 

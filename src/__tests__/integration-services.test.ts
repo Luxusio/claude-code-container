@@ -238,3 +238,22 @@ it("keeps the secret of an extension for names and for its default address, and 
     for (const own of [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}]) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
     await expect(ask({address:"https://other.example"})).rejects.toMatchObject({code:"login",message:expect.stringMatching(/refused.*이 연결에 저장하세요: 토큰/)});
 });
+it("withholds the secret of an extension from another host name, site or number, whatever the setting is called", async () => {
+    const own = [{key:"hostname",title:"호스트",type:"text" as const},{key:"site",title:"사이트",type:"text" as const},
+        {key:"marked",title:"표시",type:"text" as const,address:true},{key:"tenant",title:"테넌트",type:"number" as const,address:true},
+        {key:"size",title:"개수",type:"number" as const},{key:"user",title:"사용자",type:"text" as const,address:false}];
+    const settings = [...own,{key:"token",title:"토큰",type:"secret" as const}], seen: {token?: string}[] = [];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+        search:async (given: object) => { seen.push(given); return []; }};
+    const shared = {hostname:"intranet",site:"mine.example.com",marked:"mine",tenant:1,size:5,token:"SECRET"};
+    const gets = async (values: Record<string,string | number>) => {
+        await addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:values},
+            {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => shared,secrets:() => ({})}).search("",[],1);
+        return seen.at(-1)!.token !== undefined;
+    };
+    const sites = ["evil.example.com","evil","10.0.0.5","[::1]:80","build:8080/x"].map(site => ({site}));
+    for (const values of [...sites,{hostname:"other"},{marked:"other"},{tenant:2}])
+        expect(await gets(values),JSON.stringify(values)).toBe(false);
+    for (const values of [{hostname:"intranet"},{site:"mine.example.com/"},{tenant:1},{size:6},{user:"kim.lee"}])
+        expect(await gets(values),JSON.stringify(values)).toBe(true);
+});

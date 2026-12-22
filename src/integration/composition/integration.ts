@@ -5,7 +5,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, placeValues, readSettings } from "../adapters/extension.js";
+import { addedKinds, addedService, placeOf, placeValues, readSettings } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
@@ -351,17 +351,24 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         view,
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()};
+            const before = settings.read().connections.find(c => c.id === next.id);
+            let kept: string | undefined;
             if (isExtension(next.kind)) {
                 const kind = added(next);
                 if (!kind) throw new IntegrationError("not-configured","이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켠 뒤 저장하세요.");
                 const values = readSettings(kind,entered ?? {});
                 next.settings = values.settings;
                 next.baseUrl = values.address;
+                next.place = values.place;
+                // The extension may have marked further settings since the secrets were saved, so their binding does not tell
+                // whether something changed. They stay only while all values stay.
+                const unmoved = before?.kind === next.kind && before.baseUrl === next.baseUrl && placeOf(kind,before.settings ?? {}) === next.place;
+                if (unmoved) kept = secrets.read(before);
+                else if (secrets.has(next)) secrets.remove(next.id);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
-            const before = settings.read().connections.find(c => c.id === next.id);
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
@@ -370,7 +377,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             });
             if (before) await starter.move(before,next,commit); else { commit(); await starter.adopt([next]); }
             // The token of another address is of no use any more.
-            if (!secrets.has(next)) secrets.remove(next.id);
+            if (!secrets.has(next)) {
+                if (kept === undefined) secrets.remove(next.id);
+                else secrets.set(next,kept);
+            }
             renew(next.id);
             contributed();
             look(true);
@@ -388,8 +398,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             await starter.adopt(settings.read().connections);
             changed();
         },
-        /** `address`: what the user saw next to the token field. Another page may have changed it since. */
-        setToken(id: string, entered?: string | Record<string,string>, address?: string) {
+        /** `address` and `place`: what the user saw next to the token field. Another page may have changed it since. */
+        setToken(id: string, entered?: string | Record<string,string>, address?: string, place?: string) {
             const c = connection(id), extended = isExtension(c.kind);
             let token = typeof entered === "string" ? entered : undefined;
             if (entered !== undefined && extended !== (typeof entered === "object")) throw new IntegrationError("invalid","이 연결에 맞지 않는 값입니다.");
@@ -397,7 +407,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (Object.keys(entered).some(key => !added(c)?.settings.some(s => s.key === key && s.type === "secret"))) throw new IntegrationError("invalid","이 연결에 없는 비밀값입니다.");
                 token = JSON.stringify({...ownSecrets(c),...entered});
             }
-            if (token !== undefined && (address === undefined || (extended ? address : serviceAddress(address)) !== c.baseUrl)) throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
+            const meant = address !== undefined && (extended ? address : serviceAddress(address)) === c.baseUrl && place === c.place;
+            if (token !== undefined && !meant)
+                throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
             if (token === undefined) secrets.remove(id); else secrets.set(c,token);
             renew(id);
             if (token) look(true);

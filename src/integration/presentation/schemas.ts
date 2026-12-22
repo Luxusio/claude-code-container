@@ -6,8 +6,9 @@ const title = z.string().trim().min(1).max(255), body = z.string().max(20000);
 export const none = z.strictObject({});
 export const connectionSave = z.strictObject({id:z.uuid().optional(),...connectionInput,baseUrl:connectionInput.baseUrl.max(500).default("")});
 export const byId = z.strictObject(id);
-/** Without a token the stored one is deleted. `baseUrl`: the address the token is meant for. Printable ASCII only: it becomes a header. */
-export const tokenSet = z.strictObject({...id,token:z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/).optional(),baseUrl:z.string().max(8000).optional(),
+/** Without a token the stored one is deleted. `baseUrl` and `place`: the service the token is meant for. Printable ASCII only: it becomes a header. */
+export const tokenSet = z.strictObject({...id,token:z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/).optional(),
+    baseUrl:z.string().max(8000).optional(),place:z.string().max(100000).optional(),
     /** Secrets of an extension by the name of the setting. Those that are left out stay as they are. */ secrets:z.record(z.string().max(100),z.string().min(1).max(8000)).optional()});
 export const watchSave = z.strictObject({id:z.uuid().optional(),...watchInput});
 export const mappingSave = z.strictObject({mapping,revision:z.int().nonnegative()});

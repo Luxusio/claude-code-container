@@ -25,7 +25,7 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
             integrationConnectionSave:guarded(input.connectionSave,value => integration.saveConnection(value)),
             integrationConnectionRemove:guarded(input.byId,({id}) => integration.removeConnection(id)),
             integrationConnectionTest:guarded(input.byId,async ({id}) => ({account:await integration.test(id)})),
-            integrationTokenSet:guarded(input.tokenSet,({id,token,secrets,baseUrl}) => integration.setToken(id,secrets ?? token,baseUrl)),
+            integrationTokenSet:guarded(input.tokenSet,({id,token,secrets,baseUrl,place}) => integration.setToken(id,secrets ?? token,baseUrl,place)),
             integrationWatchSave:guarded(input.watchSave,value => integration.saveWatch(value)),
             integrationWatchRemove:guarded(input.byId,({id}) => integration.removeWatch(id)),
             integrationMappingSave:guarded(input.mappingSave,({mapping,revision}) => integration.saveMapping(mapping,revision)),

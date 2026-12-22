@@ -129,7 +129,14 @@ it("goes by what an extension says about a setting, and lets the user confirm th
     expect(check(url,{},"https://a.example/")).toEqual([0,[]]);
     expect(check(url,{},"https://b.example")).toEqual([1,[]]);
     for (const key of ["security","originalTitle","observer"]) expect(check({...site,key},{},"x")[0],key).toBe(0);
-    for (const key of ["server_name","hostName","serverurl"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    for (const key of ["server_name","hostName","serverurl","hostname","domainname","SERVERNAMES"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    // A mark counts for every type, and a number without one is only a number.
+    const tenant: Declared = {key:"tenant",title:"테넌트",type:"number"};
+    const other = (setting: Declared, saved: unknown, given: unknown) =>
+        triggerValues([setting],[token],{token:"S",[setting.key]:saved},{[setting.key]:given} as never).problems.length;
+    const marked = {...tenant,address:true}, flag: Declared = {...marked,type:"boolean"};
+    expect([other(marked,1,2),other(marked,1,"1"),other(marked,1,0),other(tenant,1,2)]).toEqual([1,0,1,0]);
+    expect([other(flag,true,false),other(flag,true,true)]).toEqual([1,0]);
     // An extension without secrets has nothing to lose.
     expect(check(site,{},"evil",[])).toEqual([0,[]]);
 });
