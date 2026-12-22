@@ -90,8 +90,8 @@ it("reads the folders and the branches again after a failure", async () => {
         again[about] = options?.again;
         return work(() => true).then(() => true,() => false);
     };
-    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
-        status:() => folder.loadReferences(),same:async () => undefined,attempt});
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,
+        failed:ignore,status:() => folder.loadReferences(),same:async () => undefined,attempt});
     folder.show(true);
     await vi.waitFor(() => expect(again.folders).toBeDefined());
     expect([sent,folder.checkout]).toEqual([["gitRepositories"],undefined]);
