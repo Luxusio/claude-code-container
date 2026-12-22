@@ -211,11 +211,17 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
             for (const {repository,mode,base} of plan.repositories) if (mode === "fork") {
                 const ready = (known.find(r => r.id === repository)?.checkouts ?? []).filter(c => connected(plan.project,c));
-                const branches = await Promise.all(ready.map(async c => (await describeCheckout(folder(plan.project,c))).branch)), at = ready[branches.indexOf(branch)];
+                const looks = await Promise.allSettled(ready.map(async c => describeCheckout(folder(plan.project,c))));
+                const at = ready[looks.findIndex(look => look.status === "fulfilled" && look.value.branch === branch)];
                 if (at !== undefined) {
                     const target = base === undefined ? undefined : await mergeTarget(folder(plan.project,at),base);
                     checkouts.push({repository,checkout:at,branch,...(target ? {base:target} : {})});
-                } else if (ready.length && await hasBranch(folder(plan.project,ready[0]),branch)) existing.push(repository);
+                    continue;
+                }
+                // The branch may be in a folder that could not be read.
+                const unread = looks.find(look => look.status === "rejected");
+                if (unread) throw unread.reason;
+                if (ready.length && await hasBranch(folder(plan.project,ready[0]),branch)) existing.push(repository);
             }
             return {checkouts,existing};
         },
