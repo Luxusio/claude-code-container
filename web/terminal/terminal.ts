@@ -59,7 +59,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
         const locked = !status.owner || status.state !== "running";
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
-        root.classList.toggle("fixed",!status.owner);
+        root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
     }
     const input = createInput({
@@ -137,6 +137,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         catch { /* The next read reports who holds the terminal now. */ }
         finally { resizing = false; }
     }
+    /** No process has a size to keep any more. Empty rows at the end go first, so a note takes no room from the output.
+     *  The full screen of a program would lose rows for good; that one stays as it is and can be scrolled. */
+    function settle() {
+        if (!shown() || term.buffer.active.type !== "normal") return;
+        const size = fitted();
+        if (size && size.rows !== term.rows) term.resize(term.cols,size.rows);
+    }
     function schedule(delay: number) {
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
@@ -190,6 +197,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 drained = true;
                 input.revoke(input.mark());
                 tell({state:output.state === "running" ? "exited" : output.state});
+                settle();
                 ports.ended();
                 return;
             }
@@ -224,6 +232,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (!placed()) return abort?.abort();
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
+        if (drained) settle();
         void resize();
         void read();
     }

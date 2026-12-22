@@ -26,6 +26,12 @@ sandbox(async t => {
         if (process.env.CCC_WEB_TEST_ARTIFACTS) await where.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/messages-" + label.replaceAll(" ","-") + ".png"});
         await row.click();
     };
+    /** The note about the end takes room. What was printed first must not leave the screen for it. */
+    const whole = () => t.until(() => page.evaluate(where => {
+        const stage = document.querySelector(where + " .stage"), rows = [...stage.querySelectorAll(".term-screen:not([hidden]) .xterm-rows > div")];
+        const first = rows.find(r => r.textContent.trim());
+        return !!first && first.getBoundingClientRect().top >= stage.getBoundingClientRect().top;
+    },center),"the first line of an ended session is on screen");
     const list = async () => (await server.api("sessionList",{project:project.id})).sessions;
 
     await t.start(page,"app");
@@ -48,8 +54,10 @@ sandbox(async t => {
     await dialog.getByRole("button",{name:"종료",exact:true}).click();
     await t.until(async () => await stop.textContent() === "제거","the button removes now");
     await t.sees(page,"all-42");
+    await whole();
     await page.reload();
     await t.sees(page,"all-42");
+    await whole();
     assert.deepEqual((await list()).map(s => s.state),["exited"]);
     console.log("PASS an ended session keeps its place and output, also after a reload");
 
