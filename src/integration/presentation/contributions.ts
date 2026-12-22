@@ -80,7 +80,10 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                     me = (await now.me?.(signal))?.id;
                     service = now;
                 }
-                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) emit({id,data:{issue,connection:at.id}});
+                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) {
+                    const earlier = integration.earlierEvents(at,me,issue);
+                    emit({id,data:{issue,connection:at.id},...(earlier ? {earlier} : {})});
+                }
             },({error}) => {
                 if (error !== undefined && !(error instanceof IntegrationError)) integration.report(error);
                 const message = error instanceof IntegrationError ? error.message : "이슈를 확인하지 못했습니다.";

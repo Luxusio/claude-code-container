@@ -48,7 +48,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 
 | Question | Answer |
 | --- | --- |
-| Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. |
+| Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. A trigger of CCC can name IDs that its event had before (`earlier`). A run under one of them counts too. |
 | Who drives a run? | One process, named in the run file by PID and start time. Another one takes over after that process is gone. |
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
 | Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. An error with the code `unconfirmed` does the same, and its text is added to the question. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |

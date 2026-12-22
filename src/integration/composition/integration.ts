@@ -10,7 +10,7 @@ import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead }
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+import { accountText, assignmentId, checkMapping, decide, earlierAssignments, earlierServices, fieldsOf, IntegrationError, isExtension, issueId, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
     type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
@@ -289,7 +289,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!kind || ending.signal.aborted) continue;
             const lead = leadOf(kind,before.settings);
             if (sameLead(before,lead)) continue;
-            const next = {...before,...lead};
+            const told = {...before,...lead}, next = {...told,earlier:earlierServices(before,told)};
             try {
                 await starter.move(before,next,() => settings.update(s => {
                     const at = s.connections.findIndex(c => JSON.stringify(c) === JSON.stringify(before));
@@ -367,6 +367,16 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         creation,pause,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
+        /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides. */
+        earlierEvents(c: Connection, me: string | undefined, issue: Issue) {
+            const ids = earlierAssignments(c,issue,me);
+            if (!ids.length) return undefined;
+            return {ids,same(data: unknown) {
+                const from = (data as {connection?: unknown} | null)?.connection, other = settings.read().connections.find(x => x.id === from);
+                // Nobody knows what a removed connection led to. Work that is done twice would be worse.
+                return !other || issueId(other,issue.key) === issueId(c,issue.key);
+            }};
+        },
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
@@ -388,7 +398,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 // The extension may have marked further settings since the secrets were saved, so their binding does not tell
                 // whether something changed. They stay only while all values stay.
                 elsewhere = before?.kind !== next.kind || !sameLead(leadOf(kind,before.settings),next);
-                if (before && !elsewhere) kept = secrets.read(before);
+                if (before && !elsewhere) {
+                    kept = secrets.read(before);
+                    next.earlier = earlierServices(before,next);
+                }
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);

@@ -25,7 +25,9 @@ const part = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 export const kinds = z.union([z.enum(["jira-cloud","jira-server","github","gitlab"]),z.templateLiteral([part,"/",part])]);
 export const connectionInput = {kind:kinds,name:short,baseUrl:z.string().max(8000),email:z.string().trim().max(200).optional(),
     settings:z.record(z.string().max(100),z.union([z.string().max(8000),z.number(),z.boolean()])).optional()};
-const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service:z.string().optional(),repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
+const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service:z.string().optional(),
+    earlier:z.array(z.object({baseUrl:z.string(),service:z.string().optional()})).optional(),
+    repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
 export const watchInput = {connection:z.uuid(),query:z.string().max(4000),everySeconds:z.int().min(30).max(86400),enabled:z.boolean(),autoStart:z.boolean()};
 const watch = z.object({id:z.uuid(),...watchInput}) satisfies z.ZodType<Watch>;
 export const limit = z.int().min(1).max(50);
