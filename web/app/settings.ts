@@ -1,56 +1,82 @@
 import type { App, Panel, Scope } from "./contract";
-import { choices } from "./dialogs";
-import { h, setText } from "./dom";
+import { button, field, h, input, loading, select, setOptions, toggle } from "../ui";
+import { setText } from "./dom";
+import { failure } from "./failure";
 import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
-import { changeSetting, fields, tools, type Field, type Name, type Settings, type Value } from "./setting";
+import { changeSetting, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
 import "./settings.css";
 
-/** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
-const opencode = h("option",{value:"opencode"},"OpenCode (터미널 전용, 웹에서는 Shell)");
+/** The ccc command knows it, the page cannot start it. Offered only if it is chosen already, so nothing changes unasked. */
+const opencode = {value:"opencode",label:"OpenCode (터미널 전용, 웹에서는 Shell)"};
 
 /** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
-    const inputs = {tool:choices(tools),showRead:h("input",{type:"checkbox"}),
-        seconds:h("input",{type:"number",min:"3",max:"300",required:true}),warning:h("input",{type:"number",min:"0",max:"100",required:true})};
-    const message = h("span",{}), undo = h("button",{type:"button",class:"plain",hidden:true},"되돌리기");
-    message.setAttribute("role","status");
+    const inputs = new Map<Name,HTMLInputElement | HTMLSelectElement>();
+    const message = h("span",{attrs:{role:"status"}}), undo = button("되돌리기",takeBack), trouble = h("div",{class:"ui-stack"});
+    undo.hidden = true;
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
     let last: {name: Name; before: Value; now: Value} | undefined;
     let work: Promise<void> = Promise.resolve();
 
-    const entered = (name: Name): Value => name === "tool" ? inputs.tool.value : name === "showRead" ? inputs.showRead.checked : inputs[name].valueAsNumber;
+    function choice(name: Name, label: string) {
+        const control = select(tools,{onchange(value) { void change(name,value); }});
+        inputs.set(name,control);
+        return field(label,control).root;
+    }
+    function number(name: keyof typeof ranges, label: string) {
+        const range = ranges[name], control = input({type:"number",range:[...range],oninput:() => shown.error()});
+        const shown = field(label,control);
+        control.required = true;
+        control.onchange = () => {
+            if (control.checkValidity()) void change(name,control.valueAsNumber);
+            else shown.error(range[0] + "부터 " + range[1] + "까지의 정수를 입력하세요. 저장하지 않았습니다.");
+        };
+        inputs.set(name,control);
+        return shown.root;
+    }
+    function onOff(name: Name, label: string) {
+        const control = toggle(label,{onchange(value) { void change(name,value); }});
+        inputs.set(name,control.querySelector("input")!);
+        return control;
+    }
     /** `keep`: a number that is being typed is not taken away. */
     function fill(s: Settings, keep = true) {
-        const known = s.defaultTool === "opencode";
-        if (known !== inputs.tool.contains(opencode)) { if (known) inputs.tool.append(opencode); else opencode.remove(); }
-        inputs.tool.value = s.defaultTool;
-        inputs.showRead.checked = s.inbox.showRead;
-        if (!keep || document.activeElement !== inputs.seconds) inputs.seconds.value = String(s.inbox.refreshSeconds);
-        if (!keep || document.activeElement !== inputs.warning) inputs.warning.value = String(s.usage.warningPercent);
+        for (const [name,control] of inputs) {
+            const value = fields[name].get(s);
+            if (control instanceof HTMLSelectElement) setOptions(control,[...tools,...(value === opencode.value ? [opencode] : [])],String(value));
+            else if (control.type === "checkbox") control.checked = Boolean(value);
+            else if (!keep || document.activeElement !== control) {
+                control.value = String(value);
+                control.dispatchEvent(new Event("input"));
+            }
+        }
     }
     function say(text: string, back = false) {
         setText(message,text);
         undo.hidden = !back;
+        trouble.replaceChildren();
     }
     const changed = ({name,before,now}: NonNullable<typeof last>) => {
-        const field: Field = fields[name];
-        return "저장했습니다. " + field.label + ": " + field.say(before) + " → " + field.say(now);
+        const of: Field = fields[name];
+        return "저장했습니다. " + of.label + ": " + of.say(before) + " → " + of.say(now);
     };
     async function save(name: Name, value: Value, back = false) {
-        const field: Field = fields[name];
+        const of: Field = fields[name];
         try {
             const {before,saved} = await changeSetting(app,name,value);
             const first = !back && last?.name === name ? last.before : before;
             last = back || first === value ? undefined : {name,before:first,now:value};
             if (back || !waiting) fill(saved,!back);
-            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + field.label + ": " + field.say(value);
+            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + of.label + ": " + of.say(value);
             say(last ? changed(last) : same,!!last);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
-            say("저장하지 못했습니다. " + (error as Error).message);
-            await load(false);
+            // What is shown must be what is stored. Without an answer it stays, and the notice offers to look again.
+            await app.request<Settings>("pageSettings").then(stored => fill(stored,false),() => undefined);
+            say("저장하지 못했습니다.");
+            trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
         }
     }
     /** One write at a time, in the order of the user. */
@@ -58,39 +84,37 @@ function general(root: HTMLElement, app: App): Panel {
     function queue(run: () => Promise<void>) {
         waiting++;
         work = work.then(() => { waiting--; return run(); });
+        return work;
     }
-    /** `shown`: the page came into view again. The last change can be taken back as long as it is still the stored value. */
-    async function load(shown = true) {
+    const change = (name: Name, value: Value) => queue(() => save(name,value));
+    /** The last change can be taken back as long as it is still the stored value. */
+    async function load() {
         try {
             const stored = await app.request<Settings>("pageSettings");
-            fill(stored,shown);
-            controls.disabled = false;
-            if (!shown) return;
+            fill(stored);
+            controls.hidden = false;
+            first.remove();
             if (last && fields[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);
-        } catch (error) { say("설정을 읽지 못했습니다. " + (error as Error).message); }
+        } catch (error) {
+            first.remove();
+            say("");
+            trouble.replaceChildren(failure(app,error) ?? "",button("다시 읽기",() => queue(load)));
+        }
     }
-    undo.onclick = () => {
-        const change = last;
-        if (!change) return;
-        inputs[change.name].focus();
-        queue(() => save(change.name,change.before,true));
-    };
-    const row = (label: string, name: Name) => {
-        const input = inputs[name];
-        input.addEventListener("change",() => {
-            if (!input.reportValidity()) return;
-            const value = entered(name);
-            queue(() => save(name,value));
-        });
-        return h("label",{class:"setting"},label,input);
-    };
-    const controls = h("fieldset",{disabled:true},row("기본 도구","tool"),row("Inbox에서 확인한 알림도 표시","showRead"),
-        row("프로젝트·세션 목록 갱신 주기 (초)","seconds"),row("잔여 사용량 경고 기준 (%)","warning"));
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
-        controls,h("div",{class:"line saved"},message,undo),h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
-        h("div",{class:"line"},h("button",{type:"button",class:"plain",onclick:() => page().store.show({page:"settings-file"})},"설정 파일"))));
-    return {setVisible(visible) { if (visible) queue(load); },dispose() {}};
+    function takeBack() {
+        const {name,before} = last ?? {};
+        if (name === undefined || before === undefined) return;
+        inputs.get(name)?.focus();
+        void queue(() => save(name,before,true));
+    }
+    const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
+        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
+        number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
+    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+        first,controls,h("div",{class:"saved"},message,undo),trouble,h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
+        button("설정 파일",() => page().store.show({page:"settings-file"}))));
+    return {setVisible(visible) { if (visible) void queue(load); },dispose() {}};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
@@ -106,7 +130,7 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         const view = store.view();
         if (!("page" in view)) return;
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
-        for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.section === chosen));
+        for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
         if (!hosts.has(chosen)) {
             const element = h("div",{class:"section-panel"});
             stage.append(element);

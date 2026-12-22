@@ -1,5 +1,7 @@
-import type { Main } from "../app/dialogs";
 import { engines } from "../environments/words";
+
+/** What the main button says, and why it cannot be pressed now. */
+export interface Main { label: string; blocked: string }
 
 /** Answer of `environmentReady`. */
 export interface Ready { ready: boolean; reason?: string; code?: string }
@@ -34,12 +36,12 @@ export function containerOf({ready,reason = "",code = ""}: Ready): Container {
     return unusable(text,instead);
 }
 
-/** The main button of a new session. `missing`: the name of the chosen tool, if this computer does not have it. */
+/** The main button of a new session. `missing`: what to say if this computer does not have the chosen tool. */
 export function startButton(environment: string, container: Container, folder: boolean, missing = ""): Main {
-    if (!folder) return {action:"시작",blocked:"사용할 수 있는 폴더가 없습니다."};
-    if (missing) return {action:"시작",blocked:missing + "가 이 컴퓨터에 설치되어 있지 않습니다."};
-    if (environment !== "docker" || container.state === "ready") return {action:"시작"};
-    if (container.state === "checking") return {action:"시작",blocked:"컨테이너 확인 중"};
-    if (container.state === "blocked") return {action:"시작",blocked:"Docker 컨테이너를 사용할 수 없습니다."};
-    return {action:"컨테이너 준비하고 시작"};
+    if (!folder) return {label:"시작",blocked:"사용할 수 있는 폴더가 없습니다."};
+    if (missing) return {label:"시작",blocked:missing};
+    if (environment !== "docker" || container.state === "ready") return {label:"시작",blocked:""};
+    if (container.state === "checking") return {label:"시작",blocked:"컨테이너 확인 중"};
+    if (container.state === "blocked") return {label:"시작",blocked:"Docker 컨테이너를 사용할 수 없습니다."};
+    return {label:"컨테이너 준비하고 시작",blocked:""};
 }

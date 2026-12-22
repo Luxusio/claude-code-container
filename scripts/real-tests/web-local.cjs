@@ -27,7 +27,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     // A second project by full path, then one shell per project and one more.
     await page.getByLabel("프로젝트 추가").click();
     await page.locator("dialog input[name=path]").fill("relative/path");
-    await page.locator("dialog .blocked").getByText(/전체 경로/).waitFor();
+    await page.locator("dialog .ui-problem").getByText(/전체 경로/).waitFor();
     assert.equal(await page.locator("dialog button[type=submit]").isDisabled(),true);
     await page.locator("dialog input[name=path]").fill(two);
     await page.locator("dialog button[type=submit]").click();
@@ -197,7 +197,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await show(page,s1);
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
-    await page.locator("dialog button[type=submit]").click();
+    await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
     await page.locator(".tree .gone").waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);

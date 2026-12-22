@@ -1,6 +1,0 @@
-/* Only for panels that still use dialogs.ts. */
-.dialog{color:inherit;background:var(--bg-raised);border:1px solid var(--border-strong);border-radius:var(--radius-dialog);padding:20px;width:min(480px,100vw - 24px);box-shadow:var(--shadow)}
-.dialog p{white-space:pre-wrap;overflow-wrap:anywhere}
-.dialog::backdrop{background:var(--backdrop)}.dialog h2{margin-bottom:12px}.dialog .actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:18px}.dialog .actions .blocked{margin-right:auto}.actions button{flex:none}.actions .blocked{font-size:var(--size-small);color:var(--yellow)}
-.field{display:grid;gap:4px;margin:10px 0}.field>span{font-weight:500}.field select,.field input{width:100%}
-.dialog button{min-height:var(--target)}

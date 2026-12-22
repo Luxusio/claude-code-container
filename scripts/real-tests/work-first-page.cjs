@@ -54,7 +54,7 @@ sandbox(async t => {
     const path = l(".folders input"), chosen = await path.inputValue();
     await path.fill(join(t.home,"nowhere"));
     await l(".start button[type=submit]").click();
-    await l(".start .problem").waitFor();
+    await l(".start .ui-notice").waitFor();
     assert.deepEqual((await server.api("projectList")).projects,[]);
     await path.fill(chosen);
     await tabTo("shop-api에서 시작");

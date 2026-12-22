@@ -72,14 +72,17 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel. Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
+A failure inside a panel or dialog: `failure(app, error, {again, check, scope})` of `web/app/failure.ts`. Its next step closes the dialog and opens the place that `scope` is about. `form` and `dialog` take `back` for what gets the focus at the end. `web/app/dialogs.ts` is only a bridge to `web/ui` for the side bar, the session view and the file list; remove it with the last of them.
+
+The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand, and so are `confirm` and `form`. A part of `web/ui` brings its styles only where it is used.
+
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
 | Area | Buttons | Dialogs, forms | Inputs, selects, fields | Failure as text | Colors | `disabled` | Own table of codes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | accounts | 18 | 1 | 6 | 4 | 6 | 1 | `codes`, 10 entries |
-| app | 41 | 4 | 5 | 9 | 67 | 8 | no; `dialogs.ts` and `explain` in `messages.ts` go last |
 | automation | 36 | 6 | 8 | 4 | 29 | 2 | no |
 | dashboard | 36 | 2 | 18 | 17 | 64 | 12 | no; `dom.ts` is also used by graph |
 | environments | 12 | 0 | 1 | 2 | 11 | 3 | `problems` and `engines` in `words.ts`, also used by sessions |
@@ -88,7 +91,6 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
 | graph | 9 | 0 | 3 | 1 | 5 | 0 | no |
 | integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
-| messages | 12 | 2 | 9 | 3 | 13 | 0 | no |
 | repositories | 25 | 3 | 9 | 2 | 10 | 2 | `messages`, 47 entries |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
 | system | 9 | 2 | 1 | 4 | 5 | 1 | no |

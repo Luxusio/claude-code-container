@@ -26,7 +26,7 @@ export const common: Record<string,Words> = {
     "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
 };
 /** Who failed, by the start of the code. */
-export const titlesByCode: [start: string, title: string][] = [["offline","CCC 서버에 연결되어 있지 않습니다"]];
+export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
 export const steps: Record<string,Next> = {};
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */

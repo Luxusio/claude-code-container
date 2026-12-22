@@ -66,10 +66,9 @@ sandbox(async t => {
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
     await pick("runtime").selectOption("shell");
     await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
-    await dialog.locator(".problem").getByText(/사용할 수 없습니다/).waitFor();
+    await dialog.locator(".ui-notice").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
-    await dialog.locator(".further summary").click();
-    await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
@@ -88,7 +87,8 @@ sandbox(async t => {
     await page.locator("#settings").click();
     const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
     for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
-    for (const title of ["대시보드","Inbox","자동화","Graph"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    for (const title of ["대시보드","알림","자동화","세션 관계"]) {
+        await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section("environments").click();
     await panel.getByText("컨테이너 없음").waitFor();

@@ -10,7 +10,8 @@ const directory = resolve("dist/web/assets");
 
 const common = {outdir:directory,bundle:true,minify:true,write:false,target:"es2022",legalComments:"inline"};
 const [script,style] = await Promise.all([
-    build({...common,entryPoints:{app:"web/app/main.ts"},platform:"browser",format:"esm",splitting:true,chunkNames:"[name]-[hash]",plugins:[pageStyles,unusedParts],
+    build({...common,entryPoints:{app:"web/app/main.ts"},platform:"browser",format:"esm",splitting:true,chunkNames:"[name]-[hash]",
+    plugins:[pageStyles,unusedParts],
         metafile:true}),
     build({...common,entryPoints:{app:"web/app/app.css"}}),
 ]);

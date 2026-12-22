@@ -3,7 +3,7 @@ import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, setBuild } from "./errors";
-import { notice, toast } from "../ui";
+import { button, notice, toast } from "../ui";
 import type { Dock, Toolbar, Usage } from "./screen";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
@@ -68,7 +68,7 @@ const app: App = {
     },
     confirm(question) {
         const back = document.activeElement;
-        return load(() => import("./confirm")).then(m => m.confirm({...question,back}));
+        return load(() => import("./questions")).then(m => m.confirm({...question,back}));
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
@@ -108,10 +108,12 @@ async function loadExternal() {
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
 const welcome = h("div",{class:"empty",hidden:true}), startRoot = h("div",{class:"page",hidden:true});
 const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
-const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
+const reload = button("새 버전으로 새로고침",() => location.reload());
+reload.hidden = true;
 const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
 gone.setAttribute("role","alert");
-const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
+const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),
+    iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
 const footer = h("footer",{},h("span",{class:"line clip"},state,link),reload,message);
 document.body.append(sidebar.root,h("main",{},header,
     h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),footer);

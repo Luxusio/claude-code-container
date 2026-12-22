@@ -1,0 +1,6 @@
+.waiting{min-height:170px;color:var(--muted)}.waiting:focus{outline:none}
+.container-state{display:grid;gap:8px;font-size:var(--size-small);color:var(--muted)}.container-state .ui-actions{margin:0}
+.container-state .ui-actions:empty{display:none}.container-state [tabindex="-1"]:focus{outline:none}
+.choices{display:grid}.choices>.ui-field{margin:0 0 10px}.choices>p{margin:0 0 10px}.choices>.container-state{margin:-2px 0 10px}
+.further summary small{margin-left:8px}.together{border:0;padding:0;margin:10px 0}.together legend{padding:0;font-weight:500}
+.together .ui-check{display:flex;overflow-wrap:anywhere}

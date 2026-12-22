@@ -66,7 +66,7 @@ it("no two areas of the page style the same class", () => {
     const areas = new Map(readdirSync(web,{withFileTypes:true}).filter(d => d.isDirectory()).map(d => [d.name,
         readdirSync(join(web,d.name),{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f)).flatMap(f => sheets(f,readFileSync(join(web,d.name,f),"utf8"))).join("\n")]));
     // The check is worth nothing if it does not find the style sheets.
-    for (const [area,name] of [["app","dialog"],["dashboard","dash-bar"],["git","git-panel2"],["terminal","term"],["extensions","ext"]]) expect(reached(areas.get(area)!),area).toContain(name);
+    for (const [area,name] of [["app","brand"],["dashboard","dash-bar"],["git","git-panel2"],["terminal","term"],["extensions","ext"]]) expect(reached(areas.get(area)!),area).toContain(name);
     expect(collisions(areas).filter(c => !accepted.includes(c))).toEqual([]);
 });
 

@@ -4,8 +4,10 @@ import { runtimes } from "./labels";
 
 interface Window { label: string; remaining: number; reset?: number }
 interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "failed" | "login" | "limited" }
-interface Answer { runtime: string; at: number; warningPercent: number; /** Only the own account if it is known. Otherwise every account of the runtime. */ accounts: Quota[]; account?: string }
-const problems = {ready:"",login:"로그인을 확인하세요",failed:"조회 실패",unsupported:"사용량을 제공하지 않음",limited:"조회가 잠시 제한됨"};
+interface Answer { runtime: string; at: number; warningPercent: number; 
+    /** Only the own account if it is known. Otherwise every account of the runtime. */
+    accounts: Quota[]; account?: string }
+const unread = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["limited","조회가 잠시 제한됨"]]);
 
 /** The short text of the bar, or nothing if it would not help the user. Numbers appear only for an account that is known to serve this session. */
 export function usageSummary(usage: Answer) {
@@ -13,7 +15,7 @@ export function usageSummary(usage: Answer) {
     const own = usage.account === undefined ? undefined : usage.accounts[0];
     if (own) {
         const lowest = own.windows.reduce<Window | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
-        const problem = own.state === "login" || own.state === "limited" ? problems[own.state] : undefined;
+        const problem = own.state === "login" || own.state === "limited" ? unread.get(own.state) : undefined;
         const said = lowest ? lowest.label + " " + lowest.remaining + "% 남음" : problem;
         return said && name + " · " + (usage.account ?? own.profile) + " · " + said;
     }
@@ -40,7 +42,7 @@ export function createUsage(app: App) {
             ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),
                 ...(a.windows.length ? a.windows.map(w => h("div",{class:"window"},h("span",{},w.label),
                     h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < usage.warningPercent ? "low" : ""}),h("b",{},w.remaining + "%"),
-                    h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : [h("p",{class:"ui-quiet"},problems[a.state] || "잔여량 미제공")]))),
+                    h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")]))),
             usage.accounts.length || usage.account ? "" : h("p",{},"조회할 계정이 없습니다."),h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
     }
     async function read(project: string, session: string) {

@@ -75,7 +75,7 @@ sandbox(async t => {
         const page = await opened(), path = page.locator(".folders input");
         await row(page,"work").waitFor();
         await path.fill("work/shop-api");
-        await page.locator(".start .blocked").getByText(/전체 경로/).waitFor();
+        await page.locator(".folders .ui-problem").getByText(/전체 경로/).waitFor();
         assert.equal(await page.locator(submit).isDisabled(),true);
         await path.fill("~/work");
         await answered(page,"work에서 시작");
@@ -157,7 +157,7 @@ sandbox(async t => {
         assert.match(await tool.locator("option[value=claude]").textContent(),/설치되지 않음/);
         await tool.selectOption("claude");
         assert.equal(await accept.isDisabled(),true);
-        await l("dialog .blocked").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
+        await l("dialog .ui-problem").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
         // The reason takes a second line in a narrow window, not the buttons.
         await page.setViewportSize({width:390,height:800});
         assert((await accept.boundingBox()).height < 40);
