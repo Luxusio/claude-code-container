@@ -62,8 +62,12 @@ try {
 
     // Two versions of an extension in a folder that CCC follows.
     const write = version => {
-        writeFileSync(join(extension,"main.mjs"),`export function activate(context) { context.register("queries",{id:"version",run:async () => "${version}"}); }`);
-        writeFileSync(join(extension,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.one",name:"One",version,sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
+        // CCC follows the folder and must never see half of a version, so all that differs is in one file, exchanged in one step.
+        writeFileSync(join(extension,"main.mjs"),`import { readFileSync } from "node:fs";
+const {version} = JSON.parse(readFileSync(new URL("ccc-extension.json",import.meta.url),"utf8"));
+export function activate(context) { context.register("queries",{id:"version",run:async () => version}); }`);
+        writeFileSync(join(home,"next.json"),JSON.stringify({manifest:1,id:"test.one",name:"One",version,sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
+        renameSync(join(home,"next.json"),join(extension,"ccc-extension.json"));
     };
     const one = async () => (await need("extensionList")).extensions.find(e => e.id === "test.one"), answer = async () => (await ask("extensionQuery",{extension:"test.one",query:"version"})).value.value;
     write("1.0.0");

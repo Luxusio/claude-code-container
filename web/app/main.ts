@@ -8,6 +8,7 @@ import { explain, setBuild } from "./errors";
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
+import { leaveDialog } from "../ui/molecules/dialog";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/molecules/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
@@ -74,11 +75,17 @@ const app: App = {
         if (!shown) return;
         const {next} = shown;
         // The same failure does not pile up.
-        const close: () => void = toast(notice(shown,{
+        const made: HTMLElement = notice(shown,{
             again:again && (() => { close(); return again(); }),
             check:check && (() => { close(); return check(); }),
-            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope ?? scope); }},
-        }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
+            next:next && {label:next.label,run() {
+                // The message can lie in a dialog, and the place where the user can do something is behind it.
+                if (!leaveDialog(made)) return;
+                close();
+                app.open(next.panel,next.scope ?? scope);
+            }},
+        });
+        const close = toast(made,{stay:true,key:shown.incident ?? shown.kind + shown.text});
         closeLast = close;
     },
     // Never moves the focus: the user may be typing or composing somewhere else.

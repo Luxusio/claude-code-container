@@ -221,11 +221,14 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await t.until(() => answer,"the preparation is asked for again");
     await box.locator('[data-action="local"]').click();
     await box.waitFor({state:"hidden"});
-    refuse("engine-unavailable");
+    refuse("restart-needed");
     await told.waitFor();
     assert.equal(await l("dialog").evaluate(d => d.open),true);
-    await page.keyboard.press("Escape");
+    // What the message leads to is behind the dialog.
+    await told.getByRole("button",{name:"서버 설정 열기"}).click();
     await l("dialog").waitFor({state:"detached"});
+    await l(".sys-panel").waitFor();
+    await told.waitFor({state:"detached"});
 
     held = "sessionStart";
     ready = true;
