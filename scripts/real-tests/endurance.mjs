@@ -17,7 +17,7 @@ const only = process.argv[3]?.split(",");
 const probe = pathToFileURL(join(import.meta.dirname,"fixtures/endurance-probe.mjs")).href;
 /** Growth per round that is no leak: noise of the garbage collection and of what is kept up to a limit. The heap of the page
  *  fills for about 20 rounds and then stays. Its nodes and listeners show a leak sooner. */
-const allowed = {fds:0.2,children:0.1,ptys:0.1,timers:0.2,handles:0.2,listeners:0.1,functions:20,promises:10,heap:60e3,external:30e3,
+const allowed = {fds:0.2,kqueues:0.2,children:0.1,ptys:0.1,timers:0.2,handles:0.2,listeners:0.1,functions:20,promises:10,heap:60e3,external:30e3,
     files:0.2,bytes:3000,pageHeap:200e3,pageNodes:10,pageListeners:5,pageIntervals:0.1};
 const standIn = `const args=process.argv.slice(2),name=require("node:path").basename(process.argv[1]);
 if(args.includes("-p")||args[0]==="exec"){const text="done";
@@ -35,8 +35,9 @@ function descendants(root) {
     return found.size - 1;
 }
 function descriptors(pid) {
-    const lines = execFileSync("/usr/sbin/lsof",["-nP","-p",String(pid),"-F","fn"],{encoding:"utf8"}).split("\n");
-    return {fds:lines.filter(line => /^f\d/.test(line)).length,ptys:lines.filter(line => line === "n/dev/ptmx").length};
+    const lines = execFileSync("/usr/sbin/lsof",["-nP","-p",String(pid),"-F","ftn"],{encoding:"utf8"}).split("\n");
+    const kqueues = lines.filter(line => line === "tKQUEUE").length;
+    return {fds:lines.filter(line => /^f\d/.test(line)).length - kqueues,kqueues,ptys:lines.filter(line => line === "n/dev/ptmx").length};
 }
 function files(root) {
     const all = {files:0,bytes:0}, places = {};
@@ -104,7 +105,7 @@ await sandbox(async t => {
         await ended(id);
     };
     const pages = ["inbox","graph","dashboard","automation","extensions","accounts","integrations","settings-file","environments","system","settings"];
-    let version = 0;
+    let version = 0, terminalsEnded = 0;
     const steps = {
         async pages() {
             const other = await context.newPage();
@@ -127,6 +128,7 @@ await sandbox(async t => {
                 await api("sessionInput",{project,id,client,data:runtime === "shell" && itself ? "exit\r" : "hello\r"});
                 if (!itself) await api("sessionStop",{project,id,client});
                 await ended(id);
+                terminalsEnded++;
             }
             await show(first.id);
         },
@@ -210,6 +212,8 @@ await sandbox(async t => {
     if (chosen.some(([name]) => /sessions|tasks/.test(name))) await Promise.all(Array.from({length:8},async () => { while (filled++ < 260) await task("claude"); }));
     // The first rounds load every module and fill what is kept once.
     for (let n = 0; n < 3; n++) await round();
+    // node-pty 1.1.0 for macOS never closes the kqueue with which it waits for the end of a terminal's program. No more than that.
+    const known = {"owner.kqueues":terminalsEnded / 3};
     const half = Math.floor(rounds / 2), taken = [await measure()];
     for (let part = 0; part < 2; part++) {
         for (let n = 0; n < half; n++) await round();
@@ -219,7 +223,7 @@ await sandbox(async t => {
     console.log(`rounds ${2 * half}, ${Math.round(Object.values(times).reduce((a,b) => a + b) / 1000)} s of repetitions`);
     console.log("ms per round: " + Object.entries(times).map(([name,ms]) => name + " " + Math.round(ms / (2 * half + 3))).join(", "));
     for (const name of Object.keys(after.values)) {
-        const [a,b,c] = taken.map(m => m.values[name]), limit = allowed[name.split(".").at(-1)];
+        const [a,b,c] = taken.map(m => m.values[name]), limit = allowed[name.split(".").at(-1)] + (known[name] ?? 0);
         // Both halves grow: what is filled once, or up to a limit, stops doing so.
         const leaks = (b - a) / half > limit && (c - b) / half > limit;
         console.log((leaks ? "GROWS " : "      ") + name.padEnd(18),[a,b,c].map(value => String(Math.round(value)).padStart(10)).join(""));
