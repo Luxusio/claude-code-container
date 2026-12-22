@@ -12,7 +12,7 @@ import { createEvents, type ServerEvent } from "../server/application/events.js"
 import { delegation } from "../server/composition/delegation.js";
 import { createSessions, type HostedProject } from "../server/composition/sessions.js";
 import type { AccountService, Work } from "../server/presentation/services.js";
-import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { ownerClient, type OwnerClient, type OwnerReplies } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
@@ -55,12 +55,15 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
     const claim = vi.fn(async () => undefined), container = vi.fn((_root: string, cwd: string) => ({invocation:{} as never,containerId:"c".repeat(64),cwd}));
     let host: HostedProject | undefined;
     const hosting = async () => host!;
-    const sessions = createSessions({projects,owner:used,entry:join(home,"entry.cjs"),hosted:() => host,host:hosting,container,claim,started(s) {
-        events.publish({type:"session.started",project,session:s.id,data:{checkouts:s.refs.checkouts}});
-    }});
+    const published = ({id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) =>
+        events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
+    const sessions = createSessions({projects,owner:used,entry:join(home,"entry.cjs"),hosted:() => host,host:hosting,container,claim,started:published});
     const jobs = delegatedJobs(used,project,client);
     const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,
-        observe:(p,session) => void jobs.ended(session).then(end => { if (end) events.publish({type:"session.ended",project:p,session}); }),report:e => { throw e; }});
+        started(session) {
+            published(session);
+            void jobs.ended(session.id).then(end => { if (end) events.publish({type:"session.ended",project,session:session.id}); });
+        },report:e => { throw e; }});
     let port = 0;
     const coordinator = work.coordinate(project,jobs,readCoordinator(project),() => port);
     coordinator.server.listen(0,"127.0.0.1");
