@@ -77,9 +77,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     term.onData(data => {
         if (!status.owner) return;
-        // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
-        // A program that prints without pause keeps this state, so keys must still get through.
-        if (replaying && automaticAnswer(data)) return;
+        if (automaticAnswer(data)) {
+            // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
+            // A program that prints without pause keeps this state, so keys must still get through.
+            if (!replaying) input.report(data);
+            return;
+        }
         if (status.note) tell({note:undefined});
         input.push(data);
     });

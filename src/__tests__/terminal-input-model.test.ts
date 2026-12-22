@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
-import { createInput } from "../../web/terminal/input.js";
+import { createInput, type Input } from "../../web/terminal/input.js";
 import { explore, type Bounds, type Rules } from "./models/terminal-input.js";
 
 const twoTabs: Bounds = {tabs:2,texts:1,faults:1,claims:1}, twoFaults: Bounds = {tabs:1,texts:3,faults:2,claims:0};
@@ -103,4 +103,40 @@ it("says that nobody can tell what became of the last text if the terminal ends 
     input.revoke(input.mark());
     expect(input.doubt()).toBeUndefined();
     expect(problems()).toEqual(["unknown","undecided"]);
+});
+it("does not take what the terminal sends by itself for a dropped text of the user", async () => {
+    const {input,doubt,problems} = await doubted();
+    input.report("\x1b[O");
+    expect(input.settle(doubt,{lease:2,arrived:true})).toBe(true);
+    expect(problems()).toEqual(["unknown"]);
+});
+it("reports a failed request only for text of the user, also for text that waited behind it", async () => {
+    const run = async (waiting: (input: Input) => void) => {
+        const problem = vi.fn(), ask = vi.fn();
+        let fail: (error: Error) => void = () => {};
+        const input = createInput({problem,ask,send:() => new Promise((_,reject) => { fail = reject; }),settle:async () => {},image:async () => ""});
+        input.claimed(1);
+        waiting(input);
+        fail(Object.assign(new Error(),{code:"unconfirmed"}));
+        await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+        const revoked = input.doubt()!;
+        const result = input.settle(revoked,{lease:2,arrived:revoked.typed});
+        return [result,problem.mock.calls.map(([kind]) => kind)];
+    };
+    // A report waits behind a key that arrived.
+    expect(await run(input => { input.push("a"); input.report("\x1b[O"); })).toEqual([true,["unknown"]]);
+    // Only a report is lost.
+    expect(await run(input => input.report("\x1b[O"))).toEqual([true,[]]);
+    // A key waits behind a lost report.
+    expect(await run(input => { input.report("\x1b[O"); input.push("a"); })).toEqual([false,["unknown","undelivered"]]);
+});
+it("names what is known about each text if the terminal ends during the check", async () => {
+    const {input,problems} = await doubted();
+    input.report("\x1b[O");
+    input.revoke(input.mark());
+    expect(problems()).toEqual(["unknown","undecided"]);
+    const waiting = createInput({problem:() => { throw new Error("nothing of the user is lost"); },ask() {},send:async () => ({}),
+        settle:async () => {},image:async () => ""});
+    waiting.report("\x1b[I"); // the input right is not known yet
+    waiting.revoke(waiting.mark());
 });

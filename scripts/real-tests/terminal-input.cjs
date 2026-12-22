@@ -91,6 +91,26 @@ void sandbox(async t => {
     await t.until(() => t.content("app/more") === "eg\n","the line without the dropped key");
     console.log("PASS a key that was dropped during the check is reported, although the key before it arrived");
 
+    await page.keyboard.press("Control+d");
+    await t.sees(page,"more-42");
+    // The program wants to know about the focus. xterm reports it without a key.
+    await t.line(page,"stty raw -echo; printf '\\033[?1004h'; cat > focus");
+    await t.until(() => t.content("app/focus") === "\x1b[I","the first report about the focus");
+    const typed = () => t.content("app/focus").replace(/\x1b\[[IO]/g,"");
+    const leave = await holdUp("i"), earlier = fences.length;
+    await page.evaluate(() => document.activeElement.blur());
+    await t.delay(300);
+    assert.match(await note.textContent(),/확인하는 중/);
+    leave();
+    await t.until(() => fences.length > earlier,"the answer about the key");
+    assert.equal(fences.at(-1).arrived,true);
+    await t.delay(300);
+    assert.equal(await note.textContent(),"");
+    await screen.click();
+    await page.keyboard.press("j");
+    await t.until(() => typed() === "ij","both keys, once");
+    console.log("PASS a report about the focus during the check is not taken for a dropped key");
+
     const absent = await holdUp("h");
     const owner = t.ownerPid();
     process.kill(owner,"SIGKILL");

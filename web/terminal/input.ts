@@ -12,44 +12,61 @@ export interface InputPorts {
     /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
 }
-/** The last request may or may not have arrived. `dropped`: something typed after it was not sent. */
-export interface Doubt { sequence: number; lease: number; dropped: boolean }
+/** The last request may or may not have arrived. `typed`: it has input of the user. `dropped`: something typed after it was not sent. */
+export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
+/** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
+interface Item { data: string | Blob; typed: boolean }
 const maxPending = 131072, chunk = 4096;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
-    let items: (string | Blob)[] = [];
+    let items: Item[] = [];
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
     let ready = true;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
-    function next(): string | Blob | undefined {
-        const first = items[0];
-        if (typeof first !== "string") return items.shift();
-        let text = "";
-        while (typeof items[0] === "string" && text.length < chunk) text += items.shift() as string;
+    const typedWaits = () => items.some(item => item.typed);
+    function next(): Item {
+        if (typeof items[0].data !== "string") return items.shift()!;
+        let text = "", typed = false;
+        while (typeof items[0]?.data === "string" && text.length < chunk) {
+            const item = items.shift()!;
+            text += item.data as string;
+            typed ||= item.typed;
+        }
         if (text.length > chunk) {
             // Never cut a character in half.
             const end = /[\uD800-\uDBFF]/.test(text.charAt(chunk - 1)) ? chunk - 1 : chunk;
-            items.unshift(text.slice(end));
+            items.unshift({data:text.slice(end),typed});
             text = text.slice(0,end);
         }
-        return text;
+        return {data:text,typed};
     }
-    async function deliver(data: string) {
+    function add(item: Item) {
+        items.push(item);
+        void flush();
+    }
+    const fits = (text: string) => items.reduce((n,{data}) => n + (typeof data === "string" ? data.length : 0),text.length) <= maxPending;
+    /** Nobody will answer about this request any more. */
+    function giveUp(about: Doubt) {
+        if (about.typed) ports.problem("undecided");
+        else if (about.dropped) ports.problem("undelivered");
+    }
+    async function deliver(data: string, typed: boolean) {
         const now = {lease:lease!,sequence:++sequence};
         try {
             if (!(await ports.send(data,now.lease,now.sequence)).duplicate) return true;
             // An earlier request that looked lost arrived first and used this number.
-            ports.problem("undelivered");
+            if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
+            const dropped = typedWaits(), concerned = typed || dropped;
             if (uncertain || kindOf(code) === "unsure") {
-                doubt = {...now,dropped:items.length > 0};
-                ports.problem("unknown");
-            } else ports.problem(code === "offline" ? "offline" : "undelivered",error);
+                doubt = {...now,typed,dropped};
+                if (concerned) ports.problem("unknown");
+            } else if (concerned) ports.problem(code === "offline" ? "offline" : "undelivered",error);
         }
         items = [];
         lease = undefined;
@@ -63,16 +80,16 @@ export function createInput(ports: InputPorts) {
         running = true;
         try {
             while (lease !== undefined && items.length) {
-                const item = next()!;
-                if (typeof item === "string") { if (!await deliver(item)) break; continue; }
+                const {data,typed} = next();
+                if (typeof data === "string") { if (!await deliver(data,typed)) break; continue; }
                 let text: string;
-                try { text = await ports.image(item); }
+                try { text = await ports.image(data); }
                 catch (error) { ports.problem("image",error); continue; }
                 if (lease === undefined) {
                     ports.problem("undelivered");
                     break;
                 }
-                if (!await deliver(text)) break;
+                if (!await deliver(text,typed)) break;
                 await ports.settle();
             }
         } finally { running = false; }
@@ -90,15 +107,18 @@ export function createInput(ports: InputPorts) {
         void flush();
     }
     return {
-        push(item: string | Blob) {
+        /** Input of the user. */
+        push(data: string | Blob) {
             if (!ready) {
                 if (doubt) doubt.dropped = true;
                 return ports.problem("offline");
             }
-            const size = items.reduce((n,i) => n + (typeof i === "string" ? i.length : 0),0);
-            if (typeof item === "string" && size + item.length > maxPending) return ports.problem("too-large");
-            items.push(item);
-            void flush();
+            if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
+            add({data,typed:true});
+        },
+        /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
+        report(data: string) {
+            if (ready && fits(data)) add({data,typed:false});
         },
         /** Call before a read, and pass the result to `accept`, so an answer from before a failure is not believed. */
         mark: () => clock,
@@ -115,8 +135,8 @@ export function createInput(ports: InputPorts) {
         /** Another window took the input right, or the program ended. */
         revoke(mark: number) {
             if (mark < since) return;
-            if (doubt) ports.problem("undecided"); // nobody will answer it any more
-            else if (items.length) ports.problem("undelivered");
+            if (doubt) giveUp(doubt);
+            else if (typedWaits()) ports.problem("undelivered");
             lease = undefined;
             items = [];
             doubt = undefined;
@@ -131,10 +151,10 @@ export function createInput(ports: InputPorts) {
             if (doubt !== about) return false;
             doubt = undefined;
             if (next === undefined) {
-                ports.problem("undecided");
+                giveUp(about);
                 return false;
             }
-            const all = arrived === true && !about.dropped;
+            const all = (arrived === true || !about.typed) && !about.dropped;
             if (!all) ports.problem("undelivered");
             claimed(next);
             return all;
