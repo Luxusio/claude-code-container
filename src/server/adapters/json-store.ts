@@ -58,6 +58,7 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         return parsed.data;
     }
     return {
+        path,
         read,
         update<R>(change: (content: T) => R): R {
             const file = path();

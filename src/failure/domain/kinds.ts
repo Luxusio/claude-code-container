@@ -36,7 +36,7 @@ export const codes = {
         "engine-missing","engine-unavailable","engine-unsupported","environment-unknown",
             "events-dropped","extension-error","failed","fetch-failed","flood","git-failed",
             "git-missing",
-        "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","login","login-required","not-readable",
+        "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","links-not-saved","login","login-required","messages-unreadable","not-readable",
             "not-recreated","not-saved",
         "not-responding","offline","owner-not-started","owner-unresponsive","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
         "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused",

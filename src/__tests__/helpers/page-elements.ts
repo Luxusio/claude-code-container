@@ -23,6 +23,7 @@ export class StandInElement extends EventTarget {
     setAttribute(name: string, value: string) { this.attributes.set(name,value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
+    get classList() { return {add:(...names: string[]) => { this.className = [this.className,...names].filter(Boolean).join(" "); }}; }
     matches() { return false; }
     checkValidity() { return true; }
     closest(tag: string): StandInElement | null { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }
