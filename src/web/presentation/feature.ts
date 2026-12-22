@@ -3,6 +3,7 @@ import { collectQuota } from "../../credentials/adapters/quota.js";
 import type { Provider as QuotaProvider, Quota } from "../../credentials/domain/quota.js";
 import { applySettings, portableSettings, previewSettings } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
+import { browseStandin } from "../../project/adapters/browse-standin.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 
@@ -21,6 +22,8 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
         return data;
     }
     return {actions:{
+        // REMOVE AT THE MERGE with claude/ccc-ux: a second `folderBrowse` stops the server at its start.
+        folderBrowse:action(z.strictObject({path:z.string().min(1).max(4096).optional()}),({path}) => browseStandin(path)),
         pageOptions:action(z.strictObject({}),() => {
             const {defaultTool,inbox} = portableSettings();
             return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),defaultTool,refreshSeconds:inbox.refreshSeconds};
