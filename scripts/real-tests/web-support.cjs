@@ -54,7 +54,13 @@ async function sandbox(run, extra = {}) {
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
             };
-            return {url,api,async end(signal) { const closed = once(child,"exit"); child.kill(signal); await closed; }};
+            return {url,api,async end(signal) {
+                // Ended already, for example by a check that failed after it had killed the server.
+                if (child.exitCode !== null || child.signalCode !== null) return;
+                const closed = once(child,"exit");
+                child.kill(signal);
+                await closed;
+            }};
         },
         async browser() {
             // launchServer gives the process, so the check can kill it like a crash.
@@ -98,6 +104,12 @@ async function sandbox(run, extra = {}) {
         async start(page, project, runtime) {
             await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
+        },
+        /** The choices of the new-session dialog that are folded away unless they matter. */
+        async advanced(page) {
+            const more = page.locator("dialog .further");
+            await more.waitFor();
+            if (!await more.evaluate(e => e.open)) await more.locator("summary").click();
         },
         /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
         async tool(page, name) {

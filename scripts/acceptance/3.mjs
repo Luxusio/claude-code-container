@@ -164,7 +164,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         async function start(profile, alias) {
             const before = await keys();
             await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
-            for (const [name,value] of [["runtime","codex"],["environment","docker"],["profile",profile]]) await dialog.locator(`select[name=${name}]`).selectOption(value);
+            for (const [name,value] of [["runtime","codex"],["environment","docker"]]) await dialog.locator(`select[name=${name}]`).selectOption(value);
+            await t.advanced(page);
+            await dialog.locator("select[name=profile]").selectOption(profile);
             await dialog.locator("select[name=account] option",{hasText:alias}).waitFor({state:"attached"});
             await dialog.locator("select[name=account]").selectOption({label:alias});
             await dialog.getByText("컨테이너가 실행 중입니다.").waitFor();
@@ -296,7 +298,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
 
         // Messages under the hands of the user --------------------------------------------------------------------------
         const messages = () => l(".msgs");
-        async function open(id) { await show(id); if (!await messages().isVisible()) await l('[data-tool="messages"]').click(); await messages().locator("h3").first().waitFor(); }
+        async function open(id) { await show(id); if (!await messages().isVisible()) await t.tool(page,"messages"); await messages().locator("h3").first().waitFor(); }
         async function link(id, other) {
             await open(id);
             await messages().getByLabel("연결할 세션").locator(`option[value="${other}"]`).waitFor({state:"attached"});
