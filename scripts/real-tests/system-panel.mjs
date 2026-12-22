@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { rebuildPage } from "./system-page-build.mjs";
 
+const {small} = createRequire(import.meta.url)("./web-support.cjs");
+
 const root = realpathSync(mkdtempSync("/tmp/ccc-y-")), home = join(root,"h"), app = join(root,"app"), project = join(root,"project"), bin = join(root,"bin");
 for (const folder of [home,app,project,bin]) mkdirSync(folder);
 symlinkSync(process.execPath,join(bin,"node"));
@@ -109,7 +111,7 @@ try {
     await page.keyboard.press("Space");
     await shows("다음 로그인부터 CCC 서버가 자동으로 시작됩니다.");
     assert(await focused(),"the switch keeps the keyboard focus");
-    const line = await panel.locator("[role=status]").elementHandle();
+    const line = await panel.locator(".sys-status").elementHandle();
     await keep(panel.getByRole("button",{name:"서버 끄기"}));
     const other = await api("sessionStart",{project:id,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     await shows("2개");
@@ -149,6 +151,7 @@ try {
     await page.locator("dialog button",{hasText:"다시 시작"}).click();
     await shows("새 버전은 실행 중인 세션에 다시 연결할 수 없습니다.");
     await shot("held");
+    assert.deepEqual(await small(panel),[]);
     await page.locator("[data-section=environments]").click();
     await page.locator(".section-panel:visible").getByText("서버를 다시 시작한 뒤 시도하세요").first().waitFor();
     await shot("environment");
@@ -158,7 +161,7 @@ try {
     await shot("narrow");
     assert(await panel.evaluate(e => e.scrollWidth <= e.clientWidth),"nothing is cut off on a narrow screen");
     await page.setViewportSize({width:1200,height:860});
-    await panel.locator("ul button").last().click();
+    await panel.locator(".sys-sessions button:visible").last().click();
     await page.locator('[data-panel="session"] .term-screen:not([hidden])').waitFor();
     assert(alive(session.pid) && alive(owner()));
     await page.locator("#settings").click();

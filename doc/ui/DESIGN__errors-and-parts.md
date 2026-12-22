@@ -69,10 +69,10 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | "불러오는 중", empty lists | `loading`, `empty` with the action that fills it |
 | `app.say((error as Error).message, "error")`, own `explain` | `app.failed(error, {again, check})`. `again` only for reading or for a request that carries its request ID |
 | a failure that belongs to one place | `notice(explain(error))` there, or `field.error(text)` for `input` |
-| table from codes to text | `register("<start of the request names>", {code: text})` in the panel. Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
+| table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
@@ -89,9 +89,7 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | graph | 9 | 0 | 3 | 1 | 5 | 0 | no |
 | integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
 | messages | 12 | 2 | 9 | 3 | 13 | 0 | no |
-| repositories | 25 | 3 | 9 | 2 | 10 | 2 | `messages`, 47 entries |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
-| system | 9 | 2 | 1 | 4 | 5 | 1 | no |
 | terminal | 4 | 0 | 1 | 3 | 10 | 0 | no; colors of the terminal itself |
 
 Parts of domains worth having. Each exists several times today.
@@ -106,7 +104,7 @@ Parts of domains worth having. Each exists several times today.
 | profile picker | accounts | `sessions/create.ts`, `integrations/mapping.ts`, `environments`, `automation` | sign-in state shown only when a session is created |
 | container state | environments | `environments/panel.ts`, `sessions/create.ts` | shared words already, two drawings |
 | state of a run | automation | `automation/panel.ts`, `dashboard/widgets.ts` | words shared through `automation/model.ts`, tones are not |
-| state of a folder | repositories | `repositories/panel.ts`, `sessions/view.ts`, `files/panel.ts` | "폴더를 찾을 수 없음" or a sentence |
+| state of a folder | repositories | in `web/repositories/parts/folder.ts` (`folderPlace`, `folderProblem`), used by `repositories/panel.ts`; still own drawings in `sessions/view.ts`, `files/panel.ts` | "폴더를 찾을 수 없음" or a sentence |
 
 ## 6. Codes with two meanings
 

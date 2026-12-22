@@ -8,8 +8,8 @@ const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
 const notMigrated = ["accounts","app","automation","dashboard","environments","extensions","files","git","graph","integrations","messages",
-    "repositories","sessions","system","terminal"];
-const mostAreas = 15;
+    "sessions","terminal"];
+const mostAreas = 13;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,

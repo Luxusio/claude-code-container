@@ -2,7 +2,7 @@ import { release as systemRelease } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import { installation, readiness, serverProcess } from "../adapters/installation.js";
 import { loginItem } from "../adapters/login-item.js";
@@ -93,7 +93,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
 
     return {
         actions:{
-            systemState:action(z.strictObject({}),async () => {
+            systemState:reading(z.strictObject({}),async () => {
                 update.look();
                 const pending = update.pending();
                 const [facts,{live:sessions,ended},start] = await Promise.all([ownerFacts(),held(),login ? login.state().catch(() => "unknown" as const) : "unsupported" as const]);

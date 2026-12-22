@@ -2,6 +2,7 @@ import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
+import { folderPlace } from "../repositories/parts/folder";
 import { badge, button, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
@@ -84,6 +85,10 @@ const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delive
 const domain = [
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
+    part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),
+        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),
+        folderPlace({path:"/Users/me/app",state:"ready",links:"source-missing"}),folderPlace({path:"/Users/me/app",state:"ready",links:"path-mismatch"}),
+        folderPlace({path:"/Users/me/" + long,state:"ready",unreadable:true}))),
 ];
 document.body.classList.add("gallery");
 document.body.append(h("h1",{},"CCC 부품"),h("p",{class:"ui-quiet"},"모든 부품과 상태. 개발용 화면입니다."),h("h2",{},"1 Atoms"),...atoms,h("h2",{},"2 Molecules"),
