@@ -63,6 +63,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const {tone,label} = sessionState(s), checkout = p?.checkouts.find(c => c.id === s.refs.cwdRef);
         const own = s.source === "ccc", ended = s.state !== "running";
         const {environment = ""} = s.refs, others = p?.checkouts.filter(c => c.id !== s.refs.cwdRef && s.refs.checkouts?.includes(c.id)) ?? [];
+        const end = async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); };
+        const stop = h("button",{type:"button",data:{action:"stop"},onclick:() => void end()},stopLabel(s));
         const place = environment === "docker" ? "Docker" : environment.includes("/") ? environment : "이 컴퓨터 · 사용자 권한 전체";
         bar.replaceChildren(h("i",{class:"dot " + tone}),h("b",{data:{state:s.state}},label),
             own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:environment === "docker" ? "프로젝트의 컨테이너에서 실행" : environment.includes("/") ? "Extension이 제공하는 실행 환경" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
@@ -70,8 +72,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:resumeTitle(s),onclick:() => void resumeSession(app,s)},resumeLabel(s)),
                 ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
                 h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. 실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
-                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},stopLabel(s))]
-                .filter(b => b !== false) : []));
+                stop].filter(b => b !== false) : ended ? [stop] : []));
     }
     function draw() {
         if (!visible) return;
@@ -101,8 +102,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
+            const text = s.state === "running" ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다."
+                : s.state === "unknown" ? "CCC는 이 세션이 끝났는지 모릅니다. 화면에 다시 연결할 수 없습니다."
+                : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다.";
             if (changed) body.replaceChildren(h("div",{class:"empty"},h("h2",{},runtimes[s.refs.runtime] ?? s.refs.runtime),
-                h("p",{},sessionState(s).tone === "running" ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다." : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다."),
+                h("p",{},text),
                 h("p",{class:"quiet"},"세션 ID " + s.id)));
         } else surface.show(s,chosen);
     }

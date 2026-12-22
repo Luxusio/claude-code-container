@@ -42,3 +42,15 @@ it("removes an ended session only as an action of its own that says what is lost
     expect(await act(session("lost"))).toBe(false);
     expect(app.say).toHaveBeenCalledExactlyOnceWith("no","error");
 });
+
+it("removes an entry without a terminal, and says when nobody knows whether it ended", async () => {
+    const outside = (state: string) => ({...session(state),source:"external"}) as Session;
+    expect([stopLabel(outside("unknown")),stopLabel(outside("exited"))]).toEqual(["제거","제거"]);
+    expect(await act(outside("unknown"))).toBe(true);
+    expect(await act(outside("exited"))).toBe(true);
+    expect(terminal.stop).not.toHaveBeenCalled();
+    expect(app.request).toHaveBeenCalledTimes(2);
+    const [unknown,ended] = app.confirm.mock.calls.map(([question]) => question.text);
+    expect(unknown).toContain("끝났는지 모르며");
+    expect(ended).not.toContain("모르며");
+});

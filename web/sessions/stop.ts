@@ -3,13 +3,19 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { forget, terminalFor } from "../terminal/pool";
 
-const open = ({state}: Session) => state === "running" || state === "unknown";
+/** Whether 종료 can reach a program. An external session has no terminal here. */
+const open = ({state,source}: Session) => state === "running" || (state === "unknown" && source !== "external");
 /** 종료 keeps the session in the list. Only 제거 deletes something for good. */
 export const stopLabel = (session: Session) => open(session) ? "종료" : "제거";
 
 const limit = "세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 새 세션을 열 때 보관하지 않은 세션 중 끝난 지 가장 오래된 것이 제거됩니다.";
 function question(session: Session) {
     const {refs:{runtime},state} = session;
+    if (session.source === "external") {
+        const doubt = state === "unknown" ? "CCC는 이 세션이 끝났는지 모르며 아무것도 종료하지 않습니다. 직접 확인한 뒤 제거하세요. " : "";
+        const text = doubt + "출력은 이미 없습니다. 하위 세션과 작업 파일은 그대로 두며, 제거는 되돌릴 수 없습니다.";
+        return {title:"목록에서 제거할까요?",text,action:"제거",danger:true};
+    }
     const agent = ["claude","codex","antigravity"].includes(runtime);
     const kept = "끝난 세션으로 목록에 남아 출력을 다시 볼 수 있" + (agent ? "고, CLI가 대화를 알려 준 경우 이어갈 수 있습니다." : "습니다.") + " 없애려면 끝난 뒤 제거를 누르세요. " + limit;
     if (state === "running") return {title:"세션을 종료할까요?",text:"이 세션의 프로그램과 그 안에서 실행 중인 작업이 끝납니다. 이 세션이 만든 다른 세션과 작업 파일은 그대로 둡니다. " + kept,action:"종료",danger:true};

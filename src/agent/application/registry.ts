@@ -306,6 +306,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** The terminal owner showed that its process is gone. Kept, because the owner forgets the session some time later. */
+        over(id: string) {
+            const session = find(id);
+            if (!session || session.over) return;
+            session.over = true;
+            changed(id);
+        },
         /** The user removed its session. A session that no agent runs in is not known here. */
         remove(id: string) {
             const session = find(id);
@@ -353,6 +360,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(s.unlinked ? {unlinked: true} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
                 ...(!caller && s.removed ? {removed: true} : {}),
+                ...(!caller && s.over ? {over: true} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));
         },

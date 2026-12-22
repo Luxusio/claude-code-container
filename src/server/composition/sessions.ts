@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
-import { isProvider, type Provider } from "../../agent/domain/session.js";
+import { active, isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
@@ -89,7 +89,13 @@ export function createSessions(ports: SessionPorts) {
     const {projects,owner} = ports;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
 
-    const terminals = (project: string) => listSessions(owner,project);
+    const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
+    /** The owner may give up an ended session at the next start, so its end is noted whenever it is seen. */
+    async function terminals(project: string) {
+        const all = await listSessions(owner,project), registry = agentsOf(project);
+        for (const s of all) if (s.state === "exited" || s.state === "lost") registry?.over(s.id);
+        return all;
+    }
     /** The same for a start. What cannot be read cannot be repeated either: the new owner sets that file aside and begins an empty list. */
     async function terminalsForStart(project: string) {
         try { return await terminals(project); }
@@ -132,11 +138,18 @@ export function createSessions(ports: SessionPorts) {
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
-        const registry = ports.hosted(project)?.coordinator.registry;
+        const registry = agentsOf(project);
         const agents = registry?.list() ?? [];
-        /** A terminal that CCC opened is over once the owner no longer lists it. Those of the user have no folder here. */
-        const over = (a: typeof agents[number]) => a.mode === "terminal" && a.phase === "completed" && registry?.place(a.id)?.checkout !== undefined;
-        const elsewhere = agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !over(a));
+        /** A terminal that CCC opened, whose end is known. Those of the user have no folder here. */
+        const finished = (a: typeof agents[number]) => {
+            const opened = a.mode === "terminal" && registry?.place(a.id)?.checkout !== undefined;
+            return opened && (a.over || a.phase === "completed");
+        };
+        const elsewhere = agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !finished(a));
+        const stateOf = ({phase,over}: typeof agents[number]) => {
+            if (phase === "open" || phase === "running") return "running" as const;
+            return phase === "unknown" && !over ? "unknown" as const : "exited" as const;
+        };
         const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
         const known = ended.length ? conversationsOf(ended) : undefined;
@@ -146,17 +159,24 @@ export function createSessions(ports: SessionPorts) {
             ...hosted.map(s => ({...s,...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
             ...elsewhere.map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
-                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
+                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:stateOf(a),
                 agent:links.get(a.id)})),
         ]};
     }
     /** An agent whose session was removed can still be named as the parent of others. */
     const knows = async (project: string, id: string) => (await list(project)).sessions.some(s => s.id === id)
-        || ports.hosted(project)?.coordinator.registry.list().some(a => a.id === id) === true;
+        || agentsOf(project)?.list().some(a => a.id === id) === true;
     /** Removes an ended session for good. Its agent stays known only to the agents that belong to it. */
     async function remove(request: OwnerRequests["forget"]) {
-        await removeSession(owner,request);
-        ports.hosted(request.project)?.coordinator.registry.remove(request.id);
+        const registry = agentsOf(request.project);
+        try { await removeSession(owner,request); }
+        catch (error) {
+            const unlisted = error instanceof TerminalError && (error.code === "not-found" || error.code === "owner-absent");
+            // The owner has no such terminal, but the list still shows its agent.
+            const agent = registry?.list().find(a => a.id === request.id);
+            if (!unlisted || !agent || active(agent)) throw error;
+        }
+        registry?.remove(request.id);
     }
     /** Keeps other ccc commands from stopping the container under a web shell. An agent is a ccc command: it claims the
      *  container itself and replaces none. A second claim would look like another session to it when it ends. */
@@ -260,7 +280,11 @@ export function createSessions(ports: SessionPorts) {
                 // The terminal may exist. Its key stays valid until its end is seen, here or by the next server.
                 const {started,failed} = agent;
                 host.watch(id);
-                void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid));
+                void settleStart(owner,project.id,id,pid => {
+                    if (pid !== undefined) return started(pid);
+                    host.coordinator.registry.over(id);
+                    failed();
+                });
             } else {
                 // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
                 host.coordinator.close(id,"never");

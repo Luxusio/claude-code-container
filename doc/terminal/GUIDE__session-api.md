@@ -14,7 +14,7 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `sessionClaim` | `project, id, client` | `lease` |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
 | `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | -. A stopped session stays listed as `exited` with its output. |
-| `sessionForget` | `project, id` | Removes a session without a running program for good, with its output. Ends nothing: a running one is refused with `invalid`. Its agent leaves `sessionList` too, but can still be named as a parent and asked for its result. |
+| `sessionForget` | `project, id` | Removes a session without a running program for good, with its output. Ends nothing: a running one is refused with `invalid`. Its agent leaves `sessionList` too, but can still be named as a parent and asked for its result. Also removes an `external` entry whose agent is not active; without such an entry the answer is `not-found` or `owner-absent`. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
 

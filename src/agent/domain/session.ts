@@ -45,6 +45,8 @@ export interface Session {
     lost?: number;
     /** The user removed its session from the list for good. Relations and results stay for the sessions that belong to it. */
     removed?: boolean;
+    /** Its process is gone, or never existed. Known from the terminal owner, also when nobody knows what it did (`phase` unknown). */
+    over?: boolean;
 }
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;

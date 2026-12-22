@@ -3,7 +3,9 @@
 // PW=/path/to/playwright-core BIN=/path/to/chromium node scripts/real-tests/web-ending.cjs
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { sandbox, center } = require("./web-support.cjs");
+const { readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { sandbox, center, alive } = require("./web-support.cjs");
 
 sandbox(async t => {
     t.program("codex","console.log('agent-ready');setInterval(() => {},1000);");
@@ -76,4 +78,49 @@ sandbox(async t => {
     assert(!(await list()).some(s => s.source === "external"));
     assert.equal(await page.locator(".tree .archive").count(),0);
     console.log("PASS a removed agent does not come back as an archived session");
+
+    // The terminal owner dies, as when the computer restarts.
+    await t.start(page,"app","codex");
+    await t.sees(page,"agent-ready");
+    const lost = (await list()).find(s => s.refs.runtime === "codex"), owner = t.ownerPid();
+    process.kill(owner,"SIGKILL");
+    await t.until(() => !alive(owner) && !alive(lost.pid),"the owner and its agent are gone");
+    await page.locator(".tree").getByText("연결 유실").first().waitFor();
+    const fill = async api => {
+        for (let i = 0; i < 17; i++) {
+            const {id} = await api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+            await api("sessionStop",{project:project.id,id,client});
+        }
+    };
+    const unlisted = async (api, where) => {
+        assert.deepEqual((await api("sessionList",{project:project.id})).sessions.filter(s => s.source === "external" || s.id === lost.id),[]);
+        assert.deepEqual((await api("gitRepositories",{project:project.id})).repositories.map(r => r.sessions),[0]);
+        await t.until(async () => await where.locator(".tree [data-key^='s:']").count() === 16,"the tree shows the kept sessions only");
+        assert.equal(await where.locator(`.tree [data-key="s:${lost.id}"]`).count(),0);
+    };
+    await fill(server.api);
+    await unlisted(server.api,page);
+    await page.close();
+    await server.end("SIGKILL");
+    const next = await t.serve(join(t.home,"app")), later = await t.page(context,next.url);
+    await unlisted(next.api,later);
+    console.log("PASS an agent that was lost with the terminal owner is given up like any other, also in the next server");
+
+    // An earlier version did not note that end. Only the user can tell it now.
+    await later.close();
+    await next.end("SIGTERM");
+    const file = join(t.home,".ccc/server/state/coordinator-" + project.id + ".json"), saved = JSON.parse(readFileSync(file,"utf8"));
+    for (const s of saved.sessions) delete s.over;
+    writeFileSync(file,JSON.stringify(saved));
+    const last = await t.serve(join(t.home,"app")), old = await t.page(context,last.url), ask = old.locator("dialog");
+    await old.locator(`.tree [data-key="s:${lost.id}"]`).click();
+    await old.getByText("CCC는 이 세션이 끝났는지 모릅니다.").waitFor();
+    if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown.png"});
+    await old.locator(center + " [data-action=stop]").click();
+    await ask.getByText(/끝났는지 모르며/).waitFor();
+    if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown-remove.png"});
+    await ask.getByRole("button",{name:"제거",exact:true}).click();
+    await old.locator(`.tree [data-key="s:${lost.id}"]`).waitFor({state:"detached"});
+    await unlisted(last.api,old);
+    console.log("PASS the user can remove an entry whose end nobody knows");
 });
