@@ -43,7 +43,10 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
         const body = JSON.stringify(params);
         let connected = false;
         const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:false,signal,timeout,
-            headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)}},res => {
+            headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body),
+                // This side closes, after the answer. When the owner closed first, a large request of a busy server ended with EPIPE on macOS
+                // and its answer was lost, although it was carried out.
+                Connection:"keep-alive"}},res => {
             const chunks: Buffer[] = [];
             res.on("data",(chunk:Buffer) => chunks.push(chunk));
             res.on("error",lost);

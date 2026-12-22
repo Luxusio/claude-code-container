@@ -63,6 +63,18 @@ local("replaces a dead owner whose address is unreadable", async () => {
     expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[id,"lost"],[next.id,"running"]]);
 });
 
+local("gets the answer to a large request while the server is busy", async () => {
+    const client = connect(), requestId = randomUUID();
+    // Larger than what macOS keeps for a local socket, as with the environment of a usual shell.
+    const command = {...localShell(home),env:{HOME:home,LARGE:"x".repeat(20000)}};
+    const {id} = await start(client,"a",{requestId,command});
+    const busy = setInterval(() => { for (const end = Date.now() + 15; Date.now() < end;); },0);
+    try {
+        // The same request ID names the same session, so nothing else is started.
+        for (let n = 0; n < 25; n++) expect((await start(client,"a",{requestId,command})).id).toBe(id);
+    } finally { clearInterval(busy); }
+});
+
 local("shows a session until its end is confirmed, also if the owner dies meanwhile", async () => {
     const client = connect();
     const job = await start(client,"a",{label:"Task",command:{...localShell(home),args:["-c","trap '' TERM; echo ready; while :; do sleep 1; done"],mode:"pipe"}});
