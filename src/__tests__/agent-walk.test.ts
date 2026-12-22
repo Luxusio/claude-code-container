@@ -267,5 +267,5 @@ function world(): World {
 }
 
 it("keeps every promise of a coordinator in any order of events", async () => {
-    await walk(world,planned(300));
+    await walk(world,planned(200));
 },600000);

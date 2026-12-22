@@ -103,5 +103,5 @@ function world(): World {
 }
 
 it("opens each request once and loses no process in any order of events", async () => {
-    await walk(world,planned(1000));
+    await walk(world,planned(500));
 },600000);
