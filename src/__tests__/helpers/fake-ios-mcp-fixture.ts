@@ -11,6 +11,22 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { installDefaultImplicitBroker, repoRoot, TIMEOUT } from "./device-lab-mcp-fixture.js";
 
+/** The device lab takes a recorder that lives for a short while as started. For the recorder that fails at once, the device lab
+ *  gets its process only after that has ended. So the outcome does not depend on how fast this computer starts a process. */
+const endedRecorderPreloadSource = `{
+    const cp = require('node:child_process'), fs = require('node:fs'), route = cp.spawn, run = cp.spawnSync;
+    cp.spawn = function(command, args = [], options = {}) {
+        const fails = Array.isArray(args) && args.includes('recordVideo') && fs.existsSync(process.env.HOME + '/fake-ios-record-fail-once');
+        const child = route(command, args, options);
+        // An ended process stays in the list as Z until this one, which waits here, takes note of its end.
+        const lives = () => /^[^Z]/.test(run('/bin/ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout.trim());
+        while (fails && child.pid && lives()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        return child;
+    };
+    require('node:module').syncBuiltinESMExports();
+}
+`;
+
 export { TIMEOUT };
 
 export interface FakeIosMcpContext {
@@ -317,7 +333,11 @@ if (prefix('simctl', 'list')) {
 } else if (prefix('simctl', 'io') && args[3] === 'screenshot') {
   fs.writeFileSync(args[4], 'fakepng');
 } else if (prefix('simctl', 'io') && args[3] === 'recordVideo') {
-  if (present('fake-ios-record-fail-once')) { remove('fake-ios-record-fail-once'); process.exit(9); }
+  if (present('fake-ios-record-fail-once')) {
+    // Later than the time after which a recorder counts as started, as on a busy computer.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    remove('fake-ios-record-fail-once'); process.exit(9);
+  }
   fs.writeFileSync(args[4], 'fakevideo');
   const natural = present('fake-ios-record-natural-exit-once');
   if (natural) remove('fake-ios-record-natural-exit-once');
@@ -484,7 +504,7 @@ require('node:fs').appendFileSync(process.env.FAKE_IOS_LOG, ${JSON.stringify(nam
             chmodSync(toolPath, 0o755);
         }
         const preload = join(homeDir, "node-provider-routing.cjs");
-        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir));
+        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir) + endedRecorderPreloadSource);
 
         const transport = new StdioClientTransport({
             command: process.execPath,

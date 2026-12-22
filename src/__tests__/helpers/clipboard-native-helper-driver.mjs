@@ -85,6 +85,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         // Ignore only an in-progress final append while the child is running.
         return readFileSync(log, "utf8").split("\n").slice(0, -1).filter(Boolean).map(line => JSON.parse(line));
     };
+    const stages = () => existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
     const probe = fileURLToPath(new URL("./clipboard-native-helper-probe.cjs", import.meta.url));
     const child = spawn(process.execPath, ["--require", probe, entry, "--serve", "--parent-publisher"], {
         env: {...process.env, HOME: home, USERPROFILE: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -127,11 +128,12 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
         fact.ready = ready;
         if (compilerCases) {
             await eventually(() => events().some(event => event.kind === "compiler" && event.event === "close"),
-                5000, "Real compiler completion was not observed");
+                15000, "Real compiler completion was not observed");
             // Compiler close listeners run synchronously; observe the product's
             // publication/cleanup effect, not just the probe's preceding log.
             if (kind === "safe-missing-helper") {
-                await eventually(() => existsSync(helper), 1000, "Compiled helper was not published");
+                // The helper has a second name until the product has removed its stage.
+                await eventually(() => existsSync(helper) && stages().length === 0, 5000, "Compiled helper was not published alone");
                 const stat = lstatSync(helper);
                 fact.helper = {regular: stat.isFile(), symlink: stat.isSymbolicLink(), size: stat.size,
                     mode: stat.mode & 0o777, links: stat.nlink, sha256: hash(readFileSync(helper)),
@@ -179,7 +181,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     fact.currentHelperAbsent = !existsSync(helper);
     const oldPath = kind === "substitute-bin" ? join(`${bin}.before-substitution`, basename(legacy)) : legacy;
     fact.legacyPreserved = !legacyBefore || sameFile(oldPath, legacyBefore);
-    fact.stagesRemaining = existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
+    fact.stagesRemaining = stages();
     const compilerSpawns = fact.events.filter(event => event.kind === "compiler" && event.event === "spawn");
     const compilerCloses = fact.events.filter(event => event.kind === "compiler" && event.event === "close");
     const compilerSucceeded = compilerSpawns.length === 1 && compilerCloses.length === 1 && compilerCloses[0].status === 0
