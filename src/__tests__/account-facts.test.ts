@@ -30,11 +30,12 @@ beforeEach(async () => {
     logins = await standinLogins(home,0);
 });
 afterEach(() => { vi.useRealTimers(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
-function accounts() {
+type Ask = NonNullable<Parameters<typeof nativeAccountPorts>[2]>;
+const unanswered: Ask = async (provider,source) => ({provider,profile:source,windows:[],state:"failed"});
+function accounts(quotaOf: Ask = unanswered) {
     const events = createEvents(Date.now,error => { throw error; });
     const context = {events,operations:nativeOperations(),services:{},projects:nativeProjects()} as unknown as FeatureContext;
-    const ports = (changed: () => void) =>
-        nativeAccountPorts(changed,logins.host,async (provider,source) => ({provider,profile:source,windows:[],state:"failed"}));
+    const ports = (changed: () => void) => nativeAccountPorts(changed,logins.host,quotaOf);
     const feature = accountFeature(ports,50)(context);
     const ask = async (name: string, input: object = {}) => {
         const action = (feature.actions as Record<string,Action>)[name];
@@ -226,6 +227,40 @@ it("does not call a login missing whose usage could not be asked for", async () 
     logins.lock(false);
     rmSync(join(home,"keychain.json"));
     expect(await service.usage()).toMatchObject([{provider:"claude",profile:"personal",state:"login"}]);
+});
+
+it("does not keep the answer from before a sign-out as the present state", async () => {
+    logins.claude("A",Date.now() + hour);
+    createProfile("work");
+    const windows = [{label:"5h",remaining:70}];
+    const {apply,service} = accounts(async (provider,source) => ({provider,profile:source,windows,state:"ready"}));
+    await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
+    expect(await service.usage()).toMatchObject([{state:"ready",windows}]);
+    logins.lock();
+    expect(await service.usage()).toMatchObject([{state:"failed",windows}]);
+    logins.lock(false);
+    rmSync(join(home,"keychain.json"));
+    expect(await service.usage()).toMatchObject([{state:"login",windows}]);
+});
+
+it("does not call a login missing that lies in a profile with a missing folder", async () => {
+    for (const name of ["work","company"]) createProfile(name);
+    logins.codex("work","A",Date.now() + hour);
+    const {ask,apply,service} = accounts(), folder = join(home,".ccc/profiles/work");
+    await apply({kind:"connect",profile:"company",runtime:"codex",source:"work",alias:"office"});
+    const start = () => service.assign({session:randomUUID(),profile:"company",runtime:"codex"});
+    renameSync(folder,join(home,"elsewhere"));
+    expect(await service.usage()).toMatchObject([{provider:"codex",profile:"office",state:"failed"}]);
+    expect((await ask("accountList")).accounts).toMatchObject([{unread:true,missingSources:["work"]}]);
+    await expect(start()).rejects.toMatchObject({code:"account-renewal"});
+    expect(await service.capacity("company","codex")).toMatchObject({available:false,retryAt:expect.any(Number)});
+    renameSync(join(home,"elsewhere"),folder);
+    expect((await ask("accountList")).accounts[0]).not.toHaveProperty("missingSources");
+    expect((await start())!.label).toBe("office");
+    // Removing the profile says that its login is gone.
+    rmSync(folder,{recursive:true});
+    forgetProfile("work");
+    expect(await service.usage()).toMatchObject([{profile:"office",state:"login"}]);
 });
 
 it("names the alias that an account already has, also if only a profile with a missing folder uses it", async () => {

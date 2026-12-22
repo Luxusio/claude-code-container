@@ -35,7 +35,9 @@ The server passes the choice to the session process in `CCC_SESSION_ACCOUNT`. It
 the CLI, the login hash and the places to look. A session never moves to another account.
 
 A start is refused with `account-login` if nobody is signed in, and with `account-renewal`
-if the login is there but could not be renewed now, for example without a network.
+if the login is there but could not be renewed now, for example without a network. The
+folder of a profile that holds the login can also be missing for a while. Then nobody knows
+about that login, so CCC does not ask for a new sign-in.
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
 

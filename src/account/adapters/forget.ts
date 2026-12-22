@@ -13,7 +13,9 @@ export function checkForgettable() {
 
 function connected(state: Connections, name: string) {
     const {accounts,separate} = profileOf(state,name);
-    return accounts.length > 0 || separate || state.accounts.some(a => a.sources.includes(name));
+    // As a source, "mac" is the login of this computer and not that of a profile with this name.
+    const source = name !== "mac" && state.accounts.some(a => a.sources.includes(name));
+    return accounts.length > 0 || separate || source;
 }
 /** CCC still keeps something about this profile, also if its folder is gone. So a removal that was interrupted can be finished. */
 export function remembersProfile(name: string): boolean {

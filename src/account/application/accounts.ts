@@ -40,11 +40,17 @@ export function createAccounts(ports: AccountPorts) {
         if (!measured) return undefined;
         return exhausted(measured.state === "ready" ? measured.windows : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
     }
+    /** Profiles that this account takes its login from, but whose folder is missing now. It can come back, so nobody knows about the login there. */
+    function missingSources(account: Account) {
+        const names = profiles.list(), saved = connections.read().accounts.find(a => a.id === account.id);
+        return (saved?.sources ?? []).filter(source => source !== "mac" && !names.includes(source));
+    }
     async function places(account: Account) {
+        const missing = missingSources(account);
         const found = await Promise.all(account.sources.map(async source => ({source,login:await logins.find(account.runtime,source)})));
         const read = found.flatMap(({source,login}) => login && login !== "unread" ? [{source,login}] : []);
         return {matching:read.filter(f => f.login.identity === account.identity),other:read.some(f => f.login.identity !== account.identity),
-            unread:found.some(f => f.login === "unread")};
+            missing,unread:missing.length > 0 || found.some(f => f.login === "unread")};
     }
     async function usageOf(account: Account, within?: number): Promise<Usage | undefined> {
         const {matching} = await places(account);
@@ -52,7 +58,7 @@ export function createAccounts(ports: AccountPorts) {
     }
     async function candidate(account: Account, profile: string, within?: number, early?: (found: Candidate) => void): Promise<Candidate> {
         const found: Candidate = {account,...await logins.usable(account,profile)};
-        if (!found.usable) return found;
+        if (!found.usable) return missingSources(account).length ? {...found,notRenewed:true} : found;
         early?.({...found,exhausted:limitOf(usage.known(account.runtime,account.identity))});
         return {...found,exhausted:limitOf(await usageOf(account,within))};
     }
@@ -74,7 +80,7 @@ export function createAccounts(ports: AccountPorts) {
         const state = connected(), listed = profiles.list();
         const active = new Map(runtimes.map(runtime => [runtime,sessions.active(runtime)]));
         const accounts = await Promise.all(state.accounts.map(async account => {
-            const {matching,other,unread} = await places(account);
+            const {matching,other,missing,unread} = await places(account);
             const renewal: Renewal | undefined = matching.some(m => m.login.renewal === "host") ? "host" : matching.length ? "cli" : undefined;
             const measured = usage.known(account.runtime,account.identity);
             const failedAt = Math.max(...matching.map(m => m.login.failedAt ?? 0));
@@ -82,6 +88,7 @@ export function createAccounts(ports: AccountPorts) {
                 state:matching.length ? "ready" as const : other ? "changed" as const : "login" as const,
                 // With this, `state` is only what the other places say.
                 ...(!matching.length && unread ? {unread:true} : {}),
+                ...(missing.length ? {missingSources:missing} : {}),
                 // The next start renews it, or says why it cannot.
                 ...(matching.length && matching.every(m => expired(m.login)) ? {expired:true} : {}),
                 ...(failedAt > 0 ? {renewalFailedAt:failedAt} : {}),
@@ -122,9 +129,10 @@ export function createAccounts(ports: AccountPorts) {
     async function usageRows() {
         const {accounts,logins:places} = await refresh();
         const rows = accounts.map(({runtime,usage: measured,unread,state,alias,id}) => {
+            // What the places say now comes before the last answer of the provider: a login can be gone since then.
             // Only a place that answered can say that nobody is signed in there. What was measured before stays valid until its reset.
-            const missing = !unread && state !== "ready";
-            return {runtime,state:(unread ? undefined : measured?.state) ?? (missing ? "login" as const : "failed" as const),
+            const missing = state === "ready" ? undefined : "login" as const;
+            return {runtime,state:unread ? "failed" as const : missing ?? measured?.state ?? "failed" as const,
                 windows:measured?.windows ?? [],profile:alias,account:id};
         });
         const others = places.filter(l => !l.account).map(({runtime,usage: measured,source}) =>
