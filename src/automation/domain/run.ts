@@ -199,6 +199,8 @@ export function next(run: Run, now: number): Move {
         const a = run.activities[step.id];
         if (!a) return {type:"begin",step};
         if (a.state === "done" || a.state === "skipped") continue;
+        // A code step that failed stays so until the user continues it, also with a request that could go on. Otherwise it runs again at once, forever.
+        if (a.state === "failed") return {type:"rest"};
         // The requests of a code step come first: the code itself only reads their recorded results.
         for (const item of [...nested(run,step.id),a]) {
             if (item.state === "done") continue;

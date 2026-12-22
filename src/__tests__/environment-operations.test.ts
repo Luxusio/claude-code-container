@@ -13,6 +13,9 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 const id = "a".repeat(64), other = "b".repeat(64);
 let home: string, project: string, features: Feature[] = [], pageSessions: object[];
@@ -166,7 +169,7 @@ it("reports a process that died as unknown instead of repeating its work", async
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     // A new request may start new work.
     expect((await ask("environmentPrepare",{project,requestId:randomUUID()})).operation).toBeDefined();
-},15000);
+});
 
 it("stops and replaces only what the user has seen", async () => {
     const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
@@ -233,7 +236,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
-},15000);
+});
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
     const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];

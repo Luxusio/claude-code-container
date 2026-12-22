@@ -16,7 +16,7 @@ import type { SessionOwnershipHandle, SessionOwnershipReceipt } from "../ports/s
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
 import type { SessionClaimRecoveryScope } from "../ports/session-claims.js";
 import { currentSessionClaimAuthority } from "../domain/session-claim-observation.js";
-import { sessionClaimPrefix } from "../domain/session-claims.js";
+import { CleanupResponsibilityIncomplete, sessionClaimPrefix } from "../domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
 import {
     createNativeSessionCleanup,
@@ -493,8 +493,7 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
             try { return void sessionCleanup.cleanupSession(); }
             catch (error) {
                 const { lockFile, projectPath, profile } = sessionCleanup.getCurrentSession();
-                if (Date.now() > end || !lockFile || !projectPath || !(error instanceof Error)
-                    || !error.message.startsWith("session-cleanup-responsibility-incomplete:")
+                if (Date.now() > end || !lockFile || !projectPath || !(error instanceof CleanupResponsibilityIncomplete)
                     || !getActiveSessionsForContainer(sessionClaimPrefix(getProjectId(projectPath), profile))
                         .some(name => awaitsCleanupSuccessor(join(locksDir(), name)))) throw error;
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);

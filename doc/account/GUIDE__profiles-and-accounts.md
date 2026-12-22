@@ -36,7 +36,9 @@ The server passes the choice to the session process in `CCC_SESSION_ACCOUNT`. It
 the CLI, the login hash and the places to look. A session never moves to another account.
 
 A start is refused with `account-login` if nobody is signed in, and with `account-renewal`
-if the login is there but could not be renewed now, for example without a network.
+if the login is there but could not be renewed now, for example without a network. The
+folder of a profile that holds the login can also be missing for a while. Then nobody knows
+about that login, so CCC does not ask for a new sign-in.
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
 
@@ -142,14 +144,16 @@ is connected.
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
 server if CCC ended in between. A login that is being renewed at that start does not hold up the
-others, and the server tries it again every 30 seconds. If the folder of a profile was deleted by
-hand, that start deletes the login CCC holds for it. It does nothing while the folder of all
-profiles is missing. `ccc codex logout` also puts it back first, so Codex signs out
+others, and the server tries it again every 30 seconds. If the folder of a profile is missing, CCC
+keeps the login it holds for it, because the folder can come back. `ccc profile rm` deletes that
+login, also after the folder was deleted by hand. `ccc codex logout` also puts it back first, so Codex signs out
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the
 held login where it is, and `logout` ends only the other one. The held login is used again once
 that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
 A newer sign-in to the same account replaces the held file, also at `logout`: CCC drops the
-older login first, so the account is signed out. An API key in the profile replaces nothing.
+older login first, so the account is signed out. An older login of the same account, for example
+from a restored backup, never replaces the held one: the copy of the held one takes its place. If
+both were issued in the same second, both stay, and connecting asks for a new sign-in. An API key in the profile replaces nothing.
 While CCC renews the held login, connecting, disconnecting and `logout` are refused for that
 moment. To return to an earlier CCC version, disconnect first.
 
