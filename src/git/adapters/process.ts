@@ -172,11 +172,29 @@ export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code
 
 export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
     /** Ends a command that prints nothing for this long. Only for commands that report progress. */
-    idle?: number; signal?: AbortSignal }
-export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean }
+    idle?: number; signal?: AbortSignal;
+    /** Also gives back what Git itself printed. Hooks and everything they start only reach the other stream. */
+    answer?: true }
+export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
+    /** The beginning of it, if it was asked for. */
+    answer?: string }
 /** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
 export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
+
+/** A file for output that already has no name. */
+function sink() {
+    const path = join(tmpdir(),"ccc-git-" + randomUUID()), file = openSync(path,"wx+",0o600);
+    if (own) rmSync(path);
+    const size = () => fstatSync(file).size;
+    return {file,size,
+        read(start: number) {
+            const buffer = Buffer.alloc(Math.min(size() - start,outputLimit));
+            readSync(file,buffer,0,buffer.length,start);
+            return buffer.toString("utf8");
+        },
+        close() { closeSync(file); if (!own) rmSync(path,{force:true}); }};
+}
 
 /**
  * Runs a change with the user's own hooks, signing, helpers and settings. Its output goes to a file that already
@@ -184,11 +202,10 @@ const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
  */
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
     const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
-    const file = join(tmpdir(),"ccc-git-" + randomUUID()), output = openSync(file,"wx+",0o600);
-    if (own) rmSync(file);
-    const release = () => { closeSync(output); if (!own) rmSync(file,{force:true}); };
+    const output = sink(), answer = options.answer ? sink() : undefined;
+    const release = () => { output.close(); answer?.close(); };
     return new Promise((ok,fail) => {
-        const stdio: StdioOptions = ["pipe",output,output];
+        const stdio: StdioOptions = ["pipe",(answer ?? output).file,output.file];
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
@@ -198,7 +215,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         const stop = () => { kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
         const timer = setTimeout(end,timeout), watch = setInterval(() => {
-            const now = fstatSync(output).size;
+            const now = output.size() + (answer?.size() ?? 0);
             if (now !== size) { size = now; last = performance.now(); }
             if (size > diskLimit || performance.now() - last > idle) end();
         },Math.min(2000,idle));
@@ -209,11 +226,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         child.once("error",error => { done(); release(); fail(error); });
         child.once("exit",code => {
             done();
-            const {size} = fstatSync(output), buffer = Buffer.alloc(Math.min(size,outputLimit));
-            readSync(output,buffer,0,buffer.length,Math.max(0,size - buffer.length));
+            const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
             // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(buffer.toString("utf8")).replace(/[^\n]*\r(?!\n)/g,"").trim()});
+            ok({code,timedOut,cancelled,output:redact(all).replace(/[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

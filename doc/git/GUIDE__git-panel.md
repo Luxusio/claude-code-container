@@ -26,8 +26,9 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   differences and a new preview. Nothing is written.
 - A commit is made from a private copy of the index whose hash was compared. What others stage from then on, even during
   a hook, is not in it. The tree of the finished commit is compared as well, and files changed by a hook are named.
-  If another program commits at the same moment, the branch goes back to the commit of that program. The commit is found
-  among those that HEAD moved to by its content, which is that of the private copy. If that does not settle it, the answer
+  If another program commits at the same moment, the branch goes back to the commit of that program. Which commit
+  is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
+  proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
@@ -83,7 +84,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit
   is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
   reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
-  places, nobody knows what would be lost, and the copy stays. An ignored clone also names what only its tags or its
+  places, nobody knows what would be lost, and the copy stays. It also stays while the repository or another copy reads
+  objects from it (`objects/info/alternates`). An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds

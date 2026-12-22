@@ -405,6 +405,54 @@ it("recognises a copy of a branch with a second name after a lost answer", async
     expect(await answer("main")).toBeUndefined();
 },180000);
 
+it("does not remove a copy while a branch in its submodule cannot be read", async () => {
+    const {path,sub,modules} = await copyWithSubmodule(), remove = await removal(path), start = sub("rev-parse","HEAD");
+    sub("switch","-q","-c","wip");
+    const made = ["P","Q"].map(message => {
+        sub("commit","-q","--allow-empty","-m",message);
+        return sub("rev-parse","HEAD");
+    });
+    sub("checkout","-q",start);
+    const named = (await f.preview(remove)).facts.tags;
+    expect(named).toEqual([`lib: ${made[0].slice(0,8)}`,`lib: wip (${made[1].slice(0,8)})`]);
+    rmSync(join(modules,"logs"),{recursive:true});
+    const file = (sha: string) => join(modules,"objects",sha.slice(0,2),sha.slice(2));
+    // The commit of the branch itself, and the one below it.
+    for (const sha of [...made].reverse()) {
+        renameSync(file(sha),join(box.home,"away"));
+        expect((await f.preview(remove)).blocked,sha).toMatchObject({code:"not-readable",message:expect.stringMatching(/: lib$/)});
+        expect(await code(f.go(remove))).toBe("not-readable");
+        renameSync(join(box.home,"away"),file(sha));
+    }
+    expect((await f.preview(remove)).facts.tags).toEqual(named);
+},180000);
+
+it("does not remove a copy whose objects a repository that stays reads", async () => {
+    const {path,sub,modules} = await copyWithSubmodule(), remove = await removal(path), store = join(box.root,".git/modules/lib");
+    sub("commit","-q","--allow-empty","-m","only here");
+    const named = [`lib: ${sub("rev-parse","--short=8","HEAD")}`];
+    sub("checkout","-q","HEAD^");
+    const list = join(store,"objects/info/alternates");
+    expect((await f.preview(remove)).facts.tags).toEqual(named);
+    // Directly, and through another store that stays.
+    const between = join(box.home,"between/objects");
+    mkdirSync(join(between,"info"),{recursive:true});
+    writeFileSync(join(between,"info/alternates"),join(modules,"objects") + "\n");
+    for (const target of [join(modules,"objects"),between]) {
+        writeFileSync(list,target + "\n");
+        expect((await f.preview(remove)).blocked,target).toMatchObject({code:"submodule-work",message:expect.stringContaining(store)});
+        expect(await code(f.go(remove))).toBe("submodule-work");
+    }
+    renameSync(path,path + "-moved");
+    expect((await f.preview({...remove,missing:true})).blocked).toMatchObject({code:"submodule-work",message:expect.stringContaining(store)});
+    renameSync(path + "-moved",path);
+    // A store that has nothing to do with the copy is no reason.
+    writeFileSync(join(between,"info/alternates"),"");
+    expect((await f.preview(remove)).facts.tags).toEqual(named);
+    await f.go(remove);
+    expect(existsSync(path)).toBe(false);
+},180000);
+
 /** A copy of a repository with two versions of `lib`, whose newer commit no branch of the library has any more. */
 async function copyWithDeletedBranch() {
     const lib = join(box.home,"lib"), inLib = at(lib), inner = join(box.home,"inner");

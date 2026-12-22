@@ -82,12 +82,16 @@ const remote = ["--remotes","--glob=refs/prefetch"];
 /** Folders that work with a repository and would be left without it. Asked with the private settings, because the real
  *  ones of a submodule name its folder, and Git stops if that is gone. */
 const users = async ({read}: View) => listed(await read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
+/** Git takes objects that it cannot read for missing ones. With those of its own refs it fails here instead. */
+const readableRefs = ({read}: View) => read(["rev-list","--max-count=1","--all","--"]);
 /**
  * Every commit that is gone with this repository, by the names that lead to it, or by its ID alone. Who made it does not
  * matter. `stays`: other copies of this repository. Fails if one of them cannot be read, because then nobody knows.
  */
-async function lostWith({read}: View, stays: string[]) {
-    // Refs, the HEAD of every worktree and earlier positions. A reflog only adds IDs: its messages prove nothing.
+async function lostWith(git: View, stays: string[]) {
+    const {read} = git;
+    await readableRefs(git);
+    // Only entries of a reflog may be missing. Refs, the HEAD of every worktree and earlier positions. A reflog only adds IDs: its messages prove nothing.
     let lost = (await read(["rev-list","--ignore-missing","--all","--reflog","--not",...remote,"--"])).split("\n").filter(Boolean);
     for (const place of stays) if (lost.length && existsSync(join(place,"HEAD"))) {
         const kept = new Set(await keptIn(place,lost));
@@ -102,9 +106,9 @@ async function lostWith({read}: View, stays: string[]) {
     return [...names].flatMap(([sha,refs]) => refs.length ? refs.map(ref => ref + " (" + sha.slice(0,8) + ")") : [sha.slice(0,8)]);
 }
 /** Those of the commits that this repository has, with everything that belongs to them. */
-const keptIn = (place: string, commits: string[]) => view({directory:place,common:place},undefined,async ({read,run}) => {
-    // Git takes objects that it cannot read for missing ones. With those of its own refs it fails instead.
-    await read(["rev-list","--max-count=1","--all","--"]);
+const keptIn = (place: string, commits: string[]) => view({directory:place,common:place},undefined,async git => {
+    const {read,run} = git;
+    await readableRefs(git);
     const there = await read(["rev-list","--no-walk","--ignore-missing","--stdin"],commits.join("\n") + "\n");
     if (!there) return [];
     const whole = await run(["rev-list","--objects","--quiet","--missing=allow-promisor","--stdin","--not","--all"],undefined,undefined,there);
@@ -141,15 +145,41 @@ const nothing = (): Holdings => ({work:[],ignored:[],lost:[],unreadable:[]});
 function include(all: Holdings, more: Holdings) {
     for (const key of Object.keys(all) as (keyof Holdings)[]) all[key].push(...more[key]);
 }
+/** The way from a folder to one inside of it. */
+function below(folder: string, path: string) {
+    const name = relative(folder,path);
+    return name.startsWith("..") || isAbsolute(name) ? undefined : name;
+}
 /** The Git directory of a submodule below `directory` lies at the same place below those that stay. */
 function counterparts(stays: string[], directory: string, place: string) {
-    const name = relative(directory,place);
-    return name.startsWith("..") || isAbsolute(name) ? [] : stays.map(other => join(other,name));
+    const name = below(directory,place);
+    return name === undefined ? [] : stays.map(other => join(other,name));
 }
 /** The Git directories that have submodules of the same names and remain without these. */
 function staying(common: string, removed: string[]) {
     const root = join(common,"worktrees");
     return [common,...(existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => !removed.includes(place))];
+}
+/** Every object folder that Git also reads for this one, as `git clone --reference` notes them. */
+function sources(objects: string, found = new Set<string>()) {
+    const list = join(objects,"info/alternates");
+    for (const row of existsSync(list) ? text(list).split("\n") : []) if (row && !row.startsWith("#")) {
+        if (row.startsWith("\"")) throw new RepositoryError("not-readable","CCC cannot read this list of object folders: " + list);
+        const place = real(resolve(objects,row));
+        if (!place || found.has(place)) continue;
+        found.add(place);
+        sources(place,found);
+    }
+    return found;
+}
+/** Repositories that stay but read objects from a folder that goes. They would break, and what they seem to have is not theirs. */
+function borrowers(stays: string[], removed: string[]): Holdings {
+    const found = nothing(), going = removed.map(path => real(path) ?? path);
+    for (const store of stays.flatMap(place => [place,...modules(join(place,"modules"))])) try {
+        const used = [...sources(join(store,"objects"))].some(source => going.some(folder => below(folder,source) !== undefined));
+        if (used) found.work.push(store + " (uses objects of this copy)");
+    } catch { found.unreadable.push(store); }
+    return found;
 }
 /** What a repository that disappears as a whole holds. */
 async function heldBy(git: View, name: string, stays: string[]): Promise<Holdings> {
@@ -208,7 +238,7 @@ async function registeredWork(common: string, path: string) {
     const root = join(common,"worktrees");
     const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
     if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
-    const all = nothing(), stays = staying(common,registrations);
+    const stays = staying(common,registrations), all = borrowers(stays,registrations);
     for (const registration of registrations) include(all,await submoduleWork(path,registration,[],stays));
     return all;
 }
@@ -315,15 +345,17 @@ export const nativeGit: Git = {
             const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
             const rows = await entries(git), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
-            const below = await submoduleWork(path,link.directory,rows,stays), ignored = [...await ignoredIn(git),...below.ignored];
-            const nested: string[] = [], lost = [...below.lost], unreadable = [...below.unreadable];
+            const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
+            include(held,work);
+            const ignored = [...await ignoredIn(git),...held.ignored];
+            const nested: string[] = [], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
                 const found = await workIn(folder,relative(path,folder),[],true);
                 nested.push(...found.work);
                 lost.push(...found.lost);
                 unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules:below.present,submoduleWork:below.work,lost,unreadable,hidden:await hiddenEdits(git,path,rows),nested};
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,lost,unreadable,hidden:await hiddenEdits(git,path,rows),nested};
         });
     },
     registeredWork,

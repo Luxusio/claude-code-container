@@ -102,19 +102,51 @@ it("keeps the commit of another program when a commit or amend races with it", a
     }
 });
 
-it("knows its commit by the content, also if hooks commit on top, and says if it cannot tell", async () => {
+it("knows its commit from Git, also if hooks commit on top", async () => {
     save("a","1\n");
     box.put("a","2\n");
     await f.stage(await f.rows("a"));
     hook("pre-commit","[ -n \"$INNER\" ] || { echo formatted > a; git add a; }\n");
     hook("post-commit","[ -n \"$INNER\" ] || INNER=1 git commit -q --allow-empty -m version\n");
-    expect((await f.go({kind:"commit",message:"mine"})).head).toBe(box.git("rev-parse","HEAD"));
+    // The commit of the hook has the same content and is still another one.
+    expect((await f.go({kind:"commit",message:"mine"})).head).toBe(box.git("rev-parse","HEAD^"));
     expect(box.git("log","--format=%s")).toBe("version\nmine\na");
     // The commit has what the first hook left, and the second one replaces both the commit and the private copy.
     box.put("a","3\n");
     await f.stage(await f.rows("a"));
     hook("post-commit","[ -n \"$INNER\" ] && exit; export INNER=1; echo x > x; git add x; git commit -qm one; git rm -q --cached x; git commit -qm two; echo y > a; git add a\n");
-    expect(await code(f.go({kind:"commit",message:"unclear"}))).toBe("unconfirmed");
+    // This was unconfirmed while the content decided. Git names its commit whatever comes after it.
+    expect((await f.go({kind:"commit",message:"still clear"})).head).toBe(box.git("rev-parse","HEAD~2"));
+    expect(box.git("log","-3","--format=%s")).toBe("two\none\nstill clear");
+});
+
+it("never takes the commit of another program with the same content for its own", async () => {
+    save("a","1\n");
+    box.put("a","2\n");
+    await f.stage(await f.rows("a"));
+    // The other program commits the shared index while a hook of this commit runs. Git then refuses this one.
+    const other = "[ -n \"$INNER\" ] && exit 0; unset GIT_INDEX_FILE GIT_REFLOG_ACTION; INNER=1 git commit -q ";
+    hook("commit-msg",other + "-m 'made in the terminal'\n");
+    const error = await f.go({kind:"commit",message:"MINE"}).catch(e => e);
+    expect(error).toMatchObject({code:"unconfirmed",details:{output:expect.stringContaining("cannot lock ref")}});
+    expect(box.git("log","--format=%s")).toBe("made in the terminal\na");
+    rmSync(join(box.root,".git/hooks/commit-msg"));
+    hook("pre-commit",other + "--amend -m 'terminal amend'\n");
+    expect(await code(f.go({kind:"commit",message:"MINE",amend:true}))).toBe("unconfirmed");
+    expect(box.git("log","--format=%s")).toBe("terminal amend\na");
+});
+
+it("knows its commit when one hook changes the message and another one amends", async () => {
+    save("a","1\n");
+    hook("prepare-commit-msg","[ -n \"$INNER\" ] || { printf 'T-1 '; cat \"$1\"; } > \"$1.new\" && [ -z \"$INNER\" ] && mv \"$1.new\" \"$1\"; exit 0\n");
+    // What a hook prints looks like the answer of Git, but does not count as one.
+    hook("post-commit","[ -n \"$INNER\" ] && exit; echo '[main 1234567] not Git'; INNER=1 git commit -q --amend --no-edit --date=2024-01-01T00:00:00Z\n");
+    for (const [i,message] of ["m","a subject with 1234abc] in it"].entries()) {
+        box.put("a","new " + i);
+        await f.stage(await f.rows("a"));
+        expect((await f.go({kind:"commit",message})).head).toBe(box.git("rev-parse","HEAD"));
+        expect(box.git("log","-1","--format=%s")).toBe("T-1 " + message);
+    }
 });
 
 it("accepts a commit that a hook changes once more, and a HEAD that was moved without a record", async () => {

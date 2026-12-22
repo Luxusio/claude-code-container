@@ -176,6 +176,24 @@ const series = (...options: string[]) => {
 const subjects = () => box.git("log","--format=%s").split("\n"), next: Request = {kind:"continue"};
 const record = (message: string) => f.go({kind:"commit",message});
 
+it("shows and continues a series that could not begin on a branch without commits", async () => {
+    save("a","1\n");
+    save("n","1\n");
+    save("c","1\n");
+    const shas = ["main~1","main"].map(name => box.git("rev-parse",name));
+    box.git("switch","-q","--orphan","fresh");
+    box.put("n","MINE\n");
+    expect(() => box.git("cherry-pick",...shas)).toThrow();
+    expect([".git/sequencer",".git/CHERRY_PICK_HEAD"].map(name => existsSync(join(box.root,name)))).toEqual([true,false]);
+    const {head,changes,operation} = await f.status();
+    expect([head,changes.map(row => row.path)]).toEqual(["",["n"]]);
+    expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{sha:shas[0],subject:"n"}});
+    expect(operation?.unsure).toBeUndefined();
+    rmSync(join(box.root,"n"));
+    expect((await f.go(next)).state).toBe("done");
+    expect(subjects()).toEqual(["c","n"]);
+});
+
 it("keeps a series open after a commit in the middle of it", async () => {
     const start = series(); await settle(); expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toContain("2개 더 남아");
     const {head} = await record("f by hand"); const {operation} = await f.status(); expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}}); expect(operation?.unsure).toBeUndefined();

@@ -200,7 +200,8 @@ function wording({code,message}: {code: string; message: string}, {facts,hidden,
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));
         case "unpushed": return blocked("lost-commits",lostText + status?.head);
-        case "submodule-work": return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있습니다: " + names(facts.submoduleWork));
+        case "submodule-work":
+            return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있거나, 다른 폴더가 이 사본을 사용합니다: " + names(facts.submoduleWork));
         case "not-readable": return blocked(code,"Git이 읽지 못하는 저장소가 안에 있어 무엇이 사라지는지 알 수 없습니다. 제거하지 않습니다: " + names(facts.unreadable));
         case "last-folder": return blocked(code,"프로젝트 " + onlyOf + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
         case "nested": return blocked(code,release ?? "다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + names(facts.nested));

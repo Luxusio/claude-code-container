@@ -110,6 +110,8 @@ async function patchIds(repo: Repository, shas: string[]) {
  * that, or committed something else. So this looks for its traces in the new commits, and says if they do not settle it.
  */
 async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: string): Promise<"yes" | "no" | "unknown"> {
+    // A branch without a commit has nothing of the series.
+    if (!await maybe(repo,["rev-parse","--verify","--quiet","HEAD"])) return "no";
     if (moved && safe && !await commitOf(repo,safe)) return "unknown";
     const from = moved && safe || began;
     const format = "--format=%H%n%an%n%ae%n%at%n%s%n%B", range = ["HEAD",...(from ? ["--not",from] : []),"--"];
