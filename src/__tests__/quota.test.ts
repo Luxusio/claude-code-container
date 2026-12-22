@@ -91,7 +91,14 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     expect(read()).toEqual(original);
     expect(await call("pageSettingsApply",{candidate,expected:current})).toEqual(candidate);
     await expect(call("pageSettingsApply",{candidate:current,expected:current})).rejects.toMatchObject({code:"changed"});
-    expect(read()).toEqual({...original,defaultTool:"codex",inbox:current.inbox,usage:current.usage});
+    // The defaults that were shown beside it are not stored as if the user had chosen them.
+    expect(read()).toEqual({...original,defaultTool:"codex"});
+    const shown = {...candidate,inbox:{...current.inbox,refreshSeconds:20}};
+    expect(await call("pageSettingsApply",{candidate:shown,expected:candidate})).toEqual(shown);
+    expect(read()).toEqual({...original,defaultTool:"codex",inbox:{refreshSeconds:20}});
+    // Taken back, it is a choice of the user, also if it equals the default.
+    expect(await call("pageSettingsApply",{candidate,expected:shown})).toEqual(candidate);
+    expect(read()).toEqual({...original,defaultTool:"codex",inbox:{refreshSeconds:10}});
     expect(await call("pageOptions",{})).toMatchObject({defaultTool:"codex",profiles:[{id:"default",name:"default"}]});
 });
 

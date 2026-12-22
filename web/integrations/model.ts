@@ -1,3 +1,5 @@
+import type { Option, Tone } from "../ui";
+
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 /** `<extension>/<id>` for a service that an extension adds. */
 export type Kind = BuiltinKind | `${string}/${string}`;
@@ -27,7 +29,7 @@ export interface Linked { checkout: string; repository?: string; source?: string
 export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
 export const kindNames: Record<BuiltinKind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
 export const isAdded = (kind: Kind): kind is AddedKind["kind"] => kind.includes("/");
-export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 Extension" : kindNames[kind];
+export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 확장" : kindNames[kind];
 export const queryHelp = (kind: Kind) => isAdded(kind) ? {label:"검색 조건",initial:""} : queries[kind];
 const queries: Record<BuiltinKind,{label: string; initial: string}> = {
     "jira-cloud":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
@@ -35,11 +37,14 @@ const queries: Record<BuiltinKind,{label: string; initial: string}> = {
     github:{label:"GitHub 검색식",initial:"is:issue is:open assignee:@me"},
     gitlab:{label:"GitLab 조건",initial:"scope=assigned_to_me&state=opened"},
 };
-export function describe(r: IssueRecord): {text: string; tone: "ig-good" | "ig-wait" | "ig-bad" | ""} {
-    if (r.state === "started") return r.main === "ended" ? {text:"세션 끝남",tone:""} : r.main === "completed" ? {text:"완료로 표시함",tone:"ig-good"} : {text:"개발 중",tone:"ig-good"};
-    if (r.state === "starting") return r.reason === "unconfirmed" ? {text:"시작 확인 필요",tone:"ig-bad"} : {text:"시작하는 중",tone:"ig-wait"};
-    if (r.state === "failed") return {text:"시작 실패",tone:"ig-bad"};
-    if (r.state === "left") return {text:"대기 끝남",tone:""};
-    if (r.state === "dismissed") return {text:"취소함",tone:""};
-    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"ig-wait"};
+export function describe(r: IssueRecord): {text: string; tone: Tone} {
+    if (r.state === "started" && r.main === "ended") return {text:"세션 끝남",tone:"off"};
+    if (r.state === "started") return {text:r.main === "completed" ? "완료로 표시함" : "개발 중",tone:"good"};
+    if (r.state === "starting") return r.reason === "unconfirmed" ? {text:"시작 확인 필요",tone:"wait"} : {text:"시작하는 중",tone:"off"};
+    if (r.state === "failed") return {text:"시작 실패",tone:"bad"};
+    if (r.state === "left") return {text:"대기 끝남",tone:"off"};
+    if (r.state === "dismissed") return {text:"취소함",tone:"off"};
+    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"wait"};
 }
+/** A value that no longer exists stays visible instead of silently becoming the first one. */
+export const withValue = (options: Option[], value: string) => options.some(o => o.value === value) ? options : [{value,label:"없어진 항목"},...options];

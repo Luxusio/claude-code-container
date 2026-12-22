@@ -86,7 +86,7 @@ sandbox(async t => {
     const start = sub("rev-parse","HEAD");
     sub("switch","-q","--detach"); sub("commit","-q","--allow-empty","-m","only here"); sub("tag","keep"); sub("checkout","-q",start);
     await repos.locator(".repos-folder",{hasText:"app--tagged"}).getByRole("button",{name:"정리"}).click();
-    await dialog.getByText(/태그나 서브모듈 기록에만 남은 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
+    await dialog.getByText(/다른 곳에 없는 다음 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
     await dialog.press("Escape"); await dialog.waitFor({state:"detached"});
     assert(existsSync(second.path));
     await t.tool(page,"git");

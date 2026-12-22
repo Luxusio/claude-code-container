@@ -13,8 +13,7 @@
 .file-list .link{color:var(--muted)}
 .editor .buffer{flex:1;min-height:0;overflow:hidden}
 .editor .document{height:100%}
-.editor .cm-editor{height:100%;font-size:14px;background:var(--bg)}
-.editor .cm-gutters{background:var(--bg-bar)}
+.editor .cm-editor{height:100%;font-size:14px}
 .editor .cm-scroller{overflow:auto;line-height:1.65}
 .editor .cm-content{font-family:var(--mono);padding:12px 0}
 .editor .cm-line{padding:0 12px}

@@ -1,4 +1,5 @@
 import "./panel.css";
+import { sessionWords } from "../../src/agent/domain/index.js";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
@@ -198,7 +199,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),
             account.renewal && renewals[account.renewal]];
         return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(problem || failed ? "wait" : "good"),h("b",{},account.alias),
-            h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 실행 중" : "")),status,
+            h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label : "")),status,
             h("span",{class:"acct-grow"}),
             fresh ? button("새 로그인 사용",use,{data:{key:"use:" + key}})
                 : signInAt && helps && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),

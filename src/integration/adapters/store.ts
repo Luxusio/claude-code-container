@@ -8,17 +8,28 @@ const runtime = z.enum(["shell","claude","codex","antigravity"]), environment = 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), prompt = z.string().max(2000);
 /** A name git accepts and never reads as an option. */
 export const branch = z.string().max(200).regex(/^(?![-/.])(?!.*(\.\.|\/\/|@\{|\.lock$|[/.]$))[^\s~^:?*[\\\u0000-\u001f\u007f]+$/);
-const fields = {solutionField:short,cycleField:short};
-export const mapping = z.strictObject({...fields,fields:z.array(z.strictObject({connection:z.uuid(),...fields})).max(100).optional(),runtime,profile,environment,prompt,
-    solutions:z.array(z.strictObject({id:z.uuid(),name:short,match:z.array(short).max(50),project:z.uuid(),
-        runtime:runtime.optional(),profile:profile.optional(),environment:environment.optional(),prompt:prompt.optional(),
-        repositories:z.array(z.strictObject({repository:short,mode:z.enum(["shared","fork"]),
-            bases:z.array(z.strictObject({cycle:short.optional(),branch})).max(50)})).max(50)})).max(200)}) satisfies z.ZodType<Mapping>;
+export const branchRule = "브랜치 이름을 확인하세요. 공백과 ~ ^ : ? * [ \\ 는 쓸 수 없습니다.";
+/** `entered` marks what the user types, with the rule that is told when it does not fit. */
+export function mappingOf(entered: (schema: z.ZodType<string>, rule: string) => z.ZodType<string>) {
+    const field = entered(short,"필드 이름은 200자까지 쓸 수 있습니다."), fields = {solutionField:field,cycleField:field};
+    const own = entered(profile,"프로필 이름은 영문 소문자, 숫자와 . _ -로 64자까지 쓸 수 있습니다."), first = entered(prompt,"시작 명령은 2,000자까지 쓸 수 있습니다.");
+    const base = z.strictObject({cycle:entered(short,"기준 브랜치의 값은 200자까지 쓸 수 있습니다.").optional(),branch:entered(branch,branchRule)});
+    const repository = z.strictObject({repository:short,mode:z.enum(["shared","fork"]),bases:z.array(base).max(50)});
+    const solution = z.strictObject({id:z.uuid(),name:entered(short,"솔루션 이름은 200자까지 쓸 수 있습니다."),
+        match:z.array(entered(short,"솔루션의 값은 하나에 200자까지 쓸 수 있습니다.")).max(50),project:z.uuid(),
+        runtime:runtime.optional(),profile:own.optional(),environment:environment.optional(),prompt:first.optional(),repositories:z.array(repository).max(50)});
+    return z.strictObject({...fields,fields:z.array(z.strictObject({connection:z.uuid(),...fields})).max(100).optional(),
+        runtime,profile:own,environment,prompt:first,solutions:z.array(solution).max(200)}) satisfies z.ZodType<Mapping>;
+}
+const mapping = mappingOf(schema => schema);
 const part = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 export const kinds = z.union([z.enum(["jira-cloud","jira-server","github","gitlab"]),z.templateLiteral([part,"/",part])]);
 export const connectionInput = {kind:kinds,name:short,baseUrl:z.string().max(8000),email:z.string().trim().max(200).optional(),
     settings:z.record(z.string().max(100),z.union([z.string().max(8000),z.number(),z.boolean()])).optional()};
-const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
+const {kind,baseUrl,settings} = connectionInput, service = z.string().optional();
+const connection = z.object({id:z.uuid(),...connectionInput,place:z.string().optional(),service,
+    past:z.array(z.object({kind,baseUrl,service,settings:settings.unwrap(),unknown:z.array(z.string()).optional()})).optional(),
+    repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
 export const watchInput = {connection:z.uuid(),query:z.string().max(4000),everySeconds:z.int().min(30).max(86400),enabled:z.boolean(),autoStart:z.boolean()};
 const watch = z.object({id:z.uuid(),...watchInput}) satisfies z.ZodType<Watch>;
 export const limit = z.int().min(1).max(50);

@@ -142,7 +142,8 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);
     }});
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => services.accounts,observe,report,names});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => services.accounts,
+        usualProfile:project => services.environments?.standard(project).profile,observe,report,names});
     services.delegation = work.service(hosted,hosting);
 
     const page = await startPage({address:savedAddress()});

@@ -2,6 +2,7 @@ import type { App } from "../app/contract";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations } from "../app/tree";
+import { sessionState } from "./parts/state";
 import { forget, terminalFor } from "../terminal/pool";
 
 /** Whether 종료 can reach a program. An external session has no terminal here. */
@@ -13,7 +14,7 @@ const limit = "세션 기록은 프로젝트마다 16개까지입니다. 가득 
 function question(session: Session) {
     const {refs:{runtime},state} = session;
     if (session.source === "external") {
-        const doubt = state === "unknown" ? "CCC는 이 세션이 끝났는지 모르며 아무것도 종료하지 않습니다. 직접 확인한 뒤 제거하세요. " : "";
+        const doubt = state === "unknown" ? sessionState(session).text + " CCC는 아무것도 종료하지 않습니다. 직접 확인한 뒤 제거하세요. " : "";
         const text = doubt + "출력은 이미 없습니다. 하위 세션과 작업 파일은 그대로 두며, 제거는 되돌릴 수 없습니다.";
         return {title:"목록에서 제거할까요?",text,action:"제거",danger:true};
     }
