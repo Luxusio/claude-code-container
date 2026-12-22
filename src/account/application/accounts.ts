@@ -1,5 +1,5 @@
 import { exhausted } from "../../credentials/domain/index.js";
-import { accountsOf, applyChange, chooseAccount, existing, profileOf, resumeRanges, unusedSources, type Account, type Candidate, type Change, type Connections, type Renewal, type Runtime } from "../domain/index.js";
+import { accountsOf, applyChange, canPass, chooseAccount, existing, profileOf, resumeRanges, unusedSources, type Account, type Blocked, type Candidate, type Change, type Connections, type Renewal, type Runtime, type UsableCandidate } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const runtimes: Runtime[] = ["claude","codex","antigravity"];
@@ -36,9 +36,11 @@ export function createAccounts(ports: AccountPorts) {
     const connected = () => existing(connections.read(),profiles.list());
     const expired = (login: FoundLogin) => login.expiresAt <= ports.now();
     /** A login used up at the last successful lookup stays used up until its reset, also if later lookups fail. */
-    function limitOf(measured: Usage | undefined) {
+    function limitOf(measured: Usage | undefined): Blocked | undefined {
         if (!measured) return undefined;
-        return exhausted(measured.state === "ready" ? measured.windows : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
+        const used = exhausted(measured.state === "ready" ? measured.windows
+            : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
+        return used && {reason:"limit",...(used.until === undefined ? {} : {retryAt:used.until})};
     }
     /** Profiles that this account takes its login from, but whose folder is missing now. It can come back, so nobody knows about the login there. */
     function missingSources(account: Account) {
@@ -49,18 +51,28 @@ export function createAccounts(ports: AccountPorts) {
         const missing = missingSources(account);
         const found = await Promise.all(account.sources.map(async source => ({source,login:await logins.find(account.runtime,source)})));
         const read = found.flatMap(({source,login}) => login && login !== "unread" ? [{source,login}] : []);
-        return {matching:read.filter(f => f.login.identity === account.identity),other:read.some(f => f.login.identity !== account.identity),
-            missing,unread:missing.length > 0 || found.some(f => f.login === "unread")};
+        const matching = read.filter(f => f.login.identity === account.identity);
+        const elsewhere = found.some(f => f.login === "unread") ? "unread" as const : read.length ? "changed" as const : "login" as const;
+        // Only a place that answered can say that nobody is signed in there.
+        return {matching,absent:matching.length ? undefined : absent(elsewhere,missing)};
+    }
+    /** A missing folder can hold the login that no other place has. */
+    const absent = (reason: "login" | "changed" | "unread", missing: string[]): Blocked => missing.length ? {reason:"missing",profiles:missing} : {reason};
+    /** What is known about a login that is there, without trying anything. */
+    function heldUp(matching: FoundLogin[], measured: Usage | undefined): Blocked | undefined {
+        if (matching.every(expired) && matching.some(login => login.failedAt !== undefined)) return {reason:"renewal"};
+        return limitOf(measured);
     }
     async function usageOf(account: Account, within?: number): Promise<Usage | undefined> {
         const {matching} = await places(account);
         return matching.length ? usage.read(account.runtime,matching.map(m => m.source),account.identity,within) : undefined;
     }
     async function candidate(account: Account, profile: string, within?: number, early?: (found: Candidate) => void): Promise<Candidate> {
-        const found: Candidate = {account,...await logins.usable(account,profile)};
-        if (!found.usable) return missingSources(account).length ? {...found,notRenewed:true} : found;
-        early?.({...found,exhausted:limitOf(usage.known(account.runtime,account.identity))});
-        return {...found,exhausted:limitOf(await usageOf(account,within))};
+        const found = await logins.usable(account,profile);
+        if (!found.usable) return {account,blocked:found.reason === "renewal" ? {reason:"renewal"} : absent(found.reason,missingSources(account))};
+        const {usable} = found, facts = (blocked: Blocked | undefined): Candidate => ({account,usable,...(blocked ? {blocked} : {})});
+        early?.(facts(limitOf(usage.known(account.runtime,account.identity))));
+        return facts(limitOf(await usageOf(account,within)));
     }
     /** For the automatic choice. A slow renewal or lookup of one account does not hold up a start with another. */
     async function candidates(accounts: Account[], profile: string, within?: number): Promise<Candidate[]> {
@@ -70,30 +82,28 @@ export function createAccounts(ports: AccountPorts) {
         const all = Promise.all(accounts.map(async account => {
             const found = await candidate(account,profile,within,early => { settled.set(account.id,early); });
             settled.set(account.id,found);
-            if (found.usable && !found.exhausted) enough();
+            if (!found.blocked) enough();
         }));
         await Promise.race([all,open.then(() => ports.pause(patience))]);
-        return accounts.map(account => settled.get(account.id) ?? {account,notRenewed:true});
+        return accounts.map(account => settled.get(account.id) ?? {account,blocked:{reason:"renewal"}});
     }
 
     async function list() {
         const state = connected(), listed = profiles.list();
         const active = new Map(runtimes.map(runtime => [runtime,sessions.active(runtime)]));
         const accounts = await Promise.all(state.accounts.map(async account => {
-            const {matching,other,missing,unread} = await places(account);
+            const {matching,absent} = await places(account);
             const renewal: Renewal | undefined = matching.some(m => m.login.renewal === "host") ? "host" : matching.length ? "cli" : undefined;
             const measured = usage.known(account.runtime,account.identity);
             const failedAt = Math.max(...matching.map(m => m.login.failedAt ?? 0));
+            const blocked = absent ?? heldUp(matching.map(m => m.login),measured);
             return {id:account.id,runtime:account.runtime,alias:account.alias,sources:account.sources,renewal,
-                state:matching.length ? "ready" as const : other ? "changed" as const : "login" as const,
-                // With this, `state` is only what the other places say.
-                ...(!matching.length && unread ? {unread:true} : {}),
-                ...(missing.length ? {missingSources:missing} : {}),
+                ...(blocked ? {blocked} : {}),
                 // The next start renews it, or says why it cannot.
                 ...(matching.length && matching.every(m => expired(m.login)) ? {expired:true} : {}),
                 ...(failedAt > 0 ? {renewalFailedAt:failedAt} : {}),
                 sessions:active.get(account.runtime)!.filter(identity => identity === account.identity).length,
-                usage:measured,limit:limitOf(measured)};
+                usage:measured};
         }));
         const found = (await Promise.all(runtimes.flatMap(runtime => logins.sources(runtime).map(async source => {
             const place = await logins.find(runtime,source);
@@ -128,13 +138,15 @@ export function createAccounts(ports: AccountPorts) {
     /** One row per connected account and per login that is not connected. Reads the same answers as the page. */
     async function usageRows() {
         const {accounts,logins:places} = await refresh();
-        const rows = accounts.map(({runtime,usage: measured,unread,state,alias,id}) => {
-            // What the places say now comes before the last answer of the provider: a login can be gone since then.
-            // Only a place that answered can say that nobody is signed in there. What was measured before stays valid until its reset.
-            const missing = state === "ready" ? undefined : "login" as const;
-            return {runtime,state:unread ? "failed" as const : missing ?? measured?.state ?? "failed" as const,
-                windows:measured?.windows ?? [],profile:alias,account:id};
-        });
+        // What the places say now comes before the last answer of the provider: a login can be gone since then.
+        // What was measured before stays valid until its reset.
+        const stateOf = (blocked: Blocked | undefined, measured: Usage | undefined) => {
+            if (blocked?.reason === "login" || blocked?.reason === "changed") return "login" as const;
+            if (blocked?.reason === "unread" || blocked?.reason === "missing") return "failed" as const;
+            return measured?.state ?? "failed" as const;
+        };
+        const rows = accounts.map(({runtime,usage: measured,blocked,alias,id}) => ({runtime,state:stateOf(blocked,measured),
+            windows:measured?.windows ?? [],profile:alias,account:id,...(blocked ? {blocked} : {})}));
         const others = places.filter(l => !l.account).map(({runtime,usage: measured,source}) =>
             ({runtime,state:measured?.state ?? "failed" as const,windows:measured?.windows ?? [],profile:source}));
         return [...rows,...others];
@@ -209,6 +221,14 @@ export function createAccounts(ports: AccountPorts) {
         const {stamp,effects} = await examine(connected(),change);
         return {stamp,effects};
     }
+    /** A renewal ends soon, so the user tries again. Anything else that is wrong with the folder of the profile must not keep the
+     *  account connected: CCC goes on holding the login, and `settle` puts it back once that is possible. */
+    function returnLogin(source: string) {
+        try { logins.giveBack("codex",source); }
+        catch (error) {
+            if ((error as {code?: string}).code === "account-renewal") throw error;
+        }
+    }
     async function apply(change: Change, stamp: string) {
         const state = connected(), now = await examine(state,change);
         const stale = () => refuse("changed","Something changed since the preview. Check it again.",{effects:now.effects});
@@ -226,15 +246,27 @@ export function createAccounts(ports: AccountPorts) {
             // removing the profile says that it is gone.
             applyChange(saved,change,now.login && {id,identity:now.login.identity});
             // Without a connection the profile uses its own login again, so its CLI has to find and renew it.
-            for (const source of unusedSources(earlier,existing(saved,names))) if (names.includes(source)) logins.giveBack("codex",source);
+            for (const source of unusedSources(earlier,existing(saved,names))) if (names.includes(source)) returnLogin(source);
         });
         ports.changed();
     }
 
-    function waiting(choice: {wait: "limit" | "login" | "renewal"; until?: number}) {
-        if (choice.wait === "login") return refuse("account-login","No connected account of this profile is signed in. Sign in again or choose another account.");
-        if (choice.wait === "renewal") return refuse("account-renewal","CCC could not renew the login of the connected account now. Check the network and try again. If it keeps failing, sign in again.",{retryAt:ports.now() + renewalPause});
-        return refuse("account-limit","The connected accounts of this profile reached their limit.",choice.until === undefined ? undefined : {retryAt:choice.until});
+    /** With the time of the next look, if it can pass by itself. */
+    const timed = (blocked: Blocked): Blocked => canPass(blocked) ? {...blocked,retryAt:ports.now() + renewalPause} : blocked;
+    function refusalOf(blocked: Blocked) {
+        const {reason,...details} = timed(blocked);
+        switch (reason) {
+            case "login": return refuse("account-login","No connected account of this profile is signed in. Sign in again or choose another account.");
+            case "changed": return refuse("account-changed","Another account is signed in where the login of the connected account was."
+                + " Sign in with the connected account again.");
+            case "unread": return refuse("account-unread","The Keychain gave no answer, so CCC could not read the login of the connected account."
+                + " Unlock it, then try again.",details);
+            case "missing": return refuse("account-missing","The login of the connected account is in a profile whose folder is missing: "
+                + (blocked.profiles ?? []).join(", ") + ". Bring the folder back, or remove the profile with `ccc profile rm`.",details);
+            case "renewal": return refuse("account-renewal","CCC could not renew the login of the connected account now."
+                + " Check the network and try again. If it keeps failing, sign in again.",details);
+            case "limit": return refuse("account-limit","The connected accounts of this profile reached their limit.",details);
+        }
     }
 
     /** Undefined: nothing is connected, so the CLI uses the profile's own login as before. */
@@ -269,17 +301,17 @@ export function createAccounts(ports: AccountPorts) {
         // A start does not wait long for usage. Unknown usage is not a limit.
         const fixed = usable.find(a => a.id === (request.account ?? earlier?.account));
         const options = fixed ? [await candidate(fixed,profile,3000)] : await candidates(usable,profile,3000);
-        let chosen!: Candidate;
+        let chosen!: UsableCandidate;
         const lease = sessions.reserve(runtime,session,active => {
             const choice = chooseAccount(options,active,{explicit:request.account,previous:earlier?.account});
-            if ("wait" in choice) throw waiting(choice);
+            if ("blocked" in choice) throw refusalOf(choice.blocked);
             chosen = choice.candidate;
             return chosen.account.identity;
         });
         const {account} = chosen;
         try {
             bindings.update(all => {
-                all.push({session,account:account.id,label:account.alias,identity:account.identity,runtime,profile,usable:chosen.usable!});
+                all.push({session,account:account.id,label:account.alias,identity:account.identity,runtime,profile,usable:chosen.usable});
                 all.splice(0,Math.max(0,all.length - remembered));
             });
         } catch (error) { lease.release(); throw error; }
@@ -344,7 +376,7 @@ export function createAccounts(ports: AccountPorts) {
         if (found) sessions.ended(found.runtime,session);
     }
 
-    async function capacity(profile: string, runtime: Runtime): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}> {
+    async function capacity(profile: string, runtime: Runtime): Promise<{available: true} | ({available: false} & Blocked)> {
         known(profile);
         const accounts = accountsOf(connected(),profile,runtime);
         if (!accounts.length) {
@@ -352,18 +384,16 @@ export function createAccounts(ports: AccountPorts) {
             if (logins.routedElsewhere(runtime,profile) || !logins.sources(runtime).includes(profile)) return {available:true};
             const own = await logins.find(runtime,profile);
             if (!own) return {available:false,reason:"login"};
-            if (own === "unread") return {available:false,reason:"login",retryAt:ports.now() + renewalPause};
+            if (own === "unread") return {available:false,...timed({reason:"unread"})};
             // A login that CCC holds is not used while the profile has a newer one of its own.
             const login = own.mounted ?? own;
             // CCC tried to renew exactly this login and failed. Only a session where the user signs in helps.
             if (expired(login) && login.failedAt) return {available:false,reason:"login"};
             const used = limitOf(await usage.read(runtime,[profile],login.identity));
-            return used ? {available:false,reason:"limit",...(used.until === undefined ? {} : {retryAt:used.until})} : {available:true};
+            return used ? {available:false,...used} : {available:true};
         }
         const choice = chooseAccount(await candidates(accounts,profile),sessions.active(runtime),{});
-        if ("candidate" in choice) return {available:true};
-        if (choice.wait === "renewal") return {available:false,reason:"login",retryAt:ports.now() + renewalPause};
-        return {available:false,reason:choice.wait,...(choice.until === undefined ? {} : {retryAt:choice.until})};
+        return "candidate" in choice ? {available:true} : {available:false,...timed(choice.blocked)};
     }
     return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,checkComputer,freshen:logins.freshen,binding,conversation,conversationsOf,settle,recount,ended,capacity};
 }

@@ -89,11 +89,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
             async needed(path) {
-                const at = projects.find(path);
-                try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
+                try { await context.beforeRemove?.(path); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
+                    if (error.code === "environment-running") return "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요.";
+                    if (error.code === "environment-unknown") return "이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.";
+                    return error.message;
                 }
             },
             disconnect(path) {

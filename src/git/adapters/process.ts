@@ -1,4 +1,4 @@
-import { spawn, type StdioOptions } from "node:child_process";
+import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
@@ -60,7 +60,7 @@ export const commands = {
         "--absolute-git-dir","--git-path","--show-toplevel","--end-of-options","*"]},
     // A field such as %(signature) starts a program, also as an order. So each format is here as a whole.
     "for-each-ref":{kind:"safe",real:true,known:["--count=1","--count=100","--sort=-committerdate","--contains=*","refs/*","--format=x","--format=%(refname)",
-        "--format=%(refname) %(objectname)","--format=%(refname) %(symref)","--format=%(refname:lstrip=2) %(symref)",
+        "--format=%(refname) %(objectname)","--format=%(refname) %(symref)",
         "--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname)",
         "--format=%(refname)%00%(objectname)%00%(*objectname)%00","--format=%(refname)%00%(upstream:track,nobracket)%00",
         "--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)",
@@ -154,17 +154,19 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
         const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",cancel); };
-        child.stdin.on("error",() => { /* Git may finish before it has read everything */ });
-        child.stdin.end(input);
-        child.stdout.on("data",(chunk: Buffer) => {
+        child.once("error",error => { done(); fail(error); });
+        // Without a free file descriptor there are no streams, only the "error" event.
+        const {stdin,stdout,stderr} = child as ChildProcess;
+        stdin?.on("error",() => { /* Git may finish before it has read everything */ });
+        stdin?.end(input);
+        stdout?.on("data",(chunk: Buffer) => {
             if (stopped) return;
             const part = chunk.length > limit - size ? chunk.subarray(0,limit - size) : chunk;
             size += part.length;
             if (onData) onData(part); else chunks.push(part);
             if (part.length < chunk.length) stop("size");
         });
-        child.stderr.setEncoding("utf8").on("data",(chunk: string) => { err = (err + chunk).slice(-8192); });
-        child.once("error",error => { done(); fail(error); });
+        stderr?.setEncoding("utf8").on("data",(chunk: string) => { err = (err + chunk).slice(-8192); });
         child.once("close",code => { done(); ok({code,out:Buffer.concat(chunks),err:redact(err),...(stopped ? {stopped} : {})}); });
     });
 }
@@ -173,13 +175,15 @@ export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code
 export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
     /** Ends a command that prints nothing for this long. Only for commands that report progress. */
     idle?: number; signal?: AbortSignal;
+    /** The folder that this change deletes. */
+    removes?: string;
     /** Also gives back what Git itself printed. Hooks and everything they start only reach the other stream. */
     answer?: true }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
     /** The beginning of it, if it was asked for. */
     answer?: string }
 /** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
-export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number): void; end(): void}>();
+export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number, removes?: string): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
 
 /** A file for output that already has no name. */
@@ -210,7 +214,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
-        if (child.pid) record?.begin(cwd,child.pid);
+        if (child.pid) record?.begin(cwd,child.pid,options.removes);
         let timedOut = false, cancelled = false, size = 0, last = performance.now();
         const stop = () => { kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
@@ -221,9 +225,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
         const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
-        child.stdin!.on("error",() => { /* a hook may refuse before the input was read */ });
-        child.stdin!.end(input);
         child.once("error",error => { done(); release(); fail(error); });
+        // As above.
+        child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
+        child.stdin?.end(input);
         child.once("exit",code => {
             done();
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");

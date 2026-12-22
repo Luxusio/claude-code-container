@@ -99,9 +99,9 @@ it("does not take a locked Keychain for a missing login", async () => {
     await apply(connect);
     logins.lock();
     expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unreadable"});
-    expect((await ask("accountList")).accounts).toMatchObject([{unread:true}]);
-    await expect(start()).rejects.toMatchObject({code:"account-renewal"});
-    expect(await service.capacity("work","claude")).toMatchObject({available:false,retryAt:expect.any(Number)});
+    expect((await ask("accountList")).accounts).toMatchObject([{blocked:{reason:"unread"}}]);
+    await expect(start()).rejects.toMatchObject({code:"account-unread",details:{retryAt:expect.any(Number)}});
+    expect(await service.capacity("work","claude")).toMatchObject({available:false,reason:"unread",retryAt:expect.any(Number)});
     await expect(ask("accountPreview",{change:connect})).rejects.toMatchObject({code:"not-readable"});
     expect(await quota("claude","mac",logins.host)).toMatchObject({state:"failed"});
     logins.lock(false);
@@ -109,7 +109,7 @@ it("does not take a locked Keychain for a missing login", async () => {
     // Here the Keychain itself says that there is no item.
     rmSync(join(home,"keychain.json"));
     expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unavailable"});
-    expect((await ask("accountList")).accounts[0]).not.toHaveProperty("unread");
+    expect((await ask("accountList")).accounts[0].blocked).toEqual({reason:"login"});
     await expect(start()).rejects.toMatchObject({code:"account-login"});
 });
 
@@ -209,7 +209,7 @@ it("keeps the complete login of a profile whose folder is missing at a start, un
     await feature.stop!();
     expect(readFileSync(kept,"utf8")).toBe(before);
     renameSync(join(home,"elsewhere"),folder);
-    expect((await ask("accountList")).accounts).toMatchObject([{state:"ready",sources:["work"]}]);
+    expect((await ask("accountList")).accounts).toMatchObject([{sources:["work"]}]);
     rmSync(folder,{recursive:true});
     expect(remembersProfile("work")).toBe(true);
     forgetProfile("work");
@@ -237,10 +237,10 @@ it("does not keep the answer from before a sign-out as the present state", async
     await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
     expect(await service.usage()).toMatchObject([{state:"ready",windows}]);
     logins.lock();
-    expect(await service.usage()).toMatchObject([{state:"failed",windows}]);
+    expect(await service.usage()).toMatchObject([{state:"failed",blocked:{reason:"unread"},windows}]);
     logins.lock(false);
     rmSync(join(home,"keychain.json"));
-    expect(await service.usage()).toMatchObject([{state:"login",windows}]);
+    expect(await service.usage()).toMatchObject([{state:"login",blocked:{reason:"login"},windows}]);
 });
 
 it("does not call a login missing that lies in a profile with a missing folder", async () => {
@@ -251,11 +251,11 @@ it("does not call a login missing that lies in a profile with a missing folder",
     const start = () => service.assign({session:randomUUID(),profile:"company",runtime:"codex"});
     renameSync(folder,join(home,"elsewhere"));
     expect(await service.usage()).toMatchObject([{provider:"codex",profile:"office",state:"failed"}]);
-    expect((await ask("accountList")).accounts).toMatchObject([{unread:true,missingSources:["work"]}]);
-    await expect(start()).rejects.toMatchObject({code:"account-renewal"});
-    expect(await service.capacity("company","codex")).toMatchObject({available:false,retryAt:expect.any(Number)});
+    expect((await ask("accountList")).accounts).toMatchObject([{blocked:{reason:"missing",profiles:["work"]}}]);
+    await expect(start()).rejects.toMatchObject({code:"account-missing",details:{profiles:["work"],retryAt:expect.any(Number)}});
+    expect(await service.capacity("company","codex")).toMatchObject({available:false,reason:"missing",profiles:["work"],retryAt:expect.any(Number)});
     renameSync(join(home,"elsewhere"),folder);
-    expect((await ask("accountList")).accounts[0]).not.toHaveProperty("missingSources");
+    expect((await ask("accountList")).accounts[0]).not.toHaveProperty("blocked");
     expect((await start())!.label).toBe("office");
     // Removing the profile says that its login is gone.
     rmSync(folder,{recursive:true});

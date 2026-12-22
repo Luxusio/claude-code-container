@@ -17,12 +17,12 @@ or login, the last one is checked by `scripts/real-tests/extension-page.mjs`.
 - A button without an edge starts below the text above it, for example 오류 정보 복사 and ← 목록.
 - 설정 › 서버 shows the names of the sessions that the list on the left shows, not `Claude 1`.
 
-## Left to the owners, most disturbing first
+## Open, most disturbing first
+
+Compared with the code at the end of 2026-12-22. The row about 1024 and 390 px and the size in the last row were not measured again.
 
 | What | Owner | Picture |
 | --- | --- | --- |
-| 연동 is a dark block in the light page, without the heading of the other sections. With the shared parts it can leave `staysDark` and `frameless` | integrations | `light-1440/41-integrations` |
-| The main button is blue in 연동 and white everywhere else | integrations | `dark-1440/41-integrations` |
 | 이 컴퓨터 · 사용자 권한 전체 is the brightest thing in the bar of a session, on every session and also after it ended. Plain text with a tone only on the first start would do | uxpage (`web/sessions/view.css`, `.badge.local`) | `dark-1440/20-many` |
 | At 1024 px the last action of an ended session (제거) falls to a line of its own. At 390 px the folder is cut to `sho…` while the badge keeps its full width | uxpage | `light-1024/20-many`, `light-390/09-session` |
 | Tabs in Git have a blue line and share the whole width. `ui-tabs` has a line in the main color and the width of its words | git | `dark-1440/12-git-history` |
@@ -32,6 +32,7 @@ or login, the last one is checked by `scripts/real-tests/extension-page.mjs`.
 | ＋ 새 셸 and ＋ 폴더 연결 draw the plus as a letter, 새 자동화 and 확장 추가 as an icon | uxpage (`web/sessions`) | `dark-1440/11-terminal` |
 | While the dashboard is edited, the session relations stand on a darker ground than their widget | panel-accounts | `dark-1440/35-dashboard-edit` |
 | Recent sessions name the project behind the name, so long names hide it | panel-accounts | `light-390/30-dashboard` |
+| 연동 has no heading like the other sections. It uses the shared parts, so it can leave `frameless` | integrations | `light-1440/41-integrations` |
 | On the start screen 알림 is marked as the open page | uxpage | `dark-1440/01-first-run` |
 | The first view is 37.7 KB, the limit of `web-panels.cjs` is 32.6 KB. It was already above it before this review, which added about 0.1 KB | uxpage | |
 

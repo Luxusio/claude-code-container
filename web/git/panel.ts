@@ -739,7 +739,7 @@ class GitPanel implements Panel {
     }
     private async runExtra(a: Action, commits: string[]) {
         const {checkout} = this;
-        if (a.effect === "write" && !await this.app.confirm({title:a.title,text:`Extension ${a.extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"})) return;
+        if (a.effect === "write" && !await this.app.confirm({title:a.title,text:`확장 ${a.extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"})) return;
         if (checkout !== this.checkout) return;
         this.say(a.title + " 실행 중…");
         try {

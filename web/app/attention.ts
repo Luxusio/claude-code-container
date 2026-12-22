@@ -1,20 +1,14 @@
+import { everySession, noticesOn, reporting, supported, wish } from "./attend";
 import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { nameOf, sessionState } from "./labels";
 import { page } from "./page";
 import { waits } from "./tree";
 import type { Session, Store } from "./store";
-import "./activity.css";
 
-const wish = "ccc-notices";
-const supported = "Notification" in window;
-const noticesOn = () => supported && Notification.permission === "granted" && localStorage.getItem(wish) === "on";
 const listeners = new Set<() => void>();
 /** How long after a lost message that the user looked it is sent again. */
 const retry = 3000;
-/** The tools that say what they do. */
-const reporting = new Set(["claude","codex"]);
-const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
 /** Turns the notices of this browser on and off. It appears with the first agent that says what it does. */
 export function noticeSwitch(app: App, store: Store) {

@@ -3,7 +3,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-copies.cjs [picture folder]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { chmodSync, existsSync, rmSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, renameSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -96,8 +96,32 @@ sandbox(async t => {
     const three = (await server.api("repositoryList",{project})).folders.find(f => f.branch === "three").path;
     git(three,"submodule","--quiet","update","--init");
     release(join(three,"lib"),"mine");
+    // Another repository reads the objects of the copy. Then one of its commits cannot be read. Both panels say which it is.
+    const store = join(root,".git/modules/lib"), list = join(store,"objects/info/alternates");
+    const modules = git(join(three,"lib"),"rev-parse","--absolute-git-dir"), tag = git(join(three,"lib"),"rev-parse","mine");
+    const object = join(modules,"objects",tag.slice(0,2),tag.slice(2)), away = join(t.home,"away");
+    const row = page.locator(".repos .repos-folder").filter({hasText:"three"}), dialog = page.locator("dialog[open]"), repositories = page.locator(".repos");
+    const refused = async (inGit, inRepositories, name) => {
+        await t.tool(page,"git");
+        await panel.getByRole("tab",{name:"브랜치"}).click();
+        await menu(copyRow("three"),"제거");
+        await sheet.getByText(inGit).waitFor();
+        await shot(name + "-git");
+        await sheet.getByRole("button",{name:"닫기"}).click();
+        await t.tool(page,"repositories");
+        await row.getByRole("button",{name:"정리"}).click();
+        for (const text of inRepositories) await repositories.getByText(text).waitFor();
+        assert.equal(await repositories.getByText("서브모듈에 다른 곳에 없는 작업이").count(),0);
+        await shot(name + "-repositories");
+    };
+    writeFileSync(list,join(modules,"objects") + "\n");
+    await refused(/다른 폴더가 이 사본 안의 저장소를 사용합니다.*modules\/lib/,[/다른 폴더가 이 사본 안의 저장소를 사용합니다/,/사용하는 폴더: .*modules\/lib/],"copy-used");
+    rmSync(list);
+    renameSync(object,away);
+    await refused(/Git이 읽지 못하는 저장소가 안에 있어.*: lib/,[/무엇이 사라지는지 알 수 없습니다. 정리하지 않습니다/,/읽지 못하는 저장소: lib/],"copy-unreadable");
+    renameSync(away,object);
+    console.log("PASS both panels tell a folder that needs the copy from a place that Git cannot read");
     await t.tool(page,"repositories");
-    const row = page.locator(".repos .repos-folder").filter({hasText:"three"}), dialog = page.locator("dialog[open]");
     await row.getByRole("button",{name:"정리"}).click();
     await dialog.getByText(/다른 곳에 없는 다음 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
     await shot("repositories-tags");

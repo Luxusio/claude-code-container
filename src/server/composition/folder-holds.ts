@@ -7,8 +7,8 @@ import { checkoutsOf, type Folders } from "./session-place.js";
 /** A start that no list shows yet. `folders`: the paths it works in. */
 interface Start { project: string; checkouts: string[]; folders: string[] }
 
-/** Keeps starts and the removal of folders apart. */
-export function folderHolds(projects: Pick<Projects,"list">) {
+/** Keeps starts and the removal of folders apart. `beingRemoved`: folders that Git still deletes, also for a server that has ended. */
+export function folderHolds(projects: Pick<Projects,"list">, beingRemoved: () => string[] = () => []) {
     const starting = new Set<Start>();
     /** Folders that are being taken from their project or removed. Each tells whether a start would use it. */
     const leaving = new Set<(start: Start) => boolean>();
@@ -22,8 +22,9 @@ export function folderHolds(projects: Pick<Projects,"list">) {
         reserve(hold: Hold, project: string, place: Folders) {
             const connected = projects.list(true).find(p => p.id === project)?.checkouts ?? [], checkouts = checkoutsOf(place);
             const start = {project,checkouts,folders:foldersOf(connected,{checkouts,cwdRef:place.checkout.id,folder:place.folder})};
+            const going = beingRemoved(), isGoing = start.folders.some(used => going.some(path => inside(path,used)));
             // Korean, because the page would explain this code with sessions that must end first.
-            if ([...leaving].some(uses => uses(start)))
+            if (isGoing || [...leaving].some(uses => uses(start)))
                 throw new ProjectError("in-use","이 폴더를 프로젝트에서 제거하는 중이라 세션을 시작하지 않았습니다. 폴더 목록을 확인한 뒤 다시 시도하세요.");
             const release = () => { starting.delete(start); };
             starting.add(start);

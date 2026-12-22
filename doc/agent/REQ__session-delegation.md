@@ -206,10 +206,6 @@ If the state cannot be stored, for example because the disk is full:
 - The server tries to store again every 2 seconds. If it is killed before that
   succeeds, the next one may bring the removed link or permission back.
 
-The answer to a question has an ID of its own since December 2026. Going back to
-a development version from before that change (up to `72b943da`) while the agent
-has not read an answer delivers the answer twice. Going forward does not.
-
 ## What an agent is doing
 
 CCC passes one more constant hook to Claude Code and Codex. It posts the name of
@@ -273,5 +269,4 @@ tool. The recipient's pre-existing Korean text survived the terminal bell.
 An AppKit test field retained its marked Korean range during an operator send
 and committed the final syllable. This test used explicit marked text. Physical
 key events through the macOS input method in a graphical terminal remain
-unverified. The initial idle stream disconnected after several minutes while
-the inbox continued working. SSE comments now keep that stream active.
+unverified.
