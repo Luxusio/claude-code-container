@@ -1,5 +1,5 @@
 .work-line{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:var(--size-small)}
-button.work-line{height:var(--target);min-height:0;padding-top:0;padding-bottom:0}
+button.work-line{height:var(--target);padding-top:0;padding-bottom:0}
 .gone-parent{height:28px}
 .work-waits,.work-state.waiting,.work-state.unknown{color:var(--yellow);font-weight:550}
 .work-state.ready{color:var(--focus)}.work-state.failed{color:var(--red)}
