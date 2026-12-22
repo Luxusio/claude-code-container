@@ -171,8 +171,10 @@ container of its own. An account that was chosen for it is released if it does n
 start, also if that becomes known later. A refused request started nothing and can be repeated
 with the same ID. If the server ended while a terminal was being opened and the
 terminal owner does not know it, the child is `unknown`, the parent is told, and
-a repetition is refused until the caller chooses a new ID. If the terminal owner did not confirm the start of a job, CCC looks for its
-process for a few seconds and then follows it like any other. Children run in the terminal owner. They survive the end
+a repetition is refused until the caller chooses a new ID. If the terminal owner did not confirm the start of a job, CCC asks the owner
+what became of it. A job that was opened is followed like any other. One that never was has failed, and one that nobody can tell about is `unknown`. A terminal whose start was not confirmed is `unconfirmed` until the
+terminal owner says that it opened, or that it did not and never will. Until then a repetition is refused as uncertain and
+the page shows its state as unknown. Afterwards the repetition returns the child, or opens it. Children run in the terminal owner. They survive the end
 of their parent and of the server and keep their place in the tree. A message to
 an ended parent is refused with a hint to use `notify_operator`, and the result
 of a job stays available to the user.
