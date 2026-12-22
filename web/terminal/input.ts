@@ -1,5 +1,7 @@
-/** Problems the user has to know about. Input is never sent a second time. */
-export type InputProblem = "undelivered" | "unknown" | "too-large" | "offline" | "image";
+import { kindOf } from "../../src/failure/domain/index.js";
+
+/** Problems the user has to know about. Input is never sent a second time. `unknown`: it is being checked. `undecided`: nobody can tell. */
+export type InputProblem = "undelivered" | "unknown" | "undecided" | "too-large" | "offline" | "image";
 export interface InputPorts {
     send(data: string, lease: number, sequence: number): Promise<{duplicate?: boolean}>;
     /** Stores an image where the program can read it, and returns what to paste for it. */
@@ -7,45 +9,64 @@ export interface InputPorts {
     /** Time for the program to take one image before the next one arrives. */
     settle(): Promise<void>;
     problem(kind: InputProblem, error?: unknown): void;
-    /** The last request may or may not have arrived. A read now tells which. */
+    /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
 }
+/** The last request may or may not have arrived. `typed`: it has input of the user. `dropped`: something typed after it was not sent. */
+export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
+/** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
+interface Item { data: string | Blob; typed: boolean }
 const maxPending = 131072, chunk = 4096;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
-    let items: (string | Blob)[] = [];
+    let items: Item[] = [];
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
-    let doubt: {sequence: number; lease: number} | undefined;
+    let doubt: Doubt | undefined;
     let ready = true;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
-    function next(): string | Blob | undefined {
-        const first = items[0];
-        if (typeof first !== "string") return items.shift();
-        let text = "";
-        while (typeof items[0] === "string" && text.length < chunk) text += items.shift() as string;
+    const typedWaits = () => items.some(item => item.typed);
+    function next(): Item {
+        if (typeof items[0].data !== "string") return items.shift()!;
+        let text = "", typed = false;
+        while (typeof items[0]?.data === "string" && text.length < chunk) {
+            const item = items.shift()!;
+            text += item.data as string;
+            typed ||= item.typed;
+        }
         if (text.length > chunk) {
             // Never cut a character in half.
             const end = /[\uD800-\uDBFF]/.test(text.charAt(chunk - 1)) ? chunk - 1 : chunk;
-            items.unshift(text.slice(end));
+            items.unshift({data:text.slice(end),typed});
             text = text.slice(0,end);
         }
-        return text;
+        return {data:text,typed};
     }
-    async function deliver(data: string) {
+    function add(item: Item) {
+        items.push(item);
+        void flush();
+    }
+    const fits = (text: string) => items.reduce((n,{data}) => n + (typeof data === "string" ? data.length : 0),text.length) <= maxPending;
+    /** Nobody will answer about this request any more. */
+    function giveUp(about: Doubt) {
+        if (about.typed) ports.problem("undecided");
+        else if (about.dropped) ports.problem("undelivered");
+    }
+    async function deliver(data: string, typed: boolean) {
         const now = {lease:lease!,sequence:++sequence};
         try {
             if (!(await ports.send(data,now.lease,now.sequence)).duplicate) return true;
             // An earlier request that looked lost arrived first and used this number.
-            ports.problem("undelivered");
+            if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
-            const {code} = error as {code?: string};
-            if (code === "unconfirmed") {
-                doubt = now;
-                ports.problem("unknown");
-            } else ports.problem(code === "offline" ? "offline" : "undelivered",error);
+            const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
+            const dropped = typedWaits(), concerned = typed || dropped;
+            if (uncertain || kindOf(code) === "unsure") {
+                doubt = {...now,typed,dropped};
+                if (concerned) ports.problem("unknown");
+            } else if (concerned) ports.problem(code === "offline" ? "offline" : "undelivered",error);
         }
         items = [];
         lease = undefined;
@@ -59,36 +80,52 @@ export function createInput(ports: InputPorts) {
         running = true;
         try {
             while (lease !== undefined && items.length) {
-                const item = next()!;
-                if (typeof item === "string") { if (!await deliver(item)) break; continue; }
+                const {data,typed} = next();
+                if (typeof data === "string") { if (!await deliver(data,typed)) break; continue; }
                 let text: string;
-                try { text = await ports.image(item); }
+                try { text = await ports.image(data); }
                 catch (error) { ports.problem("image",error); continue; }
                 if (lease === undefined) {
                     ports.problem("undelivered");
                     break;
                 }
-                if (!await deliver(text)) break;
+                if (!await deliver(text,typed)) break;
                 await ports.settle();
             }
         } finally { running = false; }
         if (lease !== undefined && items.length) void flush();
     }
+    function claimed(current: number) {
+        // A read was faster and input may have been counted since, or a later claim is known.
+        if (current <= newest) return;
+        newest = current;
+        since = ++clock;
+        lease = current;
+        sequence = 0;
+        doubt = undefined;
+        ready = true;
+        void flush();
+    }
     return {
-        push(item: string | Blob) {
-            if (!ready) return ports.problem("offline");
-            const size = items.reduce((n,i) => n + (typeof i === "string" ? i.length : 0),0);
-            if (typeof item === "string" && size + item.length > maxPending) return ports.problem("too-large");
-            items.push(item);
-            void flush();
+        /** Input of the user. */
+        push(data: string | Blob) {
+            if (!ready) {
+                if (doubt) doubt.dropped = true;
+                return ports.problem("offline");
+            }
+            if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
+            add({data,typed:true});
+        },
+        /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
+        report(data: string) {
+            if (ready && fits(data)) add({data,typed:false});
         },
         /** Call before a read, and pass the result to `accept`, so an answer from before a failure is not believed. */
         mark: () => clock,
         /** The server's view of the input right. */
         accept(mark: number, current: number, seen: number) {
-            if (mark < since || running || (lease === current && !doubt)) return;
-            if (doubt && doubt.lease === current && seen < doubt.sequence) ports.problem("undelivered");
-            doubt = undefined;
+            // A read cannot settle a doubt: the request may still arrive after it.
+            if (mark < since || running || doubt || lease === current) return;
             ready = true;
             lease = current;
             newest = Math.max(newest,current);
@@ -98,23 +135,29 @@ export function createInput(ports: InputPorts) {
         /** Another window took the input right, or the program ended. */
         revoke(mark: number) {
             if (mark < since) return;
-            if (items.length) ports.problem("undelivered");
+            if (doubt) giveUp(doubt);
+            else if (typedWaits()) ports.problem("undelivered");
             lease = undefined;
             items = [];
             doubt = undefined;
             ready = false;
             since = ++clock;
         },
-        claimed(current: number) {
-            // A read was faster and input may have been counted since, or a later claim is known.
-            if (current <= newest) return;
-            newest = current;
-            since = ++clock;
-            lease = current;
-            sequence = 0;
+        claimed,
+        doubt: () => doubt,
+        /** What the terminal says about a doubt. With a lease it has begun a new claim, so the doubted request can no longer arrive.
+         *  True: everything typed has arrived. */
+        settle(about: Doubt, {lease:next,arrived}: {lease?: number; arrived?: boolean}) {
+            if (doubt !== about) return false;
             doubt = undefined;
-            ready = true;
-            void flush();
+            if (next === undefined) {
+                giveUp(about);
+                return false;
+            }
+            const all = (arrived === true || !about.typed) && !about.dropped;
+            if (!all) ports.problem("undelivered");
+            claimed(next);
+            return all;
         },
         lease: () => lease,
         busy: () => running || items.length > 0,
@@ -135,10 +178,11 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
     return images.length && onlyNames ? {images} : {text};
 }
 
-/** What xterm sends by itself: answers to questions of the program and reports about the focus. Never a key.
+/** What xterm sends by itself: answers to questions of the program and reports about the focus
+ *  and about a mouse that moves without a pressed button. Never a key.
  *  The answer about the cursor is missing here, because Shift+F3 looks the same. */
 // eslint-disable-next-line no-control-regex
-const automatic = /^\x1b(?:\[[IO]|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
+const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
 
 /** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */

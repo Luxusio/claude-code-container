@@ -680,7 +680,7 @@ function savedRemote(user = 'myuser', host = 'myhost') {
 }
 function nativeRemoteFixture() {
   const state = { sessions: [] as ReturnType<typeof syncRecord>[], lists: 0, onList: null as null | (() => void),
-    listFailure: false, image: true, reserve: true, prepare: true, busy: false, tool: true, docker: true, runtime: 'unix:///var/run/docker.sock', runtimeFailure: false,
+    listFailure: false, image: true, reserve: true, refusal: 'docker error', prepare: true, busy: false, tool: true, docker: true, runtime: 'unix:///var/run/docker.sock', runtimeFailure: false,
     terminateFailure: false, pauseFailure: false, createFailure: false }
   vi.mocked(childProcess.spawnSync).mockReset().mockImplementation((command: any, raw: any, options: any) => {
     const args = raw as string[]
@@ -715,7 +715,7 @@ function nativeRemoteFixture() {
       const body = args.at(-1) ?? ''
       if (body === "docker context inspect --format '{{json .Endpoints.docker.Host}}'") return nativeResult(state.runtimeFailure ? 1 : 0, JSON.stringify(state.runtime))
       if (body.includes('docker images -q')) return nativeResult(0, state.image ? 'sha256abc\n' : '')
-      if (body.includes('docker run -d')) return state.reserve ? nativeResult(0, 'ccc-container-id=' + remoteContainerId + '\n') : nativeResult(1, '', undefined, 'docker error')
+      if (body.includes('docker run -d')) return state.reserve ? nativeResult(0, 'ccc-container-id=' + remoteContainerId + '\n') : nativeResult(1, '', undefined, state.refusal)
       if (body.includes('mkdir -p /project/')) return nativeResult(state.prepare ? 0 : 1, '', undefined, state.prepare ? '' : 'container disappeared')
       if (body.includes('docker exec -i ')) return nativeResult(0, 'ccc-env=/tmp/ccc-env.Ab12\n')
       if (body.includes('docker stop') && state.busy) return nativeResult(42, 'ccc-remote-sessions-active\n')
@@ -924,6 +924,15 @@ describe('remoteExec', () => {
     const state = nativeRemoteFixture(); state.sessions = [syncRecord(path)]; exit()
     await expect(remoteExec(path)).rejects.toThrow('exit:0'); expect(console.log).toHaveBeenCalledWith('Sync already running (Watching for changes)')
     expect(mockSpawnSync.mock.calls.some(call => call[0] === 'mutagen' && ['create', 'resume', 'terminate'].includes((call[1] as string[])[1]))).toBe(false)
+  })
+  it('gives the command that removes a remote container with access to Docker', async () => {
+    const state = nativeRemoteFixture(); state.reserve = false; state.refusal = 'a line of ssh\nccc-remote-socket-access\n'; exit(1)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(remoteExec(path)).rejects.toThrow('exit:1')
+    const text = error.mock.calls.flat().join('\n')
+    expect(text).toMatch(/ssh myuser@myhost "docker stop (ccc-[\w-]+) && docker rm \1"/)
+    expect(text).toContain('can control Docker on myuser@myhost')
+    expect(mockSpawn).not.toHaveBeenCalled()
   })
   it('replaces only a changed container ID through checked old identifier termination', async () => {
     const state = nativeRemoteFixture(); state.sessions = [syncRecord(path, 'myuser', 'myhost', {

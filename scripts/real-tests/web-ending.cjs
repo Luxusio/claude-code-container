@@ -118,12 +118,29 @@ sandbox(async t => {
 
     await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
     await t.sees(page,"agent-ready");
+    const beside = page.locator(".msgs"), archive = page.locator(center + " [data-action=archive]");
+    if (!await beside.isVisible()) await page.locator('.dv-default-tab[data-tab="messages"]').click();
+    await archive.click();
+    await beside.getByText("완료로 표시함. 메시지를 받을 수 없습니다.").waitFor();
+    await archive.click();
+    await beside.getByText("종료됨. 메시지를 받을 수 없습니다.",{exact:true}).waitFor();
+    console.log("PASS the open message panel follows 보관 and 보관 해제");
+    // Any notice from now on, however short.
+    await page.evaluate(() => {
+        window.notices = [];
+        new MutationObserver(list => {
+            for (const {addedNodes} of list) for (const node of addedNodes)
+                if (node.nodeType === 1 && (node.matches(".ui-notice") || node.querySelector(".ui-notice"))) window.notices.push(node.textContent);
+        }).observe(document.body,{childList:true,subtree:true});
+    });
     await stop.click();
     await dialog.getByRole("button",{name:"제거",exact:true}).click();
     await t.until(async () => !(await list()).some(s => s.id === agent.id),"the agent is no longer listed");
     await t.delay(1500);
     assert(!(await list()).some(s => s.source === "external"));
     assert.equal(await page.locator(".tree .archive").count(),0);
+    assert.deepEqual((await page.evaluate(() => window.notices)).filter(text => /할 수 없습니다|찾을 수 없습니다/.test(text)),[]);
+    await beside.waitFor({state:"detached"});
     console.log("PASS a removed agent does not come back as an archived session");
 
     // The terminal owner dies, as when the computer restarts.

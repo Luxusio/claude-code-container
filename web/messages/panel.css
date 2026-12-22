@@ -1,4 +1,5 @@
 .msgs{padding:12px 14px;display:grid;gap:18px;align-content:start}
+.msgs-problem{padding:12px 14px}
 .msgs section{display:grid;gap:8px;min-width:0}.msgs p{margin:0}.msgs p:empty{display:none}
 .msgs .ui-actions{margin:0}
 .msgs .ui-details{border-top:1px solid var(--border);padding-top:8px}.msgs .ui-details+.ui-details{margin-top:-8px}.msgs .ui-details>section{padding:8px 0}
