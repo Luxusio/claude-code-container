@@ -78,6 +78,8 @@ async function sandbox(run, extra = {}) {
             await page.locator("dialog").waitFor({state:"detached"});
             await page.locator(center + " .stage[data-owner=true]").waitFor();
         },
+        /** Says yes to a question of the page. That is no form, so it has no submit button. */
+        agree: page => page.locator("dialog[open] .ui-actions button").last().click(),
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();
             await page.locator(where + " .stage[data-owner=true]").waitFor();

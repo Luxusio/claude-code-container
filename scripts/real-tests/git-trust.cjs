@@ -65,14 +65,18 @@ sandbox(async t => {
 
     at(made.path)("worktree","remove","--force",nested);
     await page.locator('[data-tool="repositories"]').click();
-    const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await dialog.locator("button[type=submit]").waitFor(); return dialog.locator("p").first().textContent(); };
+    const clean = async () => {
+        await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click();
+        await dialog.waitFor();
+        return dialog.locator("p").first().textContent();
+    };
     assert.doesNotMatch(await clean(),/\.env/);
     put(join(made.path,".env"),"KEY");
-    await dialog.locator("button[type=submit]").click();
+    await t.agree(page);
     await repos.locator(".repos-status",{hasText:"확인한 뒤 내용이 바뀌었습니다"}).waitFor();
     assert.equal(readFileSync(join(made.path,".env"),"utf8"),"KEY");
     assert.match(await clean(),/무시하는 파일 \d+개 항목.*\.env/); await shot("ignored");
-    await dialog.locator("button[type=submit]").click();
+    await t.agree(page);
     await repos.locator(".repos-status",{hasText:"작업 사본을 정리했습니다"}).waitFor();
     assert(!existsSync(made.path));
     console.log("PASS an ignored file that appeared late is named before it is deleted");
