@@ -34,6 +34,8 @@ export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Pr
 /** A plan that can only say why not. */
 export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}: {blocked: NonNullable<Preview["blocked"]>}): Plan =>
     ({preview:{ids,facts,warnings:[],blocked}});
+/** The same reason, found only when the plan was carried out. */
+export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;

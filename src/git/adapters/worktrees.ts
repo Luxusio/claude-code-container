@@ -9,7 +9,7 @@ import type { LookOptions, Seen } from "../../repository/application/working-cop
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
-import { blocked, branchName, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
 
@@ -157,10 +157,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const now = await around.copies.look(path,options);
         const agreed = {head:headOf(found),contents:ids.ignored,missing:found.missing};
         const {removal,refused} = around.copies.clear(repo.commonDir,now,agreed);
-        if (refused) {
-            const {code,message} = wording(refused,now,0).blocked;
-            throw new ServerError(code,message);
-        }
+        if (refused) throw late(wording(refused,now,0));
         await around.copies.remove(removal);
         around.disconnect(path);
         return {state:"done" as const,head:found.head};
