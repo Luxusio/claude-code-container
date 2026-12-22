@@ -7,7 +7,7 @@ import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
-import { stopSession } from "./stop";
+import { stopLabel, stopSession } from "./stop";
 import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
@@ -69,8 +69,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:[checkout,...others].map(c => c.path).join("\n")},folderName(checkout.path) + (others.length ? " 외 " + others.length + "개 폴더" : "")) : h("span",{class:"grow"}),
             ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:resumeTitle(s),onclick:() => void resumeSession(app,s)},resumeLabel(s)),
                 ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
-                h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 출력과 함께 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
-                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]
+                h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. 실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
+                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},stopLabel(s))]
                 .filter(b => b !== false) : []));
     }
     function draw() {

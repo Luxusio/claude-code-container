@@ -24,6 +24,8 @@ interface Session {
     lease: number;
     sequence: number;
     replay: TerminalReplay;
+    /** An earlier owner held it. Output is kept in memory only, so it ended with that owner. */
+    outputLost?: boolean;
     readers: Set<() => void>;
     shell?: Shell;
     ending?: Promise<void>;
@@ -50,14 +52,13 @@ function active(s: Session) {
 /** Sessions of every project of one OS user. Each call names the project it may touch. */
 export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = []) {
     const sessions = new Map<string,Session>();
-    const stopped = new Map<string,string>();
     /** Requests whose session was removed. Repeating one must not open another session. */
     const answered = new Set<string>();
     const closing = new Set<Promise<unknown>>();
     let disposed = false;
 
     for (const record of earlier) sessions.set(record.id,{record, owner:"", lease:0, sequence:0,
-        replay:new TerminalReplay(), readers:new Set()});
+        replay:new TerminalReplay(), outputLost:true, readers:new Set()});
 
     function remove({record}: Session) {
         sessions.delete(record.id);
@@ -74,18 +75,16 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         if (!session || session.record.project !== project) throw new TerminalError("not-found","Refresh the terminal list.");
         return session;
     }
-    /** The session stays listed, and journaled as running, until its end is confirmed. */
+    /** Journaled as running until its end is confirmed. Afterwards it is like a session whose program ended by itself:
+     *  its output and its conversation stay until the user removes it. */
     function end(s: Session): Promise<void> {
         if (s.ending) return s.ending;
-        const work = s.shell ? s.shell.kill() : s.record.state === "unknown" ? host.reclaim(s.record) : Promise.resolve(true);
+        const work = s.shell ? s.shell.kill() : host.reclaim(s.record);
         const ending: Promise<void> = work.catch(() => false).then(confirmed => {
             closing.delete(ending);
             s.ending = undefined;
             s.shell = undefined;
-            if (confirmed) {
-                s.record.state = "exited";
-                remove(s);
-            } else s.record.state = "unknown";
+            s.record.state = confirmed ? "exited" : "unknown";
             wake(s);
             host.changed();
             if (!confirmed) throw new TerminalError("unconfirmed","CCC could not confirm that this session ended. It stays in the list.");
@@ -152,9 +151,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 s.replay.append(chunk);
                 wake(s);
             }, code => {
-                if (code !== undefined) s.record.exitCode = code;
-                // Its cleanup may still be running. The end is reported once.
+                // Its cleanup may still be running. The end is reported once. The code would only tell that the user ended it.
                 if (s.ending) return;
+                if (code !== undefined) s.record.exitCode = code;
                 s.shell = undefined;
                 // Ending the owner is not the user ending the session.
                 s.record.state = disposed ? "lost" : "exited";
@@ -178,7 +177,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             }
             const {data, cursor, gap, missing, caughtUp} = snapshot;
             const owner = s.owner === client;
-            return {data, cursor, gap, ...(missing ? {missing} : {}), owner, exited:!s.shell && caughtUp, state:s.record.state,
+            return {data, cursor, gap:gap || s.outputLost === true, ...(missing ? {missing} : {}), owner, exited:!s.shell && caughtUp, state:s.record.state,
                 cols:s.record.cols, rows:s.record.rows, ...(owner ? {lease:s.lease, sequence:s.sequence} : {})};
         },
         /** Resolves when the process ends or the wait elapses, without reading output. */
@@ -220,23 +219,16 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             s.record.rows = size.rows;
             host.changed();
         },
-        /** Ends the process and forgets the session. Never touches files or children. */
-        stop(project: string, id: string, client: string, lease?: number) {
-            if (!sessions.has(id) && stopped.get(id) === project + "\0" + client) return Promise.resolve();
+        /** Ends the process and keeps the session. Never touches files or children. */
+        async stop(project: string, id: string, client: string, lease?: number) {
             const s = get(project,id);
             writable(s,client,lease);
-            return end(s).then(() => {
-                stopped.set(id,project + "\0" + client);
-                for (const old of stopped.keys()) {
-                    if (stopped.size <= 64) break;
-                    stopped.delete(old);
-                }
-            });
+            if (s.shell || s.ending || s.record.state === "unknown") await end(s);
         },
-        /** Drops the record of a session that CCC can neither reach nor end. Ends nothing. */
+        /** Removes an ended session with its output, or the record of one that CCC can neither reach nor end. Ends nothing. */
         forget(project: string, id: string) {
             const s = get(project,id);
-            if (s.record.state !== "unknown" || s.ending) throw new TerminalError("invalid","End this session instead.");
+            if (s.shell || s.ending) throw new TerminalError("invalid","End this session first.");
             remove(s);
             wake(s);
             host.changed();

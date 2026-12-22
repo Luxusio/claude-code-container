@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { callAboutListed, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, removeSession, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import { ServerError } from "../adapters/errors.js";
@@ -98,7 +98,7 @@ export function sessionApi(ports: {
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
-        sessionForget:input => callAboutListed(owner,"forget",input),
+        sessionForget:input => removeSession(owner,input),
         async sessionComplete(input) {
             const {project,id:session,completed} = input;
             const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;

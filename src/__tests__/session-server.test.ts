@@ -239,6 +239,10 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     const at = (id: string) => ({project:a.id,id,client});
     expect(await call("sessionComplete",{project:a.id,id:child.id,completed:true})).toMatchObject({completed:true,state:"running"});
     expect((await call("sessionStop",at(parent.id))).status).toBe(200);
+    // Ended sessions keep their place and output until the user removes them.
+    expect((await call("sessionList",{project:a.id})).sessions.find(s => s.id === parent.id)).toMatchObject({state:"exited"});
+    for (const id of [wide.id,work.id,parent.id]) expect((await call("sessionForget",{project:a.id,id})).status).toBe(200);
+    expect(await call("sessionForget",{project:a.id,id:child.id})).toMatchObject({code:"invalid"});
     expect((await call("sessionList",{project:a.id})).sessions).toMatchObject([{id:child.id,parent:parent.id,state:"running",completed:true}]);
     expect((await call("sessionList",{project:b.id})).sessions).toEqual([]);
     expect(await call("sessionStop",{...at(child.id),project:b.id})).toMatchObject({code:"not-found"});

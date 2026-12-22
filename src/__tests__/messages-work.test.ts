@@ -230,6 +230,7 @@ it.skipIf(process.platform === "win32")("starts a child where its parent worked,
     const open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"},...extra} as never);
     const end = async (id: string) => {
         await s.owner.call("claim",{project,id,client:s.client}); await s.owner.call("stop",{project,id,client:s.client});
+        await s.owner.call("forget",{project,id});
         await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.find(x => x.id === id)).toMatchObject({source:"external",state:"exited"}));
     };
     const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; },{timeout:10000});
