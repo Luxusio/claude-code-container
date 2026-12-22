@@ -627,3 +627,40 @@ it("tells who found out that an issue waits for something else", async () => {
     one.fields.fixVersions = ["More"];
     expect(await changes(() => w.starter.start("c1","AB-1","auto"))).toEqual([[true,true]]);
 });
+it.each([
+    ["starting",10,"waiting",20,"removed"],["started",10,"failed",20,"removed"],["started",20,"started",10,"removed"],
+    ["started",10,"started",20,"own"],["failed",20,"waiting",10,"own"],["dismissed",20,"started",10,"own"],
+] as const)("keeps one record of an issue when a connection takes over from a removed one: %s at %i, own %s at %i", async (state,at,own,ownAt,kept) => {
+    const w = world(), [before] = w.state.connections, next = {...before,baseUrl:"https://new"};
+    const base = {key:"AB-1",origin:"manual"} as const;
+    w.state.records = [
+        {...base,id:"https://new AB-1",connection:"removed",state,at,earlier:["OLD-1"],title:"removed"},
+        {...base,id:"https://old AB-1",connection:"c1",state:own,at:ownAt,title:"own"},
+    ];
+    await w.starter.move(before,next,() => { w.state.connections[0] = next; });
+    expect(w.state.records).toMatchObject([{id:"https://new AB-1",connection:"c1",title:kept,earlier:["OLD-1"]}]);
+    expect(w.state.records).toHaveLength(1);
+});
+it("lets a connection wait while an issue of a removed one is still being started", async () => {
+    const w = world(), [before] = w.state.connections, next = {...before,id:"c2",baseUrl:"https://old"}, second = {...next,baseUrl:"https://second"};
+    w.state.connections.push(second);
+    w.issue(1);
+    w.state.records = [{id:"https://second AB-1",connection:"c2",key:"AB-1",origin:"manual",state:"waiting",at:1}];
+    let open = () => undefined as void;
+    w.prepare.mockImplementationOnce(async (_id,plan,branch) => {
+        await new Promise<void>(done => { open = done; });
+        return plan.repositories.map(r => ({repository:r.repository,checkout:"app-1",branch,base:r.base}));
+    });
+    const start = w.starter.start("c1","AB-1");
+    await w.settled();
+    const commit = vi.fn(() => { w.state.connections = [next]; }), {connections} = w.state;
+    w.state.connections = [second];
+    await expect(w.starter.move(second,next,commit)).rejects.toMatchObject({code:"in-use"});
+    expect(commit).not.toHaveBeenCalled();
+    w.state.connections = connections;
+    open();
+    expect(await start).toMatchObject({state:"started"});
+    w.state.connections = [second];
+    await w.starter.move(second,next,commit);
+    expect(w.state.records).toMatchObject([{id:"https://old AB-1",connection:"c2",state:"started"}]);
+});

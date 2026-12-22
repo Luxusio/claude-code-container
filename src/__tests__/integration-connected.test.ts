@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
+import { stableUuid } from "../automation/adapters/platform.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { extensionFeature } from "../extension/presentation/feature.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
@@ -618,7 +619,7 @@ function typed(search: string) {
     const id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]}, folder = join(home,"typed");
     const source = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"${type}"},
             {key:"hook",title:"알림",type:"${type}"}];
-        const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"]}});
+        const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"],product:"TMF 1",cycle:"정기"}});
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,
             search:async s => { ${search} },get:async (s,key) => issue(key)});`;
     async function approve(w: World, type: string, version: string) {
@@ -655,6 +656,102 @@ it("passes on nothing that an extension says about an address with a login", asy
     // Without the login the user reads again what the extension says.
     await w.call("integrationConnectionSave",{id,kind,name:"One",settings:{address:"nothing"}});
     await expect(w.call("integrationConnectionTest",{id})).rejects.toThrow("Failed to parse URL");
+});
+/** Changes the stored addresses while CCC is stopped, as an earlier version kept them: two accounts at one service. */
+function storeLogins(logins: Record<string,string>) {
+    const issues = join(home,".ccc/server/integration/issues.json");
+    let records = readFileSync(issues,"utf8");
+    for (const [from,to] of Object.entries(logins)) records = records.replaceAll(from,to);
+    writeFileSync(issues,records,{mode:0o600});
+    changeConnections(all => all.forEach(c => {
+        const address = logins[c.settings.address as string];
+        delete c.shown;
+        Object.assign(c,{baseUrl:c.baseUrl.replace(c.settings.address as string,address),settings:{...c.settings,address}});
+    }));
+}
+it("names no login in the runs of a connection whose issues cannot follow, and starts none again when they do", async () => {
+    const {approve,turn,kind} = typed(`return [issue("P-9")];`), folder = join(home,".ccc/server/automation-runs");
+    const [bob,amy] = ["bob","amy"].map(user => "https://" + user + ":pa55word@api.example"), ids: string[] = [];
+    let w = await serve([]);
+    await approve(w,"text","1.0.0");
+    for (const name of ["a","b"]) {
+        const c = await w.call("integrationConnectionSave",{kind,name,settings:{address:"https://" + name + ".example"}});
+        ids.push(c.id);
+        await w.call("integrationIssueStart",{connection:c.id,key:"P-1"});
+    }
+    async function activated(name: string) {
+        const draft = {trigger:{type:"issue.assigned",settings:{connection:"b",query:"",everySeconds:30}},limit:3,
+            steps:[{id:"note",type:"transform",input:{event:"{{event.id}}"}}]};
+        const made = await w.call("automationCreate",{requestId:randomUUID(),name,project:w.project,draft});
+        await w.call("automationActivate",{rule:made.id,revision:made.revision});
+        return made.id as string;
+    }
+    const runs = async (rule: string) => (await w.call("automationRuns",{rule})).runs as {id: string; status: string}[];
+    const old = await activated("old");
+    await until(async () => (await runs(old))[0]?.status === "done","run of the earlier version");
+    const [{id:first}] = await runs(old);
+    await turn(w,false);
+    await w.stop();
+    storeLogins({"https://a.example":bob,"https://b.example":amy});
+    // The earlier version named its event after the stored address, and its run after the event.
+    const named = "issue.assigned:issue-assigned:" + kind + " " + amy + " P-9:me", before = stableUuid("run|" + old + "|" + named);
+    const text = readFileSync(join(folder,first + ".json"),"utf8").replaceAll("https://b.example",amy);
+    expect(text).toContain(named);
+    rmSync(join(folder,first + ".json"));
+    writeFileSync(join(folder,before + ".json"),text,{mode:0o600});
+
+    w = await serve([]);
+    await turn(w,true);
+    const second = async () => (await w.call("integrationState")).connections.at(-1), rounds = () => new Promise(next => setTimeout(next,500));
+    await until(async () => (await second()).problem,"the second one cannot follow");
+    const rule = await activated("new");
+    await until(async () => (await runs(rule))[0]?.status === "done","run of this version");
+    await rounds();
+    const [{id:made}] = await runs(rule);
+    const shown = [await runs(old),await runs(rule),await w.call("automationRun",{run:made}),(await w.call("automationRun",{run:before})).event];
+    expect(JSON.stringify(shown)).not.toContain("pa55word");
+    expect(readFileSync(join(folder,made + ".json"),"utf8")).not.toContain("pa55word");
+    expect((await runs(old)).map(r => r.id),"its assignment has a run already").toEqual([before]);
+
+    await w.call("integrationConnectionRemove",{id:ids[0]});
+    await until(async () => !(await second()).problem,"it follows");
+    await w.call("integrationConnectionSave",{id:ids[1],kind,name:"b",settings:{address:"https://api.example"}});
+    await rounds();
+    expect([(await runs(old)).length,(await runs(rule)).length],"under the address without the login").toEqual([1,1]);
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("lets a connection follow after the other one was removed, also when that one had started the issue", async () => {
+    const {approve,turn,kind} = typed("return [];"), ids: string[] = [];
+    const login = (user: string) => "https://" + user + ":pa55word@api.example";
+    let w = await serve([]);
+    await approve(w,"text","1.0.0");
+    for (const name of ["a","b"])
+        ids.push((await w.call("integrationConnectionSave",{kind,name,settings:{address:"https://" + name + ".example"}})).id);
+    await map(w);
+    await w.call("integrationLimitSave",{limit:2});
+    const start = (at: number, key: string) => w.call("integrationIssueStart",{connection:ids[at],key});
+    expect([(await start(0,"P-1")).state,(await start(1,"P-2")).state]).toEqual(["started","started"]);
+    expect([(await start(1,"P-1")).state,(await start(0,"P-2")).state]).toEqual(["waiting","waiting"]);
+    const [one,two] = w.sessions.map(s => s.id);
+    await turn(w,false);
+    await w.stop();
+    storeLogins({"https://a.example":login("bob"),"https://b.example":login("amy")});
+    w = await serve(w.sessions,w.starts);
+    await turn(w,true);
+    const state = () => w.call("integrationState");
+    await until(async () => (await state()).connections[1].problem,"the second one cannot follow");
+
+    await w.call("integrationConnectionRemove",{id:ids[0]});
+    // Known at once, not only at the next look.
+    expect((await state()).connections).toMatchObject([{id:ids[1],baseUrl:"https://api.example"}]);
+    expect((await state()).connections[0].problem).toBeUndefined();
+    const records = (await state()).records.map((r: any) => [r.key,r.connection,r.state,r.session]).sort();
+    expect(records).toEqual([["P-1",ids[1],"started",one],["P-2",ids[1],"started",two]]);
+    await w.call("integrationConnectionSave",{id:ids[1],kind,name:"b",settings:{address:"https://api.example"}});
+    for (const name of ["settings.json","issues.json"])
+        expect(readFileSync(join(home,".ccc/server/integration",name),"utf8"),name).not.toContain("pa55word");
+    expect(w.starts).toHaveLength(2);
+    expect(w.report.mock.calls).toEqual([]);
 });
 it("decides about the values of a connection whose issues cannot follow, says why, and lets them follow later", async () => {
     const {approve,turn,kind} = typed("return [];");

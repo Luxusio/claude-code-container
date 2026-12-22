@@ -39,9 +39,10 @@ export const createAutomationFeature: FeatureFactory = context => {
     };
     /** Latest first. A run that waited for days is recent when it ends. */
     const recent = (wanted: (run: Run) => boolean, limit: number) => runs.list().filter(wanted).reverse().sort((a,b) => (b.ended?.at ?? b.createdAt) - (a.ended?.at ?? a.createdAt)).slice(0,limit);
-    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{id:r.event.id,type:r.event.type},subject:subject(r.event),...status(r),
+    /** Without the ID of the event: its source made it, and an earlier CCC put the stored address of a service into it, also one with a login. */
+    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{type:r.event.type},subject:subject(r.event),...status(r),
         ...(r.ended ? {endedAt:r.ended.at,message:r.ended.message} : {})});
-    const full = (r: Run) => ({...brief(r),event:r.event,retried:r.retried,
+    const full = (r: Run) => ({...brief(r),event:{type:r.event.type,at:r.event.at,data:r.event.data},retried:r.retried,
         steps:r.definition.steps.flatMap(s => [{id:s.id,type:s.type,title:s.title,activity:r.activities[s.id]},
             ...Object.values(r.activities).filter(a => a.path.startsWith(s.id + "/")).map(a => ({id:a.path,type:a.operation,title:undefined,activity:a}))])});
 

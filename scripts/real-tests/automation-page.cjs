@@ -261,7 +261,7 @@ export function activate(context) {
         await tab("실행 기록"); await page.locator(".auto-runs button").first().waitFor();
         await shot("runs-" + width); await fits("runs at " + width);
         await page.locator(".auto-runs button").last().click();
-        await page.getByText("이벤트 내용과 ID").waitFor();
+        await page.getByText("이벤트 내용과 실행 ID").waitFor();
         await shot("run-" + width); await fits("run at " + width);
     }
     assert(await toList.isVisible());

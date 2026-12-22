@@ -328,10 +328,25 @@ export function createStarter(ports: StartPorts) {
     const exists = (connection: string) => { try { return !!trackers.connection(connection); } catch { return false; } };
     /** After a change of the address the records belong to the same issues. Those of a removed connection go to one with the same address. */
     function align(connection: Connection) {
-        const all = records.read(), ids = new Set(all.map(r => r.id));
-        const moved = all.filter(r => r.connection === connection.id && !ids.has(issueId(connection,r.key)));
-        const orphans = all.filter(r => r.connection !== connection.id && r.id === issueId(connection,r.key) && !flights.has(r.id) && !exists(r.connection));
-        write([...moved.map(r => ({...r,id:issueId(connection,r.key)})),...orphans.map(r => ({...r,connection:connection.id}))],moved.map(r => r.id));
+        const all = records.read(), known = new Map(all.map(r => [r.id,r])), idOf = (r: IssueRecord) => issueId(connection,r.key);
+        const isFree = (r: IssueRecord) => r.connection !== connection.id && !flights.has(r.id) && !exists(r.connection);
+        const next = new Map(all.filter(r => r.id === idOf(r) && isFree(r)).map(r => [r.id,{...r,connection:connection.id}]));
+        const moved = all.filter(r => {
+            const there = known.get(idOf(r));
+            return r.connection === connection.id && (!there || isFree(there));
+        });
+        for (const r of moved) {
+            const id = idOf(r), other = next.get(id);
+            next.set(id,{...(other ? leading(r,other) : r),id});
+        }
+        write([...next.values()],moved.map(r => r.id));
+    }
+    /** Two records of one issue become one. Work that began counts more than a wish, and of two that began the later one. */
+    function leading(own: IssueRecord, orphan: IssueRecord): IssueRecord {
+        const began = ({state}: IssueRecord) => state === "started" || state === "starting";
+        const isOrphan = began(orphan) && (!began(own) || orphan.at > own.at);
+        const earlier = [...new Set([...own.earlier ?? [],...orphan.earlier ?? []])];
+        return {...(isOrphan ? orphan : own),...(earlier.length ? {earlier} : {})};
     }
     /** Takes back what only an automation wants. It may ask for it again, a watch does not. */
     async function withdraw(id: string) {
@@ -418,9 +433,10 @@ export function createStarter(ports: StartPorts) {
             const service = ({kind}: Connection) => kind === "jira-cloud" || kind === "jira-server" ? "jira" : kind;
             if (own.length && service(before) !== service(next))
                 throw new IntegrationError("invalid","이슈 기록이 있는 연결은 다른 서비스로 바꿀 수 없습니다. 연결을 새로 추가하세요.");
-            if (own.some(r => flights.has(r.id))) throw new IntegrationError("in-use","이슈를 시작하고 있습니다. 잠시 뒤 다시 저장하세요.");
-            const taken = new Set(own.map(r => issueId(next,r.key)));
-            if (all.some(r => r.connection !== next.id && taken.has(r.id))) throw new IntegrationError("invalid","이 주소의 같은 이슈를 다른 연결에서 이미 시작했습니다. 그 연결을 사용하세요.");
+            const taken = new Set(own.map(r => issueId(next,r.key))), others = all.filter(r => r.connection !== next.id && taken.has(r.id));
+            if ([...own,...others].some(r => flights.has(r.id))) throw new IntegrationError("in-use","이슈를 시작하고 있습니다. 잠시 뒤 다시 저장하세요.");
+            // The records of a removed connection go on here.
+            if (others.some(r => exists(r.connection))) throw new IntegrationError("invalid","이 주소의 같은 이슈를 다른 연결에서 이미 시작했습니다. 그 연결을 사용하세요.");
             commit();
             align(next);
         }),

@@ -119,7 +119,7 @@ sandbox(async t => {
             await rule("첫째");
             await tab("실행 기록");
             await runs.first().click();
-            await main.getByText("이벤트 내용과 ID").waitFor();
+            await main.getByText("이벤트 내용과 실행 ID").waitFor();
             await tab("실행 기록");
             await runs.first().waitFor();
         },
@@ -579,7 +579,7 @@ sandbox(async t => {
             await dialog.waitFor({state:"detached"});
             await typeExample();
             await press("실행 보기");
-            await main.getByText("이벤트 내용과 ID").waitFor();
+            await main.getByText("이벤트 내용과 실행 ID").waitFor();
         },
         "the question names every output format that gets lost": async () => {
             const code = "export default async function () { return {}; }";

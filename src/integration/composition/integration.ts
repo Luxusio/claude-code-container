@@ -12,7 +12,7 @@ import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
 import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueId, issueKey, repairOf, repositoryAt,
-    sameHost, sameRepository, serviceNameIn, settingsThen, type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession,
+    sameHost, sameRepository, serviceName, serviceNameIn, settingsThen, type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession,
     type Mapping, type NewMergeRequest, type Past, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
@@ -450,11 +450,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return found;
         }));
 
+    /** An address that must not be kept is not written into a new event either, so its runs and rules never get it. */
+    function eventId(c: Connection, me: string | undefined, issue: Issue) {
+        return assignmentId(c.moving?.closed ? {...c,baseUrl:digest(serviceName(c)),service:undefined} : c,issue,me);
+    }
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
         creation,beforeLook,
         config:() => settings.read(),pageId,
-        eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
+        eventId,
         /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides.
          *  The extension of today tells which earlier settings meant the same service. */
         earlierEvents(c: Connection, me: string | undefined, issue: Issue) {
@@ -463,26 +467,28 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const today = (id: string, values: Connection["settings"]) => issueId({id,kind:c.kind,...leadOf(kind,values)},issue.key);
             const wanted = today(c.id,c.settings);
             const same = (at: Connection, past: Past) => today(at.id,settingsThen(at,past,c)) === wanted;
-            const then = (at: Connection, {baseUrl,service}: Past) => assignmentId({...at,kind:c.kind,baseUrl,service},issue,me);
-            const isHash = (id: string, {name}: Past) => {
+            const then = (at: Connection, {baseUrl,service,name}: Past) => assignmentId({...at,kind:c.kind,baseUrl:name ?? baseUrl,service},issue,me);
+            /** The ID holds either the hash or, from an earlier CCC, what the hash was made of. */
+            const isNamed = (id: string, name: string) => {
                 const told = serviceNameIn(id,c.kind,issue,me);
-                return told !== undefined && digest(told) === name;
+                return told !== undefined && (told === name || digest(told) === name);
             };
+            const wasAt = (at: Connection, past: Past, id: string) => isNamed(id,past.name ?? digest(serviceName(past) || at.id));
             const ofKind = (at: Connection) => (at.past ?? []).filter(p => p.kind === c.kind);
             const meant = ofKind(c).filter(p => same(c,p)), hashed = meant.filter(p => p.name !== undefined);
-            const ids = new Set(meant.filter(p => p.name === undefined).map(p => then(c,p)));
-            ids.delete(assignmentId(c,issue,me));
+            const ids = new Set([...meant.map(p => then(c,p)),assignmentId(c,issue,me)]);
+            ids.delete(eventId(c,me,issue));
             if (!ids.size && !hashed.length) return undefined;
             /** An issue of another service may have had that ID as well. The connection of the run decides. */
             const sameService = (id: string, data: unknown) => {
                 const from = (data as {connection?: unknown} | null)?.connection, at = settings.read().connections.find(x => x.id === from);
                 const present: Past[] = at?.kind === c.kind ? [{kind:at.kind,baseUrl:at.baseUrl,service:at.service,settings:{}}] : [];
-                const possible = at ? [...ofKind(at),...present].filter(p => p.name === undefined ? then(at,p) === id : isHash(id,p)) : [];
+                const possible = at ? [...ofKind(at),...present].filter(p => wasAt(at,p,id)) : [];
                 // Nobody knows what a removed connection led to. Work that is done twice would be worse.
                 return !at || !possible.length || possible.some(p => same(at,p));
             };
             return {ids:[...ids],same:sameService,
-                ...(hashed.length ? {was:(id: string, data: unknown) => hashed.some(p => isHash(id,p)) && sameService(id,data)} : {})};
+                ...(hashed.length ? {was:(id: string, data: unknown) => hashed.some(p => isNamed(id,p.name!)) && sameService(id,data)} : {})};
         },
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
@@ -541,6 +547,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             contributed();
             await starter.forget(id);
             await starter.adopt(settings.read().connections);
+            // It may have been the one that held up another connection.
+            await refreshLeads();
             changed();
         },
         /** `address` and `place`: what the user saw next to the token field. Another page may have changed it since. */
