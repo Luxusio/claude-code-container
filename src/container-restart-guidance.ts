@@ -14,6 +14,10 @@ export class ContainerRestartRequiredError extends Error {
     }
 }
 
+/** Containers get the host's Docker socket only if the user asks for it. It gives full control over the host.
+ *  Without this setting no new work starts in a container that has it. */
+export const hostSocketAllowed = () => process.env.CCC_DOCKER_SOCKET === "1";
+
 /** Expected refusal: every container of a version before CCC_DOCKER_SOCKET has this access. */
 export class ContainerSocketAccessError extends Error {
     constructor(
@@ -70,7 +74,8 @@ export function formatContainerStartupError(error: unknown, debug = false, platf
             + `Then run in ${formatContainerLifecycleCommandHint({
                 workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
             }, platform)}\n`
-            + "Then retry your original command. To keep this container and its access for trusted work, set CCC_DOCKER_SOCKET=1.";
+            + "Then retry your original command. To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead. Copy the files first "
+            + "in that case too: CCC recreates a container made with another image or other settings without asking, at the latest after it stopped.";
     }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
     return `[ccc] Container restart required: ${error.reason}.\n`

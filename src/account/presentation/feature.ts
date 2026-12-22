@@ -49,12 +49,14 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
     let stop: (() => void) | undefined, retry: NodeJS.Timeout | undefined;
     /** A renewal can outlive the server that started it. Its login is put back as soon as it is over. */
     function settle() {
+        clearTimeout(retry);
         if (!accounts.settle().length) return;
-        retry = setTimeout(() => {
-            try { settle(); }
-            catch (error) { context.report(error); }
-        },again);
+        retry = setTimeout(settleLater,again);
         retry.unref();
+    }
+    function settleLater() {
+        try { settle(); }
+        catch (error) { context.report(error); }
     }
     return {async start() {
         stop = context.events.subscribe(({type,session,data}) => { if (type === "session.ended" && session && data?.known === true) accounts.ended(session); });
@@ -75,6 +77,8 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
         accountApply:action(z.strictObject({requestId:z.uuid(),stamp:z.string().length(64),change}),input =>
             context.operations.run(input.requestId,"account:" + JSON.stringify([input.change,input.stamp]),async () => {
                 await accounts.apply(input.change,input.stamp);
+                // The change is saved. A login that could not go back does not make it fail.
+                settleLater();
                 return {applied:true};
             },nobodyCanTell)),
     }};

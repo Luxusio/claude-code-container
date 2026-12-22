@@ -40,4 +40,6 @@ export interface TerminalHost {
     timeout(wake: () => void, milliseconds: number): () => void;
     /** Session metadata changed and should be journaled. */
     changed(): void;
+    /** Start requests whose session was removed. Outlives the owner. */
+    requests: {has(id: string): boolean; add(id: string): void};
 }

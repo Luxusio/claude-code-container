@@ -1,16 +1,23 @@
-import { createAttention } from "./attention";
+import { attend } from "./attend";
+import { createChange } from "./change";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, setBuild } from "./errors";
-import { button, notice, toast } from "../ui";
+// One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
+import "../ui/atoms/atoms.css";
+import "../ui/molecules/molecules.css";
+import { button } from "../ui/atoms/button";
+import { notice } from "../ui/molecules/notice";
+import { toast } from "../ui/molecules/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
 import { runtimes, sessionState } from "./labels";
-import { ask, load, loadQuestions, setPage } from "./page";
+import { load, setPage } from "./page";
 import { panels } from "./panels";
+import { confirm } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
@@ -45,6 +52,7 @@ alert.setAttribute("role","alert");
 let quiet = 0;
 const app: App = {
     request:connection.request,
+    change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
         if (panel === "settings" || isPage(panel) || isSetting(panel)) {
@@ -61,15 +69,15 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,{again,check,about} = {}) {
-        const shown = explain(error,about);
+    failed(error,{again,check,about,why,scope} = {}) {
+        const shown = explain(error,about,why);
         if (!shown) return;
         const {next} = shown;
         // The same failure does not pile up.
         const close: () => void = toast(notice(shown,{
             again:again && (() => { close(); return again(); }),
             check:check && (() => { close(); return check(); }),
-            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope ?? scope); }},
         }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
         closeLast = close;
     },
@@ -79,14 +87,20 @@ const app: App = {
         const target = kind === "error" ? alert : message;
         setText(target,text);
         if (kind === "error") alert.hidden = false;
-        quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
+        const time = kind === "error" ? 12000 : 6000;
+        const fade = () => {
+            // Nobody has seen it yet.
+            if (document.hidden) return void (quiet = window.setTimeout(fade,time));
+            setText(target,"");
+            alert.hidden = true;
+        };
+        quiet = window.setTimeout(fade,time);
     },
-    confirm(question) {
-        const back = document.activeElement;
-        return ask(m => m.confirm({...question,back}));
-    },
+    confirm:question => confirm({...question,back:document.activeElement}),
     sessionName:(project,session) => store.session(project,session)?.title,
 };
+const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
+    tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.failed(error);
@@ -109,14 +123,14 @@ const newSession = (project: string, like?: Session, back?: Element | null) => c
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
-const attend = createAttention(app,store);
+const setTitle = attend(app,store,sidebar.account);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 async function loadExternal() {
-    external = await load(() => import("./extensions")).then(m => m.extensionPanels(app));
+    external = await load(() => import("./screen")).then(m => m.extensionPanels(app));
     toolbar?.extensions(external);
     dock?.setEntries([...tools,...external]);
 }
@@ -208,7 +222,7 @@ function draw() {
     const heading = pageName ?? sessionName ?? project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    attend("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
+    setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
@@ -259,7 +273,6 @@ connection.onChange(({online,replaced,outdated,missing}) => {
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;
-    void loadQuestions().catch(() => undefined); // the first question tries again
     if (!dock) draw(); // it could not be loaded without the server
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");

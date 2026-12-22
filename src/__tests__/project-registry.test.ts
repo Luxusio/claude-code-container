@@ -53,6 +53,42 @@ it("follows a moved folder and never mistakes a new one for it", () => {
     expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
 });
 
+it("keeps the earlier paths of a connected folder, and only while it is the same folder", () => {
+    const projects = nativeProjects(), {project,checkout} = projects.open(folder("main")), at = (name: string) => join(home,name);
+    const {id} = projects.connect(project.id,folder("one")).checkouts[1];
+    const earlier = () => nativeProjects().located([])[0].checkouts.find(c => c.id === id)!.earlier;
+    const move = (from: string, to: string) => { renameSync(at(from),at(to)); projects.connect(project.id,at(to)); };
+    expect(earlier()).toEqual([]);
+    move("one","two");
+    move("two","three");
+    expect(earlier()).toEqual([at("one"),at("two")]);
+    projects.connect(project.id,at("three"));
+    expect(earlier()).toEqual([at("one"),at("two")]);
+    move("three","one");
+    expect(earlier()).toEqual([at("two"),at("three")]);
+    projects.relink(project.id,id,folder("another"));
+    expect(earlier()).toEqual([]);
+    expect(projects.located([])[0].checkouts[0]).toMatchObject({id:checkout.id,earlier:[]});
+});
+
+it("ends the connection of a deleted folder only if it still leads there", () => {
+    const projects = nativeProjects(), {project,checkout} = projects.open(folder("main"));
+    const {id} = projects.connect(project.id,folder("one")).checkouts[1];
+    const identityOf = (id: string) => projects.located([])[0].checkouts.find(c => c.id === id)!.identity;
+    const before = identityOf(id), connected = () => projects.list()[0].checkouts.map(c => c.id);
+    projects.relink(project.id,id,folder("another"));
+    expect(projects.release(project.id,id,before)).toBe("changed");
+    expect(connected()).toEqual([checkout.id,id]);
+    // The same folder at another path is still the one that was deleted.
+    const now = identityOf(id);
+    renameSync(join(home,"another"),join(home,"moved"));
+    projects.connect(project.id,join(home,"moved"));
+    expect(projects.release(project.id,id,now)).toBe("done");
+    expect(projects.release(project.id,id,now)).toBe("changed");
+    expect(projects.release(project.id,checkout.id,identityOf(checkout.id))).toBe("last");
+    expect(connected()).toEqual([checkout.id]);
+});
+
 it("keeps two projects apart when their folders are exchanged", () => {
     const projects = nativeProjects();
     const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;

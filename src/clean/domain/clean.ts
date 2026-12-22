@@ -24,6 +24,9 @@ export interface CleanMutationResult {
     ok: boolean;
 }
 
+/** Work of sessions that only this container had. `left`: some is still in it. */
+export type CleanRescueResult = { kind: "saved" } | { kind: "left"; reason: string };
+
 export type CleanInventoryResult<T> =
     | { kind: "observed"; items: T[] }
     | { kind: "unavailable" };
@@ -35,6 +38,7 @@ export type CleanProgress =
     | { kind: "image-selected"; repository: string; id: string; size: string }
     | { kind: "volume-selected"; name: string }
     | { kind: "container-claimed"; name: string; claimCount: number }
+    | { kind: "container-kept"; name: string; reason: string }
     | { kind: "stopping-container" | "removing-container"; name: string }
     | { kind: "removing-image"; repository: string; id: string }
     | { kind: "removing-volume"; name: string }

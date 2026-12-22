@@ -17,7 +17,7 @@ export interface Taken {
     /** See `Fate`. Missing: the same as `never`. */
     gone?(): void;
 }
-export interface Handover {
+interface Handover {
     id: string;
     open(): Promise<TerminalSummary>;
     /** Whether it may have been opened although `open` failed like this. */

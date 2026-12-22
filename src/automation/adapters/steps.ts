@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/extension-sdk";
+import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
 import { isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -16,7 +17,9 @@ interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; promp
 /** A step of CCC itself also knows the session it waited for, and can say that it waits for a container or a job. */
 type OwnStep = Omit<AutomationStep,"execute" | "reconcile" | "cancel"> & Pick<Operation,"execute" | "reconcile" | "cancel">;
 type Waiting = Extract<StepOutcome,{wait: unknown}>;
-const places = {checkout:folder,checkouts:{type:"array",title:"함께 쓸 폴더",description:"local에서만 쓸 수 있습니다.",items:folder,maxItems:63}};
+const environment = {type:"string",title:"실행 환경",enum:["local","docker"],
+    description:"이 컴퓨터를 고르면 사용자 권한 전체로 실행됩니다. CCC가 파일, 로그인, 네트워크 접근을 제한할 수 없습니다."};
+const places = {checkout:folder,checkouts:{type:"array",title:"함께 쓸 폴더",description:"이 컴퓨터에서 실행할 때만 쓸 수 있습니다.",items:folder,maxItems:63}};
 /** Text of a model that fits into a text of a later step, see `insert` in the templates. The last part says what came out. */
 const longestAnswer = 20000, controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const projectOf = (context: Pick<StepContext,"project">) => {
@@ -48,6 +51,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         busy:"작업 폴더의 Docker 컨테이너를 준비하거나 바꾸는 중입니다. 끝나면 이어서 진행합니다.",
         unavailable:"Docker가 응답하지 않습니다. Docker를 켜면 이어서 진행합니다.",
         unverified:"작업 폴더의 Docker 컨테이너를 확인하지 못했습니다. 실행 환경 화면에서 확인하세요.",
+        "replace-needed":refusal("replace-needed")!.text + " 교체하면 이어서 진행합니다.",
         "profile-missing":"기본으로 저장한 프로필이 없습니다. 실행 환경 화면에서 다시 고르세요.",
     };
     const goesOn = " 해결되면 이어서 진행합니다.";
@@ -55,8 +59,9 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         question:containers[reason] ?? (reason.startsWith("engine-") ? (refusal(reason) ?? refusal("engine-unavailable")!).text + goesOn : containers.none),
         // The event tells what CCC did. A container or Docker can also be started elsewhere.
         until:now() + 300000});
-    const account = (runtime: string, reason: string, retryAt: unknown) => limited({cause:reason === "limit" ? "account" : "login",key:"account:" + runtime,
-        question:refusal("account-" + reason)!.text,...(typeof retryAt === "number" ? {until:retryAt} : {})});
+    const account = (runtime: string, blocked: Blocked) => limited({cause:blocked.reason === "limit" ? "account" : "login",account:blocked.reason,
+        key:"account:" + runtime,question:blockedText(blocked,"이 단계의 프로필에 연결된 계정") + goesOn,
+        ...(blocked.retryAt === undefined ? {} : {until:blocked.retryAt})});
     /** In Docker the saved choice of the user counts, like in the page. */
     function placed<T extends Start>(project: string, input: T): T {
         if (input.environment === "local" || input.profile) return input;
@@ -70,19 +75,19 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (at && !at.ready) return container(project,at.code ?? at.reason);
         if (!isProvider(runtime) || !services.accounts) return undefined;
         const room = await services.accounts.capacity(profile,runtime);
-        if (!room.available) return account(runtime,room.reason,room.retryAt);
+        if (!room.available) return account(runtime,room);
         // A start with a chosen account goes ahead without room, because a user may know better. A rule does not.
         const usage = chosen === undefined ? undefined : await services.accounts.usageOf?.(chosen);
         // An older answer counts only until the reset that it names.
         const full = usage && exhausted(usage.state === "ready" ? usage.windows : usage.windows.filter(w => w.reset !== undefined),now());
-        return full && account(runtime,"limit",full.until);
+        return full && account(runtime,{reason:"limit",...(full.until === undefined ? {} : {retryAt:full.until})});
     }
     /** The same for a refused start. `freed`: the event after which there may be room again. */
     function refused(project: string, runtime: string, freed: string, error: unknown): Waiting {
-        const {code = "",details} = error as {code?: string; details?: {retryAt?: unknown}}, known = refusal(code);
+        const {code = "",details} = error as {code?: string; details?: unknown}, known = refusal(code), blocked = blockedBy(code,details);
         // The input belongs to the version of the rule, so waiting would not change it.
         if (!known || known.means === "final") throw error;
-        if (known.about === "account") return account(runtime,code.slice("account-".length),details?.retryAt);
+        if (blocked) return account(runtime,blocked);
         if (known.about === "container") return container(project,code === "environment-not-ready" ? "none" : code);
         return limited({key:freed + ":" + project,question:known.text + goesOn,until:now() + retryPause(known)});
     }
@@ -94,7 +99,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const start: OwnStep = {
         id:"session.start",title:"터미널 세션 열기",effect:"write",
         input:{type:"object",description:"사용자가 이어서 쓸 터미널을 엽니다. 연 뒤 바로 다음 단계로 가고, 에이전트의 답변은 다음 단계로 넘어가지 않습니다. 답변이 필요하면 '에이전트에게 작업 맡기기'를 쓰세요.",additionalProperties:false,required:["runtime","environment"],properties:{
-            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment:{type:"string",title:"실행 환경",enum:["local","docker"]},
+            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment,
             prompt:{type:"string",title:"첫 메시지",description:"Claude와 Codex만 받습니다.",maxLength:32768,"x-ccc-fixed-start":true},...places,profile:{type:"string",title:"프로필",maxLength:64,"x-ccc-choices":"profiles"}}},
         output:{type:"object",properties:{session:uuid,project:uuid,checkout:{type:"string"},runtime:{type:"string"}}},
         async preview(value,context) {
@@ -123,8 +128,9 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     };
     const checked = (value: unknown) => {
         const input = value as Job;
-        if (input.environment === "local" && (input.profile || input.account)) throw new ServerError("invalid","프로필과 계정은 docker에서만 고를 수 있습니다. local은 이 컴퓨터의 로그인을 씁니다.");
-        if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 local에서만 쓸 수 있습니다.");
+        if (input.environment === "local" && (input.profile || input.account))
+            throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
+        if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
         return input;
     };
     /** Where a job is now. It is asked for by its session, so it works in every later server too. */
@@ -152,9 +158,9 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const delegate: OwnStep = {
         id:"session.delegate",title:"에이전트에게 작업 맡기기",effect:"write",
         input:{type:"object",description:"터미널 없이 작업 하나를 맡기고, 끝나면 마지막 답변을 다음 단계로 넘깁니다. 도중에 사용자가 대화할 수 없습니다. 직접 이어서 쓰려면 '터미널 세션 열기'를 쓰세요.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
-            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment:{type:"string",title:"실행 환경",enum:["local","docker"]},
+            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment,
             prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true},...places,
-            profile:{type:"string",title:"프로필",description:"docker에서만 고를 수 있습니다.",maxLength:64,"x-ccc-choices":"profiles"},account:{...uuid,title:"계정",description:"docker에서만 고를 수 있습니다. 비워 두면 프로필의 계정 가운데 하나를 씁니다.","x-ccc-choices":"accounts"},
+            profile:{type:"string",title:"프로필",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다.",maxLength:64,"x-ccc-choices":"profiles"},account:{...uuid,title:"계정",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 비워 두면 프로필의 계정 가운데 하나를 씁니다.","x-ccc-choices":"accounts"},
             minutes:{type:"integer",title:"최대 시간(분)",description:"지나면 작업을 끝내고 이 단계를 실패로 표시합니다. 비워 두면 끝날 때까지 기다립니다.",minimum:1,maximum:10080}}},
         output:{type:"object",properties:{answer:{type:"string",title:"답변 (에이전트가 쓴 글, 확인되지 않음)"},session:{...uuid,title:"세션"},project:{...uuid,title:"프로젝트"},checkout:{type:"string",title:"작업 폴더"},runtime:{type:"string",title:"도구"},
             shortened:{type:"boolean",title:"답변의 앞부분이 잘림"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
@@ -191,7 +197,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const wait: OwnStep = {
         id:"session.wait",title:"세션을 기다리기",effect:"read",
         input:{type:"object",additionalProperties:false,required:["session"],properties:{session:{...uuid,title:"세션"},
-            until:{type:"string",title:"기다릴 때",description:"ended: 세션이 끝날 때까지. completed: 작업을 완료로 표시할 때까지. 그 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
+            until:{type:"string",title:"기다릴 때",description:"작업을 완료로 표시하기 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
         output:{type:"object",properties:{session:uuid,state:{type:"string"},exitCode:{type:"integer"}}},
         async execute(value,context) {
             const {session,until} = value as {session: string; until?: "ended" | "completed"};
@@ -208,13 +214,13 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const prepare: OwnStep = {
         id:"repository.prepare",title:"작업 사본 준비",effect:"write",
         input:{type:"object",additionalProperties:false,required:["repositories"],properties:{repositories:{type:"array",title:"저장소",minItems:1,maxItems:50,items:{type:"object",additionalProperties:false,
-            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250}}}}}},
+            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250}}}}}},
         output:{type:"object",properties:{folders:{type:"array",title:"작업 폴더 ID",items:uuid},checkouts:{type:"array",items:{type:"object",properties:{repository:{type:"string"},checkout:uuid,path:{type:"string"},branch:{type:"string"},base:{type:"string"}}}}}},
         async preview(value,context) {
             const known = repositories().list(projectOf(context)), {repositories:wanted} = value as {repositories: {repository: string; mode: string; base?: string; branch?: string}[]};
             const missing = wanted.find(w => !known.some(k => k.id === w.repository));
             if (missing) throw new ServerError("invalid","프로젝트에 없는 저장소입니다: " + missing.repository.slice(0,100));
-            if (wanted.some(w => w.mode === "shared" && (w.base || w.branch))) throw new ServerError("invalid","기준 브랜치와 새 브랜치는 fork에서만 정할 수 있습니다.");
+            if (wanted.some(w => w.mode === "shared" && (w.base || w.branch))) throw new ServerError("invalid","기준 브랜치와 새 브랜치는 새 작업 사본을 만들 때만 정할 수 있습니다.");
             return {repositories:wanted.map(w => ({...w,name:known.find(k => k.id === w.repository)!.name}))};
         },
         async execute(value,context) {

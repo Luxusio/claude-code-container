@@ -5,12 +5,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
+import { containerChanges } from "../../container/adapters/container-changes.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
 import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
 import { sessionClaimPrefix } from "../../session/domain/session-claims.js";
+import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { getProjectId } from "../../utils.js";
 import { changedFiles, type Claim, type EngineProblem, type Files, type Observation } from "../domain/environment.js";
 
@@ -26,6 +28,8 @@ export const containerPrefix = (root: string, profile: string) => sessionClaimPr
 
 const inspected = z.object({Id:z.string(),State:z.object({Running:z.boolean()}),Config:z.object({Labels:z.record(z.string(),z.string()).nullish()}),
     Mounts:z.array(z.object({Destination:z.string()})).nullish()});
+type Inspected = z.infer<typeof inspected>;
+const holdsSocket = ({Mounts}: Inspected) => (Mounts ?? []).some(m => m.Destination === "/var/run/docker.sock" || m.Destination === "/run/docker.sock");
 /** Whether the engine knows a container with this full ID or name. Undefined: it did not answer. */
 function listed(id: string): boolean | undefined {
     const result = runtimeSpawnSync(["container","ls","--all","--no-trunc","--format","{{.ID}} {{.Names}}"],
@@ -46,17 +50,34 @@ export function containerRunning(id: string): boolean | undefined {
     return details === null ? false : details?.State.Running;
 }
 
+/** Whether processes in this container can control the Docker of this computer. Null and undefined: see `inspect`. */
+export function controlsDocker(id: string): boolean | null | undefined {
+    const details = inspect(id);
+    return details && holdsSocket(details);
+}
+
+/** `unread`: its owner should have a name, but that cannot be read. */
+interface ReadClaim extends Claim { unread?: true }
 /** Who holds this container, from the claims every ccc command writes. Changes none of them. */
-export function readClaim(prefix: string, name: string): Claim {
+export function readClaim(prefix: string, name: string): ReadClaim {
     const session = name.slice(prefix.length + 2,-".lock".length);
-    const claim: Claim = {key:claimKey(name),...(z.uuid().safeParse(session).success ? {session} : {})};
+    const claim: ReadClaim = {key:claimKey(name),...(z.uuid().safeParse(session).success ? {session} : {})};
     try {
         const receipt = captureNativeSessionOwnership(join(locksDir(),name));
         claim.pid = receipt.ownerPid;
-        const tool = createNativeSessionClaimObservationStore().read(receipt,{prefix})?.observation.binding.toolName;
+        const found = createNativeSessionClaimObservationStore().read(receipt,{prefix});
+        const tool = found?.observation.binding.toolName;
         if (tool) claim.tool = tool;
-    } catch { /* Still a claim, only its owner is unknown. */ }
+        // Only a monitored claim has a file beside it that names the tool. That of a shell of the page has none.
+        const {ownershipKind} = sessionLockOwner(Buffer.from(receipt.bytes,"base64").toString("utf8")) ?? {};
+        if (!found && ownershipKind === "monitored") claim.unread = true;
+    } catch { claim.unread = true; }
     return claim;
+}
+/** Whether the page keeps the container. Undefined: a claim that cannot be read may be the one that does. */
+function isKept(claims: ReadClaim[]) {
+    if (claims.some(c => c.tool === keeper)) return true;
+    return claims.some(c => c.unread) ? undefined : false;
 }
 
 /** The container of a folder that is gone or no longer connected. Only the labels CCC gave it can still prove whose it is. */
@@ -84,26 +105,26 @@ export function observeContainer(root: string, profile: string, left = false): O
     const prefix = containerPrefix(root,profile);
     const all = observeActiveSessionsForContainer(prefix).map(name => readClaim(prefix,name));
     const claims = all.filter(c => !internal(c.tool));
+    const kept = isKept(all);
     try {
-        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims};
-        if (!isDockerRunning()) return {state:"unavailable",reason:dockerProblem(),claims};
-    } catch { return {state:"unavailable",reason:engineProblem(),claims}; }
-    const kept = all.some(c => c.tool === keeper);
+        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims,kept};
+        if (!isDockerRunning()) return {state:"unavailable",reason:dockerProblem(),claims,kept};
+    } catch { return {state:"unavailable",reason:engineProblem(),claims,kept}; }
     if (left) {
         const found = leftContainer(root,profile);
-        if (found === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims};
+        if (found === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
         return found ? {state:found.running ? "running" : "stopped",id:found.containerId,claims,kept} : {state:"none",claims};
     }
     const found = inspectSessionContainerOwnership(root,normalizeProfile(profile));
-    if (!found.known) return {state:"unverified",reason:found.reason,claims};
+    if (!found.known) return {state:"unverified",reason:found.reason,claims,kept};
     if (!found.containerId) return {state:"none",claims};
     const details = inspect(found.containerId);
-    if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims};
+    if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
     const base = details.Config.Labels?.["ccc.identity.base"], current = getCurrentImageId();
     return {state:found.running ? "running" : "stopped",id:found.containerId,claims,
         // Without the current image nobody can tell. The next preparation fetches it.
         ...(current ? {outdated:base !== current} : {}),
-        socket:(details.Mounts ?? []).some(m => m.Destination === "/var/run/docker.sock" || m.Destination === "/run/docker.sock"),
+        socket:holdsSocket(details),
         kept};
 }
 
@@ -116,9 +137,9 @@ function ownGitConfig(id: string) {
 }
 export function containerFiles(id: string): Files | null {
     const details = inspect(id);
-    const result = runtimeSpawnSync(["diff",id],{encoding:"utf8",timeout:60000,killSignal:"SIGKILL",maxBuffer:64 * 1024 * 1024});
-    if (!details || result.error || result.status !== 0) return null;
+    const changes = containerChanges(runtimeSpawnSync,id);
+    if (!details || changes === undefined) return null;
     // CCC writes this file again only if the computer has one to copy. Otherwise settings made in the container are lost with it.
     const copied = existsSync(join(homedir(),".gitconfig")) || ownGitConfig(id) ? [gitConfig] : [];
-    return changedFiles(result.stdout,(details.Mounts ?? []).map(m => m.Destination),copied);
+    return changedFiles(changes,(details.Mounts ?? []).map(m => m.Destination),copied);
 }

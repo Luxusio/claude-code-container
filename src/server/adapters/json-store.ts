@@ -21,7 +21,7 @@ export function featureDirectory(name: string) {
     return directory;
 }
 
-export interface JsonStoreOptions<T> {
+interface JsonStoreOptions<T> {
     /** Use `<feature>/<name>.json`. */
     file: string;
     version: number;
@@ -58,6 +58,7 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         return parsed.data;
     }
     return {
+        path,
         read,
         update<R>(change: (content: T) => R): R {
             const file = path();
@@ -74,4 +75,3 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         },
     };
 }
-export type JsonStore<T> = ReturnType<typeof jsonStore<T>>;

@@ -1,4 +1,6 @@
-import { active, affected, record, unseen, usualChoice, type Action, type Observation, type Operation, type Place, type Saved, type Wish } from "../domain/environment.js";
+import { active, affected, mayRun, record, unseen, usualChoice } from "../domain/environment.js";
+import type { Action, Observation, Operation, Place, Saved, Wish } from "../domain/environment.js";
+import type { FolderIdentity } from "../../project/domain/index.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -25,6 +27,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
         reading.set(at.container,running);
         return running;
     }
+    /** Undefined if the look itself failed. */
+    const attempted = <T>(look: Promise<T>) => look.catch((error): undefined => { ports.report(error); });
     const latest = (container: string) => ports.operations.read().find(o => o.container === container);
     function shown(operation?: Operation) {
         if (!operation) return null;
@@ -65,8 +69,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
     /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
         const roots = ports.roots();
-        return ports.operations.read().flatMap(({project,checkout,profile,root,container}) =>
-            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,container,left:true}]);
+        return ports.operations.read().flatMap(({project,checkout,profile,root,identity,container}) =>
+            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,identity,container,left:true}]);
     }
     function run(action: Action, at: Place, requestId: string, consent?: Consent) {
         const meaning = JSON.stringify(["environment",action,at.container,at.project,consent?.container ?? null,[...consent?.accepted ?? []].sort()]);
@@ -84,7 +88,9 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (known && active(known)) await settle(known.id);
             ports.operations.update(all => {
                 if (active(all.find(o => o.container === at.container))) throw ports.refuse("busy","Another operation of this container is still running.");
-                record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,root:at.root,action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
+                const {container,project,checkout,profile,root,identity} = at;
+                record(all,{id:requestId,container,project,checkout,profile,root,identity,
+                    action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
             });
             if (ending.length) ports.ending(at.project,ending);
             ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(at.left ? {left:true} : {}),...(consent ? {expected:consent.container} : {}),accepted});
@@ -102,13 +108,15 @@ export function createEnvironments(ports: EnvironmentPorts) {
             // The same refusals as for saving and starting. An answer that every start contradicts would be worthless.
             if (!list().some(e => e.id === environment) && !ports.extended(environment)) throw ports.refuse("invalid","Select a listed environment.");
             if (environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
-            const not = (reason: "busy" | "profile-missing" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
+            const not = (reason: "busy" | "profile-missing" | "replace-needed" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
             // It may have been deleted after it was saved as the default.
             if (!ports.profiles().includes(choice.profile)) return not("profile-missing");
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state,reason} = await observe(at);
+            const {state,reason,socket} = await observe(at);
+            // Every start and every preparation refuses such a container.
+            if (socket && !ports.socketAllowed()) return not("replace-needed");
             if (state === "running") return {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
@@ -152,12 +160,15 @@ export function createEnvironments(ports: EnvironmentPorts) {
         prepare: (target: Target, requestId: string) => run("prepare",place(target,true),requestId),
         stop: (target: Target, requestId: string, consent: Consent) => run("stop",place(target),requestId,consent),
         replace: (target: Target, requestId: string, consent: Consent) => run("replace",place(target),requestId,consent),
-        /** Containers of folders the page no longer shows, which would run on with nobody to end them. */
+        /** Containers of folders the page no longer shows, which would run on with nobody to end them, or of which nobody knows whether they do. */
         async left() {
             const found = [];
             for (const at of abandoned()) {
-                const now = await review(at,"stop"), {state,kept} = now.container, operation = latest(at.container);
-                if (state === "running" && (kept || !now.sessions.length)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
+                // One that cannot be looked at must not hide the others.
+                const seen = await attempted(review(at,"stop")), now = seen ?? {container:{state:"unverified" as const},sessions:[]};
+                const {state,kept} = now.container, operation = latest(at.container);
+                const staysRunning = state === "running" && (kept || !now.sessions.length);
+                if (staysRunning || mayRun(seen?.container)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
                 // Stopped, or it ends with its last session. Not asked about again.
                 else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
                     const i = all.findIndex(o => o.id === operation?.id);
@@ -171,11 +182,23 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (!at) throw ports.refuse("changed","This container is no longer listed. Check again.");
             return run("stop",at,requestId,consent);
         },
-        /** Disconnecting the folder would take its running container out of sight. */
-        async beforeDisconnect(root: string) {
-            for (const {project,checkout,container,profile} of ports.operations.read().filter(o => o.root === root)) {
-                const now = await ports.observe({project,checkout,profile,root,container,left:true});
-                if (active(latest(container)) || (now.state === "running" && now.kept)) throw ports.refuse("environment-running","Stop the container of this folder first.");
+        /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
+         *  away that was prepared there or below, also after a move or a disconnection, so the saved operations tell and not the projects. */
+        async beforeDisconnect(path: string, folderStays: boolean) {
+            const isTaken = (root: string, identity?: FolderIdentity) => {
+                if (folderStays) return root === path;
+                if (ports.inside(path,root)) return true;
+                const now = identity && ports.whereIs({path:root,identity},path);
+                return now !== undefined && ports.inside(path,now);
+            };
+            for (const {project,checkout,container,profile,root,identity} of ports.operations.read()) {
+                if (root === undefined || !isTaken(root,identity)) continue;
+                const now = await attempted(ports.observe({project,checkout,profile,root,container,left:true}));
+                const isRunning = now?.state === "running" && now.kept;
+                if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");
+                // If the folder stays, `left` lists the container. Only a folder that is deleted needs the answer.
+                if (!folderStays && mayRun(now))
+                    throw ports.refuse("environment-unknown","CCC could not find out whether the container of this folder still runs.");
             }
         },
         start() { for (const operation of ports.operations.read()) if (active(operation)) watch(operation.id); },

@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { KnownFolder } from "../../project/domain/index.js";
 import type { Origin } from "./origin.js";
 
 // "lost": the owner died and the process is gone. "unknown": it may still run,
@@ -10,6 +11,10 @@ export interface SessionReferences {
     cwdRef: string;
     /** Folder inside the checkout, if not its root. */
     folder?: string;
+    /** The directory it was started in, itself. Connections and paths can change later. Missing in sessions of an earlier version. */
+    startFolder?: KnownFolder;
+    /** The same for its further folders, one for each. Missing if it has none, and in sessions of an earlier version. */
+    otherFolders?: KnownFolder[];
     environment: string;
     profile: string;
     runtime: string;
@@ -19,8 +24,13 @@ export interface SessionReferences {
     /** The session whose conversation the user copied into this one. */
     forkOf?: string;
 }
-/** The same without what owners of earlier versions refuse. */
-export function earlierReferences({origin: _origin,forkOf: _forkOf,...refs}: SessionReferences): SessionReferences { return refs; }
+/** What owners of earlier versions refuse. */
+export type LaterReferences = Pick<SessionReferences,"origin" | "forkOf" | "startFolder" | "otherFolders">;
+/** The references without that. */
+export function earlierReferences(refs: SessionReferences): SessionReferences {
+    const {origin: _origin,forkOf: _forkOf,startFolder: _startFolder,otherFolders: _otherFolders,...known} = refs;
+    return known;
+}
 
 /** Everything the owner persists. No environment, argv, input or output. */
 export interface SessionRecord {

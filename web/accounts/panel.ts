@@ -5,14 +5,16 @@ import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table, timeText,
     type Child, type Field, type MenuItem } from "../ui";
+import type { Blocked } from "../../src/account/domain/index.js";
+import { accountProblem } from "./parts/blocked";
 import { profileName } from "./parts/profile";
 import { questions } from "./parts/question";
 import { remainingUsage, type Remaining } from "./parts/usage";
 import { effectOf, names, place, pools, renewals, type Fact, type Runtime } from "./words";
 
 interface Account {
-    id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "changed" | "login"; expired?: boolean;
-    renewalFailedAt?: number; sessions: number; limit?: {until?: number}; usage?: Remaining;
+    id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; blocked?: Blocked; expired?: boolean;
+    renewalFailedAt?: number; sessions: number; usage?: Remaining;
 }
 interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; routed: Runtime[] }
 interface Login {
@@ -76,10 +78,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function apply(change: Change, preview: Preview) {
+    async function apply(change: Change, preview: Preview, about: string) {
         try {
-            await accounts.during(() => app.request("accountApply",{change,stamp:preview.stamp,requestId:crypto.randomUUID()}));
-            app.say("적용했습니다.");
+            const requestId = crypto.randomUUID();
+            const {told} = await app.change({about,done:() => "적용했습니다.",
+                run:send => accounts.during(() => send("accountApply",{change,stamp:preview.stamp,requestId}))});
+            if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
             app.failed(error,{check:here(reload)});
@@ -98,7 +102,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         show();
         // Not awaited: the button that opened it is not busy while the user reads.
         void ask({signal,title,action,danger,body:[shown],failed:shownIn(),async submit() {
-            try { await apply(change,preview); }
+            try { await apply(change,preview,title); }
             catch (error) {
                 if (error instanceof RequestError && error.code === "changed") { preview = await look(change); show(); }
                 throw error;
@@ -122,7 +126,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             opened(set) { main = set; update(); },async submit() {
             const change = {kind:"rename",account:account.id,alias:alias.value.trim()};
             // It has no effects to agree to.
-            await apply(change,await look(change));
+            await apply(change,await look(change),account.alias + " 이름 변경");
         }});
     }
     /** Logins that a profile does not use yet. One that only its own container can renew cannot serve another profile. */
@@ -147,20 +151,26 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
     async function signIn(profile: string, runtime: Runtime) {
         const signal = question.next();
+        let at: Scope | undefined;
         try {
             const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
             if (signal.aborted) return;
             const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
             if (!project) return app.say("먼저 프로젝트를 추가하세요.");
+            at = {project:project.id,profile};
             const otherwise = runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 "
                 + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.");
             const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
                 + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + otherwise;
             if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text,signal})) return;
-            const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,
-                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
-            app.select({project:project.id,session:id});
-        } catch (error) { app.failed(error); }
+            const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,
+                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
+            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+                done:() => "프로젝트 " + project.name + "에 로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",
+                run:send => send<{id: string}>("sessionStart",params)});
+            // Who went on to something else stays there.
+            if (!told) app.select({project:project.id,session:id});
+        } catch (error) { app.failed(error,{scope:at}); }
     }
 
     function more(label: string, key: string, items: () => MenuItem[]) {
@@ -180,7 +190,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         : h("span",{class:"ui-quiet"},"사용량을 아직 확인하지 않음");
 
     function accountItem(data: List, profile: Profile, account: Account, index: number) {
-        const {failed,text} = health(account), ready = account.state === "ready", trouble = !ready || failed;
+        const {failed,text} = health(account), problem = account.blocked && accountProblem(account.blocked);
+        const there = !problem || problem.loginWorks;
         // The place where a sign-in helps, and a sign-in that already happened there.
         const signInAt = account.sources.find(source => source !== "mac");
         const fresh = data.logins.find(l => l.account === account.id && !l.connected && account.sources.includes(l.source));
@@ -189,19 +200,22 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             account.alias + "을(를) 먼저 선택");
         const release = () => review({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제","연결 해제",true);
         const key = profile.name + ":" + account.id;
-        const status = !ready ? badge(account.state === "login" ? "로그인 필요" : "다른 계정으로 바뀜","wait")
-            : failed ? badge(text,"wait") : account.limit && badge("한도 도달","wait");
-        const limit = account.limit && "자동 선택에서 제외됩니다" + (account.limit.until ? " · " + timeText(account.limit.until) + "까지" : "") + ".";
-        const origin = [ready && !failed && text,account.sources.map(place).join(", ") || "로그인 위치 없음",account.renewal && renewals[account.renewal]];
-        return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(trouble || account.limit ? "wait" : "good"),h("b",{},account.alias),
+        // A failed renewal needs a sign-in only if the login does not work any more, but the user can do it before.
+        const helps = problem?.signIn || (there && failed);
+        const status = !there ? badge(problem.badge,"wait") : failed ? badge(text,"wait") : problem && badge(problem.badge,"wait");
+        // Said once: a failed renewal is in the badge, unless a worse problem stands there.
+        const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),
+            account.renewal && renewals[account.renewal]];
+        return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(problem || failed ? "wait" : "good"),h("b",{},account.alias),
             h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label : "")),status,
             h("span",{class:"acct-grow"}),
             fresh ? button("새 로그인 사용",use,{data:{key:"use:" + key}})
-                : signInAt && trouble && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
+                : signInAt && helps && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
             more(account.alias + " 메뉴","menu:" + key,() => [...(index > 0 ? [{label:"먼저 선택",run:order}] : []),{label:"이름 변경",run:() => rename(account)},
                 {label:"연결 해제",danger:true,run:release}])),
-        limit && h("p",{class:"ui-quiet"},limit),left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
-        !signInAt && trouble && elsewhere(account.runtime));
+        problem && h("p",{class:"ui-quiet"},problem.text + (problem.loginWorks ? " 그때까지 자동 선택에서 제외됩니다." : "")),
+        left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
+        !signInAt && helps && elsewhere(account.runtime));
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
@@ -231,7 +245,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function resumeTable(resume: List["resume"]) {
         const rows = (Object.keys(names) as Runtime[]).map(runtime => {
             const r = resume[runtime];
-            return [names[runtime],r.kept === "profile" ? "프로필" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",
+            return [names[runtime],r.kept === "profile" ? "프로필" : "계정별 컨테이너 폴더",
+                r.survivesContainer ? "이어갈 수 있음" : "파일만 남고 이어갈 수 없음",
                 r.otherAccount ? "가능" : "확인되지 않음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요"];
         });
         return details("대화를 이어갈 수 있는 범위",[h("div",{class:"acct-more"},

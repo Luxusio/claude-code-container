@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { nativeGit } from "../repository/adapters/git.js";
 import { nativePlaces } from "../repository/adapters/places.js";
+import { nativeStore } from "../repository/adapters/store.js";
 import { createWorkingCopies } from "../repository/application/working-copies.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
 
-const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,projects:{list:() => []} as never,sessionsIn:async () => [],outsideUsers:async () => 0});
+const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{located:() => []} as never,
+    sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0});
 const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
 /** A repository with one more folder on the new branch `x`. */
 function second() {
@@ -33,8 +35,13 @@ it("gives permission to remove only for what the user saw", async () => {
     expect(code(common,await folders.look(copy,options),{head,contents:seen.contents})).toBe("dirty");
     rmSync(join(copy,"new.txt"));
 
-    const {removal} = folders.clear(common,await folders.look(copy,options),{head,contents:seen.contents});
-    await folders.remove(removal!);
+    const agreed = {head,contents:seen.contents}, {end,deletion} = await folders.checkBranch(common,"x",copy,head);
+    expect(end).toBe("deleted");
+    // Without its own permission the branch stays, and the user has to know that it goes.
+    expect(folders.clear(common,seen,agreed).removal?.deletion).toBeUndefined();
+    expect(code(common,seen,{...agreed,deletesBranch:false},{deletion})).toBe("changed");
+    const {removal} = folders.clear(common,await folders.look(copy,options),agreed,{deletion});
+    expect(await folders.remove(removal!)).toBe("deleted");
     expect([nativePlaces.exists(copy),branches(folder)]).toEqual([false,["main"]]);
 },120000);
 

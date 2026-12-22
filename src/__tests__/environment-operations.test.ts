@@ -10,7 +10,7 @@ import { environmentFeature } from "../environment/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 import { startsManyProcesses } from "./helpers/limits.js";
@@ -30,7 +30,7 @@ beforeEach(() => {
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
-else if(mode==="files") console.log(JSON.stringify({total:1,groups:[{path:"/tmp",count:1}]}));
+else if(mode==="files") console.log(JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
 else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"utf8"));`);
     container({state:"none",claims:[]});
     project = nativeProjects().open(join(home,"app")).project.id;
@@ -94,14 +94,22 @@ it("asks the accounts where an Antigravity session of the page keeps its convers
 it("counts files that a replacement loses, without folders, mounts and files CCC writes again", () => {
     const diff = ["C /tmp","A /tmp/a","A /tmp/dir","A /tmp/dir/b","D /etc/gone","C /home","C /home/ccc","A /home/ccc/.cache","A /home/ccc/.cache/x/y",
         "A /home/ccc/.claude","A /home/ccc/.claude/token","A /project","A /project/app-1","C /usr/local/bin/xclip","A /usr/local/bin/mine","A /usr/local/bin/ccc-open-url","C /opt/ccc/dist/x11-mcp","C /opt/ccc/dist/x11-mcp/server.mjs",""].join("\n");
-    expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,groups:[
+    expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,moved:false,groups:[
         {path:"/tmp",count:1},{path:"/tmp/dir",count:1},{path:"/home/ccc/.cache",count:1},{path:"/usr/local",count:1}].sort((a,b) => a.path < b.path ? -1 : 1)});
+});
+
+it("tells that work of a connected account moves, however many other files changed", () => {
+    const many = Array.from({length:13},(_,folder) => Array.from({length:9},(_,file) => `A /opt/${folder}/x${file}`)).flat();
+    const account = ["","/conversations","/conversations/1"].map(name => "A /home/ccc/.ccc-mac-x" + name);
+    const found = changedFiles([...many,...account].join("\n"),[]);
+    expect([found.total,found.groups.length,found.moved]).toEqual([117,12,true]);
+    expect(JSON.stringify(found.groups)).not.toContain("ccc-mac-");
 });
 
 it("hides ~/.gitconfig from the files to lose only where CCC writes it again", () => {
     const diff = "C /home/ccc/.gitconfig\nA /tmp/x";
     expect(changedFiles(diff,[]).total).toBe(2);
-    expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
+    expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
 });
 
 it("keeps one operation per container and never forgets a running one", () => {
@@ -225,7 +233,7 @@ it("stops and replaces only what the user has seen", async () => {
     container({state:"running",id,kept:true,claims:[{key:"web",session}]});
     const stop = await ask("environmentReview",{project,purpose:"stop"});
     expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
-    expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
+    expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
 
     container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"own",pid:5,tool:"claude"},{key:"late",tool:"claude"}]});
     const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[session]});
@@ -282,6 +290,73 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+});
+
+it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
+    const {ask} = server(), projects = nativeProjects(), path = join(home,"api");
+    mkdirSync(path);
+    const api = projects.connect(project,path).checkouts[1].id;
+    await ask("environmentPrepare",{project,checkout:api,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    rmSync(join(home,"container.json"));
+    // Whoever deletes the folder needs the answer.
+    await expect(askBeforeDisconnect(features,path)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+    expect(projects.list()[0].checkouts).toHaveLength(1);
+    container({state:"running",id,kept:true,claims:[]});
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path,container:{state:"running",id}}]);
+});
+
+/** Two folders whose containers the page prepared once. */
+async function twoPrepared({ask}: ReturnType<typeof server>) {
+    const projects = nativeProjects(), paths = ["a","b"].map(name => join(home,name));
+    for (const path of paths) mkdirSync(path);
+    const checkouts = paths.map(path => projects.connect(project,path).checkouts.find(c => c.path === path)!.id);
+    for (const checkout of checkouts) await ask("environmentPrepare",{project,checkout,requestId:randomUUID()});
+    operationStore().update(all => { for (const one of all) one.state = "done"; });
+    return {paths,checkouts};
+}
+
+it("lists the other left containers although one cannot be looked at", async () => {
+    const running = server(), {ask} = running, {paths:[a,b],checkouts} = await twoPrepared(running);
+    writeFileSync(join(home,"worker.mjs"),`
+const [mode,root]=process.argv.slice(2);
+if(mode==="observe"&&root===${JSON.stringify(a)})process.exit(1);
+console.log(JSON.stringify(root===${JSON.stringify(b)}?{state:"running",id:"${id}",kept:true,claims:[]}:{state:"none",claims:[]}));`);
+    nativeProjects().disconnect(project,checkouts[1]);
+    expect((await ask("checkoutDisconnect",{project,checkout:checkouts[0]})).refused).toBeUndefined();
+    const {containers} = await ask("environmentLeft");
+    expect(containers).toMatchObject([{path:a,container:{state:"unverified"},sessions:[]},{path:b,container:{state:"running",id}}]);
+    // What nobody could look at is asked about again.
+    expect(operationStore().read()).toHaveLength(2);
+});
+
+it.each([
+    ["unverified",{state:"unverified",kept:true}],
+    ["unavailable",{state:"unavailable",reason:"engine-unavailable",kept:true}],
+])("deletes no folder while CCC still holds its container and Docker is %s, but disconnects it",async (state,answer) => {
+    const running = server(), {ask} = running, {paths:[a,b],checkouts:[checkout]} = await twoPrepared(running);
+    container({...answer,claims:[]});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state}}]);
+    // No process of CCC holds it, so nothing keeps it running: for example after a restart of the computer, with Docker off.
+    container({...answer,kept:false,claims:[]});
+    expect((await ask("environmentLeft")).containers).toEqual([]);
+    await askBeforeDisconnect(features,b);
+});
+
+it("counts a running container as left while a claim on it cannot be read", async () => {
+    const running = server(), {ask} = running, {paths:[a],checkouts:[checkout]} = await twoPrepared(running);
+    // The claim that cannot be read may be the one that keeps it.
+    container({state:"running",id,claims:[{key:"unread",pid:5}]});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state:"running"}}]);
+    expect(operationStore().read()).toHaveLength(2);
+    container({state:"running",id,kept:false,claims:[{key:"read",pid:5,tool:"codex"}]});
+    await askBeforeDisconnect(features,a);
 });
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {

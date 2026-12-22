@@ -1,4 +1,5 @@
 import { factsOf } from "../../agent/domain/index.js";
+import type { FolderIdentity } from "../../project/domain/index.js";
 
 /** Where new sessions run. Only a default: a running session keeps the environment it started with.
  *  `profile` is the one that Docker uses, also while the environment is another one, which uses none. */
@@ -21,6 +22,8 @@ export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
 
 /** One project folder with one profile. This pair is what a CCC container belongs to. */
 export interface Place { project: string; checkout: string; profile: string; root: string; container: string;
+    /** Recognises the folder after a move, whatever became of its connection. */
+    identity?: FolderIdentity;
     /** The folder is gone or no longer connected. Its container can only be stopped. */
     left?: boolean;
 }
@@ -36,6 +39,7 @@ export interface Operation {
     profile: string;
     /** Finds the container again after its folder is gone. */
     root?: string;
+    identity?: FolderIdentity;
     action: Action;
     state: "running" | "done" | "failed" | "unconfirmed";
     phase: Phase;
@@ -61,11 +65,22 @@ export interface Observation {
     outdated?: boolean;
     /** Processes inside can control the Docker of this computer. */
     socket?: boolean;
-    /** The page prepared it, so it stays when its last session ends. */
+    /** The page prepared it, so it stays when its last session ends. CCC knows this from its own claims, also without an answer of Docker.
+     *  Undefined with a state other than `none`: a claim is held whose owner cannot be read, and that may be the page's. */
     kept?: boolean;
     claims: Claim[];
 }
-export interface Files { total: number; groups: {path: string; count: number}[] }
+/** The container may go on running without a session: CCC has no proof that it stands still or that nothing keeps it.
+ *  Undefined: the look itself failed. */
+export const mayRun = (seen?: Pick<Observation,"state" | "kept">) =>
+    !seen || (seen.state !== "none" && seen.state !== "stopped" && seen.kept !== false);
+export interface Files {
+    total: number;
+    /** There is also work of connected accounts. CCC moves it out of the container before a replacement, so it is not in `total`. */
+    moved: boolean;
+    /** The largest ones. */
+    groups: {path: string; count: number}[];
+}
 
 export interface PageSession { id: string; title: string; runtime: string; pid?: number;
     /** It uses a connected account, so CCC knows where its conversation is. */
@@ -101,7 +116,9 @@ export function affected(claims: Claim[], sessions: PageSession[], action: "stop
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
 
 /** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
-const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.ccc-agy-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+/** CCC keeps the conversations and the home of a connected account in such a folder. */
+const ofAccount = /^\/home\/ccc\/\.ccc-mac-/;
 /** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */
 export function changedFiles(output: string, mounts: string[], copied: string[] = [], shown = 12): Files {
     const paths = output.split("\n").filter(line => /^[AC] \//.test(line)).map(line => line.slice(2));
@@ -111,14 +128,17 @@ export function changedFiles(output: string, mounts: string[], copied: string[] 
         if (parents.has(parent)) break;
         parents.add(parent);
     }
-    const files = paths.filter(path => !parents.has(path) && !recreated.test(path) && !copied.includes(path) && !mounts.some(m => path === m || path.startsWith(m + "/")));
+    const changed = paths.filter(path => !parents.has(path) && !recreated.test(path) && !copied.includes(path)
+        && !mounts.some(m => path === m || path.startsWith(m + "/")));
+    const files = changed.filter(path => !ofAccount.test(path));
     const groups = new Map<string,number>();
     for (const path of files) {
         const parts = path.split("/").slice(1,-1);
         const group = "/" + parts.slice(0,parts[0] === "home" ? 3 : 2).join("/");
         groups.set(group,(groups.get(group) ?? 0) + 1);
     }
-    return {total:files.length,groups:[...groups].map(([path,count]) => ({path,count})).sort((a,b) => b.count - a.count || (a.path < b.path ? -1 : 1)).slice(0,shown)};
+    return {total:files.length,moved:files.length < changed.length,
+        groups:[...groups].map(([path,count]) => ({path,count})).sort((a,b) => b.count - a.count || (a.path < b.path ? -1 : 1)).slice(0,shown)};
 }
 
 export const active = (operation?: Operation) => operation?.state === "running";

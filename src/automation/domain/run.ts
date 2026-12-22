@@ -1,3 +1,4 @@
+import type { BlockedReason } from "../../account/domain/index.js";
 import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import type { Definition, StepDefinition } from "./rule.js";
 
@@ -14,6 +15,8 @@ export interface Wait {
     choices?: {id: string; label: string}[];
     until?: number;
     cause?: Cause;
+    /** Why the account cannot be used, if that is what is missing. */
+    account?: BlockedReason;
     /** The session that it waits for, or that an open question is about. */
     session?: string;
     /** Its time is over, so the step ends what it waits for. */

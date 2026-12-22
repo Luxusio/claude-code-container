@@ -10,7 +10,8 @@ import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead, 
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueId, issueKey, pastOf, repairOf, repositoryAt, sameHost, sameRepository, settingsThen, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+import { assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueId, issueKey, pastOf, repairOf, repositoryAt,
+    sameHost, sameRepository, settingsThen, type BuiltinKind, type Connection, type Issue, type IssueRecord,
     type MainSession, type Mapping, type NewMergeRequest, type Past, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
@@ -140,7 +141,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const told = new Map<string,string>(), notReady = new Map<string,Set<string>>();
     /** What an issue waited for before it was tried. Runs that wait for it still say so. */
     const waited = new Map<string,string>(), waits = (r: IssueRecord | undefined) => r?.state === "waiting" || r?.state === "starting" && r.reason !== undefined;
-    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), limited = accountText("limit");
+    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]);
     const repairKey = (c: string, repair: Repair) => "integration:connection:" + c + ":" + repair;
     /** Issues that wait for the same connection, or for the same thing in a project, share a notice. An automation tells about the account and connection of its own issues itself. */
     function shared(r: IssueRecord | undefined) {
@@ -188,7 +189,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             } else if (told.delete(key) || needsUser(before) || before?.state === "starting") services.inbox?.close(key);
             const common = shared(after);
             attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
-                : services.inbox?.raise({key:common!,kind:after!.text === limited ? "limit" : "question",title:"이슈 시작 대기",text:after!.text === limited ? limited : after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
+                : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",
+                    text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }
@@ -209,11 +211,17 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
             for (const {repository,mode,base} of plan.repositories) if (mode === "fork") {
                 const ready = (known.find(r => r.id === repository)?.checkouts ?? []).filter(c => connected(plan.project,c));
-                const branches = await Promise.all(ready.map(async c => (await describeCheckout(folder(plan.project,c))).branch)), at = ready[branches.indexOf(branch)];
+                const looks = await Promise.allSettled(ready.map(async c => describeCheckout(folder(plan.project,c))));
+                const at = ready[looks.findIndex(look => look.status === "fulfilled" && look.value.branch === branch)];
                 if (at !== undefined) {
                     const target = base === undefined ? undefined : await mergeTarget(folder(plan.project,at),base);
                     checkouts.push({repository,checkout:at,branch,...(target ? {base:target} : {})});
-                } else if (ready.length && await hasBranch(folder(plan.project,ready[0]),branch)) existing.push(repository);
+                    continue;
+                }
+                // The branch may be in a folder that could not be read.
+                const unread = looks.find(look => look.status === "rejected");
+                if (unread) throw unread.reason;
+                if (ready.length && await hasBranch(folder(plan.project,ready[0]),branch)) existing.push(repository);
             }
             return {checkouts,existing};
         },

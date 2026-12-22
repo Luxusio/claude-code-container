@@ -11,7 +11,7 @@ export class ExtensionActions {
     }
     private async run({id,title,effect,extension}: ExtensionAction, commits: string[]) {
         const {app,folder,message} = this.git, {checkout} = folder, {project} = folder.scope;
-        const question = {title,text:`Extension ${extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"};
+        const question = {title,text:`확장 ${extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"};
         if (effect === "write" && !await app.confirm(question)) return;
         if (checkout !== folder.checkout) return;
         message.say(title + " 실행 중…");

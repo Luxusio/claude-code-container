@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DiffResult, Request } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -272,7 +272,7 @@ it("does not go back to a settled commit when another one is picked in between",
     other(); await settle(); await record("f by hand"); box.git("cherry-pick","other"); expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}});
     expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","fix","f by hand"]);
     // Committed in a terminal with other words only the author tells. That is no proof, so the panel says so and leaves the choice.
-    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.git("commit","-qm","other words"); expect((await f.status()).operation).toMatchObject({current:{subject:"b"}});
+    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.git("commit","-qm","other words"); expect((await f.status()).operation).toMatchObject({unsure:true,current:{subject:"f"}});
     // Applied once more it has nothing new, and leaving it out then leads to the rest of the series.
     box.git("cherry-pick","other"); expect((await f.status()).operation).toMatchObject({unsure:true,current:{subject:"f"}}); for (const again of [false,true]) {
         if (again) { box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.git("commit","-qm","other words"); box.git("cherry-pick","other"); expect(await f.go(next).catch(e => e)).toMatchObject({code:"stopped",message:expect.stringContaining("'건너뛰기'")}); }
@@ -285,6 +285,16 @@ it("is sure about a commit that could not begin, also if the commits of a script
     const sure = async () => { const {operation} = await f.status(); expect(operation).toMatchObject({waiting:true,current:{subject:"change b"}}); expect(operation?.unsure).toBeUndefined(); }; await sure();
     // Also after a conflict that the panel committed in other words.
     box.git("cherry-pick","--abort"); box.git("checkout","-q","b"); save("a","main\n"); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); await record("by hand"); await sure(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); await sure();
+});
+
+it("does not take a commit for applied because somebody made another one in the same second", async () => {
+    const start = series(), date = box.git("log","-1","--format=%aI","side~2");
+    box.git("reset","-q","--hard",start);
+    box.put("own","1\n");
+    box.git("add","own");
+    box.git("commit","-qm","own","--date=" + date);
+    expect((await f.status()).operation).toMatchObject({waiting:true,unsure:true,current:{sha:box.git("rev-parse","side~2")}});
+    expect((await f.preview(next)).facts.commits?.map(c => c.subject)).toEqual(["f","b","c"]);
 });
 
 it("does not take a commit for applied because another one of the series looks like it", async () => {
@@ -317,8 +327,10 @@ it("applies a revert again that was started without an editor", async () => {
 const withMerge = () => {
     save("base","1\n"); box.git("switch","-qc","side"); save("a","1\n"); box.git("switch","-qc","topic","main"); save("n","1\n"); box.git("switch","-q","side"); box.git("merge","-q","--no-ff","-m","M","topic"); save("c","1\n"); save("d","1\n"); box.git("switch","-q","main");
 };
-it.each(["cherry-pick","revert"])("does not call a merge commit in a %s empty, and names the command for it", async command => {
-    withMerge(); const pick = command === "cherry-pick", [d,c,M] = ["side","side~1","side~2"].map(name => box.git("rev-parse",name)); if (!pick) box.git("switch","-q","side");
+// In one second, as a script makes them, the merge and the commit that it brings also have the same author and change.
+it.each([["cherry-pick",false],["cherry-pick",true],["revert",false]] as const)("does not call a merge commit in a %s empty, and names the command for it (one second: %s)", async (command,atOnce) => {
+    if (atOnce) vi.stubEnv("GIT_AUTHOR_DATE","2024-01-01T09:00:00Z");
+    withMerge(); vi.unstubAllEnvs(); const pick = command === "cherry-pick", [d,c,M] = ["side","side~1","side~2"].map(name => box.git("rev-parse",name)); if (!pick) box.git("switch","-q","side");
     const start = box.git("rev-parse","HEAD"), all = pick ? [c,M,d] : [d,M,c], way = new RegExp(`git ${command} -m 1 ${M.slice(0,8)}을 .*git ${command} --continue`);
     for (const parent of ["1","2"]) {
         box.git("reset","-q","--hard",start); expect(() => box.git(command,...all)).toThrow();

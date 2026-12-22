@@ -185,8 +185,8 @@ it("removes only its own clean copies whose work exists elsewhere and that nobod
 
     expect((await refusal(repositories.clean({requestId:id(),project,copy:id()}))).code).toBe("not-ours");
     const requestId = id(), {head} = await look();
-    expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path});
-    expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path});
+    expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});
+    expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});
     expect(existsSync(copy.path)).toBe(false);
     expect(git(folder,"branch","--format=%(refname:short)")).toBe("main");
     expect(projects.list()[0].checkouts).toHaveLength(1);

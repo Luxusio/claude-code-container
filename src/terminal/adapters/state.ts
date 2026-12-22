@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { cccHome, runDir } from "../../home-layout.js";
 import { readPrivateJson } from "../../private-json.js";
 import { origins } from "../domain/origin.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
+import { knownFolder } from "./protocol.js";
 
 export const protocol = 1;
 // Not in run/: that folder may be deleted, and a second owner would then be started.
@@ -24,7 +25,8 @@ export type OwnerDescriptor = z.infer<typeof descriptor>;
 const record = z.object({
     id:z.uuid(), project:z.string().min(1), title:z.string(), mode:z.enum(["pty","pipe"]),
     refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional(),
-        origin:z.enum(origins).optional(), forkOf:z.string().optional()}),
+        origin:z.enum(origins).optional(), forkOf:z.string().optional(), startFolder:knownFolder.optional(),
+        otherFolders:z.array(knownFolder).optional()}),
     cwd:z.string(), cols:z.int(), rows:z.int(), pid:z.int().positive(), started:z.string().optional(), createdAt:z.number(),
     state:z.enum(["running","exited","lost","unknown"]), endedAt:z.number().optional(), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
     cleanup:z.object({file:z.string(), args:z.array(z.string()), remains:z.array(z.string()).optional()}).optional(),
@@ -41,7 +43,7 @@ export function assertPrivateDirectory(directory: string) {
 }
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
-        mkdirSync(cccHome(),{recursive:true});
+        mkdirSync(cccHome(),{recursive:true,mode:0o700});
         mkdirSync(dirname(directory),{recursive:true,mode:0o700});
         mkdirSync(directory,{recursive:true,mode:0o700});
         if (process.platform !== "win32" && !lstatSync(directory).isSymbolicLink()) chmodSync(directory,0o700);
@@ -74,10 +76,20 @@ export function removeStaleSockets(directory: string) {
 }
 
 const journalLimit = 8 * 1024 * 1024;
-/** The owner that wrote the journal last. Undefined if nobody can tell. */
-export function journalOwner(directory: string): string | undefined {
-    const found = readPrivateJson(journalFile(directory),journalLimit);
-    return found.kind === "value" ? (found.value as {owner?: string} | null)?.owner : undefined;
+/** The owner that wrote the journal last. `unreadable`: there is one, but nobody can tell whose it is. */
+export function journalOwner(directory: string): {state: "missing" | "unreadable"} | {state: "owner"; id: string} {
+    try {
+        const found = readPrivateJson(journalFile(directory),journalLimit);
+        if (found.kind === "missing") return {state:"missing"};
+        const known = found.kind === "value" ? journal.safeParse(found.value) : undefined;
+        if (known?.success) return {state:"owner",id:known.data.owner};
+    } catch { /* The disk gave no answer. */ }
+    return {state:"unreadable"};
+}
+/** Keeps a journal that nobody could read under another name. It can be the only trace of sessions that still run. */
+export function setJournalAside(directory: string) {
+    const file = journalFile(directory);
+    renameSync(file,file + "." + Date.now() + ".unreadable");
 }
 /** Refuses with `state-unreadable`. The next owner sets such a file aside, see owner-process.ts. */
 export function readJournal(directory: string): SessionRecord[] {
@@ -101,7 +113,7 @@ const sign = (name: "terminals" | "server") => join(runDir(),name + ".alive.json
 export function showLife(name: "terminals" | "server", value: OwnerDescriptor["identity"]) {
     try { if (JSON.stringify(readPrivate(sign(name),65536)) === JSON.stringify(value)) return; }
     catch { /* Replace it. */ }
-    mkdirSync(cccHome(),{recursive:true});
+    mkdirSync(cccHome(),{recursive:true,mode:0o700});
     mkdirSync(runDir(),{recursive:true,mode:0o700});
     writeJsonFileAtomically(sign(name),value);
 }

@@ -25,7 +25,7 @@ const host = raw.includes('--host') ? value('--host') : null;
 const graphRoot = raw.includes('--root') ? value('--root') : null;
 const authority = host ?? destination?.URI ?? graphRoot ?? choice.host;
 const engine = authority.includes('engine-b') || authority.includes('store-b') ? 'b' : 'a';
-const commands = ['--version', 'context', 'system', 'info', 'images', 'image', 'inspect', 'run', 'start', 'stop', 'rm', 'exec', 'cp', 'volume', 'ps', 'tag', 'build'];
+const commands = ['--version', 'context', 'system', 'info', 'images', 'image', 'inspect', 'run', 'start', 'stop', 'rm', 'diff', 'exec', 'cp', 'volume', 'ps', 'tag', 'build'];
 const start = raw.findIndex(arg => commands.includes(arg));
 if (start < 0) throw Error('fixture received an unknown native command');
 const args = raw.slice(start), command = args[0];
@@ -110,6 +110,7 @@ else if (command === 'stop') {
   if (state.stopUnavailable) { process.stderr.write('fixture stop refused'); process.exit(1); }
   state.running = false; state.stops++; save();
 }
+else if (command === 'diff') { /* No work of a session. */ }
 else if (command === 'rm') { state.exists = false; state.running = false; state.removals++; save(); }
 else if (command === 'exec') {
   state.execs++; save();
@@ -426,15 +427,15 @@ assert.deepEqual(trace.filter(row => row.phase === 'core-created-outcome').map(r
 assert.deepEqual(trace.filter(row => row.phase === 'core-rejected-outcome').map(row => row.args[0]), ['run']);
 assert.deepEqual(trace.filter(row => row.phase === 'core-rejected-compensation').map(row => row.args[0]), ['rm', 'inspect']);
 for (const row of trace.filter(row => row.phase === 'core-rejected-compensation')) assert.equal(row.args.at(-1), id);
-assert.deepEqual(trace.filter(row => row.phase === 'destructive-stop-and-remove').map(row => row.args[0]), ['stop', 'rm']);
+assert.deepEqual(trace.filter(row => row.phase === 'destructive-stop-and-remove').map(row => row.args[0]), ['stop', 'diff', 'rm']);
 for (const [phase, commands] of [
   ['workspace-default-inventory', ['ps']],
-  ['workspace-default-running', ['inspect', 'stop', 'rm']],
-  ['workspace-default-stopped', ['inspect', 'rm']],
-  ['workspace-default-managed', ['inspect', 'stop', 'rm']],
+  ['workspace-default-running', ['inspect', 'stop', 'diff', 'rm']],
+  ['workspace-default-stopped', ['inspect', 'diff', 'rm']],
+  ['workspace-default-managed', ['inspect', 'stop', 'diff', 'rm']],
   ['workspace-default-prepare', ['ps', 'inspect']],
-  ['workspace-default-prepared-remove', ['stop', 'rm']],
-  ['workspace-retained-adapter', ['ps', 'stop', 'rm']],
+  ['workspace-default-prepared-remove', ['stop', 'diff', 'rm']],
+  ['workspace-retained-adapter', ['ps', 'stop', 'diff', 'rm']],
   ['workspace-inventory-refused', ['ps']],
   ['workspace-stop-refused', ['inspect', 'stop']],
 ]) assert.deepEqual(trace.filter(row => row.phase === phase).map(row => row.args[0]), commands, phase);

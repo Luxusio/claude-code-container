@@ -1,11 +1,14 @@
 .settings{display:grid;grid-template-columns:190px minmax(0,1fr);height:100%}
 .sections{padding:18px 10px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:2px;overflow:auto}
 .sections [aria-pressed=true]{background:var(--active);color:var(--text-strong)}
-.section{min-width:0;overflow:auto}.section-panel{height:100%}
-.general{max-width:690px;padding:24px clamp(16px,3vw,48px)}
+/* One frame, width and heading for every section. A panel inside brings neither. */
+.section{min-width:0;min-height:0;overflow:hidden}.section-panel{height:100%;overflow:auto;padding:22px clamp(16px,3vw,40px) 28px}.section-panel>*{max-width:760px}
+.section-panel>h2{margin-bottom:6px}.section-panel>h2+div .panel-body{height:auto;overflow:visible}
+.section-panel .ui-empty{padding-inline:0}
+.section-panel.bare{padding:0}.section-panel.bare>*{height:100%;max-width:none}
 .general .controls{margin:12px 0}.general .controls>*{margin:0;padding:10px 0;border-bottom:1px solid var(--border)}
 .general .ui-field{grid-template-columns:minmax(0,1fr) 140px;align-items:center}.general .ui-field small{grid-column:1/-1}
 /* The switch stands where the other values stand. */
 .general .ui-toggle{display:flex;flex-direction:row-reverse;justify-content:space-between}
 .general .saved{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:34px;margin:14px 0}.general>.ui-quiet+.ui-button{margin-top:10px}
-@media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.sections{flex-direction:row;padding:8px;border-right:0;border-bottom:1px solid var(--border)}.sections button{white-space:nowrap;flex:none}}
+@media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.sections{flex-flow:row wrap;padding:8px;border-right:0;border-bottom:1px solid var(--border)}.sections button{white-space:nowrap;flex:none}}

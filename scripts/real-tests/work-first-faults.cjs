@@ -217,24 +217,23 @@ sandbox(async t => {
     await clear();
 
     const end = page => page.locator(center + " [data-action=stop]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
-    /** Another page of the same session. `file` answers for the part with the questions. */
-    const another = async file => {
+    /** Another page of the same session. */
+    const another = async () => {
         const other = await context.newPage();
         other.setDefaultTimeout(6000);
         extra.add(other);
-        if (file) await other.route("**/assets/questions-*.js",file);
         await other.goto(page.url());
         await end(other).waitFor();
         return other;
     };
-    await check("a double click asks one question, also while its part is on the way",async () => {
-        for (const file of [undefined,slow(2500)]) for (const [name,button] of [["end",end],["pencil",pencil]]) {
-            const other = await another(file);
-            // As soon as the button is there. The part is loaded at the same time.
+    await check("a double click asks one question, also right after the page was opened",async () => {
+        for (const [name,button] of [["end",end],["pencil",pencil]]) {
+            const other = await another();
+            // As soon as the button is there.
             await button(other).dblclick({force:true});
             await other.locator("dialog").first().waitFor();
             await t.delay(500);
-            assert.equal(await other.locator("dialog").count(),1,name + (file ? ", slow" : ""));
+            assert.equal(await other.locator("dialog").count(),1,name);
             await other.keyboard.press("Escape");
             await other.locator("dialog").waitFor({state:"detached"});
             await t.delay(200);
@@ -242,26 +241,21 @@ sandbox(async t => {
             await other.close();
         }
     });
-    await check("questions open while the server is away, and one that cannot be shown says so and blocks nothing",async () => {
-        const other = await another(), late = await another(route => route.abort()), off = page => page.locator(".sys-panel").getByRole("button",{name:"서버 끄기"});
-        const cancelled = async () => { await other.keyboard.press("Escape"); await other.locator("dialog").waitFor({state:"detached"}); };
-        await late.goto(server.url + "#v/system");
-        await off(late).waitFor();
+    await check("questions open while the server is away, on every page, and still after it is back",async () => {
+        const other = await another(), system = await another(), off = page => page.locator(".sys-panel").getByRole("button",{name:"서버 끄기"});
+        await system.goto(server.url + "#v/system");
+        await off(system).waitFor();
         await server.end("SIGTERM");
-        for (const button of [end,pencil]) {
-            await button(other).click();
-            await other.locator("dialog").waitFor({timeout:1000});
-            await cancelled();
+        for (const [where,button] of [[other,end],[other,pencil],[system,off]]) {
+            await button(where).click();
+            await where.locator("dialog").waitFor({timeout:1000});
+            await where.keyboard.press("Escape");
+            await where.locator("dialog").waitFor({state:"detached"});
         }
-        const told = text => late.locator(".ui-toast .ui-notice").getByText(text).waitFor();
-        await off(late).click();
-        await told(/서버에 연결되어 있지 않습니다/);
         server = await t.serve(t.home);
-        await late.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
-        // The browser does not ask again for a file that was missing. The button still answers.
-        await off(late).click();
-        await told(/화면을 불러오지 못했습니다/);
-        assert.equal(await late.locator("dialog").count(),0);
+        await system.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+        await off(system).click();
+        await system.locator("dialog").getByText("서버를 끌까요?").waitFor();
         await other.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
         await other.locator("#settings").click();
         await other.locator("[data-section=system]").click();
@@ -340,7 +334,7 @@ sandbox(async t => {
         assert.equal(await back.isVisible(),true);
         await l(".general").getByText(before + "초 → 20초").waitFor();
         // A number that is being typed is not taken away, so leave the field.
-        await l(".general h2").click();
+        await l(".section-panel:not([hidden]) h2").click();
         // Someone else set it meanwhile. Going back would undo that instead.
         const now = await server.api("pageSettings");
         await server.api("pageSettingsApply",{expected:now,candidate:{...now,inbox:{...now.inbox,refreshSeconds:25}}});

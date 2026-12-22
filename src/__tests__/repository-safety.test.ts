@@ -47,7 +47,7 @@ describe("which repository an address names", () => {
             expect(readdirSync(projects.resolve(p,checkout).cwd),url).toContain(name);
         }
         expect(repositories.list(p)).toHaveLength(4);
-    },60000);
+    });
 });
 
 describe("the base of new work", () => {
@@ -73,7 +73,7 @@ describe("the base of new work", () => {
         expect(existsSync(join(theirs.path,"feature.txt"))).toBe(false);
         commit(projects.resolve(q,own.checkout).cwd,"q.txt");
         expect((await refusal(prepare(repositories,q,{repository:own.repository,mode:"fork",branch:"feat-r"}))).details.candidates.map((c: {ref: string}) => c.ref)).toEqual(["refs/remotes/origin/main","refs/heads/main-2"]);
-    },60000);
+    });
     it("follows the default branch of the remote when it is renamed", async () => {
         const {url,bare} = served("two"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q");
         const added = await add(repositories,p,url);
@@ -91,7 +91,7 @@ describe("the base of new work", () => {
         // A remote whose HEAD names nothing.
         git(bare,"symbolic-ref","HEAD","refs/heads/none");git(bare,"branch","-m","trunk","next");
         expect((await refusal(prepare(repositories,p,{repository:added.repository,mode:"fork",branch:"job3"}))).code).toBe("default-missing");
-    },60000);
+    });
     it("works from the last known commits without the remote, for a new copy only when asked", async () => {
         const {url,bare} = served("three"), {projects,repositories} = client(), p = project(projects,"p");
         const {repository:managed} = await add(repositories,p,url);
@@ -105,7 +105,7 @@ describe("the base of new work", () => {
         expect((await repositories.prepare({requestId:id(),project:p,repositories:[wish],offline:true})).checkouts[0].base).toBe(fork.base);
         const requestId = id(), target = await repositories.target({requestId,project:p,checkout:fork.checkout,create:true});
         expect([target.branch,git(projects.resolve(p,target.checkout).cwd,"branch","--show-current")]).toEqual(["develop","develop"]);
-    },60000);
+    });
 });
 
 describe("the shared folder", () => {
@@ -130,7 +130,7 @@ describe("the shared folder", () => {
         await prepare(repositories,r,{repository:own,mode:"fork",branch:"job"});
         projects.disconnect(r,projects.list().find(x => x.id === r)!.checkouts[0].id);
         expect((await refusal(prepare(repositories,r,{repository:own,mode:"shared"}))).code).toBe("no-shared");
-    },60000);
+    });
     it("is not a worktree that the user connected or put in place of a fork", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
         const added = await add(repositories,p,url), folder = projects.resolve(p,added.checkout).cwd;
@@ -145,7 +145,7 @@ describe("the shared folder", () => {
         // Also when the shared copy itself is not connected.
         projects.disconnect(p,added.checkout);
         expect(await shared()).toMatchObject({path:folder,branch:"main"});
-    },60000);
+    });
     it("reports a folder that is gone when its repository is added again", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
         const added = await add(repositories,p,url), folder = projects.resolve(p,added.checkout).cwd;
@@ -163,7 +163,7 @@ describe("the shared folder", () => {
         mkdirSync(at("else"));projects.connect(p,at("else"));
         await remove(repositories,p,last);
         expect((await add(repositories,p,url)).repository).toBe(added.repository);
-    },60000);
+    });
 });
 
 describe("finishing on this computer", () => {
@@ -181,7 +181,7 @@ describe("finishing on this computer", () => {
         await remove(repositories,p,await copyAt(repositories,p,job.checkout));
         // `main` belongs to the user and stays, so its commits are not lost with the folder.
         const copy = await copyAt(repositories,p,target.checkout);
-        expect(await repositories.inspect(p,copy)).toMatchObject({newBranch:false,objections:[]});
+        expect(await repositories.inspect(p,copy)).toMatchObject({branchEnd:"kept",objections:[]});
         await remove(repositories,p,copy);
         git(work,"switch","-q","main");
         expect(existsSync(join(work,"done.txt"))).toBe(true);
@@ -198,11 +198,12 @@ describe("finishing on this computer", () => {
 
 describe("a request for several repositories that fails", () => {
     /** The second repository needs a filter of the user that takes a while and then fails. */
-    async function failing(meanwhile: (first: string, projects: ReturnType<typeof client>["projects"], p: string) => void) {
+    async function failing(meanwhile: (first: string, projects: ReturnType<typeof client>["projects"], p: string) => void,
+        open: Parameters<typeof client>[0] = []) {
         const a = repository("a"), b = repository("b");
         writeFileSync(join(b,".gitattributes"),"big filter=late\n");commit(b,"big");
         git(home,"config","--global","filter.late.smudge",`touch ${at("filtering")}; while [ ! -f ${at("go")} ]; do sleep .05; done; exit 1`);git(home,"config","--global","filter.late.clean","cat");git(home,"config","--global","filter.late.required","true");
-        const {projects,repositories} = client(), p = projects.open(a).project.id;
+        const {projects,repositories} = client(open), p = projects.open(a).project.id;
         projects.connect(p,b);
         const [first,second] = repositories.list(p).map(r => r.id);
         const failed = refusal(prepare(repositories,p,{repository:first,mode:"fork",branch:"job"},{repository:second,mode:"fork",branch:"job"}));
@@ -219,6 +220,14 @@ describe("a request for several repositories that fails", () => {
         expect(error).not.toHaveProperty("details.left");
         expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)"),git(b,"branch","--format=%(refname:short)")]).toEqual([false,false,"main","main"]);
         expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2);
+        expect((await repositories.overview(p)).others).toEqual([]);
+    });
+    it("takes everything back while a session runs elsewhere whose folder CCC cannot find", async () => {
+        // As a session of an earlier version: it does not say where it was started.
+        const {a,b,p,repositories,error} = await failing(() => undefined,[{checkouts:[id()],state:"running"}]);
+        expect(error).toMatchObject({code:"git-failed"});
+        expect(error).not.toHaveProperty("details.left");
+        expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)")]).toEqual([false,false,"main"]);
         expect((await repositories.overview(p)).others).toEqual([]);
     });
     it("keeps a folder whose checkout broke off when a file that Git had written was edited", async () => {
@@ -328,7 +337,7 @@ describe("what Git passes on to a new worktree", () => {
         child.kill("SIGKILL");await answer;
         const {checkouts:[job]} = await repositories.prepare(request);
         expect([seen(job.path),git(job.path,"config","user.email")]).toEqual([["small"],"wt@example.invalid"]);
-    },60000);
+    });
     it.each(["--local","--global"])("are relative links that older Git versions are warned of, set with %s", async scope => {
         const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
         git(work,"config",scope,"worktree.useRelativePaths","true");
@@ -389,7 +398,7 @@ describe("cleaning a copy", () => {
             expect(await codes(repositories,p,copy)).toEqual(["unpushed"]);
             git(job.path,"switch","-q","--detach");
             const seen = await repositories.inspect(p,copy);
-            expect(seen).toMatchObject({newBranch:false,objections:[]});
+            expect(seen).toMatchObject({branchEnd:"kept",objections:[]});
             if (cut) {
                 // The server ends right after the folder is gone.
                 writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
@@ -487,7 +496,7 @@ describe("settings and files that a session in a container can write", () => {
         writeFileSync(join(projects.resolve(q,second.checkout).cwd,"a.txt"),"two\n");
         git(projects.resolve(q,second.checkout).cwd,"status");
         expect(ran()).not.toEqual([]);
-    },60000);
+    });
     it("never run a hook that the settings name when branches and folders are made or removed", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q"), work = repository("work"), ran = at("RAN-hook");
         const trap = (folder: string) => {
@@ -513,7 +522,7 @@ describe("settings and files that a session in a container can write", () => {
         // The trap works where this Git knows such hooks.
         git(work,"branch","sprung");
         if (Number(/ 2\.(\d+)/.exec(git(home,"--version"))?.[1]) >= 54) expect(existsSync(ran)).toBe(true);
-    },60000);
+    });
     it("keeps the links of a new copy right with a Git that writes the place of the settings into them", async () => {
         const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
         // Git before 2.48 did this.
@@ -653,7 +662,7 @@ describe("work below a copy", () => {
         writeFileSync(join(job.path,"a.txt"),"one\n");
         await remove(repositories,p,copy);
         expect(existsSync(job.path)).toBe(false);
-    },60000);
+    });
     it("names files in the folder of a submodule that was never filled", async () => {
         const work = repository("work");
         git(work,"submodule","--quiet","add",repository("library"),"sub");git(work,"commit","-qm","library");

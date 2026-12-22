@@ -7,12 +7,13 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hold, type Fate } from "../application/hold.js";
 import {
-    earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest, type SessionRecord, type TerminalErrorCode, type TerminalState,
+    earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest,
+    type LaterReferences, type SessionRecord, type TerminalErrorCode, type TerminalState,
 } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
-import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
+import { assertPrivateDirectory, ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
 
 export interface OwnerReplies {
     /** `release` is missing in owners of earlier versions. */
@@ -84,8 +85,9 @@ type Status = {kind:"live" | "incompatible"; owner:OwnerDescriptor} | {kind:"abs
 
 export async function ownerStatus(directory: string): Promise<Status> {
     let owner: OwnerDescriptor | undefined;
-    try { owner = readDescriptor(directory); }
-    catch (error) { if ((error as Error).message.startsWith("Expected a private")) throw error; }
+    // An unsafe folder is refused. A damaged address is not: its owner may still live and repair it.
+    if (existsSync(directory)) assertPrivateDirectory(directory);
+    try { owner = readDescriptor(directory); } catch { /* It counts as missing. */ }
     if (!owner) return {kind:showsLife("terminals") || await socketAnswers(directory) ? "hidden" : "absent"};
     try {
         const hello = await exchange(owner,"hello",{},3000) as OwnerReplies["hello"];
@@ -219,14 +221,15 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     }
 }
 /** Sends the start, if necessary to a new owner. An owner of an earlier version that still runs refuses what it does not know
- *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
-async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"], without?: () => void): Promise<TerminalSummary> {
+ *  before it starts anything. It then keeps the session without that. `without` hears what was left out before the session is started that way. */
+async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"],
+    without?: (left: LaterReferences) => void): Promise<TerminalSummary> {
     try { return await owner.call("start",request,true); }
     catch (error) {
         if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
-        const {refs} = request;
-        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
-        without?.();
+        const {refs} = request, {origin,forkOf,startFolder,otherFolders} = refs;
+        if (origin === undefined && forkOf === undefined && startFolder === undefined && otherFolders === undefined) throw error;
+        without?.({origin,forkOf,startFolder,otherFolders});
         return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }
@@ -279,7 +282,8 @@ async function settled(owner: Listed, target: {project: string; id: string}, fai
 }
 /** The only way to open a terminal. What the start has taken is settled here, whatever happens to the answer.
  *  `without`: see `sendStart`. */
-export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold, without?: () => void): Promise<TerminalSummary> {
+export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold,
+    without?: (left: LaterReferences) => void): Promise<TerminalSummary> {
     return Hold.hand(hold,{
         id:request.id,
         open:() => sendStart(owner as Pick<Connection,"call">,request,without),

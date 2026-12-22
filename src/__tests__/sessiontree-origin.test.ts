@@ -24,7 +24,19 @@ import { TerminalError, type SessionReferences } from "../terminal/domain/sessio
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 type Start = OwnerRequests["start"];
-interface Listed { id: string; title: string; state: string; resumable?: true; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
+interface Listed {
+    id: string;
+    refs: SessionReferences;
+    title: string;
+    state: string;
+    resumable?: true;
+    parent?: string;
+    origin?: string;
+    forkOf?: string;
+    pinned?: true;
+    fork?: string;
+    agent?: {job: boolean};
+}
 let home: string, project: string, earlier: boolean, open: {id: string; state: string; refs: SessionReferences; args: string[]}[], asked: Start[];
 const talks = new Map<string,string>(), servers: (() => void)[] = [];
 const owner = {leftovers:() => [],call:async (method: string, params: Start) => {
@@ -37,7 +49,8 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     if (method !== "start") throw new Error("Unexpected " + method);
     asked.push(params);
     // What the schema of an owner of the version before origins answers, before it starts anything.
-    if (earlier && ("origin" in params.refs || "forkOf" in params.refs)) throw new TerminalError("bad-request","unrecognized key");
+    const isLater = ["origin","forkOf","startFolder","otherFolders"].some(name => name in params.refs);
+    if (earlier && isLater) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
@@ -71,7 +84,7 @@ async function serve() {
     let host: HostedProject | undefined, port = 0;
     const accounts = {conversationsOf:(ids: string[]) => new Map([...talks].filter(([id]) => ids.includes(id)))} as never;
     const sessions = createSessions({projects,owner,entry:"/ccc.js",names,hosted:() => host,host:async () => host!,accounts:() => accounts});
-    const work = delegation({projects,events,entry:"/ccc.js",client,sessions:() => sessions,accounts:() => accounts,observe:() => undefined,report,names});
+    const work = delegation({projects,events,entry:"/ccc.js",client,sessions:() => sessions,accounts:() => accounts,started:() => undefined,report,names});
     const coordinator = work.coordinate(project,delegatedJobs(owner,project,client),readCoordinator(project),() => port);
     coordinator.server.listen(0,"127.0.0.1");
     await once(coordinator.server,"listening");
@@ -195,11 +208,19 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
     earlier = true;
     const first = await serve(), parent = await first.start("claude");
     talks.set(parent.id,randomUUID());
-    const shell = await first.start("shell",{parent:parent.id}), copy = await first.start("claude",{forkOf:parent.id});
+    mkdirSync(join(home,"lib"));
+    const lib = nativeProjects().connect(project,join(home,"lib")).checkouts[1].id;
+    const shell = await first.start("shell",{parent:parent.id,checkouts:[lib]}), copy = await first.start("claude",{forkOf:parent.id});
     expect(open.map(o => o.id)).toEqual([parent.id,shell.id,copy.id]);
     for (const {refs} of open) expect(Object.keys(refs)).not.toEqual(expect.arrayContaining(["origin"]));
+    // Also for a job, which starts in another way.
+    const job = await first.tool(keyOf(parent.id),"spawn_agent",{provider:"codex",task:"review"});
+    await vi.waitFor(() => expect(open).toHaveLength(4));
     first.end();
     const second = await serve();
+    const app = nativeProjects().resolve(project).startFolder;
+    for (const {id} of [parent,shell,job]) expect((await second.listed(id)).refs.startFolder).toEqual(app);
+    expect((await second.listed(shell.id)).refs.otherFolders).toEqual([nativeProjects().resolve(project,lib).startFolder]);
     expect(await second.listed(shell.id)).toMatchObject({origin:"user",parent:parent.id});
     expect(await second.listed(copy.id)).toMatchObject({origin:"user",forkOf:parent.id});
 });
@@ -232,7 +253,7 @@ it("repeats a start only for an earlier owner that refused the new fields, and l
         await expect(send(once,params)).rejects.toBe(error);
         expect(once.mock.calls.filter(([method]) => method === "start")).toHaveLength(1);
     }
-    expect(without).toHaveBeenCalledOnce();
+    expect(without.mock.calls).toEqual([[{origin:"user",forkOf:"f"}]]);
 });
 
 it("says that the text of a finished task is still being read, until it is there", () => {

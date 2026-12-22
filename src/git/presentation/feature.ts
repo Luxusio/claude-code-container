@@ -6,7 +6,7 @@ import { outsideUsers } from "../../repository/adapters/users.js";
 import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
 import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { inside, sessionsAround } from "../../server/adapters/session-folders.js";
+import { inside, runningSessions } from "../../server/adapters/session-folders.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
@@ -68,7 +68,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {
             async worktrees(repo): Promise<Worktree[]> {
                 const all = await worktrees(repo), paths = all.map(w => w.path);
-                const open = await sessionsAround(projects,sessions,paths);
+                const open = await runningSessions(projects,sessions,paths);
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {
@@ -89,18 +89,28 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
             async needed(path) {
-                const at = projects.find(path);
-                try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
+                try { await copies.checkNeeded(path); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
+                    if (error.code === "environment-running") return "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요.";
+                    if (error.code === "environment-unknown") return "이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.";
+                    return error.message;
                 }
             },
-            disconnect(path) {
-                const at = projects.find(path);
-                if (!at) return;
-                projects.disconnect(at.project.id,at.checkout.id);
-                events.publish({type:"project.changed",project:at.project.id});
+            async disconnecting(repo,path) {
+                // Every worktree is a place where a connected folder may have been moved to.
+                const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+                const here = all.filter(c => c.path === path);
+                const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
+                return () => {
+                    const end = own && projects.release(own.project,own.id,own.identity);
+                    if (own && end === "done") events.publish({type:"project.changed",project:own.project});
+                    if (own && end === "last") return `프로젝트 ${own.name}에 다른 폴더가 없어 이 폴더의 연결을 남겨 두었습니다. `
+                        + "다른 폴더를 연결한 뒤 이 연결을 해제하세요.";
+                    // It was made for another folder. That one may be deleted, or be where CCC cannot see it, with sessions in it.
+                    if (lost.length) return `프로젝트 ${lost.map(c => c.name).join(", ")}에는 전에 이 경로에 있던 다른 폴더의 연결이 남아 있습니다. `
+                        + "그 폴더가 지금 어디에 있는지는 알 수 없습니다. 더 쓰지 않으면 프로젝트에서 연결을 해제하세요.";
+                };
             },
         };
     }

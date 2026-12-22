@@ -10,6 +10,7 @@ import type { ContainerExecPorts } from "../../container/ports/container-exec.js
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
+import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
@@ -45,9 +46,9 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const before = observeContainer(root,job.profile);
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
-    if (before.state === "running" && before.kept) return ready();
-    if (before.socket && process.env.CCC_DOCKER_SOCKET !== "1")
+    if (before.socket && !hostSocketAllowed())
         throw new JobError("replace-needed","The existing container can control the Docker of this computer. It was left unchanged. Replace it to continue without that access.");
+    if (before.state === "running" && before.kept) return ready();
     let refused = false;
     const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
     const ports: ContainerExecPorts<string> = {...native,
@@ -121,7 +122,8 @@ function lifecycle(job: Job) {
     });
 }
 function guarded(job: Job, operation: "stop" | "remove") {
-    const change = () => lifecycle(job)[operation](job.root,normalizeProfile(job.profile));
+    // The page named what a replacement loses, and the user agreed. Work of sessions still moves to the profile if it can.
+    const change = () => lifecycle(job)[operation](job.root,normalizeProfile(job.profile),{force:operation === "remove"});
     if (!job.left && isWorktreeWorkspace(job.root)) runWorktreeLifecycleOperation(job.root,change); else change();
 }
 /** A command may time out although Docker finishes it. The container decides. */

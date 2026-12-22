@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
+import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
 import { _resetRuntimeCacheForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerRunning, observeContainer } from "../environment/adapters/container.js";
@@ -11,9 +12,10 @@ import { preparedContainerPorts } from "../environment/composition/prepared-cont
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import { nativeProjects } from "../project/composition/native.js";
-import { preparedContainer } from "../server/adapters/environments.js";
+import { preparedContainer, runningContainer } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
-import { agentCommand, createSessions } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
+import { createSessions } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -22,7 +24,7 @@ let home: string;
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
-    for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) vi.stubEnv(name,"");
+    for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS","CCC_DOCKER_SOCKET"]) vi.stubEnv(name,"");
     vi.spyOn(console,"error").mockImplementation(() => undefined);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
@@ -130,6 +132,45 @@ echo 'Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker 
     program("docker",'case "$*" in *info*) echo {}; exit;; *" ps "*) exit;; *) echo "Error: No such object" >&2; exit 1;; esac');
     expect(codes()).toEqual(["environment-not-ready",undefined]);
     _resetRuntimeCacheForTest();
+});
+
+it.skipIf(process.platform === "win32")("starts nothing new in a running container that controls Docker, unless the user allows it", () => {
+    const {file,invocation} = standin(), root = join(home,"app");
+    mkdirSync(root);
+    vi.stubEnv("CCC_RUNTIME","docker");
+    const labels = {"ccc.managed":"true","ccc.project.path":root,"ccc.project.mount-identity":bindMountSourceIdentityDigest(captureBindMountSourceIdentity(root))};
+    const mounted = (...destinations: string[]) => {
+        const details = {Id:id,State:{Running:true},Config:{Labels:labels},Mounts:destinations.map(Destination => ({Destination}))};
+        // `gone` and `silent` answer only the question about the mounts.
+        writeFileSync(file,`#!/bin/sh
+case "$*" in
+  *"container inspect"*) [ -e "${home}/silent" ] && exit 1; [ -e "${home}/gone" ] && exit 1; echo '${JSON.stringify([details])}';;
+  *"container ls"*) [ -e "${home}/silent" ] && exit 1; echo;;
+  *inspect*) echo '${JSON.stringify(details)}';;
+  *--version*) echo 'version 27.0.0';;
+  *" ps "*) echo ${id};;
+  *) echo '{}';;
+esac`);
+    };
+    const joined = (find = preparedContainer) => runWithNativeRuntimeInvocation(invocation,() => {
+        try { return find(root,root).containerId; } catch (error) { return (error as ServerError).code; }
+    });
+    mounted("/home/ccc/.claude");
+    expect(joined()).toBe(id);
+    for (const socket of ["/var/run/docker.sock","/run/docker.sock"]) {
+        mounted("/home/ccc/.claude",socket);
+        expect(joined()).toBe("replace-needed");
+    }
+    // A session that is in it already still gets its pasted images.
+    expect(joined(runningContainer)).toBe(id);
+    vi.stubEnv("CCC_DOCKER_SOCKET","1");
+    expect(joined()).toBe(id);
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
+    // Without an answer about its mounts nothing starts either.
+    writeFileSync(join(home,"gone"),"");
+    expect(joined()).toBe("environment-not-ready");
+    writeFileSync(join(home,"silent"),"");
+    expect(joined()).toBe("engine-unavailable");
 });
 
 it("starts a Docker agent only if its container already runs, and hands its ID over", async () => {

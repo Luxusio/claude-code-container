@@ -1,19 +1,20 @@
 // The process that owns every PTY of one OS user. Web servers come and go around it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
+import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
-    removeStaleSockets, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
+    removeStaleSockets, setJournalAside, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
 
 const emptyMs = 5000;           // nothing to keep
 const finishedMs = 30 * 60000;  // only ended sessions, kept for reading
@@ -26,7 +27,7 @@ function earlier(directory: string): SessionRecord[] {
     } catch (error) {
         // Never overwrite evidence of sessions that may still run.
         console.error("Session journal set aside: " + (error as Error).message);
-        renameSync(journalFile(directory),journalFile(directory) + "." + Date.now() + ".unreadable");
+        setJournalAside(directory);
         return [];
     }
 }
@@ -106,11 +107,14 @@ async function main() {
         const ended = manager.dispose();
         if (existsSync(directory)) await withSharedMutationLockAsync(lockFile(directory),async () => {
             await ended;
-            if ((journalOwner(directory) ?? id) === id) {
-                // Nothing left to report, so leave no state either.
-                if (manager.size()) journal();
-                else rmSync(journalFile(directory),{force:true});
+            const last = journalOwner(directory), successor = published();
+            const replaced = (successor && successor.id !== id) || (last.state === "owner" && last.id !== id);
+            if (!replaced && manager.size()) {
+                if (last.state === "unreadable") setJournalAside(directory);
+                journal();
             }
+            // Nothing left to report, so leave no state either. An unreadable journal stays, and the next owner sets it aside.
+            if (!replaced && !manager.size() && last.state !== "unreadable") rmSync(journalFile(directory),{force:true});
             rmSync(helperFile(directory),{force:true});
             withdrawDescriptor(directory,id);
             endLife("terminals",process.pid);
@@ -125,8 +129,8 @@ async function main() {
     for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
     process.on("SIGHUP",() => { /* The terminal that started the server closed. */ });
     // One faulty request must not take down every shell of the user.
-    process.on("uncaughtException",error => console.error("Unexpected: " + error.message));
-    process.on("unhandledRejection",error => console.error("Unexpected: " + String((error as Error)?.message ?? error)));
+    process.on("uncaughtException",error => noted("Unexpected",error));
+    process.on("unhandledRejection",error => noted("Unexpected",error));
 
     let checking = false, reported = "";
     setInterval(() => {
@@ -150,7 +154,7 @@ async function main() {
             reported = "";
         })().catch(error => {
             const {message} = error as Error;
-            if (message !== reported) console.error("State check: " + message);
+            if (message !== reported) noted("State check",error);
             reported = message;
         }).finally(() => { checking = false; });
     },watchMs);
