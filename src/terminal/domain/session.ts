@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
 export type TerminalState = "running" | "exited" | "lost" | "unknown";
@@ -35,11 +37,15 @@ export interface SessionRecord {
 }
 
 export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"
-    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent" | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "state-unreadable" | "invalid";
+    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent"
+    | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "state-unreadable" | "invalid"
+    | "bad-request" | "internal";
 
-export class TerminalError extends Error {
-    constructor(readonly code: TerminalErrorCode, message: string) {
-        super(message);
+export class TerminalError extends CccError {
+    declare readonly code: TerminalErrorCode;
+    /** `incident`: number of a defect in the log of the terminal owner. */
+    constructor(code: TerminalErrorCode, message: string, readonly incident?: string) {
+        super(code,message);
         this.name = "TerminalError";
     }
 }

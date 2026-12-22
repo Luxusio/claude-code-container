@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
 
 const project = {project:z.uuid()};
 const session = {...project,session:z.uuid()};
-const text = z.string().min(1).max(8192);
+const text = typed(z.string().min(1).max(8192),"1자부터 8,192자까지 보낼 수 있습니다.");
 const kept = 200;
 
 const explained: Record<AgentError["code"],string> = {

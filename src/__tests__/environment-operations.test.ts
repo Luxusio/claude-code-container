@@ -41,7 +41,7 @@ const jobs = () => { try { return readFileSync(join(home,"jobs"),"utf8").trim().
 function server() {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), published = vi.fn();
     events.subscribe(published);
-    const sessions = {list:async () => ({sessions:pageSessions})};
+    const sessions = {list:async () => ({sessions:pageSessions}),checkUnused:async () => undefined};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn()} as unknown as FeatureContext;
     const feature = environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})(context);
     features.push(feature);
@@ -115,7 +115,7 @@ it("shows the container and an existing mise.toml without touching either", asyn
     expect(await ask("environmentState",{project})).toMatchObject({container:{state:"running",outdated:true,socket:true,kept:false},sessions:[{key:"k",tool:"claude",from:"terminal"}],mise:"mise.toml",newSocket:true});
     expect(jobs()).toEqual([]);
     expect((await ask("environmentState",{project:randomUUID()})).refused).toBe("unknown-project");
-    expect((await ask("environmentState",{project,path:"/"})).refused).toBe("invalid");
+    expect((await ask("environmentState",{project,path:"/"})).refused).toBe("bad-request");
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {

@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 /** `<extension>/<id>` of an issue tracker or repository provider that an installed extension adds. */
 export type ExtensionKind = `${string}/${string}`;
@@ -18,9 +20,10 @@ export interface Watch { id: string; connection: string; query: string; everySec
 /** `refused`: the service said no. `failed`: it gave no usable answer, so nobody knows anything. */
 export type IntegrationCode = "not-configured" | "login" | "limited" | "not-found" | "refused" | "failed" | "unreachable" | "redirected"
     | "exists" | "unconfirmed" | "invalid" | "changed" | "unsupported" | "in-use";
-export class IntegrationError extends Error {
-    constructor(readonly code: IntegrationCode, message: string, readonly retryAt?: number) {
-        super(message);
+export class IntegrationError extends CccError {
+    declare readonly code: IntegrationCode;
+    constructor(code: IntegrationCode, message: string, readonly retryAt?: number) {
+        super(code,message,{details:retryAt === undefined ? undefined : {retryAt}});
         this.name = "IntegrationError";
     }
 }

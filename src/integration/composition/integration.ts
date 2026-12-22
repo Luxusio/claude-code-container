@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
@@ -101,7 +102,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
         const connected = (await repositories(plan.project)).repositories;
         return Promise.all(plan.repositories.map(({repository}) => {
-            if (!connected.some(c => c.id === repository)) throw Object.assign(new Error("Unknown repository."),{code:"unknown-repository"});
+            if (!connected.some(c => c.id === repository)) throw new CccError("unknown-repository","Unknown repository.");
             return finished({repository,checkout:repository});
         }));
     }
@@ -190,7 +191,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
             profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
-                throw Object.assign(new Error((error as Error).message),{code:"environment-not-ready",details:{path:folder(plan.project,checkout)}});
+                throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,
         // An agent on this computer uses the login of the computer. No CCC profile tells its limit.
         capacity:async plan => plan.runtime === "shell" || plan.environment === "local" || !services.accounts ? {available:true} : services.accounts.capacity(plan.profile,plan.runtime),

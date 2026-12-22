@@ -74,8 +74,8 @@ it("installs from a Git server without running anything of the repository, updat
     vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
     symlinkSync("/etc/hosts",join(work,"link"));
     git("add","."); git("commit","-qm","link"); git("branch","linked"); git("push","-q",join(root,"ext.git"),"linked");
-    expect(await s.call("extensionInstallGit",{url,ref:"linked",requestId:randomUUID()})).toMatchObject({status:409,code:"package-unsafe"});
-    expect(await s.call("extensionInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:409,code:"git-failed"});
+    expect(await s.call("extensionInstallGit",{url,ref:"linked",requestId:randomUUID()})).toMatchObject({status:400,code:"package-unsafe"});
+    expect(await s.call("extensionInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:502,code:"git-failed"});
     expect(await who(s)).toBe("git 1");
 });
 
@@ -95,7 +95,7 @@ it("installs a package file made on another computer, and refuses damage and uns
     expect(installed.extensions[0]).toMatchObject({state:"review",source:{type:"file",name},waiting:{revision:active}});
     await t.call("extensionApprove",{extension:id,revision:active,permissions:installed.extensions[0].waiting!.permissions});
     expect(await t.service.get("steps",id + "/sentence")!.preview!({text:"x"},{signal:new AbortController().signal} as never)).toEqual({text:"기록: x"});
-    expect(await t.call("extensionReload",{extension:id})).toMatchObject({status:409,code:"unsupported"});
+    expect(await t.call("extensionReload",{extension:id})).toMatchObject({status:400,code:"unsupported"});
 
     const change = (edit: (value: {revision: string; files: {path: string; sha256: string; content: string}[]}) => void) => { const value = JSON.parse(content); edit(value); return JSON.stringify(value); };
     const sha = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -103,24 +103,24 @@ it("installs a package file made on another computer, and refuses damage and uns
     expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); v.files[0].sha256 = sha("other"); }))).toMatchObject({status:409,code:"integrity"});
     expect(await upload(t,change(v => { v.files.pop(); }))).toMatchObject({status:409,code:"integrity"});
     for (const path of ["/etc/x","../x","a/../../x","a\\x","C:/x","a//x","./x","nul.js","x.","a\u0000b"])
-        expect(await upload(t,change(v => { v.files[0].path = path; })),path).toMatchObject({status:409,code:"package-unsafe"});
-    expect(await upload(t,"not json")).toMatchObject({status:409,code:"package-invalid"});
-    expect(await t.call("extensionInstallFile",{upload:randomUUID(),name:"x"})).toMatchObject({status:409,code:"upload-incomplete"});
+        expect(await upload(t,change(v => { v.files[0].path = path; })),path).toMatchObject({status:400,code:"package-unsafe"});
+    expect(await upload(t,"not json")).toMatchObject({status:400,code:"package-invalid"});
+    expect(await t.call("extensionInstallFile",{upload:randomUUID(),name:"x"})).toMatchObject({status:400,code:"upload-incomplete"});
     // A new package of the same extension is always shown first. The active one keeps running.
     const files = decodePackage(content).map(f => f.path === "ccc-extension.json" ? {path:f.path,bytes:Buffer.from(Buffer.from(f.bytes).toString().replace("1.0.0","1.1.0"))} : f);
     expect((await upload(t,encodePackage(files))).extensions[0]).toMatchObject({state:"running",active,waiting:{version:"1.1.0",added:[]}});
     const folder = join(other,"same");
     copySample(folder);
-    expect(await t.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"duplicate"});
+    expect(await t.call("extensionConnect",{path:folder})).toMatchObject({status:400,code:"duplicate"});
 });
 
 it("refuses links, incompatible versions and unclear manifests before running anything", async () => {
     const s = server(), folder = writeExtension(join(home,"one"),code("a"));
     symlinkSync("/etc",join(folder,"linked"));
-    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"package-unsafe"});
+    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:400,code:"package-unsafe"});
     rmSync(join(folder,"linked"));
     writeExtension(folder,code("a"),{sdk:"2.0"});
-    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"incompatible"});
+    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:400,code:"incompatible"});
     expect(await s.list()).toEqual([]);
     const host = {sdk:"1.4",platform:"linux",queries:readOperations}, parse = (change: object) => () => parseManifest(JSON.stringify(manifest(change)),host);
     expect([compatible("1.0","1.4"),compatible("1.5","1.4"),compatible("2.0","1.4")]).toEqual([true,false,false]);

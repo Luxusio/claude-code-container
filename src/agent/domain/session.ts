@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import type { CreatePermission } from "./permission.js";
 
 /** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
@@ -48,10 +49,12 @@ export interface Session {
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
-export class AgentError extends Error {
-    constructor(readonly code: "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
-        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown", message: string) {
-        super(message);
+export type AgentErrorCode = "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
+    | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown";
+export class AgentError extends CccError {
+    declare readonly code: AgentErrorCode;
+    constructor(code: AgentErrorCode, message: string) {
+        super(code,message);
         this.name = "AgentError";
     }
 }

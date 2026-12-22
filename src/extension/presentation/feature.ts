@@ -1,6 +1,5 @@
-import { z, type ZodType } from "zod";
-import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { z } from "zod";
+import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { copies, decodePackage, encodePackage, packageLimit, readCopy, readFolder } from "../adapters/copies.js";
 import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createExtensions, type ExtensionOptions } from "../composition/extensions.js";
@@ -12,11 +11,8 @@ const one = {extension:id}, exact = {...one,revision};
 const pageLimit = 1024 * 1024;
 const uploadTime = 10 * 60000;
 
-/** Errors of this area reach the page with their code and text. */
-const shown = <T>(input: ZodType<T>, run: (input: T) => unknown) => action(input,async value => {
-    try { return await run(value); }
-    catch (error) { throw error instanceof ExtensionError ? new ServerError(error.code,error.message) : error; }
-});
+/** Errors of this area reach the page as they are. */
+const shown = action;
 
 export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory => context => {
     const extensions = createExtensions(context,options), {lifecycle,service,registry} = extensions;
@@ -62,11 +58,12 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     return {
         actions:{
             extensionList:shown(z.strictObject({}),list),
-            extensionConnect:shown(z.strictObject({path:z.string().min(1).max(4096)}),async ({path}) => {
+            extensionConnect:shown(z.strictObject({path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),async ({path}) => {
                 const folder = await readFolder(path);
                 return after(lifecycle.offer({type:"folder",path:folder.path},folder.files));
             }),
-            extensionInstallGit:shown(z.strictObject({url:z.string().min(1).max(1000),ref:z.string().min(1).max(200).optional(),requestId}),({url,ref,requestId}) => {
+            extensionInstallGit:shown(z.strictObject({url:typed(z.string().min(1).max(1000),"Git 저장소 주소를 입력하세요."),
+                ref:typed(z.string().min(1).max(200),"브랜치, 태그, 커밋 이름은 200자까지 쓸 수 있습니다.").optional(),requestId}),({url,ref,requestId}) => {
                 checkRepository(url,ref);
                 // Installing the same content again changes nothing, so an interrupted attempt may simply run again.
                 return after(context.operations.run(requestId,JSON.stringify(["extensionInstallGit",url,ref]),async () => {

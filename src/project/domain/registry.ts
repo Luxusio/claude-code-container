@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 /** Identifies a directory itself. A path only says where it was last seen. */
 export interface FolderIdentity { device: string; inode: string; born: string }
 export interface Checkout { id: string; path: string; identity: FolderIdentity }
@@ -9,9 +11,10 @@ export type Observe = (path: string) => FolderIdentity | undefined;
 
 export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-replaced" | "folder-outside"
     | "folder-taken" | "folder-invalid" | "archived" | "in-use" | "state-newer" | "state-unreadable";
-export class ProjectError extends Error {
-    constructor(readonly code: ProjectErrorCode, message: string) {
-        super(message);
+export class ProjectError extends CccError {
+    declare readonly code: ProjectErrorCode;
+    constructor(code: ProjectErrorCode, message: string) {
+        super(code,message);
         this.name = "ProjectError";
     }
 }

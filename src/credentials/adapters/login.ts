@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { CccError } from "../../failure/domain/index.js";
 import { runDir } from "../../home-layout.js";
 import { needsLogin } from "../domain/session-account.js";
 import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess, required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
@@ -138,7 +139,7 @@ export function failedRenewal(tool: Tool, source: string, { identity, expiresAt 
 function whileNotRenewed(identity: string, move: () => void) {
     mkdirSync(renewals(), { recursive: true, mode: 0o700 });
     withSharedMutationLock(lockFile("codex", identity), () => {
-        if (runningRenewal("codex", identity)) throw Object.assign(new Error("This login is being renewed. Try again in a moment."), { code: "login-renewing" });
+        if (runningRenewal("codex", identity)) throw new CccError("login-renewing", "This login is being renewed. Try again in a moment.");
         move();
     }, { waitMs: 5000, staleMs: 120000 });
 }

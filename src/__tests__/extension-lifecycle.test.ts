@@ -45,7 +45,7 @@ it("the sample adds a screen, settings, a step and a session event, and disablin
     await until(async () => ((await query("summary")).value as {ended: unknown[]}).ended.length === 1,"session event");
     expect((await query("summary")).value).toMatchObject({prefix:"메모",token:true,ended:[{session:"one"}]});
     expect((await query("projects.list")).value).toMatchObject([{id:project.id}]);
-    expect(await query("sessions.list")).toMatchObject({status:409,code:"permission-denied"});
+    expect(await query("sessions.list")).toMatchObject({status:502,code:"permission-denied"});
     const page = await s.call("extensionPage",{extension:"example.session-notes",page:"pages/notes.html"});
     expect(page).toMatchObject({status:200,revision,queries:["projects.list","summary"]});
     expect(await s.call("extensionPage",{extension:"example.session-notes",page:"main.mjs"})).toMatchObject({status:409});
@@ -254,7 +254,7 @@ it("ends a version that never finishes starting, and everything it started itsel
     const s = server({activate:1500}), pids = join(home,"pids");
     const folder = writeExtension(join(home,"one"),`import { spawn } from "node:child_process"; import { appendFileSync } from "node:fs";
 export function activate() { const c = spawn("/bin/sleep",["600"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
-    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:409,code:"activation-timeout"});
+    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:502,code:"activation-timeout"});
     for (const pid of readFileSync(pids,"utf8").trim().split("\n")) expect(await gone(Number(pid))).toBe(true);
     expect(await s.find("test.one")).toMatchObject({state:"failed",contributions:[]});
 });
@@ -373,5 +373,5 @@ it("built-in modules use the same registry", async () => {
     await new Promise(next => setTimeout(next,20));
     expect(handle).toHaveBeenCalledTimes(1);
     mkdirSync(join(home,"empty"));
-    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:409,code:"folder-invalid"});
+    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:400,code:"folder-invalid"});
 });

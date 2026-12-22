@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type RequestListener } from "node:http";
 import { ZodError } from "zod";
+import { failed } from "../../failure/adapters/incidents.js";
 import type { TerminalSessions } from "../application/sessions.js";
 import { TerminalError } from "../domain/session.js";
 import { CLI_VERSION } from "../../utils.js";
@@ -13,7 +14,7 @@ const bodyLimit = 4 * 1024 * 1024; // includes the environment of a new shell
 export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void, retire: () => void): RequestListener {
     const expected = Buffer.from("Bearer " + key);
     async function call(method: string, params: unknown): Promise<unknown> {
-        if (!Object.hasOwn(requests,method)) throw new TerminalError("invalid","Unknown terminal request.");
+        if (!Object.hasOwn(requests,method)) throw new TerminalError("bad-request","Unknown terminal request.");
         const input = requests[method as keyof OwnerRequests].parse(params);
         switch (method as keyof OwnerRequests) {
             case "hello": return {id,protocol,pid:process.pid,release:CLI_VERSION};
@@ -46,16 +47,16 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             let length = 0;
             for await (const chunk of req) {
                 length += (chunk as Buffer).length;
-                if (length > bodyLimit) throw new TerminalError("invalid","The request is too large.");
+                if (length > bodyLimit) throw new TerminalError("bad-request","The request is too large.");
                 chunks.push(chunk as Buffer);
             }
             reply = await call((req.url ?? "").slice(1),JSON.parse(Buffer.concat(chunks).toString("utf8"))) ?? {};
         } catch (error) {
             status = 409;
-            const known = error instanceof TerminalError;
-            reply = {code:known ? error.code : "invalid", message:known ? error.message
-                : error instanceof ZodError || error instanceof SyntaxError ? "Invalid terminal request." : "The terminal could not complete this request."};
-            if (!known && !(error instanceof ZodError)) console.error((error as Error).message);
+            const unreadable = error instanceof ZodError || error instanceof SyntaxError;
+            const method = (req.url ?? "").slice(1);
+            reply = failed(unreadable ? new TerminalError("bad-request","Invalid terminal request.") : error,
+                {action:Object.hasOwn(requests,method) ? "owner " + method : "owner"}).body;
         }
         res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(reply));
     };

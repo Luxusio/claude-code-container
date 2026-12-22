@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
 import { nativeAccountPorts, stillSignedIn } from "../composition/native.js";
 import type { Change, Runtime } from "../domain/index.js";
 import type { AccountPorts } from "../ports/index.js";
 
-const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), runtime = z.enum(["claude","codex","antigravity"]);
-const alias = z.string().trim().min(1).max(60), account = z.uuid();
+const profile = typed(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다."),
+    runtime = z.enum(["claude","codex","antigravity"]);
+const alias = typed(z.string().trim().min(1).max(60),"별명은 1자부터 60자까지 쓸 수 있습니다."), account = z.uuid();
 const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("connect"),profile,runtime,source:profile,alias}),
     z.strictObject({kind:z.literal("disconnect"),profile,account}),

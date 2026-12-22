@@ -1,10 +1,12 @@
+import { CccError } from "../../failure/domain/index.js";
+
 export type Json = null | boolean | number | string | Json[] | {[key: string]: Json};
 export type JsonObject = {[key: string]: Json};
 
 /** The code is part of the web API. The message is shown to the user. */
-export class AutomationError extends Error {
-    constructor(readonly code: string, message: string, readonly details?: unknown) {
-        super(message);
+export class AutomationError extends CccError {
+    constructor(code: string, message: string, details?: unknown) {
+        super(code,message,{details});
         this.name = "AutomationError";
     }
 }
