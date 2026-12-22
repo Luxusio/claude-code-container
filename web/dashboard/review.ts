@@ -127,7 +127,7 @@ export function mount(root: HTMLElement, app: App): Panel {
             await importFile(app,kind => [...taken[kind]],catalog);
         } catch (error) { app.failed(error,{again:choose}); }
     }
-    root.replaceChildren(h("div",{class:"dash-file"},h("h2",{},"설정 파일"),
+    root.replaceChildren(h("div",{class:"dash-file"},
         h("p",{class:"ui-quiet"},"기본 설정, 대시보드, 화면 배치를 파일 하나로 다른 컴퓨터에 옮깁니다."),
         section("내보내기",[button("파일로 내보내기",() => exportFile(app,"settings"))],
             {hint:"토큰, 환경 변수, 로컬 경로로 보이는 값은 빼고 알려 줍니다. 이름과 형태로 찾으므로 다른 사람에게 주기 전에 파일을 확인하세요."}),
