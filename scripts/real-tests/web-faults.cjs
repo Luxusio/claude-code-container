@@ -256,7 +256,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     assert.deepEqual([requests.length,new Set(requests).size,(await sessions("two")).length],[2,1,before + 1]);
-    // Cancelled while the answer was on its way.
+    // The dialog stays until the answer is there, because the session may already run.
     let release;
     const held = new Promise(done => { release = done; });
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
@@ -265,9 +265,12 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog select[name=environment]").selectOption("local");
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
-    await l("dialog").getByRole("button",{name:"취소"}).click();
+    await l("dialog").getByRole("button",{name:"취소"}).and(l("[aria-disabled=true]")).waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await l("dialog").isVisible(),true);
     release();
-    await l("#alert").getByText(/취소하기 전에 Shell \d+ 세션이 시작되었습니다/).waitFor();
+    await l("dialog").waitFor({state:"detached"});
+    assert.equal((await sessions("two")).length,before + 2);
     // Messages that wait for an agent mark its session in the tree, and the mark goes when they are delivered.
     let queued = 2;
     answers.sessionList = async route => {
@@ -306,7 +309,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
-    await l("[data-panel=files] [role=status]").getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
+    await l("[data-panel=files]").getByText("서버 연결이 끊겼습니다").waitFor();
     await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);

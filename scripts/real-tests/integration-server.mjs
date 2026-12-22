@@ -340,7 +340,7 @@ async function page({connection,project,close}) {
         const {extensions:[added]} = await server.api("extensionConnect",{path:forge});
         await server.api("extensionApprove",{extension:added.id,revision:added.waiting.revision,permissions:added.waiting.permissions});
         await press("연결 추가");
-        await panel.locator("option",{hasText:"Forge (Extension)"}).waitFor({state:"attached"});
+        await panel.locator("option",{hasText:"Forge (확장)"}).waitFor({state:"attached"});
         await panel.getByLabel(/^서비스/).selectOption({label:"Forge (확장)"});
         await panel.getByLabel(/^주소/).fill("https://forge.example");
         await panel.getByLabel(/^토큰/).fill(token);
@@ -427,7 +427,9 @@ async function page({connection,project,close}) {
         // The repository panel names the entry that uses the connection.
         await item("AB-61").getByRole("button",{name:"세션 열기"}).click();
         await panel.waitFor({state:"hidden"});
-        await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
+        const tools = p.getByRole("navigation",{name:"세션 도구"});
+        await tools.getByRole("button",{name:"더보기"}).click();
+        await tools.getByRole("button",{name:"저장소"}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
