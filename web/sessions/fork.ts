@@ -1,9 +1,9 @@
 import type { App } from "../app/contract";
-import { explain } from "../app/errors";
+import { failure } from "../app/failure";
 import type { Session } from "../app/store";
-import { button, effects, form, h, notice } from "../ui";
+import { button, effects, form, h } from "../ui";
 import { runtimes } from "./parts/state";
-import { samePlace, whyNot } from "./resume";
+import { aboutConversation, samePlace } from "./resume";
 import { startSession, undecided } from "./start";
 
 /** Why the conversation cannot be copied. Empty if it can. */
@@ -31,9 +31,6 @@ export async function forkSession(app: App, session: Session) {
                 throw error;
             }
         },
-        failed(error) {
-            const shown = explain(error);
-            return shown && notice({...shown,text:whyNot(session,error)});
-        }});
+        failed:error => failure(app,aboutConversation(session,error))});
     if (accepted && made) app.select({project:made.project,session:made.id});
 }

@@ -30,7 +30,7 @@ sandbox(async t => {
     await page.waitForLoadState("networkidle").catch(() => undefined);
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
-    assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|old-form|confirm)/.test(n)));
+    assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|attention)/.test(n)));
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
 
@@ -44,9 +44,20 @@ sandbox(async t => {
     });
     assert(await fixed());
 
-    // Files open on the right, the editor in the middle. A link is listed and not followed.
     const select = async name => { await l(`.tree [data-key="p:${id(name)}"]`).click(); await page.locator(".overview h1").getByText(name).waitFor(); };
     await select("one");
+    // A question opens at once also while the server is away, and says why nothing was saved.
+    await page.route("**/*",route => route.abort("connectionrefused"));
+    await l(".overview").getByRole("button",{name:"이름 변경"}).click();
+    await l("dialog").getByLabel("이름").fill("uno");
+    await page.keyboard.press("Enter");
+    await l("dialog .ui-notice").waitFor();
+    await page.keyboard.press("Escape");
+    await page.unroute("**/*");
+    await l("footer .dot.running").waitFor();
+    assert.equal((await server.api("projectList")).projects.find(p => p.id === id("one")).name,"one");
+
+    // Files open on the right, the editor in the middle. A link is listed and not followed.
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path="src"]').click();
     const middle = await l(center).boundingBox(), right = await l('[data-panel="files"]').boundingBox();

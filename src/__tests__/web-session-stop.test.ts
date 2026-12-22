@@ -9,8 +9,8 @@ vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSession
 import { stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
-let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; say: ReturnType<typeof vi.fn>};
-beforeEach(() => { vi.clearAllMocks(); listed.now = []; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),say:vi.fn()}; });
+let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>};
+beforeEach(() => { vi.clearAllMocks(); listed.now = []; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),failed:vi.fn()}; });
 const act = (value: Session) => stopSession(app as unknown as App,value);
 
 it("ends a running session without removing its output or its place", async () => {
@@ -41,7 +41,7 @@ it("removes an ended session only as an action of its own that says what is lost
     expect(await act(session("lost"))).toBe(true);
     app.request.mockRejectedValueOnce(Object.assign(new Error("no"),{code:"invalid"}));
     expect(await act(session("lost"))).toBe(false);
-    expect(app.say).toHaveBeenCalledExactlyOnceWith("no","error");
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"invalid"}));
 });
 
 it("removes an entry without a terminal, and says when nobody knows whether it ended", async () => {

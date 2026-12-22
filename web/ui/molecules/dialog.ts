@@ -1,4 +1,4 @@
-import { button, setButton } from "../atoms";
+import { button, setButton } from "../atoms/button";
 import { h, mark, newId, type Child } from "../element";
 import "./dialog.css";
 

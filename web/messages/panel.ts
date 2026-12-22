@@ -39,6 +39,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const drafts = new Map<string,{message: string; task: string}>();
     /** A repeated attempt with the same content is the same request. */
     const requests = new Map<string,{meaning: string; id: string}>();
+    /** The last question about each result that is shown. An answer to an earlier one does not count. */
+    const asked = new Map<string,object>();
     const results = new Map<string,string>(), working = new Set<string>();
     const key = () => scope.session ?? "";
     const draft = () => { const d = drafts.get(key()) ?? {message:"",task:""}; drafts.set(key(),d); return d; };
@@ -226,11 +228,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const link = (other: string, enabled: boolean) => act(target => app.request("messageLink",{...target,other,enabled}));
     async function result(id: string) {
+        const question = {};
+        asked.set(id,question);
         try {
-            const {result:text} = await app.request<{result?: string}>("delegateResult",{project:scope.project,session:id});
-            results.set(id,text || "남긴 내용이 없습니다.");
+            const answer = await app.request<{result?: string; reading?: boolean}>("delegateResult",{project:scope.project,session:id});
+            if (asked.get(id) !== question) return;
+            results.set(id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
             draw();
-        } catch (error) { app.failed(error); }
+        } catch (error) { if (asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
     }
     async function cancel(child: Other) {
         if (await app.confirm({title:"작업을 취소할까요?",text:child.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true}))
@@ -254,6 +259,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const unwatch = app.onEvents(["message.changed","delegate.changed","session.started","session.ended"],(events,gap) => {
         if (gap || events.some(e => e.project === scope.project)) void read();
+        // The server says so when the text that was still being read is there.
+        for (const id of [...asked.keys()]) if (gap || events.some(e => e.type === "delegate.changed" && e.session === id)) void result(id);
     });
     enable();
     return {
@@ -264,6 +271,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             view = undefined;
             edited = false;
             results.clear();
+            asked.clear();
             const d = drafts.get(key());
             message.value = d?.message ?? "";
             task.value = d?.task ?? "";

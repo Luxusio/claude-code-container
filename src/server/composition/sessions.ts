@@ -313,7 +313,7 @@ export function createSessions(ports: SessionPorts) {
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
             environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
         let resumed: {id: string; about?: string} | undefined;
-        const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
+        const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "확장");
         const start = (id: string, command: Command, title?: string) => openTerminal(owner,{project:project.id,client:request.client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},hold,() => ports.names?.began(project.id,id,{origin,forkOf}));
 

@@ -341,7 +341,7 @@ async function page({connection,project,close}) {
         await server.api("extensionApprove",{extension:added.id,revision:added.waiting.revision,permissions:added.waiting.permissions});
         await press("연결 추가");
         await panel.locator("option",{hasText:"Forge (Extension)"}).waitFor({state:"attached"});
-        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (Extension)"});
+        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (확장)"});
         await panel.getByLabel(/^주소/).fill("https://forge.example");
         await panel.getByLabel(/^토큰/).fill(token);
         await panel.getByLabel(/^보드/).selectOption("B");

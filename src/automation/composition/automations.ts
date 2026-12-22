@@ -217,7 +217,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try { services.inbox?.close(troubleKey(rule)); } catch (error) { report(error); }
         if (known) events.publish({type:"automation.rules"});
     }
-    const unconfirmed = "규칙의 값이 Extension 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
+    const unconfirmed = "규칙의 값이 확장 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
     let refusedAt: number | undefined;
@@ -245,7 +245,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         }
         for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id)) works(id);
         for (const {rule,type} of missing.values())
-            troubled(rule,"시작 조건을 제공하는 Extension을 찾을 수 없습니다. Extension이 켜져 있는지 확인하세요: " + type,starts);
+            troubled(rule,"시작 조건을 제공하는 확장을 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + type,starts);
         refusedAt = undefined;
         for (const [id,item] of wanted) if (!watchers.has(id)) begins(id,item);
     }

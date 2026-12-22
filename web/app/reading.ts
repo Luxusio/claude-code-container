@@ -1,4 +1,5 @@
-import { loading, notice } from "../ui";
+import { loading } from "../ui/molecules/empty";
+import { notice } from "../ui/molecules/notice";
 import type { App, Panel, ServerEvent } from "./contract";
 import { explain, type Explained } from "./errors";
 

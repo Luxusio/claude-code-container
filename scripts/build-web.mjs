@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { firstView } from "./lib/first-view.mjs";
 import { pageStyles, unusedParts } from "./lib/page-styles.mjs";
 
 // The server reads only the names in manifest.json. src/web compiles next to this folder.
@@ -11,8 +12,7 @@ const directory = resolve("dist/web/assets");
 const common = {outdir:directory,bundle:true,minify:true,write:false,target:"es2022",legalComments:"inline"};
 const [script,style] = await Promise.all([
     build({...common,entryPoints:{app:"web/app/main.ts"},platform:"browser",format:"esm",splitting:true,chunkNames:"[name]-[hash]",
-    plugins:[pageStyles,unusedParts],
-        metafile:true}),
+        plugins:[await firstView("web/app/main.ts",[pageStyles,unusedParts]),pageStyles,unusedParts]}),
     build({...common,entryPoints:{app:"web/app/app.css"}}),
 ]);
 const files = [...script.outputFiles,...style.outputFiles].sort((a,b) => a.path < b.path ? -1 : 1);
