@@ -1,6 +1,7 @@
 import { AutomationError, type Json, type JsonObject } from "./json.js";
 import { inferred, mismatches, schemaAt, type Schema } from "./schema.js";
 import { schedule } from "./schedule.js";
+import { sentText, type Sent } from "./trigger.js";
 import { pick, references, validReference, type Test } from "./template.js";
 
 export interface Trigger { type: string; settings: JsonObject }
@@ -41,7 +42,7 @@ export interface Rule {
     active?: number;
     /** Never changed after they are added. */
     versions: Version[];
-    /** Hashes of code and grants that the user has read. */
+    /** Hashes of what the user has read: code with its grants, and values that go out with secrets. */
     reviewed: string[];
     /** Events before this time do not count. */
     since: number;
@@ -57,6 +58,8 @@ export interface TriggerInfo {
     output: Schema;
     /** What is wrong with its settings. */
     problems?: string[];
+    /** Values that go out with secrets. The user confirms them before the rule is turned on. */
+    sent?: Sent[];
     /** Its events can name a project. */
     project?: boolean;
     /** Why it may never fire. */
@@ -120,6 +123,14 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
 
 /** Text whose hash the user reviews: the code together with what it may do. */
 export const reviewText = (step: StepDefinition) => JSON.stringify([step.code ?? "",[...step.grants ?? []].sort()]);
+/** Either a code step or the values of the trigger that go out with secrets. */
+export type Review = {step: string; sent?: undefined} | {step?: undefined; sent: Sent[]};
+/** Everything that the user has to read, with the text whose hash is stored. */
+export function reviews(d: Definition, catalog: Pick<Catalog,"trigger">): {of: Review; text: string}[] {
+    const code = codeSteps(d).map(s => ({of:{step:s.id},text:reviewText(s)}));
+    const {sent = []} = catalog.trigger(d.trigger.type,d.trigger.settings) ?? {};
+    return sent.length ? [...code,{of:{sent},text:sentText(d.trigger.type,sent)}] : code;
+}
 
 /** `event` and `steps` are reserved. Other names read the event data, so `{{issue.key}}` works. */
 export function scope(event: {id: string; type: string; at: number; data: Json}, project: string | undefined, output: (step: string) => Json | undefined) {

@@ -21,7 +21,7 @@ export function connectionsView(host: Host): View {
             if (type === "boolean") return h("div",{className:"ig-field"},check(title,(value ?? initial) === true,v => put(key,v)),description ? h("small",{},description) : undefined);
             if (type === "choice") return field(title,select(String(value ?? ""),[["",hint || "선택"],...choices.map((c): [string,string] => [c,c])],v => put(key,v)),description);
             if (type === "secret") return field(title,input(secrets[key] ?? "",v => { if (v) secrets[key] = v; else delete secrets[key]; touched = true; },{type:"password",autocomplete:"off",placeholder:saved.includes(key) ? "바꿀 때만 입력" : ""}),
-                [description,"이 컴퓨터에만 저장합니다."].filter(Boolean).join(" "));
+                [description,"이 컴퓨터에만 저장합니다. 비워 두면 Extension 설정에 저장한 값을 씁니다."].filter(Boolean).join(" "));
             return field(title,input(String(value ?? ""),v => put(key,type === "number" ? v.trim() ? Number(v) : undefined : v),{placeholder:hint,...(type === "number" ? {type:"number",step:"any"} : {})}),description);
         });
     }

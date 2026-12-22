@@ -228,3 +228,13 @@ it("gives the secret of an extension only to a connection with the address of th
     expect(seen).toEqual([shared,{address:"https://mine.example/",token:"SECRET"},
         {address:"https://other.example"},{address:"https://other.example",token:"own"}]);
 });
+it("keeps the secret of an extension for names and for its default address, and says when it is withheld", async () => {
+    const settings = [{key:"address",title:"주소",type:"text" as const,default:"https://mine.example"},{key:"user",title:"사용자",type:"text" as const},
+        {key:"token",title:"토큰",type:"secret" as const}];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+        search:async (given: {token?: string}) => { if (given.token !== "SECRET") throw Object.assign(new Error("refused"),{code:"login"}); return []; }};
+    const ask = (own: Record<string,string>) => addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},
+        {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => ({token:"SECRET"}),secrets:() => ({})}).search("",[],1);
+    for (const own of [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}]) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
+    await expect(ask({address:"https://other.example"})).rejects.toMatchObject({code:"login",message:expect.stringMatching(/refused.*이 연결에 저장하세요: 토큰/)});
+});

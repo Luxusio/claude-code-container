@@ -1,5 +1,5 @@
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, codeSteps, needsProject, reviewText, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
+import { activeVersion, check, needsProject, reviews, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
 import { holds } from "../domain/template.js";
 
 export interface RulePorts {
@@ -26,7 +26,7 @@ export function createRules(ports: RulePorts) {
         if (rule.revision !== revision) throw new AutomationError("changed","다른 곳에서 바뀌었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.",{revision:rule.revision});
     };
     const list = () => store.read().filter(r => !r.deleted);
-    const unread = (rule: Rule, d: Definition) => codeSteps(d).filter(s => !rule.reviewed.includes(hash(reviewText(s)))).map(s => ({step:s.id,hash:hash(reviewText(s))}));
+    const unread = (rule: Rule, d: Definition) => reviews(d,ports.catalog).map(({of,text}) => ({...of,hash:hash(text)})).filter(r => !rule.reviewed.includes(r.hash));
     return {
         list,
         read: (id: string) => known(store.read(),id),
@@ -60,11 +60,12 @@ export function createRules(ports: RulePorts) {
                 return rule;
             });
         },
-        /** The user has read exactly this code with exactly these permissions. */
+        /** The user has read exactly this code with exactly these permissions, and exactly these values. */
         review(id: string, hashes: string[]) {
             return store.update(rules => {
-                const rule = known(rules,id), shown = rule.draft ? unread(rule,rule.draft).map(u => u.hash) : [];
-                if (hashes.some(h => !shown.includes(h) && !rule.reviewed.includes(h))) throw new AutomationError("changed","검토하는 동안 코드가 바뀌었습니다. 다시 확인하세요.");
+                const rule = known(rules,id), d = rule.draft ?? activeVersion(rule)?.definition;
+                const shown = d ? unread(rule,d).map(u => u.hash) : [];
+                if (hashes.some(h => !shown.includes(h) && !rule.reviewed.includes(h))) throw new AutomationError("changed","검토하는 동안 내용이 바뀌었습니다. 다시 확인하세요.");
                 rule.reviewed = [...new Set([...rule.reviewed,...hashes])].slice(-200);
                 return rule;
             });
@@ -78,7 +79,7 @@ export function createRules(ports: RulePorts) {
                 const problems = check(d,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning);
                 if (problems.length) throw new AutomationError("invalid","먼저 표시된 문제를 고치세요.",{problems});
                 const open = unread(rule,d);
-                if (open.length) throw new AutomationError("review-needed","코드와 허용한 작업을 검토해야 켤 수 있습니다.",{steps:open});
+                if (open.length) throw new AutomationError("review-needed","코드와 허용한 작업, 비밀 값과 함께 보내는 값을 확인해야 켤 수 있습니다.",{steps:open});
                 const current = activeVersion(rule);
                 if (!current || canonical(current.definition as unknown as Json) !== canonical(d as unknown as Json)) {
                     const version = (rule.versions.at(-1)?.version ?? 0) + 1;
