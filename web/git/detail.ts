@@ -40,14 +40,18 @@ export class Detail {
     pick(wanted: Pick) { return this.read(wanted,this.take(wanted.sha,wanted.other)); }
     /** The user went on to something else. What is still being read or looked for must not come between, so the line of what
      *  is shown is selected again. */
-    leave() { return this.take(this.shown?.sha,this.shown?.other); }
+    leave() {
+        const choice = this.take(this.shown?.sha,this.shown?.other);
+        void this.git.history.graph.find();
+        return choice;
+    }
     private read(wanted: Pick, choice: Choice) {
         const {git} = this;
         return git.attempt("commit",async current => {
             const next = wanted.other ? await this.between(wanted.sha,wanted.other) : await this.one(wanted);
             if (!current()) return;
             this.shown = next;
-            this.files.at = 0;
+            this.files.home();
             // Beside the changes the lines of a file stay in view.
             if (git.main.dataset.tab === "graph" || git.compare.showsCommit()) git.compare.close();
             this.draw();
@@ -86,6 +90,7 @@ export class Detail {
                 // It says what the files are compared with, so it changes together with them.
                 parents.value = d.from!;
                 void this.pick({sha:d.to,parent});
+                void this.git.history.graph.find();
             }});
         return [
             h("strong",{},c.subject),
@@ -115,10 +120,8 @@ export class Detail {
         if (!d || !file) return;
         // Reading a file of this commit is turning to this commit.
         this.leave();
-        this.files.at = i;
         this.git.compare.openFile({kind:"commit",from:d.from,to:d.to,file});
-        this.redraw();
-        this.files.show(i);
+        this.files.go(i);
         this.git.history.graph.reveal();
     }
     /** Which file is open has changed. */

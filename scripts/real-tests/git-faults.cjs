@@ -44,13 +44,20 @@ sandbox(async t => {
         git("commit","-qm","first of " + name);
         return {root,git,put};
     }
-    const one = repository("one"), two = repository("two"), long = repository("long"), server = await t.serve(one.root);
+    const one = repository("one"), two = repository("two"), long = repository("long"), deep = repository("deep"), server = await t.serve(one.root);
     for (let i = 1; i <= 150; i++) long.git("commit","-q","--allow-empty","-m",`long ${i}.`);
-    for (const {root} of [two,long]) await server.api("projectOpen",{path:root});
+    // More than two pages of the graph.
+    deep.git("switch","-qc","work");
+    const all = Array.from({length:450},(_,i) => `commit refs/heads/main\ncommitter T <t@example.org> ${1700000000 + i} +0000\ndata <<END\ndeep ${i + 1}.\nEND\n`
+        + (i ? "" : "from refs/heads/main^0\n") + "\n");
+    execFileSync("git",["fast-import","--quiet"],{cwd:deep.root,env,input:all.join("")});
+    deep.git("switch","-q","main");
+    deep.git("branch","-qD","work");
+    for (const {root} of [two,long,deep]) await server.api("projectOpen",{path:root});
     const {projects} = await server.api("projectList"), id = name => projects.find(p => p.name === name).id;
     const start = name => server.api("sessionStart",{project:id(name),environment:"local",runtime:"shell",client:randomUUID(),
         requestId:randomUUID(),cols:80,rows:24});
-    const sessions = {one:await start("one"),again:await start("one"),two:await start("two"),long:await start("long")};
+    const sessions = {one:await start("one"),again:await start("one"),two:await start("two"),long:await start("long"),deep:await start("deep")};
     const {browser} = await t.browser();
 
     /** The page with the Git panel of one session. `answers` stands between the page and the server, by request. */
@@ -80,6 +87,16 @@ sandbox(async t => {
             row:name => panel.locator(".git-work .git-row",{hasText:name}),
             subject:name => panel.locator(".git-graph .subject",{hasText:name}),
             count:action => sent.filter(b => b.action === action).length};
+    }
+
+    /** The line of this commit is selected and can be seen. */
+    async function inView(v, subject, name) {
+        const list = v.panel.locator(".git-graph"), selected = list.locator('[aria-selected="true"]',{hasText:subject});
+        await selected.waitFor({timeout:5000}).catch(() => assert.fail(name + ": no selected line of " + subject));
+        await t.delay(200);
+        const [line,box] = [await selected.boundingBox(),await list.boundingBox()];
+        // The height of the list is no whole number of pixels, but its scroll position is.
+        assert(line.y > box.y - 1 && line.y + line.height < box.y + box.height + 1,name + ": in view");
     }
 
     const steps = {
@@ -736,6 +753,142 @@ sandbox(async t => {
             await list.press("ArrowUp");
             await selects(v,"long 1.");
             details.go();
+        },
+        async "a new history is drawn while the user moves on"() {
+            const {git} = deep, answers = {}, v = await open(answers,"s:" + sessions.deep.id), list = v.panel.locator(".git-graph");
+            await v.tab("기록");
+            await v.subject("deep 450.").click();
+            const height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight), total = await height(), before = v.sent.length;
+            const whole = () => v.sent.slice(before).filter(b => b.action === "gitGraph" && !b.graph).length;
+            answers.gitGraph = async route => {
+                await t.delay(1500);
+                await route.continue();
+            };
+            git("commit","-q","--allow-empty","-m","made while moving");
+            let drawn = 0;
+            for (let move = 1; move <= 20; move++) {
+                await list.press("ArrowDown");
+                await t.delay(600);
+                if (!drawn && await height() > total) drawn = move;
+            }
+            assert(drawn > 0 && drawn < 15,"drawn after move " + drawn);
+            assert.equal(whole(),1,"readings of the whole history");
+            // The keys go on from the commit whose details are shown.
+            const line = list.locator('[aria-selected="true"] .subject');
+            await v.panel.locator(".git-detail").getByText((await line.textContent()).trim(),{exact:true}).waitFor();
+            git("reset","-q","--hard","HEAD^");
+        },
+        async "a new history is drawn although the next one is there before it was read"() {
+            const {git} = deep, answers = {}, v = await open(answers,"s:" + sessions.deep.id), list = v.panel.locator(".git-graph");
+            await v.tab("기록");
+            await v.subject("deep 450.").waitFor();
+            const height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight), total = await height();
+            answers.gitGraph = async route => {
+                await t.delay(9000);
+                await route.continue();
+            };
+            let made = 0;
+            for (; made < 12 && await height() === total; made++) {
+                git("commit","-q","--allow-empty","-m","one of many " + made);
+                await t.delay(3000);
+                // Coming back to the panel looks at the state again.
+                await v.page.mouse.move(5,5);
+                await v.panel.locator(".git-bar").hover();
+            }
+            assert(made < 12,"nothing was drawn");
+            git("reset","-q","--hard","HEAD~" + made);
+        },
+        async "a found commit is in view after a look at something else while the history was read"() {
+            for (const [width,away] of [[1700,"변경"],[1700,"복구"],[900,"변경"],[900,"복구"]]) {
+                const answers = {}, v = await open(answers,"s:" + sessions.deep.id), graph = holding(), name = width + ", " + away;
+                const modes = v.panel.locator(".git-modes"), field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});
+                await v.page.setViewportSize({width,height:900});
+                await v.tab("기록");
+                await v.subject("deep 450.").waitFor();
+                answers.gitGraph = graph.answer;
+                await field.fill("first of deep");
+                await field.press("Enter");
+                await v.panel.locator(".git-detail").getByText("first of deep").waitFor();
+                await t.until(() => graph.waiting,"held");
+                if (away === "변경") await v.tab("변경"); else await modes.getByRole("tab",{name:"복구"}).click();
+                const read = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitGraph");
+                delete answers.gitGraph;
+                graph.go();
+                await read;
+                await t.delay(700);
+                if (away === "변경") await v.tab("기록"); else await modes.getByRole("tab",{name:"그래프"}).click();
+                await inView(v,"first of deep",name);
+                await v.context.close();
+            }
+        },
+        async "the lines in view stay in their place when the history is read behind another tab"() {
+            const {git} = deep, v = await open({},"s:" + sessions.deep.id), list = v.panel.locator(".git-graph"), line = v.subject("deep 345.");
+            // In both cases: with a selected commit, and with none.
+            for (const selected of [true,false]) {
+                await v.tab("기록");
+                await v.subject("deep 450.").waitFor();
+                await list.evaluate(e => { e.scrollTop = 2800; });
+                await line.waitFor();
+                if (selected) {
+                    await line.click();
+                    await v.panel.locator(".git-detail").getByText("deep 345.").waitFor();
+                } else {
+                    const close = v.panel.getByRole("button",{name:"커밋 상세 닫기"});
+                    if (await close.isVisible()) await close.click();
+                }
+                const {y} = await line.boundingBox(), height = () => list.locator(".git-sizer").evaluate(e => parseInt(e.style.height)), total = await height();
+                await v.tab("변경");
+                for (let i = 0; i < 8; i++) git("commit","-q","--allow-empty","-m","made behind the tab");
+                await t.until(async () => await height() === total + 8 * 28,"the new history",patience);
+                await v.tab("기록");
+                await line.waitFor({timeout:5000});
+                await t.delay(300);
+                assert.equal((await line.boundingBox()).y,y,"selected: " + selected);
+                git("reset","-q","--hard","HEAD~8");
+                await t.until(async () => await height() === total,"the former history",patience);
+                await list.evaluate(e => { e.scrollTop = 0; });
+            }
+        },
+        async "the cursor goes to the selected commit also if its line is not known in the new history"() {
+            const {git} = deep, answers = {}, v = await open(answers,"s:" + sessions.deep.id), details = holding();
+            const list = v.panel.locator(".git-graph"), field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});
+            const height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight);
+            await v.tab("기록");
+            await v.subject("deep 450.").waitFor();
+            await field.fill("first of deep");
+            await field.press("Enter");
+            await v.panel.locator(".git-detail").getByText("first of deep").waitFor();
+            await inView(v,"first of deep","found");
+            await list.evaluate(e => { e.scrollTop = 0; });
+            answers.gitCommitDetail = details.answer;
+            await v.subject("deep 445.").click();
+            await t.until(() => details.waiting,"held");
+            const total = await height();
+            git("commit","-q","--allow-empty","-m","made before turning back");
+            await t.until(async () => await height() > total,"the new history",patience);
+            await v.subject("made before turning back").waitFor();
+            await v.panel.locator(".git-chosen .git-row",{hasText:"a.txt"}).click();
+            await inView(v,"first of deep","turned back");
+            const current = () => list.evaluate(e => document.getElementById(e.getAttribute("aria-activedescendant"))?.querySelector(".subject").textContent);
+            assert.equal(await current(),"first of deep");
+            await list.press("ArrowDown");
+            await t.delay(500);
+            assert.equal(await current(),"first of deep");
+            await list.press("ArrowUp");
+            await t.until(async () => await current() === "deep 1.","one line up",5000);
+            details.go();
+            git("reset","-q","--hard","HEAD^");
+        },
+        async "a line that is still being read is selected as soon as it is there"() {
+            const answers = {}, v = await open(answers,"s:" + sessions.deep.id), rows = holding(), list = v.panel.locator(".git-graph");
+            await v.tab("기록");
+            await v.subject("deep 450.").click();
+            answers.gitGraph = rows.answer;
+            await list.press("End");
+            await t.until(() => rows.waiting,"held");
+            rows.go();
+            await v.panel.locator(".git-detail").getByText("first of deep").waitFor({timeout:5000});
+            await inView(v,"first of deep","the last line");
         },
         async "another way to compare ends the earlier reading of a file"() {
             const {git,put} = one, gate = holding(true), answers = {}, v = await open(answers);

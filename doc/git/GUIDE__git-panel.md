@@ -65,10 +65,19 @@ and a failed history belongs to the folder and not to the lookup. The next readi
 whatever caused it, finds its line or says that it is on no branch (`sought` in `graph.ts`). A commit without a line stays
 selected until the user chooses something else. Opening one of its files does not end this, because the commit stays the same.
 
-When the history is read again, the lines in view stay in their place. `graph.ts` keeps the lines of the commits it has read.
-How far the list moves is the way of the commit chosen last, from its line in the former history to its line in the new one.
-If one of the two is not known, the list is not moved. If another commit was chosen while the history was read, it is read once
-more for that commit before it is drawn. The keyboard cursor follows the chosen commit wherever its line is known.
+The place in the history has one owner, `list.ts`: the scroll position, the cursor, and the wish to see the cursor. Without a
+height, for example behind another tab, the browser keeps no scroll position. The list then keeps it itself, and brings it
+to the screen when it has a height again.
+
+When the history is read again, it is drawn as soon as it arrives, whatever the user chose meanwhile, and the lines in view
+stay in their place. There is one reading at a time. What asks for another one meanwhile gets one more reading after it.
+`graph.ts` keeps the lines of the commits it has read. How far the list moves is the way of the commit chosen last, or of the
+first line in view if none is chosen, from its line in the former history to its line in the new one. If one of the two is not
+known, the list is not moved.
+
+The cursor belongs to the commit chosen last. If its line in the drawn history is not known, `find` asks for it once, and the
+page of the graph that has it answers as well. Until then there is no cursor (`lost`): arrow keys do nothing, because nobody
+knows from where. A line that the user goes to before its commit was read is chosen when the commit is there (`going`).
 
 A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
 folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
@@ -235,7 +244,7 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]

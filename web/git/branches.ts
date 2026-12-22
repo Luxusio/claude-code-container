@@ -35,7 +35,7 @@ export class Branches {
     constructor(private readonly git: Git) {}
     find() { this.filter.focus(); }
     reset() {
-        this.list.at = 0;
+        this.list.home();
         this.draw();
     }
     draw() {

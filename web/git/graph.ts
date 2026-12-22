@@ -37,6 +37,8 @@ export interface GraphHost {
     replaced(): void;
     /** The commit that was sought is on no line. */
     absent(): void;
+    /** The history is being read again already. */
+    reading(): boolean;
 }
 /** The history as one long list. Pages are loaded when they come into view and dropped again later. */
 export class GraphView {
@@ -45,15 +47,20 @@ export class GraphView {
     private readonly list = new VirtualList(this.body,28,i => this.draw(i),(from,to) => this.need(from,to));
     private readonly pages = new Map<number,GraphRow[]>();
     private readonly loading = new Set<number>();
-    /** The lines of the commits of this history that were read so far. They stay known when their page is dropped. */
-    private readonly lines = new Map<string,number>();
+    /** The lines of the commits of this history that were read so far. They stay known when their page is dropped.
+     *  Undefined: this history does not have the commit. */
+    private readonly lines = new Map<string,number | undefined>();
     private graph: string | undefined;
     private total = 0;
     private lanes = 1;
     private other: string | undefined;
     selected: string | undefined;
-    /** The selected commit was chosen elsewhere, and its line is not known yet. Any reading of the history finds it. */
+    /** The selected commit was chosen elsewhere and has to come into view. The next answer about its line does it. */
     private sought = false;
+    /** The user went to the line at the cursor before its commit was read. It is chosen as soon as it is there. */
+    private going: {compare: boolean; keys: boolean} | undefined;
+    /** The question for the line of the selected commit that is on its way. */
+    private asked: Choice | undefined;
     changes = 0;
     scope: "all" | "head" = "all";
     constructor(private readonly host: GraphHost) {}
@@ -61,14 +68,19 @@ export class GraphView {
     get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
     /** The commit that was chosen last. The place in the list goes with it. */
     private get last() { return this.other ?? this.selected; }
+    /** The cursor belongs to the selected commit, and its line in this history was not read yet. */
+    private get unplaced() { return this.last !== undefined && !this.going && !this.lines.has(this.last); }
 
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
-        const next = this.list.target(event.key), {at} = this.list;
+        const {at,lost} = this.list, next = this.list.target(event.key);
         if (next !== undefined) {
-            this.list.show(next);
+            this.list.go(next);
             this.choose(next,false,true);
-        } else if (event.key === "Enter") this.choose(at);
+        } else if (this.list.waits(event.key)) void this.find();
+        // There is no commit at the cursor that could be opened.
+        else if (lost) return;
+        else if (event.key === "Enter") this.choose(at);
         else if (wantsMenu(event)) {
             const row = this.get(at - 1), line = this.list.row(at);
             if (row && line) this.host.menu(row,line);
@@ -77,41 +89,72 @@ export class GraphView {
     }
     /** There is a history to draw, even if it is an old one. */
     get known() { return this.graph !== undefined; }
-    /** Reads the history again. The selected commit and the place in the list stay. */
+    /** Reads the history again and draws it, whatever the user chose meanwhile. The selected commit and the place in the list stay. */
     async reload(current: Choice): Promise<GraphPage | undefined> {
-        const held = this.graph, locate = this.last;
+        // Without a selected commit the first line in view tells how far the lines moved.
+        const {list} = this, locate = this.last ?? this.get(list.first - 1)?.sha;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
         if (!current()) return;
-        // Another commit was chosen meanwhile. Its line in this history is needed as well.
-        if (this.last && this.last !== locate) return this.reload(current);
-        const {list} = this, line = first.at === undefined ? undefined : first.at + 1;
-        // Now, because the user may have scrolled meanwhile.
-        const top = this.body.scrollTop, before = locate && this.lines.get(locate);
+        const line = first.at === undefined ? undefined : first.at + 1, before = locate && this.lines.get(locate);
+        // Nobody has seen its place yet.
+        if (!this.known && this.last) list.want("middle");
         // Rows of the former history do not fit into this one.
         this.host.choices.change("graph");
         this.graph = first.graph;
         this.total = first.total;
         this.forget();
-        if (locate && line) this.lines.set(locate,line);
-        list.reset(this.total + 1);
-        // Nothing is chosen any more.
-        if (this.last !== locate) return first;
-        const {sought} = this;
-        this.sought = false;
-        // A commit without a line stays selected: its details are shown or on their way.
-        if (line) {
-            list.at = line;
-            if (sought || !held) list.show(line,true);
-            // Only the way of one and the same commit tells how far the lines moved.
-            else if (before) this.body.scrollTop = top + (line - before) * list.height;
-        } else if (sought) this.host.absent();
+        // Only the way of one and the same commit tells how far the lines moved.
+        if (line && before) {
+            list.move(line - before);
+            // The first line is no commit and stays where it is.
+            if (list.at) list.at = Math.max(1,list.at + line - before);
+        }
+        if (locate) this.lines.set(locate,line);
+        if (locate && locate === this.last) this.place();
         this.redraw();
         return first;
+    }
+    /** Asks for the line of the selected commit in the history that is drawn, if nothing told it yet. */
+    async find(): Promise<void> {
+        const sha = this.last;
+        if (!sha || !this.known || !this.unplaced || this.asked?.() || this.host.reading()) return;
+        const same = this.host.choices.now("graph");
+        let mine: Choice | undefined;
+        await this.host.attempt("line",async current => {
+            this.asked = mine = current;
+            const {graph,at} = await this.host.load({graph:this.graph,scope:this.scope,from:0,count:1,locate:sha});
+            if (!current()) return;
+            if (graph !== this.graph) return this.outdated();
+            // The commits around it came first, or the user went on.
+            if (!this.unplaced) return;
+            this.lines.set(sha,at === undefined ? undefined : at + 1);
+            this.place();
+            this.redraw();
+        },{again:() => this.find(),choice:() => same() && this.last === sha});
+        if (this.asked === mine) this.asked = undefined;
+    }
+    /** The line of the selected commit is known, or that it has none. Such a commit stays selected: its details are shown or on their way. */
+    private place() {
+        const {list,sought} = this, line = this.last && this.lines.get(this.last);
+        this.sought = false;
+        if (line) {
+            list.at = line;
+            if (sought) list.want("middle");
+        } else {
+            list.stay();
+            if (sought) this.host.absent();
+        }
+    }
+    /** The server has only a newer history. What was asked about the drawn one does not count any more. */
+    private outdated() {
+        this.host.choices.change("graph");
+        this.host.replaced();
     }
     private forget() {
         this.pages.clear();
         this.loading.clear();
         this.lines.clear();
+        this.going = undefined;
     }
     /** What is selected stays. */
     clear() {
@@ -120,9 +163,8 @@ export class GraphView {
         this.total = 0;
         this.lanes = 1;
         this.forget();
-        this.list.at = 0;
-        this.body.scrollTop = 0;
-        this.list.reset(0);
+        this.list.home();
+        this.redraw();
     }
     setChanges(count: number) {
         this.changes = count;
@@ -133,17 +175,27 @@ export class GraphView {
         const before = this.last;
         this.selected = sha;
         this.other = other;
+        this.going = undefined;
         // Turning to the commit that was found does not end the way to its line.
-        if (this.last !== before) this.sought = false;
+        if (this.last !== before) {
+            this.sought = false;
+            this.list.stay();
+        }
         const line = this.last && this.lines.get(this.last);
         if (line) this.list.at = line;
         this.redraw();
     }
-    /** The selected commit was chosen elsewhere. The next reading brings it into view. */
+    /** The selected commit was chosen elsewhere. */
     seek() { this.sought = true; }
     /** Brings the current line into view. */
-    reveal() { this.list.show(this.list.at); }
-    redraw() { this.list.reset(this.graph === undefined ? 0 : this.total + 1); }
+    reveal() {
+        this.list.want("near");
+        this.list.draw();
+    }
+    redraw() {
+        this.list.lost = this.unplaced;
+        this.list.reset(this.known ? this.total + 1 : 0);
+    }
 
     private get(i: number) { return this.pages.get(Math.floor(i / page))?.[i % page]; }
     private need(from: number, to: number) {
@@ -159,7 +211,8 @@ export class GraphView {
             const {graph,rows} = await this.host.load({graph:this.graph,scope:this.scope,from:p * page,count:page});
             if (!current()) return;
             this.loading.delete(p);
-            if (graph !== this.graph) return this.host.replaced();
+            if (graph !== this.graph) return this.outdated();
+            const {unplaced} = this;
             this.pages.set(p,rows);
             rows.forEach((row,i) => this.lines.set(row.sha,p * page + i + 1));
             for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
@@ -167,17 +220,23 @@ export class GraphView {
                 if (this.pages.size <= kept) break;
                 if (Math.abs(key - p) > 2) this.pages.delete(key);
             }
+            // The commit that the cursor belongs to was among them.
+            if (unplaced && !this.unplaced) this.place();
             this.redraw();
+            const {going} = this;
+            if (going && this.get(this.list.at - 1)) this.choose(this.list.at,going.compare,going.keys);
         },{again:() => this.load(p),choice});
         if (!read) this.loading.delete(p);
     }
     private choose(i: number, compare = false, keys = false) {
         this.list.at = i;
         const sha = i ? this.get(i - 1)?.sha : undefined;
-        // A line that is still being loaded is nothing to choose yet.
-        if (i && !sha) return this.redraw();
         // It was chosen here, so it is in view.
         this.sought = false;
+        if (i && !sha) {
+            this.going = {compare,keys};
+            return this.redraw();
+        }
         if (compare && sha && this.selected && this.selected !== sha) this.host.select(this.selected,sha,keys);
         else this.host.select(sha,undefined,keys);
     }

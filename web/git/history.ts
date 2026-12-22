@@ -19,6 +19,8 @@ export class History {
     private waits = true;
     /** The reading of the graph that is on its way. It is over as well when it does not count any more. */
     private reading: Choice | undefined;
+    /** The history has to be read once more after that. */
+    private due = false;
     private readonly waiting = loading("커밋 기록을 읽는 중");
     readonly graph: GraphView;
     readonly points: Points;
@@ -38,6 +40,7 @@ export class History {
             attempt:git.attempt,
             choices:git.choices,
             replaced:() => void this.reload(),
+            reading:() => this.reading?.() ?? false,
             absent:() => git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
             menu:(row,at) => this.commitMenu(row,at),
@@ -52,6 +55,8 @@ export class History {
     }
     private setScope(scope: "all" | "head") {
         this.graph.scope = scope;
+        // An answer about the other scope is not wanted any more.
+        this.reading = undefined;
         setButton(this.scopeButton,{pressed:scope === "head"});
     }
     show(mode: Mode) {
@@ -83,18 +88,27 @@ export class History {
             !resumed.has("points") && mode === "points" && (moved || points.missing) && points.load(!moved),
         ]);
     }
-    private async reload(repeat = false) {
+    /** One reading at a time. What is on its way is drawn in any case, or a history that changes all the time would never be. */
+    private async reload(repeat = false): Promise<void> {
         const {signal} = this.git.folder;
-        this.missed = false;
+        if (this.reading?.()) {
+            this.due = true;
+            return;
+        }
+        let drawn = false;
+        this.due = this.missed = false;
         this.wait(true);
         const read = await this.git.attempt("graph",async current => {
             this.reading = current;
             const page = await this.graph.reload(current);
             if (!current()) return;
             this.reading = undefined;
+            drawn = true;
             if (page) this.search.title = page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
             this.wait();
         },{again:() => this.reload(),repeat});
+        // The user may have chosen another commit meanwhile, whose line was not asked for.
+        if (drawn) return this.due ? this.reload() : this.graph.find();
         if (read) return;
         this.reading = undefined;
         this.missed = true;

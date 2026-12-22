@@ -26,7 +26,7 @@ export class Changes {
     get chosen() { return this.git.folder.status?.changes.filter(r => this.picked.has(r.id)) ?? []; }
     reset() {
         this.picked.clear();
-        this.list.at = 0;
+        this.list.home();
     }
     /** Files that are no longer changed cannot stay picked. */
     keep(rows: Row[]) {

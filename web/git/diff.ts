@@ -91,8 +91,7 @@ export class DiffView {
         this.actions = diff?.partial ? actions : {};
         this.chosen.clear();
         this.anchor = undefined;
-        this.list.at = 0;
-        this.body.scrollTo(0,0);
+        this.list.home();
         this.layout();
     }
     setSplit(split: boolean) {
