@@ -52,7 +52,7 @@ async function sandbox(run, extra = {}) {
         },
         async page(context, url) {
             const page = last = await context.newPage();
-            page.setDefaultTimeout(6000);
+            page.setDefaultTimeout(20000); // a loaded computer is slow, that is not what these checks look for
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"

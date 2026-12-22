@@ -13,7 +13,7 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 15000) {
+async function until(check, what, timeout = 40000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(20)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }

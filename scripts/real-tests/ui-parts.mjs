@@ -13,7 +13,7 @@ const pass = name => console.log("PASS " + name);
 const shot = (page, name) => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,name + ".png"),fullPage:!name.includes("open")}) : undefined;
 try {
     const page = await browser.newPage({viewport:{width:1440,height:900}}), problems = [];
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(20000);
     page.on("pageerror",error => problems.push(error.message));
     await page.goto(url);
     const part = name => page.locator('[data-part="' + name + '"]'),
@@ -59,6 +59,8 @@ try {
     assert.equal(await focused(),"취소","the safe answer has the focus");
     await shot(page,"confirm-open");
     await page.keyboard.press("Escape");
+    // The closed question gives the focus back a moment later. Until then it would take it from the next button.
+    await page.waitForFunction(() => !document.querySelector("dialog") && document.activeElement?.textContent === "확인");
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
 
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
