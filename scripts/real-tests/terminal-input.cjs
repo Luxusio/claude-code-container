@@ -11,9 +11,11 @@ void sandbox(async t => {
     const screen = page.locator(center + " .term-screen:not([hidden])"), note = page.locator(center + " .note");
     await screen.click();
     await t.line(page,"cat > typed; echo all-$((40+2))");
+    // The fault below is for the next key, not for the end of this line.
+    await t.until(() => t.content("app/typed") === "","cat waits for the keys");
 
     /** What happens to the next key: its answer is lost, or it does not even arrive. */
-    let fault, held;
+    let fault, lost;
     const fences = [];
     await page.route("**/api",async route => {
         const body = route.request().postDataJSON();
@@ -25,7 +27,8 @@ void sandbox(async t => {
         if (body.action !== "sessionInput" || !fault) return route.fallback();
         const now = fault;
         fault = undefined;
-        if (now === "answer") await route.fetch(); else held = body;
+        lost = body;
+        if (now === "answer") await route.fetch();
         return route.abort("connectionreset");
     });
     const lose = async (what, key) => {
@@ -33,6 +36,7 @@ void sandbox(async t => {
         fault = what;
         await page.keyboard.press(key);
         await t.until(() => fences.length > before,"the page asks what became of the key");
+        assert.equal(lost.data,key);
         await t.delay(300);
         return fences.at(-1);
     };
@@ -45,7 +49,7 @@ void sandbox(async t => {
     console.log("PASS a key whose answer was lost is typed once, and the next one follows it");
 
     assert.equal((await lose("request","c")).arrived,false);
-    assert.equal(held.data,"c");
+    const held = lost;
     await note.getByText("마지막 입력이 전달되지 않았습니다.").waitFor();
     await assert.rejects(server.api("sessionInput",held),error => error.code === "stale-lease");
     await page.keyboard.press("d");
