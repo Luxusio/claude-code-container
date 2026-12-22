@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
 import { activityEvents, activityStates } from "../domain/activity.js";
-import { AgentError, type Place, type Provider, type SavedSession } from "../domain/session.js";
+import { origins } from "../../terminal/domain/index.js";
+import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -29,7 +30,7 @@ const savedState = z.object({
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
         job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
-        request:z.object({id:z.string(),meaning:z.string()}).optional(),
+        request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
         activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
@@ -226,7 +227,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 switch (req.url) {
                     case "/open": {
                         // The user chose where it runs. Its children use the defaults of the project.
-                        const id = registry.open(data.provider, undefined, "docker", undefined, {});
+                        const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);
@@ -268,8 +269,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
         /** Identity for a terminal that this server starts itself. */
-        open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place) {
-            return admit(registry.open(provider, parent, environment, request, place));
+        open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
+            return admit(registry.open(provider, parent, environment, request, place, beginning));
         },
         /** Ends the delegated work together with the coordinator. */
         shutdown() {

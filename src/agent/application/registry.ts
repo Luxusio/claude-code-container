@@ -4,7 +4,7 @@ import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximum
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
-import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
+import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
 export interface ChildRequest {
@@ -20,6 +20,8 @@ export interface ChildRequest {
     work?: WorkPlace;
 }
 const keptNotices = 300;
+/** `caller` is the session that asks. Nothing in the request itself says who it is from. */
+const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? "agent" as const : work ? "automation" as const : "user" as const;
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
@@ -92,7 +94,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     const permission = (s: Session) => s.create ?? initialPermission(s.environment);
 
-    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string) {
+    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string, beginning: Beginning = {}) {
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
         if (sessions.length >= 256) {
             // Forget the oldest finished session that nothing active still belongs to.
@@ -109,7 +111,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const own = initialPermission(environment), above = find(parent);
         // A shell is not registered here, but it is a generation of its own.
         const session: Session = {id: host.id(), provider, parent, phase, retrieved: 0, peers: [],
-            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {})};
+            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {}),...beginning};
         sessions.push(session);
         return session;
     }
@@ -211,7 +213,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const earlier = started(parent,request);
         if (earlier) return earlier;
         room(caller,parent,request,place);
-        const child = create(provider,"running",parent,place);
+        const origin = originOf(caller,request), child = create(provider,"running",parent,place,{origin});
         child.job = true;
         if (request.request) child.request = {id:request.request,meaning:meant(request)};
         // Known before it starts: a crash from here on leaves an uncertain child, not an unknown process.
@@ -221,7 +223,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         }
         const finish = finisher(child);
         try {
-            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work});
+            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work,origin});
             if (child.phase === "running") jobs.push({id: child.id, cancel});
         } catch { finish(false, "Launch failed"); }
         host.fact?.({kind:"session",id:child.id});
@@ -237,7 +239,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (earlier) return earlier;
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
         room(caller,parent,request,place);
-        const details: TerminalRequest = {provider,task,requestId,...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
+        const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
         const meaning = meant(request);
         const opened = Promise.resolve().then(() => host.terminal!(details)).finally(() => opening.delete(requestId));
         opening.set(requestId,{...(parent ? {parent} : {}),meaning,task:opened});
@@ -335,8 +337,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return { status: notice.status };
         },
         /** `parent` records who created the terminal. It grants nothing to sessions outside this project. */
-        open(provider: string, parent?: string, environment?: string, request?: string, place?: Place) {
-            const session = create(provider, "open", parent, environment), pending = request && opening.get(request);
+        open(provider: string, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
+            const session = create(provider, "open", parent, environment, beginning), pending = request && opening.get(request);
             if (place) session.place = place;
             if (pending) {
                 pending.session = session.id;
@@ -419,6 +421,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 messages: caller && caller !== s.id ? linked(find(caller)!,s) : undefined,
                 ...(s.environment ? {environment: s.environment} : {}),
                 ...(s.unlinked ? {unlinked: true} : {}),
+                ...(!caller && s.origin ? {origin: s.origin} : {}),
+                ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
                 ...(!caller && activityOf(s) ? {activity: activityOf(s)} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
@@ -476,10 +480,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** How far the answer to a question got. Undefined if it is not known here. */
         delivery: (question: string) => messages.find(answerOf(question))?.state,
         expire: messages.expire,
+        /** `reading`: it ended before this server began, and its text is still on its way. */
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);
             if (caller && caller !== s.parent && caller !== id) throw new AgentError("not-owner","Only the parent can retrieve results.");
-            return {id, phase: s.phase, result: s.result};
+            return {id, phase: s.phase, result: s.result, ...(reading.has(id) ? {reading: true as const} : {})};
         },
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);

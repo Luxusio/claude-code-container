@@ -81,7 +81,8 @@ it("settles the count of a start that nobody confirmed", {timeout:20000}, async 
 });
 
 it("settles delegated work in the same way", {timeout:20000}, async () => {
-    const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}}}) as never;
+    const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}},
+        refs:{checkouts:[],cwdRef:randomUUID(),environment:"docker",profile:"work",runtime:"codex",origin:"agent"}}) as never;
     confirm = "late";
     delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
     await vi.waitFor(() => expect(opened).toHaveBeenCalledExactlyOnceWith(process.ppid));

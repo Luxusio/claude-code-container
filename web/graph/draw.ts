@@ -1,8 +1,9 @@
 import "./draw.css";
-import { activities, runtimes } from "../app/labels";
+import { activities, phases, runtimes } from "../sessions/parts/state";
 import type { Tone } from "../ui";
 import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
+export { runtimes };
 const space = "http://www.w3.org/2000/svg";
 function s(tag: string, attributes: Record<string,string | number>, ...children: Node[]) {
     const element = document.createElementNS(space,tag);
@@ -22,13 +23,12 @@ function short(value: string, length: number) {
     return value;
 }
 type Session = Graph["sessions"][number];
-const phases: Record<string,string> = {completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨"};
 const activityTones: Record<keyof typeof activities,Tone> = {working:"good",waiting:"wait",ready:"new",idle:"off"};
 /** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
 export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity">): {tone: Tone; label: string} {
     if (v.state === "lost") return {tone:"bad",label:"연결 유실"};
     if (v.state === "unknown" || v.phase === "unknown") return {tone:"wait",label:"상태 미확인"};
-    const outcome = v.job && v.state !== "running" && v.phase ? phases[v.phase] : undefined;
+    const outcome = v.job && v.state !== "running" && v.phase && v.phase !== "open" && v.phase !== "running" ? phases[v.phase] : undefined;
     if (v.phase === "cancelling" || outcome) return {tone:v.phase === "failed" ? "bad" : "off",label:outcome ?? phases.cancelling};
     if (v.state === "running") return v.activity ? {tone:activityTones[v.activity.state],label:activities[v.activity.state]} : {tone:"good",label:"실행 중"};
     if (v.completed) return {tone:"off",label:"완료로 표시함"};
