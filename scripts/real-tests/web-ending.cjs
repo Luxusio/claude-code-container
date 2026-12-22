@@ -71,6 +71,31 @@ sandbox(async t => {
     await t.until(async () => !(await list()).length,"the session is removed");
     console.log("PASS only a second, confirmed action removes it");
 
+    // The session ends before the page has its first answer. Then nothing is being connected any more, and nobody can type again.
+    const other = randomUUID(), {id:short} = await server.api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client:other,
+        requestId:randomUUID(),cols:80,rows:24});
+    let answer;
+    const answered = new Promise(done => { answer = done; }), note = page.locator(center + " .note");
+    const slow = async route => {
+        if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await answered;
+        await route.continue().catch(() => undefined);
+    };
+    await page.route(/\/api/,slow);
+    await page.locator(`.tree [data-key="s:${short}"]`).click();
+    await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
+    await page.keyboard.press("x");
+    await note.getByText(/아직 연결하는 중/).waitFor();
+    await server.api("sessionStop",{project:project.id,id:short,client:other});
+    await t.until(async () => (await list()).every(s => s.state === "exited"),"the end of the session");
+    answer();
+    await note.getByText(/종료됨/).waitFor();
+    assert.doesNotMatch(await note.textContent(),/아직 연결하는 중/);
+    await page.unroute(/\/api/,slow);
+    await stop.click();
+    await dialog.getByRole("button",{name:"제거",exact:true}).click();
+    await t.until(async () => !(await list()).length,"the session is removed");
+    console.log("PASS a session that ended before the first answer does not say that it is still connecting");
+
     // The session that was started first ends last, in a full list.
     await t.start(page,"app","codex");
     await t.sees(page,"agent-ready");

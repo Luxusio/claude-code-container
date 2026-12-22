@@ -54,8 +54,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
+    /** Stands only until the server has answered or the session is known to be over. */
+    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
+    const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
+
     function tell(change: Partial<TerminalStatus>) {
         const next = {...status,...change};
+        if (next.note === early && !awaited(next)) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
@@ -63,11 +68,6 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
         root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
-    }
-    /** Stands only until the server has answered. */
-    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
-    function answered() {
-        tell({answered:true,...(status.note === early ? {note:undefined} : {})});
     }
     const input = createInput({
         send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
@@ -102,7 +102,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
-        if (types && !status.answered && ["connecting","running"].includes(status.state)) tell({note:early});
+        if (types && awaited(status)) tell({note:early});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
@@ -209,8 +209,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 return;
             }
             void resize();
-            if (status.owner) answered();
-            else void inherit().then(() => { if (!disposed && !asking) answered(); });
+            if (status.owner) tell({answered:true});
+            else void inherit().then(() => { if (!disposed && !asking) tell({answered:true}); });
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
