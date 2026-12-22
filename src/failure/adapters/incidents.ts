@@ -71,6 +71,11 @@ const native: IncidentPorts = {
     log:line => console.error(line),
 };
 
+/** Writes down a failure of work that no request waits for. `work` is a text of CCC. The message of the error can hold foreign text. */
+export function noted(work: string, error: unknown, ports: IncidentPorts = native) {
+    ports.log(ports.now().toISOString() + " " + work + ": " + described(error));
+}
+
 /** The answer to a request that failed. The only place that writes failures of requests to the output of the server:
  *  one line for `outside` and `unsure`, everything that helps to find it for a defect. No parameters, no message, no foreign paths. */
 export function failed(error: unknown, {action,changes = false,fields = []}: Attempt, ports: IncidentPorts = native): {status: number; body: FailureAnswer} {

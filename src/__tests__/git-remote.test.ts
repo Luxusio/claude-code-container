@@ -60,7 +60,8 @@ it("shows refusals of both sides and an unreachable remote as failures that chan
     script(hook,`mv "$0" "$0.off"; rm -f "${bare}/hooks/pre-receive"; git push -q "${bare}" ${theirs}:refs/heads/main; ${words}`);
     expect(await f.go(push).catch(e => e)).toMatchObject({code:"push-refused",message:expect.not.stringContaining("그대로")});
     expect(inBare("rev-parse","main")).toBe(theirs);
-    inBare("update-ref","-d","refs/heads/main");
+    script(hook,`mv "$0" "$0.off"; git -C "${bare}" update-ref -d refs/heads/main; ${words}`);
+    expect(await f.go({...push,rewrite:true}).catch(e => e)).toMatchObject({code:"push-refused",message:expect.stringContaining("삭제되었습니다")});
     box.git("remote","set-url","origin",join(box.home,"nowhere"));
     expect(await code(f.preview(push))).toBe("remote-unreachable");
     expect(inBare("for-each-ref")).toBe("");

@@ -86,8 +86,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
   reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
   places, nobody knows what would be lost, and the copy stays (`not-readable`). It also stays while the repository or
-  another copy reads objects from it (`objects/info/alternates`), or a folder is a worktree of a repository in it
-  (`used-elsewhere`, with the folders). An ignored clone also names what only its tags or its
+  another copy reads objects from it (`objects/info/alternates`), or a folder outside is a worktree of a repository in it
+  (`used-elsewhere`, with the folders). Such a worktree inside the copy would go with it and refuses it as `nested`. An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
