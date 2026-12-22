@@ -96,13 +96,14 @@ sandbox(async t => {
     const three = (await server.api("repositoryList",{project})).folders.find(f => f.branch === "three").path;
     git(three,"submodule","--quiet","update","--init");
     release(join(three,"lib"),"mine");
+    await page.getByTitle("더보기").click();
     await page.locator('[data-tool="repositories"]').click();
     const row = page.locator(".repos .repos-folder").filter({hasText:"three"}), dialog = page.locator("dialog[open]");
     await row.getByRole("button",{name:"정리"}).click();
     await dialog.getByText(/다음 태그에만 있는 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
     await shot("repositories-tags");
-    await dialog.locator("button[type=submit]").click();
-    await page.locator(".repos-status").getByText(/작업 사본을 정리했습니다/).waitFor();
+    await dialog.locator(".ui-button:is(.main,.danger)").click();
+    await page.locator(".repos").getByText(/작업 사본을 정리했습니다/).waitFor();
     assert(!existsSync(three) && existsSync(two));
     console.log("PASS the repositories panel names the tag too");
     await context.close();
