@@ -490,3 +490,14 @@ it("does not forget the parent of a new child, nor its limits", async () => {
     expect(registry.list().find(s => s.id === child)).toMatchObject({parent,create:{enabled:false}});
     expect(registry.list().some(s => s.id === parent)).toBe(true);
 });
+
+it("lets agents ask however many questions were answered before, and keeps only the latest of them", () => {
+    const {registry} = setup(), agent = registry.open("claude"), quiet = registry.open("codex");
+    const open = registry.attention(quiet,"input","Still open?");
+    for (let i = 0; i < 2100; i++) registry.respond(registry.attention(agent,"input","Question " + i + "?"));
+    const kept = registry.notifications();
+    expect(kept.length).toBeLessThan(400);
+    expect([kept[0].text,kept.at(-1)]).toEqual(["Question 2099?",expect.objectContaining({id:open,status:"new"})]);
+    for (let i = 0; i < 8; i++) registry.attention(agent,"input","Open " + i + "?");
+    expect(() => registry.attention(agent,"input","One more?")).toThrow(code("limit"));
+});

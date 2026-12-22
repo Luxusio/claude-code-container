@@ -16,6 +16,7 @@ export interface ChildRequest {
     /** Set for work of CCC itself, which has no parent to work beside. Its text reaches the CLI unchanged. */
     work?: WorkPlace;
 }
+const keptNotices = 300;
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
@@ -34,10 +35,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     /** When each session started others lately. */
     const starts = new Map<string, number[]>();
 
+    const isOpen = ({kind,status}: Notice) => status === "new" && asks(kind);
+    /** Answered questions and ends of jobs are only history. The oldest ones go. */
+    function forgetHandled() {
+        let surplus = notices.filter(n => !isOpen(n)).length - keptNotices;
+        for (let i = notices.length - 1; surplus > 0; i--) if (!isOpen(notices[i])) {
+            notices.splice(i,1);
+            surplus--;
+        }
+    }
     function record(s: Session, kind: Notice["kind"], text: string) {
         const item: Notice = { id: host.id(), session: s.id, provider: s.provider,
             kind, text, at: host.now(), status: "new" };
         notices.unshift(item);
+        forgetHandled();
         try { told?.({...item}); }
         catch (error) {
             // Whoever asks must hear that the question was not kept. The end of a job is found again in `notifications`.
@@ -232,7 +243,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
             if (previous) return previous.id;
-            if (pending.length >= 8 || notices.length >= 2048) throw new AgentError("limit","The user has not answered your earlier questions yet.");
+            if (pending.length >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             return record(s, kind, text);
         },
         /** `listener` stores a notice before the agent gets its reply and before the end of a job is saved. Returns the removal. */

@@ -17,6 +17,8 @@ export const endKey = (session: string) => "ended:" + session;
 export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
     /** Notices of the coordinators that were handled. They live as long as this server. */
     const seen = new Set<string>();
+    /** What the coordinators said when it was last compared with the stored notices. */
+    let compared = "";
     /** Projects whose open questions were given back, with the way to stop listening to them. */
     const restored = new Map<string,() => void>();
     const waiting = new Map<string,{project: string; session: string; id: string; fail(error: Error): void}>();
@@ -48,10 +50,22 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
         inbox.raise(incoming);
     }
     function poll() {
-        const hosted = agents();
-        if (hosted.some(host => !restored.has(host.project) || host.registry.notifications().length)) for (const host of hosted) {
-            if (!restored.has(host.project)) restore(host);
-            const reported = host.registry.notifications(), stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
+        const hosted = agents().map(host => ({...host,reported:host.registry.notifications()}));
+        const news = JSON.stringify(hosted.map(({project,reported}) => [project,reported.map(n => [n.id,n.status])]));
+        const fresh = hosted.filter(host => !restored.has(host.project));
+        for (const host of fresh) restore(host);
+        if (fresh.length || news !== compared) {
+            compare(fresh.length ? hosted.map(host => ({...host,reported:host.registry.notifications()})) : hosted);
+            // Only now: what could not be stored is tried again.
+            compared = news;
+        }
+        passOn();
+    }
+    /** Brings the stored notices in line with what the coordinators say. */
+    function compare(hosted: (AgentReports & {reported: Reported[]})[]) {
+        const stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
+        for (const host of hosted) {
+            const {reported} = host;
             for (const n of reported.reverse()) {
                 if (!seen.has(n.id)) tell(host.project,n);
                 // Answered through another view of the same coordinator, or the session ended.
@@ -60,6 +74,9 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
             // The session ended while no server ran, so nobody closed its question.
             for (const n of stored.values()) if (n.project === host.project && asks(kindOf(n.kind)) && !reported.some(r => r.id === n.source.id)) inbox.close(n.key);
         }
+    }
+    /** Answers that wait for their session. */
+    function passOn() {
         for (const [notice,{project,session,id,fail}] of waiting) {
             const registry = at(project), ended = !working(project,session), state = registry?.delivery(id);
             if (!registry || !ended && state !== "undeliverable" && state !== "unconfirmed") continue;
