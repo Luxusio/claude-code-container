@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -175,24 +175,50 @@ it("mixes no work of sessions in several containers that share a profile, also a
     const one = folderContainer(join(home,"one")), two = folderContainer(join(home,"two")), profile = join(home,"profile");
     const ids = ["1","2"].map(n => "/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n);
     mkdirSync(profile);
-    // Process numbers repeat in other containers. The number of an ended process stands for the one of a killed copy.
-    const ended = spawnSync("/bin/sh",["-c","echo $$"],{encoding:"utf8"}).stdout.trim();
-    const run = (container: typeof one, id: string, number: string) => container.runner.spawnSync(["exec","c","/bin/sh","-c",endFolder("claude",true).replaceAll("$$",number),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
+    const run = (container: typeof one, id: string) => container.runner.spawnSync(
+        ["exec","c","/bin/sh","-c",endFolder("claude",true),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
     for (const [n,container] of [one,two].entries()) {
         mkdirSync(join(container.path(ids[n]),"work-" + n),{recursive:true});
         writeFileSync(join(container.path(ids[n]),"work-" + n,"file"),"of " + n);
     }
-    // The other session is in the middle of its copy, and an earlier copy of this one was killed.
-    const [mine,other] = ids.map((id,n) => join(profile,".ccc-keep-" + id.split(".ccc-session-")[1] + "-" + (n ? process.pid : ended)));
-    for (const place of [mine,other]) { mkdirSync(place); writeFileSync(join(place,"part"),"part"); }
-    expect(String(run(one,ids[0],String(process.pid)).stdout)).toBe("");
+    // The other session is in the middle of its copy. Earlier copies of this one were broken off, one of them by an earlier CCC,
+    // and a process with its number runs again.
+    const [mine,other] = ids.map(id => join(profile,".ccc-keep-" + id.split(".ccc-session-")[1]));
+    for (const place of [mine,mine + "-" + process.pid,other]) { mkdirSync(place); writeFileSync(join(place,"file"),"part"); }
+    expect(run(one,ids[0])).toMatchObject({status:0,stdout:""});
     expect(readdirSync(profile).sort()).toEqual([other.slice(profile.length + 1),"work-0"]);
     expect(readdirSync(join(profile,"work-0"))).toEqual(["file"]);
-    expect(readdirSync(other)).toEqual(["part"]);
-    rmSync(other,{recursive:true});
-    expect(String(run(two,ids[1],String(process.pid)).stdout)).toBe("");
+    expect(readFileSync(join(profile,"work-0/file"),"utf8")).toBe("of 0");
+    expect(readFileSync(join(other,"file"),"utf8")).toBe("part");
+    expect(run(two,ids[1])).toMatchObject({status:0,stdout:""});
+    expect(readdirSync(join(profile,"work-1"))).toEqual(["file"]);
     expect(readFileSync(join(profile,"work-1/file"),"utf8")).toBe("of 1");
     expect(readdirSync(profile).sort()).toEqual(["work-0","work-1"]);
+});
+
+it("lets one process at a time move the work of a session, also while a copy outlives its shell", {timeout:30000}, async () => {
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const id = "00000000-0000-4000-8000-000000000001", session = "/home/ccc/.ccc-session-" + id, profile = box.path("/home/ccc/.claude");
+    const left = box.path(session), copy = join(profile,".ccc-keep-" + id);
+    mkdirSync(left); mkdirSync(join(profile,"projects"),{recursive:true});
+    symlinkSync(join(profile,"projects"),join(left,"projects"));
+    writeFileSync(join(left,"notes.md"),"complete");
+    writeFileSync(copy,"comp");
+    // The shell ends, and the program that it started goes on.
+    const done = join(home,"done"), slow = 'while [ ! -e "$2" ]; do /bin/sleep 0.05; done';
+    const working = box.runner.spawn(["exec","c","/bin/sh","-c",`( /usr/bin/flock 9; echo busy; ( ${slow} ) >/dev/null & ) 9<"$1"`,"x",session,done],
+        {stdio:["ignore","pipe","inherit"]});
+    await once(working.stdout!,"data");
+    const next = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    expect([existsSync(left),readFileSync(copy,"utf8")]).toEqual([true,"comp"]);
+    const end = box.runner.spawn(["exec","-i","c","/bin/sh","-c",endFolder("claude",true),"ccc-login","/dev/shm/x",session,"/home/ccc/.claude"],{stdio:"ignore"});
+    const ended = once(end,"exit");
+    await new Promise(next => setTimeout(next,300));
+    expect([end.exitCode,readFileSync(copy,"utf8")]).toEqual([null,"comp"]);
+    writeFileSync(done,"");
+    expect((await ended)[0]).toBe(0);
+    expect([existsSync(left),existsSync(copy),readFileSync(join(profile,"notes.md"),"utf8")]).toEqual([false,false,"complete"]);
+    next.dispose();
 });
 
 it("keeps such work also after CCC was killed or the container was stopped under the session", {timeout:30000}, async () => {

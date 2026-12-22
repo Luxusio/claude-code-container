@@ -20,19 +20,24 @@ const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n
     + skipEnded(tool)
     + `/bin/ln -s "$f" "${to}/$n"; done`;
 
-/** Name of a copy that is not complete yet. The profile is shared, and process numbers repeat in other containers, so it has the ID of the session as well. */
-const partial = (folder: string) => ".ccc-keep-${" + folder.replace("$","") + "##*.ccc-session-}-";
-/** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that could not be kept. */
-const keep = (from: string, to: string, tool: Tool, folder: string) => `for p in "${to}/${partial(folder)}"*; do `
-    // Of a copy that was killed. The process of a running one still exists.
-    + `if [ -e "$p" ] && ! kill -0 "\${p##*-}" 2>/dev/null; then /bin/rm -rf -- "$p"; fi; done; for f in ${from}/*; do n="\${f##*/}"; `
+/** Name of a copy that is not complete yet. The profile is shared with other containers, so it has the ID of the session. */
+const partial = (folder: string) => ".ccc-keep-${" + folder.replace("$","") + "##*.ccc-session-}";
+/** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that could not be kept.
+ *  Only for whoever holds the lock of the session folder: every incomplete copy of this session is then one that was broken off.
+ *  An earlier CCC added a process number to its name. */
+const keep = (from: string, to: string, tool: Tool, folder: string) => `p="${to}/${partial(folder)}"; /bin/rm -rf -- "$p" "$p"-*; `
+    + `for f in ${from}/*; do n="\${f##*/}"; `
     + `if [ -L "$f" ] || [ ! -e "$f" ]; then continue; fi; `
     + skipEnded(tool)
     + `if [ -f "$f" ] && /usr/bin/cmp -s "$f" "${to}/$n"; then continue; fi; `
     + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; continue; fi; `
     // Another file system, so the copy gets its name only when it is complete.
-    + `p="${to}/${partial(folder)}$$"; if /bin/cp -RPp "$f" "$p"; then /bin/mv -nT "$p" "${to}/$n"; fi; `
-    + `if [ -e "$p" ] || [ -L "$p" ]; then /bin/rm -rf -- "$p"; echo "$n"; fi; done`;
+    + `/bin/rm -rf -- "$p" && /bin/cp -RPp "$f" "$p" && /bin/mv -nT "$p" "${to}/$n"; `
+    + `if [ -e "$p" ] || [ -L "$p" ] || [ ! -e "${to}/$n" ]; then /bin/rm -rf -- "$p"; echo "$n"; fi; done`;
+
+/** One process at a time works on a session folder. The kernel ends the lock with the last program that has it, also a copy
+ *  that outlives its shell. So nobody has to ask which process an incomplete copy belongs to. */
+const locked = (folder: string, how: string, work: string) => `if [ -d "${folder}" ]; then ( ${how} || exit 1; ${work} ) 9<"${folder}"; fi`;
 
 const keepAll = (tool: Tool, folder: string, store: string) => tool === "agy"
     ? keep(`"${folder}/.gemini"`,gemini,tool,folder) + "; " + keep(`"${folder}/${cli}"`,gemini + "/antigravity-cli",tool,folder)
@@ -41,11 +46,11 @@ const keepAll = (tool: Tool, folder: string, store: string) => tool === "agy"
 /** Each kind of session folder is recognized by a link that every one of them has. Its target tells where the shared folders are. */
 const recognized: Record<Tool, string> = {agy:cli + "/conversations",claude:"projects",codex:"sessions"};
 /** A container that was stopped keeps the folders of its sessions, but not their logins. */
-const cleanEarlier = 'for d in /home/ccc/.ccc-session-*; do if [ ! -d "$d" ] || [ -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then continue; fi; '
-    + (["claude","codex","agy"] as const).map(tool => `if [ -L "$d/${recognized[tool]}" ]; then `
+const cleanEarlier = 'for d in /home/ccc/.ccc-session-*; do if [ -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then continue; fi; '
+    // Another start may do the same right now. It needs no help.
+    + locked("$d","/usr/bin/flock -n 9","set +e; " + (["claude","codex","agy"] as const).map(tool => `if [ -L "$d/${recognized[tool]}" ]; then `
         + `s="$(/usr/bin/readlink "$d/${recognized[tool]}")"; s="\${s%/*}"; `
-        + `( set +e; ${keepAll(tool,"$d","$s")} ) >/dev/null; fi; `).join("")
-    + '/bin/rm -rf -- "$d"; done';
+        + `${keepAll(tool,"$d","$s")}; fi; `).join("") + '/bin/rm -rf -- "$d"') + " >/dev/null || :; done";
 
 /** Creates the folder with links, so a credential write cannot reach the shared profile. */
 export function prepareFolder(tool: Tool, shared: boolean): string {
@@ -67,8 +72,10 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
 }
 
 /** Removes the login at once, keeps what the CLI created, then removes everything. Until then the folder in shared memory
- *  tells other sessions that this one is still being cleaned up. Can run twice. */
+ *  tells other sessions that this one is still being cleaned up. Can run twice, also at the same time. Fails if something is left. */
 export function endFolder(tool: Tool, shared: boolean): string {
-    const kept = tool === "agy" && !shared ? [] : [keepAll(tool,"$2","$3")];
-    return ["set +e",`/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,...kept,'/bin/rm -rf -- "$1" "$2"'].join("; ");
+    const kept = tool === "agy" && !shared ? "" : keepAll(tool,"$2","$3") + "; ";
+    return ["set +e",`/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,
+        locked("$2","/usr/bin/flock 9",kept + '/bin/rm -rf -- "$2"'),
+        '/bin/rm -rf -- "$1"','[ ! -e "$1" ] && [ ! -e "$2" ]'].join("; ");
 }

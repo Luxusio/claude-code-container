@@ -68,6 +68,11 @@ ends, unless the table leaves it out or the profile already has something of tha
 also happens after CCC was killed, and at the next start with an account after the container was
 stopped. It cannot happen if the container is removed first.
 
+While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
+broken off, the next cleanup of the same session removes it and copies again. If the container was
+removed before that, the incomplete copy stays, because CCC cannot know from another container that this
+session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
+
 A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
 folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their

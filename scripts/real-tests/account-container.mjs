@@ -96,6 +96,24 @@ if (child) {
         await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "hostile");
         console.log("ok session files leave shared memory alone, and a full one is named as the reason");
 
+        inside(first,"rm /dev/shm/hostile");
+        // A copy that was broken off, under the number of a process that runs again. Somebody still works on that folder.
+        const id = randomUUID(), left = "/home/ccc/.ccc-session-" + id, part = "/home/ccc/.codex/.ccc-keep-" + id;
+        inside(first,`mkdir ${left} ${left}/work ${part} ${part}-1; `
+            + `ln -s /home/ccc/.codex/sessions ${left}/sessions; echo complete > ${left}/work/file; echo comp | tee ${part}/file > ${part}-1/file`);
+        docker("exec","-d",first,"sh","-c",'( flock 9; touch /tmp/busy; while [ ! -e /tmp/done ]; do sleep 0.05; done ) 9<"$1"',"x",left);
+        await eventually(() => inside(first,"ls /tmp/busy 2>/dev/null || true") !== "");
+        const early = await session(first,"A",["mac"]);
+        assert.equal(inside(first,`cat ${left}/work/file ${part}/file`),"complete\ncomp");
+        inside(first,"touch /tmp/done");
+        await eventually(() => inside(first,`flock -n ${left} echo free || true`) === "free");
+        const late = await session(first,"A",["mac"]);
+        assert.equal(inside(first,`cat /home/ccc/.codex/work/file; ls /home/ccc/.codex/work; ls -d ${left} /home/ccc/.codex/.ccc-keep-* 2>/dev/null || true`),
+            "complete\nfile");
+        for (const {process} of [early,late]) process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
+        console.log("ok a copy that was broken off is replaced, but not while somebody works on that session folder");
+
         docker("rm","-f",first);
         const second = start(), again = await session(second,"A",["mac"]);
         assert.equal(inside(second,`cat ${again.folder}/sessions/conversation.jsonl; cat ${again.folder}/config.toml`),"turn\nmodel = \"shared\"");
