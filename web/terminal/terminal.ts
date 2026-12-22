@@ -4,10 +4,11 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
+import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
 import { inputProblem, readProblem } from "./texts";
-import { onTheme, terminalTheme } from "./theme";
+import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
