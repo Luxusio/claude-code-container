@@ -92,14 +92,22 @@ await sandbox(async t => {
     await show(first);
 
     // 1. Opening the page with nothing in the browser cache.
-    await clause("First load: list of the shells","real",async () => {
+    await clause("First load: list of the shells beside the Inbox","real",async () => {
         const {seen,bytes,files,requests} = await within(async () => {
-            const all = []; for (let n = 0; n < 3; n++) all.push(await coldLoad(browser,server.url,[{...present.steps(first)[0],click:false}]));
+            const all = []; for (let n = 0; n < 3; n++) all.push(await coldLoad(browser,server.url + "#inbox",[{...present.steps(first)[0],click:false}]));
             return {...all[0],seen:median(all.map(a => a.seen.list))};
         },r => { most(r.seen,1000,"ms"); most(r.bytes / 1024,64,"KiB"); });
-        const large = files.filter(f => /^(dock|view|editor|surface|terminal|review)/.test(f));
+        const large = files.filter(f => /^(dock|screen|view|editor|surface|terminal|review)/.test(f));
         assert.deepEqual(large,[],"Large modules that this screen does not use");
         return `median ${ms(seen)} of 3, ${kb(bytes)} in ${requests} answers, no terminal, arrangement or editor code (load ${load()})`;
+    });
+    // Without an address the page opens the project where the user can work, so the arrangement and the terminal follow the list.
+    await clause("First load without an address: list of the shells","real",async () => {
+        const {seen,bytes,requests} = await within(async () => {
+            const all = []; for (let n = 0; n < 3; n++) all.push(await coldLoad(browser,server.url,[{...present.steps(first)[0],click:false}]));
+            return {...all[0],seen:median(all.map(a => a.seen.list))};
+        },r => { most(r.seen,1000,"ms"); most(r.bytes / 1024,300,"KiB"); });
+        return `median ${ms(seen)} of 3, ${kb(bytes)} in ${requests} answers with the screen of the project (load ${load()})`;
     });
     await clause("First load: list, one click, output of the running shell","real",async () => {
         const {times,bytes,files} = await within(async () => {
