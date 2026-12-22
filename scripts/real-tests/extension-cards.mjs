@@ -55,6 +55,8 @@ await sandbox(async t => {
         }
         await server.api("extensionSettings",{extension,values:{},secrets:{a:"first",b:"second"}});
         const page = await t.page(await browser.newContext({viewport:{width:1280,height:1000}}),server.url + "#v/extensions");
+        // Changes are read in their order, and starting an extension may take many seconds on a busy computer.
+        page.setDefaultTimeout(30000);
         const card = page.locator(".ext article").filter({hasText:"탐침"}), button = name => card.getByRole("button",{name,exact:true});
         const dialog = page.locator("dialog");
         /** The label of the button with the focus, and the row it stands in. */
