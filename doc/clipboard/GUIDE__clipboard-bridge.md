@@ -148,7 +148,7 @@ in parallel against the qualified assembled emission and Unix payload, with
 eight cases each. Both observed synchronous undefined returns, preserved
 metadata, conservative vetoes and one authenticated loopback POST /shutdown.
 Original leaders were reaped and owned groups were empty.
-[Local raw evidence](../../results/clipboard-retire-artifact-01a13ea8-20261015/independent-qa/inventory.json)
+Raw evidence outside the repository
 retains exact commands, outputs and cleanup. This is historical evidence for
 those artifact bytes, not the current asynchronous retirement contract or
 generation implementation. Container inventory facts were simulated; that

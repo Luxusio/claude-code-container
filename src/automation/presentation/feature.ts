@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
@@ -8,7 +8,17 @@ import { activeVersion, type Rule } from "../domain/rule.js";
 import { status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
-const content = {name,project:z.uuid().optional(),draft:definition};
+/** The user writes the whole document, in the form or as code, so whatever does not fit is theirs to correct. */
+const draft = z.unknown().transform((value,context) => {
+    const parsed = definition.safeParse(value);
+    if (parsed.success) return parsed.data;
+    const [{path,message}] = parsed.error.issues, own = /[가-힣]/.test(message) ? message + " " : "";
+    const text = path[0] === "limit" ? "동시 실행 수는 1부터 20까지 정수로 쓰세요."
+        : own + "자동화 문서에서 이 부분을 확인하세요: " + (path.join(".").slice(0,200) || "전체");
+    context.addIssue({code:"custom",message:text,params:{typed:true}});
+    return z.NEVER;
+});
+const content = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다."),project:z.uuid().optional(),draft};
 const json: z.ZodType<Json> = z.json();
 
 export const createAutomationFeature: FeatureFactory = context => {
@@ -44,7 +54,7 @@ export const createAutomationFeature: FeatureFactory = context => {
     };
     return {
         actions:{
-            automationList:action(z.strictObject({}),guarded(() => {
+            automationList:reading(z.strictObject({}),guarded(() => {
                 const all = runs.list();
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
@@ -53,21 +63,22 @@ export const createAutomationFeature: FeatureFactory = context => {
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),
-            automationCatalog:action(z.strictObject({}),guarded(() => automations.describe())),
-            automationChoices:action(z.strictObject({project:z.uuid()}),guarded(input => ({
+            automationCatalog:reading(z.strictObject({}),guarded(() => automations.describe())),
+            automationChoices:reading(z.strictObject({project:z.uuid()}),guarded(input => ({
                 checkouts:(context.projects.list(true).find(p => p.id === input.project)?.checkouts ?? []).map(c => ({id:c.id,label:c.path})),
                 repositories:(context.services.repositories?.list(input.project) ?? []).map(r => ({id:r.id,label:r.name})),
                 profiles:(context.services.accounts?.profiles() ?? [{id:"default",name:"default"}]).map(p => ({id:p.id,label:p.name})),
             }))),
-            automationRead:action(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
+            automationRead:reading(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
             automationCreate:action(z.strictObject({...request,...content}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
-            automationCheck:action(z.strictObject({draft:definition,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
+            automationCheck:reading(z.strictObject({draft,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
             automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
             automationActivate:action(z.strictObject({...rule,...revision}),guarded(input => changed(detail(rules.activate(input.rule,input.revision))))),
             automationEnable:action(z.strictObject({...rule,enabled:z.boolean()}),guarded(input => changed(detail(rules.enable(input.rule,input.enabled))))),
             automationDelete:action(z.strictObject(rule),guarded(input => { automations.remove(input.rule); return {}; })),
-            automationPreview:action(z.strictObject({rule:z.uuid().optional(),project:z.uuid().optional(),draft:definition,event:z.strictObject({type:z.string().min(1).max(200),data:json})}),
+            automationPreview:reading(z.strictObject({rule:z.uuid().optional(),project:z.uuid().optional(),draft,
+                event:z.strictObject({type:z.string().min(1).max(200),data:json})}),
                 guarded(input => automations.preview(input.draft,input.project,input.event,input.rule ? rules.read(input.rule).reviewed : []))),
             automationStart:action(z.strictObject({...rule,...request,project:z.uuid().optional(),input:json.optional()}),guarded(input => automations.start(input.rule,input.requestId,input.input ?? {},input.project))),
             automationWebhook:action(z.strictObject(rule),guarded(input => {
@@ -75,17 +86,19 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return automations.webhook.renew(input.rule);
             })),
             automationWebhookMoved:action(z.strictObject(rule),guarded(input => { const found = rules.read(input.rule); automations.webhook.moved(found.id); return detail(found); })),
-            automationRuns:action(z.strictObject({rule:z.uuid().optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
+            automationRuns:reading(z.strictObject({rule:z.uuid().optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
                 ({runs:recent(r => !input.rule || r.rule === input.rule,input.limit ?? 50).map(brief)}))),
-            automationRun:action(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
+            automationRun:reading(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
             automationPause:action(z.strictObject(run),guarded(input => full(engine.pause(input.run)))),
             automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),
             automationRetry:action(z.strictObject({...run,step:z.string().max(100),group:z.int().positive()}),guarded(input => full(engine.retry(input.run,input.step,input.group)))),
             automationCancel:action(z.strictObject(run),guarded(input => full(engine.cancel(input.run)))),
-            automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),text:z.string().max(8192).optional()}),
+            automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),
+                text:typed(z.string().max(8192),"8,192자까지 쓸 수 있습니다.").optional()}),
                 guarded(({run:id,wait,...answer}) => ({result:engine.answer(id,wait,answer)}))),
         },
         hooks:{automation:automations.webhook.receive},
+        hookTooLarge:{automation:automations.webhook.refused},
         start:() => automations.open(),
         stop:() => automations.stop(),
     };

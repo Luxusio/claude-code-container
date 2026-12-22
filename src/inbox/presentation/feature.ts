@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { agentNotices } from "../adapters/agents.js";
 import { conflictNotices } from "../adapters/conflicts.js";
 import { sessionNotices } from "../adapters/sessions.js";
@@ -46,12 +46,13 @@ export const createInboxFeature: FeatureFactory = context => {
     let poll: NodeJS.Timeout | undefined, slow: NodeJS.Timeout | undefined, unwatch = () => {};
     return {
         actions:{
-            inboxList:action(z.strictObject({project:z.uuid().optional()}),({project}) => {
+            inboxList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => {
                 const notices = inbox.list().filter(n => !project || n.project === project).reverse();
                 return {notices:notices.map(shown),attention:notices.filter(needsAttention).length};
             }),
             inboxRead:action(z.strictObject({ids:z.array(z.uuid()).min(1).max(1000),read:z.boolean().optional()}),({ids,read}) => inbox.markRead(ids,read)),
-            inboxAnswer:action(z.strictObject({...id,requestId:z.uuid(),revision:z.int().positive(),choice:z.string().max(200).optional(),text:z.string().max(8192).optional()}),
+            inboxAnswer:action(z.strictObject({...id,requestId:z.uuid(),revision:z.int().positive(),choice:z.string().max(200).optional(),
+                text:typed(z.string().max(8192),"답변은 8,192자까지 쓸 수 있습니다.").optional()}),
                 ({id,requestId,revision,choice,text}) => ({state:inbox.answer({id,request:requestId,revision,choice,text})})),
             inboxDismiss:action(z.strictObject(id),({id}) => {
                 const notice = inbox.dismiss(id);
@@ -59,7 +60,7 @@ export const createInboxFeature: FeatureFactory = context => {
             }),
             inboxRedeliver:action(z.strictObject(id),({id}) => inbox.redeliver(id)),
             /** Final text of a delegated job. Read from the running coordinator, never stored here. */
-            inboxResult:action(z.strictObject(id),({id}) => {
+            inboxResult:reading(z.strictObject(id),({id}) => {
                 const notice = inbox.list().find(n => n.id === id);
                 const result = notice?.source.feature === "agent" ? agents.result(notice.project,notice.session) : undefined;
                 if (result === undefined) throw new ServerError("not-found","이 작업의 결과는 더 이상 보관되지 않습니다. 세션에서 확인하세요.");

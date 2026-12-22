@@ -1,7 +1,10 @@
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { builtAssets, type Assets } from "../adapters/assets.js";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { failed } from "../../failure/adapters/incidents.js";
+import { answerOf, CccError } from "../../failure/domain/index.js";
+import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
 import type { PageAddress } from "../adapters/address.js";
 import { maxImageBytes } from "../adapters/images.js";
 import { assetPath, linkHtml, pageHtml } from "./page.js";
@@ -14,11 +17,14 @@ export interface PageRoutes {
     outside?(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }
 
+/** Fast rather than small: it is built anew for every request. */
+const packed = (text: string, encoding?: Encoding) => encoding === "gzip" ? gzipSync(text)
+    : encoding ? brotliCompressSync(text,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}) : text;
 export async function received(req: IncomingMessage, limit: number) {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req as AsyncIterable<Buffer>) {
-        if ((size += chunk.length) > limit) throw new Error("Request too large");
+        if ((size += chunk.length) > limit) throw new CccError("request-large","요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있습니다.");
         chunks.push(chunk);
     }
     return Buffer.concat(chunks);
@@ -57,14 +63,19 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
             const html = {"Content-Type":"text/html; charset=utf-8"};
-            if (url === path && !req.headers.origin) return void res.writeHead(200,html).end(pageHtml(key,nonce,assets.build,assets.integrity));
+            const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
+            const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
+            if (url === path && !req.headers.origin) {
+                const text = pageHtml(key,nonce,assets.build,assets.integrity);
+                if (encoding) res.setHeader("Content-Encoding",encoding);
+                return void res.writeHead(200,html).end(packed(text,encoding));
+            }
             if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
-            const gzip = req.headers["accept-encoding"]?.split(",").some(e => e.trim() === "gzip") ?? false;
-            if (gzip) res.setHeader("Content-Encoding","gzip");
+            if (encoding) res.setHeader("Content-Encoding",encoding);
             if (assets.fixed(name)) res.setHeader("Cache-Control","private, max-age=31536000, immutable");
-            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(assets.read(name,gzip));
+            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(assets.read(name,encoding));
         }
         if (method !== "POST") return void res.writeHead(404).end();
         // Still starting. An open page asks again.
@@ -74,7 +85,10 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         const image = url.startsWith(path + "/image/") ? url.slice(path.length + 7).split("/") : undefined;
         if (image) {
             if (!routes.image || image.length !== 2 || !/^image\/[a-z]+$/.test(req.headers["content-type"] ?? "")) return void res.writeHead(403).end();
-            if (Number(req.headers["content-length"]) > maxImageBytes) { req.resume(); return reply(res,413,{code:"image-large",message:"Images can have up to 20 MB."}); }
+            if (Number(req.headers["content-length"]) > maxImageBytes) {
+                req.resume();
+                return reply(res,413,answerOf(new CccError("image-large","Images can have up to 20 MB.")));
+            }
             const {status,body} = await routes.image(image[0],image[1],await received(req,maxImageBytes));
             return reply(res,status,body);
         }
@@ -88,11 +102,17 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         if (url !== path + "/api") return void res.writeHead(404).end();
         let request: unknown;
         try { request = await json(req,maxRequest); }
-        catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
+        catch (error) { return refuse(res,
+            error instanceof SyntaxError ? new CccError("bad-request","The page sent something that is not a request.",{cause:error}) : error); }
         const {status,body} = await routes.api(request);
         reply(res,status,body);
     }
-    const server = createServer((req,res) => void answer(req,res).catch(() => { if (res.headersSent) res.destroy(); else reply(res,409,{code:"invalid",message:"The request could not be completed."}); }));
+    /** Whatever happens here is no refusal of a feature. Those are answers of `routes`. */
+    function refuse(res: ServerResponse, error: unknown) {
+        const {status,body} = failed(error,{action:"page"});
+        reply(res,status,body);
+    }
+    const server = createServer((req,res) => void answer(req,res).catch(error => { if (res.headersSent) res.destroy(); else refuse(res,error); }));
     const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };
     const wanted = options.address?.ports ?? [];
     for (const port of [...wanted,0]) try { await listen(port); break; } catch (error) { if (!port) throw error; }

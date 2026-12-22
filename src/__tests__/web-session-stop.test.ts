@@ -3,13 +3,14 @@ import type { App } from "../../web/app/contract.js";
 import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
+const listed = vi.hoisted(() => ({now:[] as Session[]}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => undefined}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => undefined,sessions:() => listed.now}})}));
 import { stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
 let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; say: ReturnType<typeof vi.fn>};
-beforeEach(() => { vi.clearAllMocks(); app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),say:vi.fn()}; });
+beforeEach(() => { vi.clearAllMocks(); listed.now = []; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),say:vi.fn()}; });
 const act = (value: Session) => stopSession(app as unknown as App,value);
 
 it("ends a running session without removing its output or its place", async () => {
@@ -53,4 +54,13 @@ it("removes an entry without a terminal, and says when nobody knows whether it e
     const [unknown,ended] = app.confirm.mock.calls.map(([question]) => question.text);
     expect(unknown).toContain("끝났는지 모르며");
     expect(ended).not.toContain("모르며");
+});
+
+it("says how much work goes on below a session that ends or is removed, also when that work is all that is left of it", async () => {
+    const root = {...session("exited"),id:"root"}, ended = {...session("exited"),id:"a",parent:"root",origin:"agent"} as Session;
+    listed.now = [root,ended,{...session("running"),id:"b",parent:"a",origin:"agent"} as Session];
+    await act(root);
+    await act(ended);
+    const texts = app.confirm.mock.calls.map(([question]) => question.text);
+    for (const text of texts) expect(text).toContain("하위 작업 1개는 계속 실행됩니다");
 });

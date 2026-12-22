@@ -45,7 +45,7 @@ it("the sample adds a screen, settings, a step and a session event, and disablin
     await until(async () => ((await query("summary")).value as {ended: unknown[]}).ended.length === 1,"session event");
     expect((await query("summary")).value).toMatchObject({prefix:"메모",token:true,ended:[{session:"one"}]});
     expect((await query("projects.list")).value).toMatchObject([{id:project.id}]);
-    expect(await query("sessions.list")).toMatchObject({status:409,code:"permission-denied"});
+    expect(await query("sessions.list")).toMatchObject({status:502,code:"permission-denied"});
     const page = await s.call("extensionPage",{extension:"example.session-notes",page:"pages/notes.html"});
     expect(page).toMatchObject({status:200,revision,queries:["projects.list","summary"]});
     expect(await s.call("extensionPage",{extension:"example.session-notes",page:"main.mjs"})).toMatchObject({status:409});
@@ -233,6 +233,14 @@ it("contains a crash, a flood, an endless loop and an ignored cancellation, and 
     expect(await who(s,"test.two")).toEqual(calm);
 },90000);
 
+it("does not take a process that still starts for a hanging one", async () => {
+    // Loads much longer than two unanswered signs of life take. Only the time to start is limited.
+    const s = server({ping:50}), folder = writeExtension(join(home,"one"),reporter("a",`for (const end = Date.now() + 1000; Date.now() < end;);`));
+    await s.connect(folder);
+    expect(await s.find("test.one")).toMatchObject({state:"running"});
+    expect((await s.find("test.one")).problem).toBeUndefined();
+});
+
 it("turns an extension off after repeated crashes and on again when asked", async () => {
     const s = server(), flag = join(home,"crash");
     const folder = writeExtension(join(home,"one"),reporter("a",`if (require("node:fs").existsSync(${JSON.stringify(flag)})) setTimeout(() => process.exit(9),30);`).replace("export","import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\nexport"));
@@ -254,7 +262,7 @@ it("ends a version that never finishes starting, and everything it started itsel
     const s = server({activate:1500}), pids = join(home,"pids");
     const folder = writeExtension(join(home,"one"),`import { spawn } from "node:child_process"; import { appendFileSync } from "node:fs";
 export function activate() { const c = spawn("/bin/sleep",["600"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
-    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:409,code:"activation-timeout"});
+    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:502,code:"activation-timeout"});
     for (const pid of readFileSync(pids,"utf8").trim().split("\n")) expect(await gone(Number(pid))).toBe(true);
     expect(await s.find("test.one")).toMatchObject({state:"failed",contributions:[]});
 });
@@ -373,5 +381,10 @@ it("built-in modules use the same registry", async () => {
     await new Promise(next => setTimeout(next,20));
     expect(handle).toHaveBeenCalledTimes(1);
     mkdirSync(join(home,"empty"));
-    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:409,code:"folder-invalid"});
+    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:400,code:"folder-invalid"});
+});
+
+it("marks exactly the requests that change nothing, so that an error of CCC there does not say that something may have changed", () => {
+    const {actions} = server().feature, reading = Object.entries(actions!).filter(([,a]) => a.reads).map(([name]) => name).sort();
+    expect(reading).toEqual(["extensionContributed","extensionExport","extensionFiles","extensionList","extensionPage","extensionQuery"]);
 });

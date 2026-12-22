@@ -14,12 +14,12 @@ A rule is one JSON document. The form and the code view edit the same document, 
 
 - A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
 - Saved secrets of an extension belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
-- What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl` or `host`, or a value with a scheme. `address: false` excludes a setting.
+- What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl`, `host` or `hostname`, or a value with a scheme. The mark also works on a number, a switch and a choice. `address: false` excludes a setting.
 - Any other text that differs from the settings of the extension may still name a service, for example a site. The user confirms these values, like code, before a rule with such an extension is turned on. If the settings of the extension change afterwards, the trigger waits for a new confirmation.
 - When the settings of an extension change, its triggers end before its process gets the new values, and begin again with them.
 - A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
 - The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
-- An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule.
+- An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule. The server does not read such a body, so nobody checked who sent it. The notice says that, there is one for each rule, and only an enabled webhook rule with a secret gets it.
 
 ## Refused starts
 
@@ -56,11 +56,11 @@ A step keeps its request ID while it waits. The operations store therefore carri
 | Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
 | Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
-| How long is it kept? | The 500 runs that ended last, each one for at least an hour, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
+| How long is it kept? | The 500 runs that ended last, each one for at least an hour unless more than 2,000 have ended, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
 | Cancel or pause while a step waits? | The step's `cancel` takes back what it queued elsewhere. After a pause the step runs again. Only a delegated job goes on during a pause. |
 | Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart or when nobody can tell yet whether its session was opened. Prepared folders stay for a later start. A delegated job is ended. After a pause the step at work finishes, and the next one waits. |
 | Result too large (256 KB)? | A `write` step keeps values up to 4 KB each and a note. A `read` or `code` step fails. |
-| Event during a step? | A step that starts to wait looks once more if its event came while it was still working. Waits for an event or a limit are looked at again every 15 minutes in any case. |
+| Event during a step? | A step that starts to wait looks again at once if its event came while it was still working. If that happens again during the next look, it looks after 1 second, then after 2, 4 and so on, because a step may cause such events itself. Waits for an event or a limit are looked at again every 15 minutes in any case. |
 
 ## Events
 
@@ -103,6 +103,10 @@ This is not a virtual machine:
 
 `POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. For GitLab, `Idempotency-Key` counts before `X-Gitlab-Event-UUID`, because events that one event caused share the latter. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
 
+## The panel
+
+`web/automation/panel.ts` decides what is open, `actions.ts` changes rules on the server, and the other files draw one part each. What the user edits is a `Work` (`work.ts`): a draft that belongs to one rule and to the version of the server it began from. An answer moves that version on and never the draft or the form. A rule is read only after a running change of it has ended. A question about a rule ends when the user leaves the rule or the page.
+
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) and `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

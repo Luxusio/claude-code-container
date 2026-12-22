@@ -46,7 +46,7 @@ try {
     writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["issueTrackers","repositoryProviders"],permissions:[]}));
     writeFileSync(join(forge,"main.mjs"),`export function activate(context) {
         const issue = s => { if (s.address !== "https://forge.example" || !s.token) throw Object.assign(new Error("no login"),{code:"login"}); return {key:"team/app#7",title:"Forge 이슈 " + s.board,url:"https://forge.example/7",status:"open",fields:{fixVersions:["QMS 9"]}}; };
-        const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"}];
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"site",title:"사이트",type:"text",address:true},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"}];
         context.register("issueTrackers",{id:"work",title:"Forge",settings,search:async s => [issue(s)],get:async s => issue(s)});
         context.register("repositoryProviders",{id:"work",title:"Forge",settings,search:async s => { issue(s); return [{id:"1",name:"team/forge-app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"}]; }});
     }`);
@@ -229,7 +229,7 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto(server.url);
         await p.locator(".project").first().waitFor();
-        for (const name of ["Inbox","대시보드","자동화","Graph"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
+        for (const name of ["Inbox","대시보드","자동화","세션 관계"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await p.waitForTimeout(300); }
         await open();
@@ -343,6 +343,16 @@ async function page({connection,project,close}) {
         await item("Forge").getByText("준비됨").waitFor();
         await item("Forge").getByRole("button",{name:"연결 확인"}).click();
         await said("Forge: 연결했습니다.");
+        // Another value of a setting that the extension marks as an address: the token has to be entered again.
+        for (const [site,secret,state] of [["mine",token,"준비됨"],["other","","토큰 없음"],["mine",token,"준비됨"]]) {
+            await item("Forge").getByRole("button",{name:"수정"}).click();
+            await panel.getByLabel(/^사이트/).fill(site);
+            if (secret) await panel.getByLabel(/^토큰/).fill(secret);
+            await press("저장");
+            await panel.getByRole("button",{name:"저장",exact:true}).waitFor({state:"detached"});
+            await item("Forge").getByText(state).waitFor();
+            if (!secret) await shot("extension-other-site");
+        }
         // The entry of the extension itself knows no address and token, so only its connection can be searched.
         const {providers} = await server.api("repositoryProviders"), forges = providers.filter(x => x.id.startsWith("test.forge/"));
         assert.equal(forges.length,1);
@@ -356,7 +366,7 @@ async function page({connection,project,close}) {
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session();
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
-        await p.locator(".tree").getByText(/^team\/app#7 Forge 이슈 B · Claude \d+$/).waitFor();
+        await p.locator(".tree").getByText("team/app#7 Forge 이슈 B",{exact:true}).waitFor();
 
         // Removed and added again, for example to repair it: the running issue is known.
         const running = async () => (await server.api("integrationState")).records.filter(r => r.key === "team/app#7").map(r => [r.state,r.main]);
@@ -409,6 +419,7 @@ async function page({connection,project,close}) {
         await panel.waitFor({state:"hidden"});
         await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
+        await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
         await services.selectOption({label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();

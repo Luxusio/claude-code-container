@@ -11,6 +11,29 @@ export interface Entry { name: string; kind: "folder" | "file" | "link" }
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const missing = () => new ServerError("file-missing","The file no longer exists. Refresh the list.");
 const linked = () => new ServerError("file-link","CCC does not follow links here. Open the target through its own project.");
+const refused = () => new ServerError("file-refused","Only ordinary files can be opened.");
+const isOneOf = (error: unknown, codes: string[]) => codes.includes(String((error as NodeJS.ErrnoException)?.code));
+/** Runs `use` and says why something in the folder cannot be reached. Only what is not there is missing: the page offers
+ *  to create that again. A problem of the disk and an unexpected error stay what they are. */
+function reach<T>(use: () => T): T {
+    try { return use(); }
+    catch (error) {
+        if (isOneOf(error,["ENOENT","ENOTDIR","ENAMETOOLONG"])) throw missing();
+        if (isOneOf(error,["EACCES","EPERM","EBUSY"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
+        if (isOneOf(error,["ELOOP"])) throw linked();
+        // A socket or a device without a driver.
+        if (isOneOf(error,["ENXIO","EOPNOTSUPP"])) throw refused();
+        throw error;
+    }
+}
+/** The same for a step that writes into a folder. */
+const inFolder = <T>(use: () => T): T => reach(() => {
+    try { return use(); }
+    catch (error) {
+        if (!isOneOf(error,["EACCES","EPERM","EROFS"])) throw error;
+        throw new ServerError("folder-readonly","The folder of this file is write-protected. Nothing was saved.");
+    }
+});
 
 function partsOf(path: string) {
     const parts = path === "" ? [] : path.split("/");
@@ -24,11 +47,9 @@ function partsOf(path: string) {
  *  because it could lead into another project. */
 function locate(root: string, path: string) {
     const parts = partsOf(path);
-    let target: string, real: string;
     // The registered folder may be written in another letter case on this file system.
-    try { target = join(realpathSync.native(root),...parts); real = realpathSync.native(target); }
-    catch { throw missing(); }
-    if (real !== target) throw linked();
+    const target = reach(() => join(realpathSync.native(root),...parts));
+    if (reach(() => realpathSync.native(target)) !== target) throw linked();
     return target;
 }
 const identity = (path: string) => { const {dev,ino} = statSync(path,{bigint:true}); return dev + ":" + ino; };
@@ -37,11 +58,9 @@ const identity = (path: string) => { const {dev,ino} = statSync(path,{bigint:tru
  *  Systems without such names get the checked path, and `verify` compares it once more. */
 function within<T>(root: string, folder: string, use: (at: string, verify: () => void) => T): T {
     const target = locate(root,folder);
-    const checked = () => use(target,() => { if (realpathSync.native(target) !== target) throw linked(); });
+    const checked = () => use(target,() => { if (reach(() => realpathSync.native(target)) !== target) throw linked(); });
     if (process.platform !== "darwin" && process.platform !== "linux") return checked();
-    let fd: number;
-    try { fd = openSync(target,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
-    catch { throw missing(); }
+    const fd = reach(() => openSync(target,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW));
     try {
         const {dev,ino} = fstatSync(fd,{bigint:true});
         const at = process.platform === "linux" ? "/proc/self/fd/" + fd : "/.vol/" + dev + "/" + ino;
@@ -50,7 +69,7 @@ function within<T>(root: string, folder: string, use: (at: string, verify: () =>
             if (identity(at) !== dev + ":" + ino) return checked();
             above = identity(at + "/..".repeat(folder ? folder.split("/").length : 0));
         } catch { return checked(); } // for example a network volume
-        if (above !== identity(realpathSync.native(root))) throw linked();
+        if (above !== reach(() => identity(realpathSync.native(root)))) throw linked();
         return use(at,() => { /* cannot change */ });
     } finally { closeSync(fd); }
 }
@@ -62,12 +81,10 @@ function parted(path: string) {
 /** `at`: a folder from `within`. */
 function read(at: string, name: string, verify: () => void) {
     const target = join(at,name);
-    let fd: number;
-    try { fd = openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
-    catch { throw missing(); }
+    const fd = reach(() => openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)));
     try {
-        const stat = fstatSync(fd), now = lstatSync(target);
-        if (!stat.isFile()) throw new ServerError("file-refused","Only ordinary files can be opened.");
+        const stat = fstatSync(fd), now = reach(() => lstatSync(target));
+        if (!stat.isFile()) throw refused();
         // The path was checked before it was opened. Make sure both saw the same file.
         if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
         verify();
@@ -82,8 +99,13 @@ function open(root: string, path: string) {
 }
 
 export function listFolder(root: string, folder: string): {entries: Entry[]; truncated: boolean} {
-    if (!lstatSync(locate(root,folder)).isDirectory()) throw missing();
-    const all = within(root,folder,(at,verify) => { const found = readdirSync(at,{withFileTypes:true}); verify(); return found; }).filter(e => e.name.toLowerCase() !== ".git");
+    const target = locate(root,folder);
+    if (!reach(() => lstatSync(target)).isDirectory()) throw missing();
+    const all = within(root,folder,(at,verify) => {
+        const found = reach(() => readdirSync(at,{withFileTypes:true}));
+        verify();
+        return found;
+    }).filter(e => e.name.toLowerCase() !== ".git");
     const entries = all.flatMap((e): Entry[] => {
         const kind = e.isDirectory() ? "folder" : e.isFile() ? "file" : e.isSymbolicLink() ? "link" : undefined;
         return kind ? [{name:e.name,kind}] : [];
@@ -109,16 +131,16 @@ function create(root: string, path: string, wanted: Buffer) {
     const parts = partsOf(path), {folder,name} = parted(path);
     // Its folder may have gone with it. Each one is made inside of a folder that was checked.
     for (let depth = 0; depth < parts.length - 1; depth++) within(root,parts.slice(0,depth).join("/"),at => {
-        try { mkdirSync(join(at,parts[depth])); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+        try { inFolder(() => mkdirSync(join(at,parts[depth]))); }
+        catch (error) { if (!isOneOf(error,["EEXIST"])) throw error; }
     });
     within(root,folder,(at,verify) => {
         const target = join(at,name);
         let fd: number;
         verify();
-        try { fd = openSync(target,"wx",0o666); }
+        try { fd = inFolder(() => openSync(target,"wx",0o666)); }
         catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            if (!isOneOf(error,["EEXIST"])) throw error;
             const now = digest(read(at,name,verify).bytes);
             // The same save again, after its answer was lost.
             if (now === digest(wanted)) return;
@@ -156,13 +178,13 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         catch { throw new ServerError("file-readonly","This file is write-protected. Nothing was saved."); }
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
         const temporary = join(at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
-        const fd = openSync(temporary,"wx",0o600);
+        const fd = inFolder(() => openSync(temporary,"wx",0o600));
         try {
             try { writeFileSync(fd,wanted); fchmodSync(fd,before.mode); fsyncSync(fd); }
             finally { closeSync(fd); }
             const latest = digest(read(at,name,verify).bytes);
             if (latest !== expected) throw changed(latest);
-            renameSync(temporary,join(at,name));
+            inFolder(() => renameSync(temporary,join(at,name)));
         } catch (error) {
             try { unlinkSync(temporary); } catch { /* already renamed */ }
             throw error;

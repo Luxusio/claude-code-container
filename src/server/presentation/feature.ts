@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Projects } from "../../project/application/projects.js";
 import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -9,8 +9,24 @@ import type { Sessions } from "../composition/sessions.js";
 import type { Services } from "./services.js";
 
 /** One request of the web page. Its input is validated before `run` is called. */
-export interface Action { input: ZodType; run(input: never): unknown }
+export interface Action {
+    /** Refusing here means that the page is broken, except in fields that are `typed`. */
+    input: ZodType;
+    run(input: never): unknown;
+    /** It changes nothing, so nobody has to look for effects after it failed. */
+    reads?: true;
+}
 export const action = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({input,run:run as Action["run"]});
+/** A field that the user fills in. What does not fit is told as a mistake of theirs, in the words of `rule`. Everything else that
+ *  does not fit a schema was built by the page, and is an error of CCC. */
+export const typed = <T>(schema: ZodType<T>, rule: string) => z.unknown().transform((value,context): T => {
+    const parsed = schema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    if (typeof value === "string") context.addIssue({code:"custom",message:rule,params:{typed:true}});
+    else context.addIssue({code:"custom",message:"Not a text."});
+    return z.NEVER;
+});
+export const reading = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({...action(input,run),reads:true});
 
 /** This server process. Only src/system ends or replaces it. */
 export interface ServerControl {
@@ -41,6 +57,9 @@ export interface FeatureContext {
     server: ServerControl;
     /** Asks every feature before a folder is taken from a project. Throws the first refusal. Disconnects nothing. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Keeps sessions of every project from starting in a folder that is about to be removed, or below it, until the returned
+     *  function is called. Throws while one is starting. Ask `sessionsIn` afterwards: it then finds every session there. */
+    holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
     /** Reports a background problem without failing the server. */
@@ -53,6 +72,8 @@ export interface Feature {
     actions?: Record<string,Action>;
     /** Answers `POST <origin>/hooks/<name>/<path>`. Requests of a browser never get here. */
     hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
+    /** A body over the limit of the server was refused. Nobody knows who sent it, so this may only tell the user. */
+    hookTooLarge?: Record<string,(path: string) => void>;
     /** The user disconnects a folder from its project. Throw to refuse while something of this feature still runs there. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
     /** Called once all features exist. Recover saved work here. */

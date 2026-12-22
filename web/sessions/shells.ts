@@ -6,7 +6,7 @@ import { createSurface } from "../terminal/surface";
 import { startSession, undecided } from "./start";
 import { stopLabel, stopSession } from "./stop";
 
-/** Extra shells next to a session. They are ordinary sessions below it in the tree. */
+/** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, chosen = "", drawn = "", wanted: (() => Promise<Session>) | undefined;
     const {store} = page();

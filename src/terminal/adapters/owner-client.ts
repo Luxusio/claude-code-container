@@ -5,7 +5,7 @@ import { Agent, request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import { earlierReferences, recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
@@ -58,9 +58,9 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
                 try {
                     if (!res.complete) return lost();
                     if (res.statusCode === 403) return fail(new TerminalError("undelivered","The terminal owner has changed."));
-                    const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {code:TerminalErrorCode;message:string};
+                    const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {code:TerminalErrorCode;message:string;incident?:string};
                     if (res.statusCode === 200) done(value);
-                    else fail(new TerminalError(value.code,value.message));
+                    else fail(new TerminalError(value.code,value.message,value.incident));
                 } catch { lost(); }
             });
         });
@@ -95,7 +95,7 @@ export async function ownerStatus(directory: string): Promise<Status> {
 }
 
 export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
-    const directory = options.directory ?? ownerDirectory();
+    const directory = options.directory ?? ownerDirectory(), log = join(directory,"owner.log");
     const {command,args} = options.launcher ?? defaultLauncher();
     /** Tells the program of this server from one that an installer put in its place. */
     const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
@@ -153,7 +153,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
             if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
             if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
-                : new TerminalError("owner-not-started","The terminal owner did not start. See " + join(directory,"owner.log"));
+                : new TerminalError("owner-not-started","The terminal owner did not start. See " + log,undefined,{file:log});
             if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));
         }
@@ -200,6 +200,18 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     catch (error) {
         if (!ownerIsAbsent(error)) throw error;
         return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
+    }
+}
+/** Starts a session, if necessary with a new owner. An owner of an earlier version that still runs refuses what it does not know
+ *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
+export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"], without?: () => void): Promise<OwnerReplies["start"]> {
+    try { return await owner.call("start",request,true); }
+    catch (error) {
+        if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
+        const {refs} = request;
+        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
+        without?.();
+        return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }
 /** Without an owner, only a request about a session that was left behind may start a new one. */

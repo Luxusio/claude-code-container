@@ -7,7 +7,7 @@ status: current
 # REQ — Checkpoint observation must tolerate Get-VMSnapshot visibility lag
 
 ## Requirement
-`New-CccVmSnapshot` (scripts/host-control/hyper-v/Ccc.HyperV.Snapshots.psm1) MUST,
+`New-CccVmSnapshot` (packages/device-lab/powershell/Ccc.HyperV.Snapshots.psm1) MUST,
 after `Checkpoint-VM`, tolerate the lag between the checkpoint being created and
 `Get-VMSnapshot` reporting it. The post-create observation MUST re-fetch the VM
 object and bounded-retry the snapshot query until the expected snapshot appears

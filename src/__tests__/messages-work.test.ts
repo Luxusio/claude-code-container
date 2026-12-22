@@ -154,6 +154,12 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
     expect(s.coordinator.registry.list()).toHaveLength(1);
     nativeProjects().archive(project,true);
     await expect(s.service.start(work())).rejects.toMatchObject({code:"archived"});
+    // Neither does a session that still runs there start anything.
+    const parent = s.coordinator.registry.open("claude",undefined,"local"), before = runs().length;
+    s.coordinator.registry.placed(parent,{checkout});
+    const id = await s.coordinator.registry.adopt(parent,{provider:"codex",task:"/do more",mode:"job",environment:"local",request:randomUUID()});
+    await vi.waitFor(() => expect(s.coordinator.registry.outcome(id)).toMatchObject({state:"failed",reason:expect.stringContaining("Restore the project")}));
+    expect(runs()).toHaveLength(before);
 });
 
 it.skipIf(process.platform === "win32")("settles the account of delegated work in every outcome", {timeout:40000}, async () => {

@@ -205,7 +205,7 @@ const permissions = scenario("links and creation are separate permissions that t
     await api("delegatePermit",{session:a.id,create:{...create,enabled:false}});
     await replace("SIGTERM");
     await refused(() => a.tool("spawn_agent",{provider:"codex",task:"x"}),/may not create/);
-    assert.equal(await code("delegatePermit",{session:a.id,create:{...create,depth:9}}),"invalid");
+    assert.equal(await code("delegatePermit",{session:a.id,create:{...create,depth:9}}),"bad-request");
     // The user is not bound by the limit of a session.
     const {id} = await api("delegateStart",{session:a.id,requestId:randomUUID(),runtime:"codex",mode:"job",task:"직접"});
     await until(async () => (await api("delegateResult",{session:id})).phase === "completed","child of the user");

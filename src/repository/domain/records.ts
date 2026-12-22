@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 /** `folder` belongs to the user and is never deleted. `managed` is an original that CCC cloned once for this computer. */
 export interface Repository {
     id: string;
@@ -47,9 +49,9 @@ export interface Records {
 export type GitLink = {kind: "none"} | {kind: "repository" | "worktree"; common: string; directory: string}
     | {kind: "broken"; reason: "source-missing" | "path-mismatch"};
 
-export class RepositoryError extends Error {
-    constructor(readonly code: string, message: string, readonly details?: unknown) {
-        super(message);
+export class RepositoryError extends CccError {
+    constructor(code: string, message: string, details?: unknown) {
+        super(code,message,{details});
         this.name = "RepositoryError";
     }
 }

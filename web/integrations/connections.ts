@@ -33,7 +33,9 @@ export function connectionsView(host: Host): View {
             const {kind,name} = d;
             const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...(builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings})});
             d.id = saved.id;
-            if (builtin ? d.secret : Object.keys(d.secrets).length) await host.request("integrationTokenSet",{id:saved.id,baseUrl:saved.baseUrl,...(builtin ? {token:d.secret} : {secrets:d.secrets})});
+            const entered = builtin ? {token:d.secret} : {secrets:d.secrets};
+            if (builtin ? d.secret : Object.keys(d.secrets).length)
+                await host.request("integrationTokenSet",{id:saved.id,baseUrl:saved.baseUrl,place:saved.place,...entered});
             edit(undefined);
             await host.reload();
             host.say("연결을 저장했습니다.");

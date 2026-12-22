@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, placeValues, readSettings } from "../adapters/extension.js";
+import { addedKinds, addedService, placeOf, placeValues, readSettings } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
@@ -101,7 +102,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
         const connected = (await repositories(plan.project)).repositories;
         return Promise.all(plan.repositories.map(({repository}) => {
-            if (!connected.some(c => c.id === repository)) throw Object.assign(new Error("Unknown repository."),{code:"unknown-repository"});
+            if (!connected.some(c => c.id === repository)) throw new CccError("unknown-repository","Unknown repository.");
             return finished({repository,checkout:repository});
         }));
     }
@@ -188,9 +189,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
+            profile:plan.profile,origin:"automation",client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
-                throw Object.assign(new Error((error as Error).message),{code:"environment-not-ready",details:{path:folder(plan.project,checkout)}});
+                throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,
         // An agent on this computer uses the login of the computer. No CCC profile tells its limit.
         capacity:async plan => plan.runtime === "shell" || plan.environment === "local" || !services.accounts ? {available:true} : services.accounts.capacity(plan.profile,plan.runtime),
@@ -270,6 +271,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         // Known also while the extension is off.
         const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
         if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });
+        // An earlier CCC drops the place of a connection, and its token does not fit without it. Only the place it was entered for counts.
+        const placed = (c: Connection) => {
+            const kind = kinds.find(k => k.kind === c.kind);
+            const place = kind && c.place === undefined && !secrets.has(c) ? placeOf(kind,c.settings ?? {}) : undefined;
+            return place !== undefined && secrets.has({...c,place}) ? place : undefined;
+        };
+        if (settings.read().connections.some(placed)) settings.update(s => { for (const c of s.connections) c.place ??= placed(c); });
         contributed();
         // Their watches would otherwise rest until the pause after the last failure is over.
         for (const id of back) renew(id);
@@ -351,17 +359,24 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         view,
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()};
+            const before = settings.read().connections.find(c => c.id === next.id);
+            let kept: string | undefined;
             if (isExtension(next.kind)) {
                 const kind = added(next);
                 if (!kind) throw new IntegrationError("not-configured","이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켠 뒤 저장하세요.");
                 const values = readSettings(kind,entered ?? {});
                 next.settings = values.settings;
                 next.baseUrl = values.address;
+                next.place = values.place;
+                // The extension may have marked further settings since the secrets were saved, so their binding does not tell
+                // whether something changed. They stay only while all values stay.
+                const unmoved = before?.kind === next.kind && before.baseUrl === next.baseUrl && placeOf(kind,before.settings ?? {}) === next.place;
+                if (unmoved) kept = secrets.read(before);
+                else if (secrets.has(next)) secrets.remove(next.id);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
-            const before = settings.read().connections.find(c => c.id === next.id);
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
@@ -370,7 +385,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             });
             if (before) await starter.move(before,next,commit); else { commit(); await starter.adopt([next]); }
             // The token of another address is of no use any more.
-            if (!secrets.has(next)) secrets.remove(next.id);
+            if (!secrets.has(next)) {
+                if (kept === undefined) secrets.remove(next.id);
+                else secrets.set(next,kept);
+            }
             renew(next.id);
             contributed();
             look(true);
@@ -388,8 +406,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             await starter.adopt(settings.read().connections);
             changed();
         },
-        /** `address`: what the user saw next to the token field. Another page may have changed it since. */
-        setToken(id: string, entered?: string | Record<string,string>, address?: string) {
+        /** `address` and `place`: what the user saw next to the token field. Another page may have changed it since. */
+        setToken(id: string, entered?: string | Record<string,string>, address?: string, place?: string) {
             const c = connection(id), extended = isExtension(c.kind);
             let token = typeof entered === "string" ? entered : undefined;
             if (entered !== undefined && extended !== (typeof entered === "object")) throw new IntegrationError("invalid","이 연결에 맞지 않는 값입니다.");
@@ -397,7 +415,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (Object.keys(entered).some(key => !added(c)?.settings.some(s => s.key === key && s.type === "secret"))) throw new IntegrationError("invalid","이 연결에 없는 비밀값입니다.");
                 token = JSON.stringify({...ownSecrets(c),...entered});
             }
-            if (token !== undefined && (address === undefined || (extended ? address : serviceAddress(address)) !== c.baseUrl)) throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
+            const meant = address !== undefined && (extended ? address : serviceAddress(address)) === c.baseUrl && place === c.place;
+            if (token !== undefined && !meant)
+                throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
             if (token === undefined) secrets.remove(id); else secrets.set(c,token);
             renew(id);
             if (token) look(true);

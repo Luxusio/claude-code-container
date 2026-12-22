@@ -1,0 +1,6 @@
+.inbox{display:flex;flex-direction:column;height:100%;min-height:0}
+.inbox-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border)}.inbox-bar>.ui-button{margin-left:auto}
+.inbox-list{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;align-content:start;gap:10px}
+.inbox-card{display:grid;gap:8px;max-width:860px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--bg-bar)}
+.inbox-card.settled{border-color:var(--border-faint);background:none}.inbox-card .ui-actions{margin:0}.inbox-card .ui-actions:empty{display:none}
+.inbox-text{margin:0;max-height:300px;overflow:auto;font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}

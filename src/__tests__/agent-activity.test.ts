@@ -1,0 +1,191 @@
+// The real hook commands of both CLIs against a real coordinator. The CLIs themselves are not used.
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { afterEach, expect, it, vi } from "vitest";
+import { nativeArguments } from "../agent/adapters/native.js";
+import { coordinator, parseCoordinator, type Continuity, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
+import type { AgentFact } from "../agent/ports/host.js";
+
+type Event = Record<string,unknown> & {hook_event_name: string};
+interface Group { matcher?: string; hooks: {command: string; timeout?: number; async?: boolean}[] }
+const open: ReturnType<typeof coordinator>[] = [];
+afterEach(() => { for (const c of open.splice(0)) c.shutdown(); });
+
+async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
+    const facts: AgentFact[] = [], jobs: ((ok: boolean, text: string) => void)[] = [];
+    const host = coordinator((_key,_provider,_task,finish) => { jobs.push(finish); return () => undefined; },20000,
+        continuity,{fact:f => facts.push(f),...surroundings});
+    open.push(host);
+    host.server.listen(0,"127.0.0.1");
+    await once(host.server,"listening");
+    const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port;
+    const state = (id: string) => host.registry.list().find(s => s.id === id)?.activity?.state;
+    const states = () => facts.flatMap(f => f.kind === "activity" ? [f.state] : []);
+    return {host,url,state,states,facts,jobs};
+}
+const claudeHooks = (url: string) => {
+    const args = nativeArguments("claude",url);
+    return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>;
+};
+const run = (command: string, input: unknown, env: Record<string,string>) => new Promise<{out: string; code: unknown}>(done => {
+    const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH!,...env}},(error,out) => done({out,code:error?.code ?? 0}));
+    child.stdin!.on("error",() => undefined).end(typeof input === "string" ? input : JSON.stringify(input));
+});
+/** What Claude Code does with an event: every hook whose matcher fits gets it on its standard input, all of them at the same time. */
+async function claude(url: string, key: string, event: Event) {
+    const groups = (claudeHooks(url)[event.hook_event_name] ?? [])
+        .filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
+    const ended = await Promise.all(groups.flatMap(g => g.hooks).map(({command}) => run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
+    for (const {out,code} of ended) expect([out,code]).toEqual(["",0]);
+}
+async function openClaude() {
+    const served = await serve(), {id,key} = served.host.open("claude");
+    const says = (hook_event_name: string, more = {}) => claude(served.url,key,{hook_event_name,session_id:randomUUID(),...more});
+    return {...served,id,key,says};
+}
+
+// Every event starts real programs, about half a second each on a busy computer. So one test follows one thing only.
+it("follows an agent through the hooks that Claude Code runs", async () => {
+    const {host,url,state,states,id,key,says} = await openClaude();
+    expect(state(id)).toBeUndefined();
+    await says("UserPromptSubmit",{prompt:"SECRET PROMPT"});
+    expect(state(id)).toBe("working");
+    await says("PermissionRequest",{tool_name:"Bash",tool_input:{command:"SECRET"}});
+    expect(state(id)).toBe("waiting");
+    await says("PostToolUse",{tool_response:"SECRET"});
+    expect(state(id)).toBe("working");
+    await says("Notification",{notification_type:"idle_prompt"});
+    expect(state(id)).toBe("working");
+    await says("Stop",{last_assistant_message:"SECRET"});
+    // A hook of the last tool may arrive late. It does not wake the agent.
+    await says("PostToolUse");
+    expect(state(id)).toBe("ready");
+    host.registry.seen(id);
+    host.registry.seen(id);
+    expect(state(id)).toBe("idle");
+    expect(states()).toEqual(["working","waiting","working","ready","idle"]);
+    host.close(id);
+    expect(host.registry.list()[0].activity).toBeUndefined();
+    await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},
+        {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
+},20000);
+
+it.each(["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"])("waits for the user after the notification %s",
+    async notification_type => {
+        const {state,states,id,says} = await openClaude();
+        await says("UserPromptSubmit",{prompt:"x"});
+        await says("Notification",{notification_type,message:"SECRET"});
+        expect(state(id)).toBe("waiting");
+        await says("PostToolUseFailure",{error:"SECRET"});
+        expect(state(id)).toBe("working");
+        expect(states()).toEqual(["working","waiting","working"]);
+    },20000);
+
+it.each(["StopFailure","Interrupt"])("is ready again after %s", async end => {
+    const {state,states,id,says} = await openClaude();
+    for (let turn = 0; turn < 2; turn++) {
+        await says("UserPromptSubmit",{prompt:"x"});
+        await says(end);
+        expect(state(id)).toBe("ready");
+    }
+    expect(states()).toEqual(["working","ready","working","ready"]);
+},20000);
+
+it("sends event names only, in the background, and gives up without a word", async () => {
+    const seen: unknown[] = [];
+    const {host,url} = await serve();
+    const {key} = host.open("claude"), hooks = claudeHooks(url);
+    for (const [event,groups] of Object.entries(hooks)) for (const {command,async,timeout} of groups.at(-1)!.hooks) {
+        if (event.startsWith("Subagent")) continue;
+        // Claude Code ignores `async` for an interrupt.
+        expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);
+        expect(command).toContain("timeout=2");
+    }
+    const {createServer} = await import("node:http");
+    const spy = createServer((req,res) => {
+        let body = "";
+        req.on("data",c => { body += c; }).on("end",() => { seen.push([req.url,JSON.parse(body)]); res.end("{}"); });
+    });
+    const deaf = createServer(() => { /* never answers */ });
+    for (const s of [spy,deaf]) { s.listen(0,"127.0.0.1"); await once(s,"listening"); }
+    const at = (s: typeof spy) => "http://127.0.0.1:" + (s.address() as {port: number}).port;
+    const command = hooks.PermissionRequest[0].hooks[0].command;
+    const input = {hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input:{command:"rm -rf SECRET"},prompt:"SECRET",cwd:"/SECRET",message:"SECRET"};
+    expect(await run(command,input,{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
+    expect(seen).toEqual([["/activity",{event:"PermissionRequest",type:""}]]);
+    const from = Date.now();
+    expect(await run(command,input,{CCC_AGENT_URL:at(deaf),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
+    expect(Date.now() - from).toBeLessThan(4500);
+    for (const broken of ["","not json","[]",{},{hook_event_name:"Other"}])
+         expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
+    expect(host.registry.list()[0].activity).toBeUndefined();
+    for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
+},20000);
+
+it("waits for the user while a question is open, whatever the CLI does meanwhile", async () => {
+    let now = 1000;
+    vi.spyOn(Date,"now").mockImplementation(() => now++);
+    try {
+        const {host,jobs} = await serve(), {registry} = host;
+        const {id} = host.open("codex"), state = () => registry.list().find(s => s.id === id)?.activity?.state;
+        registry.heard(id,"UserPromptSubmit");
+        const first = registry.attention(id,"input","어느 브랜치인가요?");
+        expect(state()).toBe("waiting");
+        // The tool that asked ends at once, and the turn soon after.
+        registry.heard(id,"PostToolUse");
+        registry.heard(id,"Stop");
+        expect(state()).toBe("waiting");
+        registry.respond(first,"main");
+        expect(state()).toBe("ready");
+        registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        // The user answered in the terminal instead.
+        registry.heard(id,"UserPromptSubmit");
+        expect(state()).toBe("working");
+        // The same words after that are a new question, and the old one is over. Repeated at once they are the same one.
+        const old = registry.notifications().find(n => n.status === "new")!.id, again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        expect([again === old,registry.attention(id,"conflict","둘 중 무엇을 고를까요?") === again]).toEqual([false,true]);
+        registry.heard(id,"Stop");
+        expect(state()).toBe("waiting");
+        expect(registry.notifications().filter(n => n.status === "new").map(n => n.id)).toEqual([again]);
+        const job = await registry.adopt(undefined,{provider:"claude",task:"work"});
+        registry.heard(job,"Stop");
+        expect(registry.list().find(s => s.id === job)?.activity).toBeUndefined();
+        registry.attention(job,"input","계속할까요?");
+        expect(registry.list().find(s => s.id === job)?.activity?.state).toBe("waiting");
+        jobs[0](true,"done");
+        expect(registry.list().find(s => s.id === job)?.activity).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+});
+
+it("keeps the last state over a server change, and claims nothing for sessions of an earlier version", async () => {
+    let stored: SavedCoordinator | undefined;
+    const keep = (saved?: SavedCoordinator): Continuity => ({
+        saved,
+        save(state) { stored = parseCoordinator(JSON.parse(JSON.stringify(state))); },
+        resume:() => () => undefined,
+    });
+    const one = await serve({},keep());
+    const a = one.host.open("claude"), b = one.host.open("claude");
+    await claude(one.url,a.key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt:"x"});
+    await claude(one.url,a.key,{hook_event_name:"Stop"});
+    one.host.detach();
+    open.pop();
+    expect(JSON.stringify(stored)).not.toContain('"x"');
+    const two = await serve({},keep(stored));
+    expect([two.state(a.id),two.state(b.id)]).toEqual(["ready",undefined]);
+    expect(two.states()).toEqual([]);
+    two.host.registry.seen(b.id);
+    expect(two.state(b.id)).toBeUndefined();
+});
+
+it("asks for the first line of a prompt once, and only if a name is missing", async () => {
+    const lines: string[] = [];
+    let wanted = true;
+    const {host,url} = await serve({naming:{expect:() => undefined,wanted:() => wanted,offer:(_session,line) => { lines.push(line); wanted = false; }}});
+    const {key} = host.open("claude");
+    const says = (prompt: string) => claude(url,key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt});
+    await says("\n  " + "가".repeat(300) + "\nSECRET SECOND LINE");
+    await says("SECRET SECOND PROMPT");
+    expect(lines).toEqual(["가".repeat(200)]);
+});

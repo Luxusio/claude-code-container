@@ -33,8 +33,9 @@ it("takes no title from the page", async () => {
     const start = vi.fn(async () => ({})), events = createEvents(Date.now,vi.fn()), projects = nativeProjects();
     const api = sessionApi({projects,owner,sessions:{start} as never,events,changed:async () => undefined});
     const request = {project:projects.open(join(home,"app")).project.id,environment:"local",runtime:"shell",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24};
-    expect(await api({action:"sessionStart",...request,title:"x"})).toMatchObject({status:409,body:{code:"invalid"}});
+    expect(await api({action:"sessionStart",...request,title:"x"})).toMatchObject({status:500,body:{code:"bad-request"}});
     expect(start).not.toHaveBeenCalled();
     await api({action:"sessionStart",...request});
     expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({origin:"user"}));
 });

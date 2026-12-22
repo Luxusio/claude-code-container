@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -18,9 +19,7 @@ import { claimKey, containerPrefix, containerRunning, internal, keeper, leftCont
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase } from "../domain/environment.js";
 
-export class JobError extends Error {
-    constructor(readonly code: string, message: string) { super(message); }
-}
+export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
 /** Only its path is used here: the installed command, beside which the assets lie. */
 const entry = fileURLToPath(new URL("../../index.js",import.meta.url));

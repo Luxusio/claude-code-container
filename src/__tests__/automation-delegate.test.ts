@@ -276,3 +276,19 @@ it("explains both ways to use an agent, with a Korean title for every field", as
     expect(delegate.input.description).toContain(open.title);
     for (const field of [...Object.values<any>(delegate.input.properties),...Object.values<any>(delegate.output.properties)]) expect(field.title).toMatch(/[가-힣]/);
 });
+
+it("notices the end of a job that comes during its second look as well", async () => {
+    const s = await serve();
+    // The start itself is the first event. The job ends while the step reads its state for the second time.
+    let looks = 0;
+    lookup.mockImplementation(async (_p,id) => {
+        const found = jobs.find(j => j.id === id)!, before = {...found.outcome};
+        looks++;
+        if (looks === 2) end(found,{state:"failed",reason:"exit 3"} as WorkOutcome);
+        return before;
+    });
+    const run = await start(s,manual([job()]));
+    expect([looks,state(s,run).status]).toEqual([2,"event"]);
+    await later(s,1000);
+    expect(state(s,run)).toMatchObject({status:"failed"});
+});

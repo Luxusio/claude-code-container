@@ -1,8 +1,9 @@
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { z } from "zod";
-import { configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
+import { cccConfigIsUnreadable, configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
 import { withoutPrivate } from "../../dashboard/domain/index.js";
 import type { Entry } from "../../dashboard/application/index.js";
+import { ServerError } from "../../server/adapters/errors.js";
 import { getDefaultTool } from "../../tool-registry.js";
 
 // Only data with a defined local consumer is portable. Never serialize the
@@ -14,30 +15,60 @@ const inbox = z.strictObject({
 const usage = z.strictObject({
     warningPercent: z.number().int().min(0).max(100).default(20),
 });
+/** Missing: everything as usual. */
+const sessions = z.strictObject({
+    /** Names a session after the first line of its first prompt. */
+    nameFromPrompt: z.boolean().default(true),
+});
 const fileSchema = z.strictObject({
     version: z.literal(1),
     defaultTool: z.enum(["claude", "codex", "agy", "opencode", "gemini"]),
-    inbox, usage,
+    inbox, usage, sessions: sessions.optional(),
 });
 /** Version 2 adds the screens. Every part is optional, so one dashboard can travel alone. */
 const doc = z.record(z.string(), z.unknown());
 const fileSchemaV2 = z.strictObject({
     version: z.literal(2),
     defaultTool: fileSchema.shape.defaultTool.optional(),
-    inbox: inbox.optional(), usage: usage.optional(),
+    inbox: inbox.optional(), usage: usage.optional(), sessions: sessions.optional(),
     dashboards: z.array(doc).max(50).optional(),
     layouts: z.array(doc).max(50).optional(),
 });
 export type SettingsFile = z.infer<typeof fileSchemaV2>;
-export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage">;
+export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage" | "sessions">;
 
-export function portableSettings(config = readCccConfig()) {
-    return fileSchema.parse({
-        version: 1,
-        defaultTool: config.defaultTool === "antigravity"
-            ? "agy" : config.defaultTool ?? getDefaultTool().name,
-        inbox: config.inbox ?? {}, usage: config.usage ?? {},
+const portable = (config: Record<string, unknown>) => ({
+    version: 1,
+    defaultTool: config.defaultTool === "antigravity"
+        ? "agy" : config.defaultTool ?? getDefaultTool().name,
+    inbox: config.inbox ?? {}, usage: config.usage ?? {},
+    ...(config.sessions ? {sessions: config.sessions} : {}),
+});
+/** Throws if one of the values is not allowed. */
+const strictSettings = (config: Record<string, unknown>) => fileSchema.parse(portable(config));
+
+/** The saved settings. A part with a value that is not allowed counts as not set, and `wrong` names the value. */
+function savedSettings() {
+    const config = readCccConfig(), checked = fileSchema.safeParse(portable(config));
+    if (checked.success) return {settings: checked.data, wrong: []};
+    const parts = new Set(checked.error.issues.map(issue => String(issue.path[0])));
+    const usable = Object.fromEntries(Object.entries(config).filter(([name]) => !parts.has(name)));
+    const wrong = checked.error.issues.flatMap(issue => {
+        const path = issue.path.join(".");
+        return issue.code === "unrecognized_keys" ? issue.keys.map(key => path + "." + key) : [path];
     });
+    return {settings: strictSettings(usable), wrong};
+}
+export const portableSettings = () => savedSettings().settings;
+
+/** Goes with settings that are shown, because defaults look like saved values. */
+export function settingsProblem(): {problem?: string} {
+    if (cccConfigIsUnreadable())
+        return {problem: "저장된 설정을 읽을 수 없어 기본값을 보여 줍니다. ~/.ccc/config.json 파일을 고치거나 지운 뒤 다시 여세요."};
+    const {wrong} = savedSettings();
+    if (!wrong.length) return {};
+    return {problem: "저장된 설정에 사용할 수 없는 값이 있어 그 부분은 기본값을 보여 줍니다: " + wrong.join(", ")
+        + ". ~/.ccc/config.json 파일에서 고친 뒤 다시 여세요."};
 }
 
 export function previewSettings(candidate: unknown) {
@@ -45,21 +76,22 @@ export function previewSettings(candidate: unknown) {
 }
 
 export function applySettings(candidate: unknown, expected: unknown) {
-    const {defaultTool, inbox, usage} = fileSchema.parse(candidate);
+    const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
     return withSharedMutationLock(configFile() + ".web.lock", () => {
         updateCccConfig(config => {
-            if (JSON.stringify(portableSettings(config)) !== JSON.stringify(base)) {
+            if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
                 throw new Error("Settings changed since preview");
             }
-            Object.assign(config, {defaultTool, inbox, usage});
+            Object.assign(config, {defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
         });
         return portableSettings();
     });
 }
 
-const general = ({defaultTool, inbox, usage}: General): General => ({defaultTool, inbox, usage});
+const general = ({defaultTool, inbox, usage, sessions}: General): General => ({defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
 export const generalSettings = () => general(portableSettings());
+export const namesFromPrompt = () => portableSettings().sessions?.nameFromPrompt ?? true;
 
 /** Reads both versions. Throws for anything else, before any part of it is used. */
 export function readSettingsFile(candidate: unknown): SettingsFile {
@@ -68,6 +100,9 @@ export function readSettingsFile(candidate: unknown): SettingsFile {
 }
 /** Screens are added without tokens, environment values and folders. `omitted` names what was left out. */
 export function exportSettings(entries: Entry[], includeGeneral = true): {file: SettingsFile; omitted: string[]} {
+    // Defaults in the file would replace the real settings wherever it is imported.
+    if (includeGeneral && settingsProblem().problem)
+        throw new ServerError("not-readable", "저장된 설정을 읽을 수 없어 내보내지 않았습니다. ~/.ccc/config.json 파일을 고친 뒤 다시 시도하세요.");
     const {value, omitted} = withoutPrivate({
         dashboards: entries.filter(e => e.kind === "dashboard").map(e => e.doc),
         layouts: entries.filter(e => e.kind === "layout").map(e => e.doc),

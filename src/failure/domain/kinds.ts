@@ -1,0 +1,49 @@
+/** What a failure means for the user.
+ *  `input`: they can fix what they entered or chose. `state`: valid, but not now.
+ *  `outside`: Docker, Git, network, account, provider or disk refuses or does not answer.
+ *  `unsure`: it may have taken effect. `defect`: CCC broke its own rules. */
+export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
+
+/** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
+export const codes = {
+    input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
+        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
+            "folder-connected","folder-taken",
+        "id-changed","image-large","image-type","incompatible","input","invalid","invalid-name","manifest-invalid","name-taken","no-remote","not-allowed",
+        "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large",
+        "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",
+            "upload-incomplete","url-invalid"],
+    state:["aborted","account-unidentified","agents-unavailable","archived","branch-in-use","busy","cancelled","changed","changing","confirm",
+        "conflict","conflicts",
+        "container","container-unverified","conversation-account","conversation-open","conversation-unknown","dirty","disabled","diverged","ended",
+        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-replaced","extension-stopped",
+        "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-way",
+        "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
+        "integrity","last-folder","limit","links-broken","locked","login-renewing","lost-commits","main","merge-commit","missing","nested","no-amend",
+            "no-author",
+        "no-branch","no-channel","no-commit","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
+            "not-found","not-linked","not-ours",
+        "not-owner","not-permitted","not-protected","nothing","nothing-staged","older-server","operation","options","other-account","others-staged","overlap",
+        "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","replace-needed",
+            "repository-empty","restart-needed",
+        "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
+            "stopped","submodule-work",
+        "target-folder","unavailable","unfinished","unknown-copy","unknown-provider","unknown-session","unpushed","untrusted","up-to-date","whole-file"],
+    outside:["abort-failed","account-limit","account-login","account-renewal","activation-failed","activation-timeout","branch-failed",
+        "cancel-ignored","commit-failed","crashed","disk",
+        "engine-missing","engine-unavailable","engine-unsupported","events-dropped","extension-error","failed","fetch-failed","flood","git-failed",
+            "git-missing",
+        "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","login","login-required","not-readable",
+            "not-recreated","not-saved",
+        "not-responding","offline","owner-not-started","owner-unresponsive","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
+        "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused",
+            "time-limit","timeout",
+        "undelivered","unknown-operation","unreachable","unstage-failed","worktree-failed"],
+    unsure:["closing","interrupted","raced","uncertain","unconfirmed","unknown-state"],
+    defect:["bad-request","internal"],
+} as const satisfies Record<Kind, readonly string[]>;
+export type Code = typeof codes[Kind][number];
+
+const table = new Map<string,Kind>(Object.entries(codes).flatMap(([kind,list]) => list.map(code => [code,kind as Kind] as const)));
+/** Undefined for a code that nobody listed, such as one of an extension. */
+export const kindOf = (code: string): Kind | undefined => table.get(code);

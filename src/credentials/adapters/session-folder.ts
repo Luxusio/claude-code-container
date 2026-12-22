@@ -20,19 +20,23 @@ const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n
     + skipEnded(tool)
     + `/bin/ln -s "$f" "${to}/$n"; done`;
 
+/** Name of a copy that is not complete yet. The profile is shared, and process numbers repeat in other containers, so it has the ID of the session as well. */
+const partial = (folder: string) => ".ccc-keep-${" + folder.replace("$","") + "##*.ccc-session-}-";
 /** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that could not be kept. */
-const keep = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; `
+const keep = (from: string, to: string, tool: Tool, folder: string) => `for p in "${to}/${partial(folder)}"*; do `
+    // Of a copy that was killed. The process of a running one still exists.
+    + `if [ -e "$p" ] && ! kill -0 "\${p##*-}" 2>/dev/null; then /bin/rm -rf -- "$p"; fi; done; for f in ${from}/*; do n="\${f##*/}"; `
     + `if [ -L "$f" ] || [ ! -e "$f" ]; then continue; fi; `
     + skipEnded(tool)
     + `if [ -f "$f" ] && /usr/bin/cmp -s "$f" "${to}/$n"; then continue; fi; `
     + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; continue; fi; `
     // Another file system, so the copy gets its name only when it is complete.
-    + `p="${to}/.ccc-keep-$$"; if /bin/cp -RPp "$f" "$p"; then /bin/mv -nT "$p" "${to}/$n"; fi; `
+    + `p="${to}/${partial(folder)}$$"; if /bin/cp -RPp "$f" "$p"; then /bin/mv -nT "$p" "${to}/$n"; fi; `
     + `if [ -e "$p" ] || [ -L "$p" ]; then /bin/rm -rf -- "$p"; echo "$n"; fi; done`;
 
 const keepAll = (tool: Tool, folder: string, store: string) => tool === "agy"
-    ? keep(`"${folder}/.gemini"`,gemini,tool) + "; " + keep(`"${folder}/${cli}"`,gemini + "/antigravity-cli",tool)
-    : keep(`"${folder}"`,store,tool);
+    ? keep(`"${folder}/.gemini"`,gemini,tool,folder) + "; " + keep(`"${folder}/${cli}"`,gemini + "/antigravity-cli",tool,folder)
+    : keep(`"${folder}"`,store,tool,folder);
 
 /** Each kind of session folder is recognized by a link that every one of them has. Its target tells where the shared folders are. */
 const recognized: Record<Tool, string> = {agy:cli + "/conversations",claude:"projects",codex:"sessions"};

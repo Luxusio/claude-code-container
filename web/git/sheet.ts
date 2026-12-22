@@ -2,7 +2,7 @@ import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain
 import { button, el } from "./dom";
 
 const idNames: Record<string,string> = {head:"현재 커밋",branch:"브랜치",index:"스테이징한 내용",remote:"원격 브랜치",target:"대상 커밋",source:"가져올 커밋",onto:"새 기준",from:"시작 커밋",sessions:"실행 중인 세션",
-    files:"작업 파일",operation:"진행 중인 작업",stamp:"작업 파일",ignored:"무시되는 파일",name:"이름",path:"폴더 위치",address:"원격 주소",stash:"stash",patch:"파일 내용",merging:"병합 상태",locked:"잠금",alias:"다른 이름",worktree:"작업 사본"};
+    files:"작업 파일",operation:"진행 중인 작업",stamp:"작업 파일",ignored:"무시되는 파일 또는 태그",name:"이름",path:"폴더 위치",address:"원격 주소",stash:"stash",patch:"파일 내용",merging:"병합 상태",locked:"잠금",alias:"다른 이름",worktree:"작업 사본"};
 export const nameOf = (id: string) => idNames[id] ?? "선택한 파일";
 interface Details { differs?: string[]; now?: Preview; output?: string; field?: string }
 export interface Failure { code?: string; message: string; details?: Details }
@@ -63,6 +63,11 @@ function facts(request: Request, preview: Preview): Node[] {
         const more = (f.fileCount ?? f.files.length) - Math.min(f.files.length,shownFiles);
         if (more > 0) rows.push(el("p",{class:"warn"},`목록이 길어 ${more}개는 표시하지 않습니다. 표시하지 않은 파일도 모두 포함됩니다.`)); }
     if (f.ignored?.length) { const ignored = list("함께 사라지고 되돌릴 수 없는 파일",f.ignored.map(x => el("span",{},x))); ignored.open = true; rows.push(ignored); }
+    if (f.tags?.length) {
+        const tags = list("함께 사라지는 태그와 커밋",f.tags.map(x => el("span",{},x)));
+        tags.open = true;
+        rows.push(tags);
+    }
     for (const text of preview.warnings) rows.push(el("p",{class:"warn"},text));
     return rows;
 }

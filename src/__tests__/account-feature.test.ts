@@ -189,7 +189,8 @@ it("a session keeps its known account after the Mac login changed, but a new one
 it("a Claude login of a container stays in its own profile, and its account is unknown once the CLI signed in elsewhere", async () => {
     createProfile("work"); createProfile("other");
     logins.claudeProfile("work","A",Date.now() + hour);
-    expect(await request("accountPreview",{change:{kind:"connect",profile:"other",runtime:"claude",source:"work",alias:"x"}})).toMatchObject({status:409,body:{code:"unsupported"}});
+    expect(await request("accountPreview",{change:{kind:"connect",profile:"other",runtime:"claude",source:"work",alias:"x"}})).toMatchObject({status:400,
+        body:{code:"unsupported"}});
     expect(await apply({kind:"connect",profile:"work",runtime:"claude",source:"work",alias:"company"})).toContain("renewal-cli");
     const session = randomUUID();
     const assigned = await assign({session,runtime:"claude"});
@@ -223,9 +224,9 @@ it("separates MCP servers and shared folders of one profile and leaves the other
 it("creates separate profiles and rejects names, paths and unknown input", async () => {
     await apply({kind:"create",profile:"client-a"});
     expect((await list()).profiles.find((p: {name: string}) => p.name === "client-a")).toMatchObject({separate:true,accounts:[]});
-    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:409,body:{code:"conflict"}});
-    for (const change of [{kind:"create",profile:"../x"},{kind:"connect",profile:"client-a",runtime:"claude",source:"/etc",alias:"x"},{kind:"delete",profile:"client-a"}])
-        expect(await request("accountPreview",{change})).toMatchObject({status:409,body:{code:"invalid"}});
+    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:400,body:{code:"name-taken",kind:"input"}});
+    for (const [change,rule] of [[{kind:"create",profile:"../x"},"소문자"],[{kind:"rename",account:randomUUID(),alias:" "},"별칭"]] as const)
+        expect(await request("accountPreview",{change})).toMatchObject({status:400,body:{code:"invalid",kind:"input",message:expect.stringContaining(rule)}});
 });
 
 const later = (milliseconds: number) => { const now = Date.now(); vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(now + milliseconds); };
@@ -444,7 +445,7 @@ it("says that the held login is being renewed when another sign-in should take i
     logins.codex("work","B",Date.now() + hour);
     const change = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"next"};
     const {body:{stamp}} = await request("accountPreview",{change});
-    expect(await request("accountApply",{change,stamp,requestId:randomUUID()})).toMatchObject({status:409,body:{code:"account-renewal"}});
+    expect(await request("accountApply",{change,stamp,requestId:randomUUID()})).toMatchObject({status:502,body:{code:"account-renewal"}});
     expect((await list()).accounts).toMatchObject([{alias:"company"}]);
     await renewing;
     await apply(change);
@@ -452,7 +453,7 @@ it("says that the held login is being renewed when another sign-in should take i
     // A login that cannot be moved at all is another reason.
     logins.codex("work","C",Date.now() + 400 * 24 * hour);
     const last = {...change,alias:"last"}, preview = await request("accountPreview",{change:last});
-    expect(await request("accountApply",{change:last,stamp:preview.body.stamp,requestId:randomUUID()})).toMatchObject({status:409,body:{code:"account-login"}});
+    expect(await request("accountApply",{change:last,stamp:preview.body.stamp,requestId:randomUUID()})).toMatchObject({status:502,body:{code:"account-login"}});
 });
 
 it("removing the last profile of an account leaves its login where another sign-in took its place", async () => {
@@ -572,4 +573,12 @@ it("asks the provider once for simultaneous readers of one account", async () =>
     await Promise.all([request("accountUsage"),request("accountUsage"),service.capacity("work","codex")]);
     expect([...asked].sort()).toEqual([loginIdentity("A","A"),loginIdentity("B","B")].sort());
     leaseAccount("codex",loginIdentity("A","A"),process.pid).dispose();
+});
+
+it("calls a profile that the page did not take from its list an error of the page, and only looks where nothing changes", async () => {
+    for (const change of [{kind:"separate",profile:"Not A Profile",separate:true},{kind:"connect",profile:"work",runtime:"codex",source:"../x",alias:"a"},
+        {kind:"delete",profile:"client-a"}])
+        expect(await request("accountPreview",{change})).toMatchObject({status:500,body:{code:"bad-request",kind:"defect"}});
+    // Asking for the usage can renew a login.
+    expect(Object.entries(feature.actions!).filter(([,action]) => action.reads).map(([name]) => name)).toEqual(["accountList","accountPreview"]);
 });

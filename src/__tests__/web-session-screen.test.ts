@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { treeRows, type TreeSession } from "../../web/app/tree.js";
+import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
+import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
 import { decode, encode } from "../../web/files/text.js";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputPorts } from "../../web/terminal/input.js";
@@ -7,19 +8,89 @@ import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, t
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
 const shape = (rows: {id: string; depth: number}[]) => rows.map(r => r.depth + r.id);
 
-it("nests sessions below their creator at any depth, each once, and keeps the place of ended ones", () => {
-    expect(shape(treeRows([s("c","b"),s("a"),s("b","a"),s("d","c"),s("e")]).active)).toEqual(["0a","1b","2c","3d","0e"]);
-    // The creator was removed. Its children stay together.
-    const gone = treeRows([s("x","gone"),s("y","gone"),s("z")]).active;
-    expect(shape(gone)).toEqual(["0gone","1x","1y","0z"]);
-    expect(gone[0].session).toBeUndefined();
-    // An archived creator stays visible while something it created still works.
-    const mixed = treeRows([s("a",undefined,{completed:true}),s("b","a"),s("c","a",{completed:true}),s("d",undefined,{source:"external",state:"exited"})]);
-    expect(shape(mixed.active)).toEqual(["0a","1b"]);
-    expect(shape(mixed.archived)).toEqual(["0c","0d"]);
+const agent = {origin:"agent"} as const, user = {origin:"user"} as const, waiting = {activity:{state:"waiting"}};
+
+it("lists sessions of the user, of rules and of earlier versions, and indents only forks of the user", () => {
+    const {active} = treeRows([s("a",undefined,user),s("b","a",agent),s("c","b",agent),s("rule",undefined,{origin:"automation"}),
+        // Without an origin nobody knows whether an agent asked, so an update hides nothing.
+        s("old","a"),s("fork",undefined,{...user,forkOf:"a"}),s("again",undefined,{...user,forkOf:"fork"}),s("pin","a",{...agent,pinned:true})]);
+    expect(shape(active)).toEqual(["0a","1fork","2again","0rule","0old","0pin"]);
+    expect(active[0].work).toEqual({running:4,waiting:0});
+    // A fork whose original is gone stands for itself.
+    expect(shape(treeRows([s("f",undefined,{...user,forkOf:"gone"})]).active)).toEqual(["0f"]);
+});
+
+it("keeps an extra terminal in the tool of its session, unless something would get lost there", () => {
+    const shell = {...user,refs:{runtime:"shell"}};
+    const {active} = treeRows([s("a",undefined,user),s("sh","a",shell)]);
+    expect(shape(active)).toEqual(["0a"]);
+    expect(active[0].work.running).toBe(0);
+    expect(shape(treeRows([s("sh","gone",shell)]).active)).toEqual(["0sh"]);
+    expect(shape(treeRows([s("a",undefined,user),s("sh","a",shell),s("job","sh",agent)]).active)).toEqual(["0a","0sh"]);
+    // An archived session stays while its terminal runs.
+    expect(shape(treeRows([s("a",undefined,{...user,completed:true}),s("sh","a",shell)]).active)).toEqual(["0a"]);
+});
+
+it("counts work at any depth, helpers and who waits, and never loses a running session", () => {
+    const helper = (state: "running" | "ended") => ({id:state,type:"Explore",state});
+    const {active,archived} = treeRows([s("a",undefined,{...user,state:"exited",completed:true}),s("b","a",{...agent,state:"exited"}),
+        s("c","b",{...agent,...waiting}),s("d",undefined,{...user,subagents:[helper("running"),helper("ended")]}),
+        s("e",undefined,{...user,completed:true}),s("f","e",{...agent,state:"exited"})]);
+    // It ended and was archived, but work below it still runs and waits for the user.
+    expect(active.map(r => [r.id,r.work])).toEqual([["a",{running:1,waiting:1}],["d",{running:1,waiting:0}]]);
+    expect(shape(archived)).toEqual(["0e"]);
+    const gone = treeRows([s("x","gone",agent),s("x2","x",agent),s("y","gone",{...agent,...waiting}),
+        s("ended","gone",{...agent,state:"exited"}),s("z",undefined,user)]);
+    expect(shape(gone.active)).toEqual(["0gone","1x","1y","0z"]);
+    expect(gone.active[0]).toMatchObject({session:undefined,work:{running:3,waiting:1}});
     // A damaged relation hides nothing and does not loop.
-    expect(treeRows([s("a","b"),s("b","a"),s("c","c")]).active.map(r => r.id).sort()).toEqual(["a","b","c"]);
+    for (const extra of [{},agent,user]) {
+        const rows = treeRows([s("a","b",extra),s("b","a",extra),s("c","c",extra)]).active;
+        expect(rows.some(r => r.id === "c"),JSON.stringify(extra)).toBe(true);
+        expect(rows.some(r => r.id === "a" || r.id === "b"),JSON.stringify(extra)).toBe(true);
+    }
+    const forks = treeRows([s("a",undefined,{...user,forkOf:"b"}),s("b",undefined,{...user,forkOf:"a"})]).active;
+    expect(forks.map(r => r.id).sort()).toEqual(["a","b"]);
     expect(treeRows([s("a"),s("a")]).active).toHaveLength(1);
+});
+
+it("leads from every session to its row on the left and back", () => {
+    const {row,above,cards} = relations([s("a",undefined,user),s("b","a",agent),s("c","b",agent),s("x","gone",agent),s("y","x",agent)]);
+    expect([row("a"),row("c"),row("y")]).toEqual(["a","a","x"]);
+    expect(above(s("c","b",agent)).map(p => p.id)).toEqual(["a","b"]);
+    expect(cards(s("a")).map(p => p.id)).toEqual(["b"]);
+    // Also in a long list the one that leads to a question is in sight.
+    const long = relations([s("a"),s("b","a",agent),s("c","a",agent),s("d","c",{...agent,...waiting})]);
+    expect(long.cards(s("a")).map(p => p.id)).toEqual(["c","b"]);
+});
+
+it("puts whoever waits for the user first, together with what it is nested in", () => {
+    const list = [s("a"),s("b",undefined,{activity:{state:"ready"}}),s("c"),s("d",undefined,{forkOf:"c"}),s("e",undefined,{forkOf:"c",...waiting}),
+        s("f"),s("g","f",agent),s("h","g",{...agent,...waiting})];
+    expect(shape(treeRows(list).active)).toEqual(["0c","1e","1d","0f","0a","0b"]);
+    // The user has put it away, so it does not push itself to the front.
+    expect(shape(treeRows([s("a"),s("b",undefined,{...waiting,completed:true})]).active)).toEqual(["0a"]);
+});
+
+it("finds a session by its name, by tool and number, and by its id", () => {
+    const session = {id:"1f0c",project:"p",source:"ccc" as const,title:"결제 테스트를 추가해줘",label:"Codex 3",
+        state:"running" as const,mode:"pty" as const,refs:{runtime:"codex"}};
+    for (const query of ["결제","codex 3","codex","1f0"]) expect(found(session,query),query).toBe(true);
+    expect(found(session,"claude")).toBe(false);
+    expect(found({...session,label:undefined},"undefined")).toBe(false);
+});
+
+it("shows what an agent reported, and claims nothing for a session that reported nothing", () => {
+    const session = {id:"a",project:"p",source:"ccc" as const,title:"Claude 2",label:"Claude 2",
+        state:"running" as const,mode:"pty" as const,refs:{runtime:"claude"}};
+    expect(sessionState(session)).toEqual({tone:"running",mark:"running",label:"실행 중"});
+    const labels = {working:"작업 중",waiting:"답변 필요",ready:"확인하세요",idle:"대기"} as const;
+    for (const [state,label] of Object.entries(labels))
+         expect(sessionState({...session,activity:{state:state as keyof typeof labels,since:1}})).toEqual({tone:"running",mark:state,label});
+    expect(sessionState({...session,state:"unknown",activity:{state:"waiting",since:1}})).toMatchObject({mark:"unknown",label:"상태 미확인"});
+    expect(nameOf(session)).toEqual({name:"Claude 2"});
+    expect(nameOf({...session,title:"로그인 오류 고치기"})).toEqual({name:"로그인 오류 고치기",tool:"Claude 2"});
+    expect(nameOf({...session,title:"PAY-1 결제 · Claude 2"})).toEqual({name:"PAY-1 결제",tool:"Claude 2"});
 });
 
 function terminal(send: InputPorts["send"], image: InputPorts["image"] = async () => "") {
@@ -156,6 +227,47 @@ it("says that a session is gone only after its list was read", async () => {
         answer = async () => ({sessions:[]});
         await store.load();
         expect(store.listed("one")).toBe("read");
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("knows whether anything is unread, and forgets the failure of a project that it no longer reads", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:"#p/one"});
+    try {
+        let archived = false, broken = true;
+        const projects = () => ["one","two"].map(id => ({id,name:id,archived:archived && id === "two",checkouts:[]}));
+        const sessionList = async (project: string) => {
+            if (broken && project === "two") throw new Error("owner");
+            return {sessions:[]};
+        };
+        const request = async (action: string, {project = ""}: {project?: string}) => action === "projectList" ? {projects:projects()} : sessionList(project);
+        const store = createStore({request,online:() => true} as never,{on() {}} as never,() => {});
+        await store.load();
+        expect(store.failing()).toBe(true);
+        broken = false;
+        await store.load();
+        expect(store.failing()).toBe(false);
+        broken = true;
+        await store.load();
+        expect(store.failing()).toBe(true);
+        archived = true;
+        await store.load();
+        expect(store.failing()).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("shows the terminal of a new session although its agent was listed before", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:"#p/one"});
+    try {
+        const early = {id:"a",project:"one",source:"external",title:"claude",state:"running",refs:{runtime:"claude"}}, other = {...early,id:"b"};
+        const store = createStore({request:async () => ({sessions:[early,other]}),online:() => true} as never,{on() {}} as never,() => {});
+        await store.loadSessions("one");
+        store.add({...early,title:"Claude 1"} as never);
+        expect(store.sessions("one").map(s => [s.id,s.source,s.title]).sort()).toEqual([["a","ccc","Claude 1"],["b","external","claude"]]);
+        // What the list says about a terminal of CCC is newer than the answer of the start.
+        store.add({...early,title:"old"} as never);
+        expect(store.session("one","a")?.title).toBe("Claude 1");
     } finally { vi.unstubAllGlobals(); }
 });
 

@@ -1,26 +1,41 @@
+import { createAttention } from "./attention";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
-import type { App, PanelEntry, Scope } from "./contract";
-import { confirm } from "./dialogs";
-import type { Dock } from "./dock";
+import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
+import { explain, setBuild } from "./errors";
+import { button, notice, toast } from "../ui";
+import type { Dock, Toolbar, Usage } from "./screen";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
 import { runtimes, sessionState } from "./labels";
-import { load, setPage } from "./page";
+import { ask, load, loadQuestions, setPage } from "./page";
 import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
-import { createStore } from "./store";
-import { createUsage } from "./usage";
+import { firstPlace, remember, remembered } from "./last";
+import { createStore, type Session } from "./store";
 import { workspacePanels } from "./workspace";
 
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
-const store = createStore(connection,events,error => { if (connection.online()) app.say((error as Error).message,"error"); });
+/** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
+let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
+const store = createStore(connection,events,error => {
+    if (closeUnread || !connection.online()) return;
+    closeLast = undefined;
+    app.failed(error);
+    closeUnread = closeLast;
+});
+store.on(() => {
+    if (store.failing()) return;
+    closeUnread?.();
+    closeUnread = undefined;
+});
 
 const message = h("span",{id:"status",class:"clip"}), alert = h("div",{id:"alert",hidden:true});
 message.setAttribute("role","status");
@@ -44,6 +59,18 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
+    failed(error,{again,check,about} = {}) {
+        const shown = explain(error,about);
+        if (!shown) return;
+        const {next} = shown;
+        // The same failure does not pile up.
+        const close: () => void = toast(notice(shown,{
+            again:again && (() => { close(); return again(); }),
+            check:check && (() => { close(); return check(); }),
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+        }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
+        closeLast = close;
+    },
     // Never moves the focus: the user may be typing or composing somewhere else.
     say(text,kind = "info") {
         clearTimeout(quiet);
@@ -52,42 +79,57 @@ const app: App = {
         if (kind === "error") alert.hidden = false;
         quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
     },
-    confirm,
+    confirm(question) {
+        const back = document.activeElement;
+        return ask(m => m.confirm({...question,back}));
+    },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
-const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
-const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
-setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
+const failed = (error: unknown) => app.failed(error);
+/** Nobody handled it. An answer of the server keeps its kind, and without a server the footer says so. */
+const unhandled = (error: unknown) => { if (!(error instanceof RequestError && error.code === "offline")) app.failed(error); };
+window.addEventListener("unhandledrejection",event => unhandled(event.reason));
+window.addEventListener("error",event => {
+    // The browser only says that it draws the rest a moment later.
+    if (!event.message.startsWith("ResizeObserver loop")) unhandled(event.error);
+});
+let making = false;
+/** One dialog at a time. It may still be on its way when the user asks again. */
+function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<void>) {
+    if (making) return;
+    making = true;
+    void creating().then(run).catch(failed).finally(() => { making = false; });
+}
+const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
+const newSession = (project: string, like?: Session, back?: Element | null) => create(m => m.createSession(app,project,like,back));
+setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
-const sidebar = createSidebar(store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
-const usage = createUsage(app);
+const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
+const attend = createAttention(app,store);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
-const buttons = new Map(tools.map(t => [t.id,iconButton(t.id,t.title,() => openTool(t.id))]));
-for (const [id,button] of buttons) button.dataset.tool = id;
-// Panels of extensions share one button, so installing some does not crowd the bar.
-const extra = h("div",{id:"extra",popover:"auto",ariaLabel:"Extension 화면"}), more = iconButton("more","Extension 화면");
-more.popoverTargetElement = extra;
-more.hidden = true;
+let toolbar: Toolbar | undefined, usage: Usage | undefined;
+let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 async function loadExternal() {
     external = await load(() => import("./extensions")).then(m => m.extensionPanels(app));
-    more.hidden = !external.length;
-    extra.replaceChildren(...external.map(p => h("button",{type:"button",data:{extension:p.id},onclick:() => { extra.hidePopover(); openTool(p.id); }},p.title)));
+    toolbar?.extensions(external);
     dock?.setEntries([...tools,...external]);
 }
-const toolbar = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},...buttons.values(),more,extra,iconButton("layout","배치 초기화",() => dock?.reset()));
-const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}), welcome = h("div",{class:"empty",hidden:true});
+const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
+const welcome = h("div",{class:"empty",hidden:true}), startRoot = h("div",{class:"page",hidden:true});
 const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
-const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
+const reload = button("새 버전으로 새로고침",() => location.reload());
+reload.hidden = true;
 const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
 gone.setAttribute("role","alert");
-document.body.append(sidebar.root,h("main",{},
-    h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place,toolbar),
-    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,pageRoot,dockRoot)),
-    h("footer",{},h("span",{class:"line clip"},state,link),reload,message,...usage.nodes));
+const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),
+    iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
+const footer = h("footer",{},h("span",{class:"line clip"},state,link),reload,message);
+document.body.append(sidebar.root,h("main",{},header,
+    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),footer);
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
@@ -100,33 +142,80 @@ function openTool(id: string, scope?: Scope) {
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
-    loadingDock ??= Promise.all([load(() => import("./dock")),loadExternal().catch(() => undefined)]).then(async ([module]) => {
-        const made = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
+    loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
+        const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset()});
+        bar.extensions(external);
+        header.append(bar.root);
+        if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
+        const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
         dock = made;
+        void loadFinder().catch(() => undefined);
+        showChanges = screen.watchChanges(app,bar.changes);
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
 const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+/** Sessions that got a message from another session since the user last saw their messages. */
+const news = new Set<string>();
+function drawNews() {
+    const {session} = store.scope();
+    if (session && document.querySelector('.dock-panel[data-panel="messages"]')?.checkVisibility()) news.delete(session);
+    toolbar?.news(!!session && news.has(session));
+}
+events.on(["message.changed"],list => {
+    for (const e of list) if (e.session && e.data?.state === "queued" && e.data.from !== "operator") news.add(e.session);
+    drawNews();
+});
+
+let attention = 0, started = false;
+/** Without an address the page opens where the user was. The list of that project tells whether the session is still there. */
+function openLast() {
+    const last = remembered(), state = last.project ? store.listed(last.project) : "read";
+    if (state === "loading" && store.project(last.project)) return;
+    const found = firstPlace(last,store.projects(),id => state === "failed" && last.session ? [{id:last.session}] : store.sessions(id));
+    // In place of the empty address, so that going back leaves the page instead of coming here again.
+    if (found) location.replace("#p/" + [found.project,found.session].filter(Boolean).join("/"));
+}
+function drawStart(shown: boolean) {
+    startRoot.hidden = !shown;
+    if (shown === started) return;
+    started = shown;
+    if (!shown) return startRoot.replaceChildren();
+    load(() => import("./start")).then(m => {
+        if (started) m.mountStart(startRoot,app,{open:path => creating().then(c => c.openProject(app,path)),newSession});
+    }).catch(failed);
+}
 function draw() {
-    const view = store.view(), page = "page" in view ? view.page : undefined;
+    const view = store.view(), asked = "page" in view ? view.page : undefined;
+    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived), fresh = location.hash.length < 2;
+    // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
+    const starting = empty && asked === "inbox" && (!attention || fresh && !store.visits());
+    const opening = fresh && !empty && asked === "inbox";
+    drawStart(starting);
+    if (opening && known) openLast();
+    const page = starting || opening ? undefined : asked;
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
     // All settings sections are one page.
     const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
-    const heading = page !== undefined ? entry?.title ?? "" : session ? session.source === "external" ? runtimes[session.refs.runtime] : session.title : project?.name ?? "";
+    const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
+    const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
+    const heading = pageName ?? sessionName ?? project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    document.title = "CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : "");
+    attend("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
     const usable = !!project && !unread;
-    welcome.hidden = page !== undefined || usable;
-    if (!welcome.hidden) setText(welcome,unread ? "세션 목록을 불러오는 중입니다." : lists[store.listed()]);
-    toolbar.hidden = dockRoot.hidden = !usable;
-    buttons.get("terminal")!.hidden = !session;
+    welcome.hidden = page !== undefined || usable || starting;
+    if (!welcome.hidden) setText(welcome,unread ? "세션 목록을 불러오는 중입니다." : lists[opening && known ? "loading" : store.listed()]);
+    dockRoot.hidden = !usable;
+    if (toolbar) toolbar.root.hidden = !usable;
+    toolbar?.session(!!session);
+    if (usable && "project" in view && (session || !view.session)) remember(view);
     pageRoot.hidden = page === undefined;
     if (shownPage !== undefined && !pages.has(shownPage)) {
         const root = h("div",{class:"page",data:{page:shownPage}});
@@ -147,11 +236,17 @@ function draw() {
         dock.show(store.scope(),front);
         for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
     }
-    usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
+    showChanges?.(store.scope(),usable && !document.hidden);
+    drawNews();
+    usage?.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
-const readAttention = () => void app.request<{attention: number}>("inboxList").then(({attention}) => sidebar.attention(attention)).catch(() => undefined);
+const readAttention = () => void app.request<{attention: number}>("inboxList").then(answer => {
+    attention = answer.attention;
+    sidebar.attention(attention);
+    draw();
+}).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);
 events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
@@ -161,15 +256,35 @@ connection.onChange(({online,replaced,outdated,missing}) => {
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;
+    void loadQuestions().catch(() => undefined); // the first question tries again
     if (!dock) draw(); // it could not be loaded without the server
     if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
 });
+type Finder = typeof import("./commands");
+let finder: Finder | undefined;
+/** Not part of the first screen, but there before the user can work in a session. */
+const loadFinder = () => load(() => import("./commands")).then(m => finder = m);
+/** With a Korean layout some systems name the letter on the key instead of K. */
+const isK = (event: KeyboardEvent) => event.key.toLowerCase() === "k" || event.code === "KeyK" && (event.key.charCodeAt(0) > 127 || event.key === "Process");
 document.addEventListener("keydown",event => {
-    if (event.isComposing || (event.target as Element).closest?.(".term-screen,.cm-editor,dialog")) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); sidebar.find(); }
-    if (event.key === "Escape") document.body.classList.remove("menu");
-});
+    if (document.querySelector("dialog[open]")) return;
+    const typing = (event.target as Element).closest?.(".term-screen,.cm-editor");
+    // Shells and editors use Ctrl+K themselves. The command key is free there too.
+    if ((event.metaKey || event.ctrlKey && !typing) && !event.altKey && !event.shiftKey && isK(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const back = document.activeElement;
+        // What is typed before the list is there must not reach a terminal. This also completes an open syllable, which stays there.
+        if (back instanceof HTMLElement) back.blur();
+        const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
+        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
+            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],back);
+        // At once if it can be. Then the first letters are not lost.
+        if (finder) open(finder); else loadFinder().then(open).catch(failed);
+    }
+    if (event.key === "Escape" && !typing && !event.isComposing) document.body.classList.remove("menu");
+},true);
 document.querySelector(".content")!.addEventListener("pointerdown",() => document.body.classList.remove("menu"));
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 

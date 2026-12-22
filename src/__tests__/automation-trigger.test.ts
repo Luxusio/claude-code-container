@@ -129,7 +129,14 @@ it("goes by what an extension says about a setting, and lets the user confirm th
     expect(check(url,{},"https://a.example/")).toEqual([0,[]]);
     expect(check(url,{},"https://b.example")).toEqual([1,[]]);
     for (const key of ["security","originalTitle","observer"]) expect(check({...site,key},{},"x")[0],key).toBe(0);
-    for (const key of ["server_name","hostName","serverurl"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    for (const key of ["server_name","hostName","serverurl","hostname","domainname","SERVERNAMES"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    // A mark counts for every type, and a number without one is only a number.
+    const tenant: Declared = {key:"tenant",title:"테넌트",type:"number"};
+    const other = (setting: Declared, saved: unknown, given: unknown) =>
+        triggerValues([setting],[token],{token:"S",[setting.key]:saved},{[setting.key]:given} as never).problems.length;
+    const marked = {...tenant,address:true}, flag: Declared = {...marked,type:"boolean"};
+    expect([other(marked,1,2),other(marked,1,"1"),other(marked,1,0),other(tenant,1,2)]).toEqual([1,0,1,0]);
+    expect([other(flag,true,false),other(flag,true,true)]).toEqual([1,0]);
     // An extension without secrets has nothing to lose.
     expect(check(site,{},"evil",[])).toEqual([0,[]]);
 });
@@ -230,4 +237,28 @@ it("knows what every refusal of a start means", () => {
     expect(["busy","owner-not-started","undelivered","older-server","unsupported","limit"].map(code => refusal(code)!.means))
         .toEqual(["again","again","again","user","final","event"]);
     expect([refusal("toString"),refusal(undefined),refusal("unconfirmed")]).toEqual([undefined,undefined,undefined]);
+});
+
+it("names an unknown time zone instead of a missing start condition", () => {
+    const s = create(), problems = (settings: Definition["trigger"]["settings"]) => s.rules.check(draft("schedule",settings),undefined).map(p => p.text);
+    expect(problems({zone:"Asia/Soul",time:"09:00",days:[1]})).toEqual([expect.stringContaining("시간대를 찾을 수 없습니다: Asia/Soul")]);
+    expect(problems({zone:"Asia/Seoul",time:"09:00",days:[1]})).toEqual([]);
+    expect(s.rules.check(draft("nothing/here"),undefined).map(p => p.text)).toEqual([expect.stringContaining("nothing/here")]);
+});
+
+it("tells once per rule about an event that the server refused unread, and only where a webhook works", async () => {
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("webhook")), other = enable(s,draft("event",{event:"session.ended"}));
+    notices.clear();
+    for (const path of [rule,other,randomUUID()]) s.webhook.refused(path);
+    expect(texts()).toEqual([]);
+    s.webhook.renew(rule);
+    notices.clear();
+    for (let i = 0; i < 3; i++) s.webhook.refused(rule);
+    expect(texts()).toEqual([expect.stringContaining("누가 보냈는지는 확인하지 못했습니다")]);
+    s.rules.enable(rule,false);
+    notices.clear();
+    s.webhook.refused(rule);
+    expect(texts()).toEqual([]);
 });

@@ -1,0 +1,76 @@
+import { h, mark, type Child } from "../element";
+import { icon } from "./icon";
+import { hideTip, showTip } from "./tip";
+
+type Press = (event: MouseEvent) => unknown;
+export interface ButtonState {
+    label?: string;
+    /** Why it cannot be pressed now. It stays reachable with the keyboard and says this. */
+    blocked?: string;
+    /** Something runs. It keeps its width and cannot be pressed again. A handler that returns a promise does this by itself. */
+    busy?: boolean;
+    /** For a button that switches something on and off in place, such as a filter. */
+    pressed?: boolean;
+}
+export interface ButtonOptions extends ButtonState {
+    /** One `main` button in a view. `quiet` has no border. */
+    kind?: "main" | "plain" | "danger" | "quiet";
+    icon?: string;
+    /** Sends the form around it. */
+    submit?: boolean;
+    data?: Record<string,string>;
+}
+const locked = (button: Element) => button.getAttribute("aria-disabled") === "true" || button.getAttribute("aria-busy") === "true";
+
+function build(name: string, content: Child[], onpress: Press | undefined, {submit,data}: ButtonOptions) {
+    const button = h("button",{type:submit ? "submit" : "button",class:name,...(data ? {data} : {}),onclick(event) {
+        if (locked(button)) {
+            // Also stops the form, which presses this button when the user presses Enter in a field.
+            event.preventDefault();
+            event.stopPropagation();
+            explain();
+            return;
+        }
+        const running = onpress?.(event);
+        if (!(running instanceof Promise)) return;
+        setButton(button,{busy:true});
+        void running.finally(() => setButton(button,{busy:false}));
+    }},...content);
+    function explain() {
+        const reason = button.getAttribute("aria-description");
+        if (reason) showTip(button,reason);
+    }
+    button.addEventListener("pointerenter",explain);
+    button.addEventListener("focus",() => { if (button.matches(":focus-visible")) explain(); });
+    for (const end of ["pointerleave","blur"]) button.addEventListener(end,() => hideTip(button));
+    button.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(button); });
+    return button;
+}
+export function button(label: string, onpress?: Press, options: ButtonOptions = {}) {
+    const made = build("ui-button " + (options.kind ?? "plain"),[options.icon && icon(options.icon),h("span",{class:"ui-label"},label)],onpress,options);
+    setButton(made,options);
+    return made;
+}
+/** The label is for screen readers and shown beside the button. */
+export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon"> = {}) {
+    const made = build("ui-button icon",[icon(name)],onpress,options);
+    made.setAttribute("aria-label",label);
+    made.title = label;
+    setButton(made,options);
+    return made;
+}
+/** Changes only what is named. An empty reason unblocks. */
+export function setButton(button: HTMLButtonElement, state: ButtonState) {
+    if (state.label !== undefined) {
+        const label = button.querySelector(".ui-label");
+        if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
+        else button.title = button.ariaLabel = state.label;
+    }
+    if ("blocked" in state) {
+        mark(button,"aria-disabled",state.blocked ? "true" : undefined);
+        mark(button,"aria-description",state.blocked || undefined);
+        if (!state.blocked) hideTip(button);
+    }
+    if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));
+    if ("busy" in state) mark(button,"aria-busy",state.busy ? "true" : undefined);
+}

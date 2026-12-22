@@ -1,5 +1,5 @@
+import { failed } from "../../failure/adapters/incidents.js";
 import type { Projects } from "../../project/application/projects.js";
-import { ProjectError } from "../../project/domain/registry.js";
 import { preparedContainer } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Sessions } from "../../server/composition/sessions.js";
@@ -16,8 +16,5 @@ export const pastedImage = (projects: Projects, sessions: Pick<Sessions,"list">,
         if (environment !== "docker") return {status:200,body:{path:keepImage(bytes)}};
         const root = projects.resolve(project,cwdRef).checkout.path;
         return {status:200,body:{path:await keepImageInContainer(container(root,root,profile === "default" ? undefined : profile),bytes)}};
-    } catch (error) {
-        if (error instanceof ServerError || error instanceof ProjectError) return {status:409,body:{code:error.code,message:error.message}};
-        return {status:409,body:{code:"invalid",message:"The image could not be delivered."}};
-    }
+    } catch (error) { return failed(error,{action:"image",changes:true}); }
 };

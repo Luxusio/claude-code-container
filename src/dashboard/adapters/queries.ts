@@ -29,8 +29,8 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             // Without a kept terminal only an outcome tells a job from a terminal the user opened elsewhere.
             const job = "mode" in s ? s.mode === "pipe" : phase === "running" || phase === "failed" || phase === "cancelling" || phase === "cancelled";
             return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase,job,exitCode:"exitCode" in s ? s.exitCode : undefined,external:s.source === "external",
-                completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,peers:s.agent?.peers ?? [],
-                checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {})};
+                completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,forkOf:s.forkOf,peers:s.agent?.peers ?? [],
+                checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {}),...(s.activity ? {activity:s.activity} : {})};
         });
     }
     async function graph(project?: string) {
@@ -38,7 +38,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             const repositories = services.repositories?.list(p.id) ?? [];
             return p.checkouts.map(c => ({id:c.id,project:p.id,name:basename(c.path),path:c.path,repository:repositories.find(r => r.checkouts.includes(c.id))?.name}));
         });
-        const found: GraphSession[] = (await rows(project)).map(({projectName:_name,createdAt:_at,...s}) => s);
+        const found: GraphSession[] = (await rows(project)).map(({projectName:_name,createdAt:_at,forkOf,...s}) => ({...s,parent:s.parent ?? forkOf}));
         return buildGraph(found,checkouts,(context.agents?.() ?? []).flatMap(a => a.registry.exchanges()));
     }
     /** Several widgets may ask at once. Git is started once per checkout. */
@@ -70,8 +70,13 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
     }
     return async ({query,project,limit}: QueryRequest): Promise<object> => {
         switch (query) {
-            case "recentSessions": return {rows:(await rows(project)).sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0,limit)
-                .map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}) => ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}))};
+            case "recentSessions": {
+                // The user has put an archived session away, so it does not push itself to the front.
+                const waits = (s: {activity?: {state: string}; completed?: boolean}) => Number(s.activity?.state === "waiting" && !s.completed);
+                const sorted = (await rows(project)).sort((a,b) => waits(b) - waits(a) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
+                return {rows:sorted.slice(0,limit).map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,activity}) =>
+                    ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,...(activity ? {activity} : {})}))};
+            }
             case "graph": return graph(project);
             case "usage": {
                 if (!usage || usage.until <= Date.now()) {

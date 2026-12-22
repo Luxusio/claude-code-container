@@ -84,8 +84,8 @@ moment as the message counts as received, and this is stored first. An answer
 that was only fetched when its session ended is shown there as unclear, not as
 unread. The user can then send it again, and it carries `repeated: true`.
 
-If the state cannot be stored, a new message or job is refused with `unavailable`
-and the server tries to store everything else again every two seconds.
+If the state cannot be stored, a new message or job is refused with `unavailable`.
+Nothing was started or sent.
 
 The graph takes its lines between sessions from these stored messages, without
 those of the user and without CCC's own notices.
@@ -116,6 +116,8 @@ For one receiver, 8 messages of one session and 32 of all sessions can wait. One
 session can have 65,536 waiting characters, all sessions of a project 262,144.
 The user has separate room of 32 messages per receiver and 262,144 characters,
 so no session can block an answer. CCC's notice that a child ended always fits.
+If it cannot be stored at that moment, it waits in memory and CCC tries again
+every 2 seconds. Any other message is refused then, because its sender can repeat it.
 Message IDs that start with `ended:` are reserved for it, and those that start with
 `answer:` for the answers to questions. An agent knows the ID of its own question,
 so the answer must not depend on nobody else using that ID. The limit in
@@ -192,7 +194,57 @@ container, not isolation between processes of one UID. CCC pins the Codex
 session-flags hook to the hash of its static command and supplies no global hook
 bypass. The host leaves persistent Codex hook trust unchanged.
 
+If the state cannot be stored, for example because the disk is full:
+
+- A session is not opened, and a new link or a wider permission is refused with
+  `unavailable`.
+- Removing a link and narrowing a permission apply at once. The answer is
+  `not-saved`, and the page says so. If the same change also widens something,
+  that part is left out.
+- The server tries to store again every 2 seconds. If it is killed before that
+  succeeds, the next one may bring the removed link or permission back.
+
+The answer to a question has an ID of its own since December 2026. Going back to
+a development version from before that change (up to `72b943da`) while the agent
+has not read an answer delivers the answer twice. Going forward does not.
+
+## What an agent is doing
+
+CCC passes one more constant hook to Claude Code and Codex. It posts the name of
+the event, and the type of a notification, to `/activity` of the coordinator.
+`src/agent/domain/activity.ts` holds the rules. An open question from
+`notify_operator` counts as waiting until it is answered or the user gives the
+session a prompt. Jobs report only such questions. The state is saved with the
+coordinator. While no server runs, events are lost and the last state stays.
+Background hooks have no fixed order, so two events within a moment can arrive
+swapped on a very busy computer. The next event corrects that.
+
+The hook runs in the background, gives up after two seconds and prints nothing,
+so it decides nothing. Neither CLI offers the background for `Interrupt`; it runs
+there with a limit of two seconds.
+
+Of a prompt only the first line leaves the CLI, at most 200 characters, and only
+if CCC answers that the session has no name yet. `src/agent/domain/name.ts`
+makes the name or refuses a line that could hold a secret. Names are in
+`~/.ccc/server/sessions/names.json`. `sessions.nameFromPrompt: false` in the
+settings turns this off.
+
+Codex runs a hook only with its trusted hash. The documents do not describe it.
+CCC follows `codex-rs/hooks/src/engine/discovery.rs` of 2026-12-22: SHA-256 of
+the event label and the normalized handler as JSON with sorted keys. Neither the
+hash nor any of these hooks was checked with a real CLI. Claude Code versions
+that do not know an event skip it; very old ones ignored all settings then.
+
+`agent-activity.test.ts` runs the real hook commands against a coordinator, and
+`scripts/real-tests/web-attention.cjs` runs them from stand-in CLIs in a browser.
+
 ## Tests
+
+`agent-walk.test.ts`, `terminal-walk.test.ts` and `operations-walk.test.ts` let random steps, failed saves
+and crashes happen in any order and check after each one that every promise
+still holds. A failure names the few steps that lead to it. The normal run
+always uses the same steps. `SEED=7 WALKS=5000 npx vitest run src/__tests__/agent-walk.test.ts`
+looks for something new.
 
 `src/__tests__/messages-registry.test.ts` and `agent-coordinator.test.ts` cover
 rules, HTTP, MCP and the hook. `scripts/real-tests/messages-delegation.mjs` uses

@@ -1,3 +1,5 @@
+import type { Kind } from "../../src/failure/domain/index.js";
+
 /** What the page offers to every panel. Panels never talk to the server any other way. */
 export interface Scope {
     project?: string;
@@ -6,8 +8,34 @@ export interface Scope {
     /** Only for the execution environments: the profile whose container is meant. */
     profile?: string;
 }
+interface Answered {
+    /** The server decides it. An older server does not send it. */
+    kind?: Kind;
+    /** Number of a defect in the output of the server. */
+    incident?: string;
+    /** The defect happened while something was being changed. */
+    uncertain?: boolean;
+    /** The request that failed. */
+    action?: string;
+    /** The message as the server wrote it. */
+    original?: string;
+}
+/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words. */
 export class RequestError extends Error {
-    constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }
+    readonly kind: Kind;
+    readonly incident?: string;
+    readonly uncertain: boolean;
+    readonly action?: string;
+    readonly original: string;
+    constructor(readonly code: string, message: string, readonly details?: unknown,
+        {kind = "state",incident,uncertain = false,action,original = ""}: Answered = {}) {
+        super(message);
+        this.kind = kind;
+        this.incident = incident;
+        this.uncertain = uncertain;
+        this.action = action;
+        this.original = original;
+    }
 }
 export interface ServerEvent { sequence: number; at: number; type: string; project?: string; session?: string; data?: Record<string, unknown> }
 
@@ -22,8 +50,13 @@ export interface App {
     select(scope: Scope): void;
     /** The name a session has in the sidebar, if it is listed there. */
     sessionName?(project: string, session: string): string | undefined;
+    /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
+     *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
+     *  `about` says first what failed, for something the user did not ask for. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string}): void;
     say(text: string, kind?: "info" | "error"): void;
-    confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
+    /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
+    confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
     /** While hidden a panel must not draw, poll or keep a request open. */

@@ -1,12 +1,13 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { text } from "../../git/adapters/files.js";
-import { ask, change, missing } from "../../git/adapters/process.js";
-import { allowedFilters, fillPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
+import { ask, change, missing, type Args } from "../../git/adapters/process.js";
+import { allowedFilters, fillPlace, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
 import { RepositoryError } from "../domain/index.js";
 
 export { line, linked, readLink, real, text } from "../../git/adapters/files.js";
+export { temporaryPlace } from "../../git/adapters/settings.js";
 
 // Hooks are programs. Pruning would drop registrations of folders that are only temporarily away.
 const config = ["core.hooksPath=" + devNull,"credential.interactive=false","gc.worktreePruneExpire=never","gc.auto=0","maintenance.auto=false",
@@ -18,14 +19,17 @@ export interface Result { code: number | null; out: string; err: string }
 const absent = (error: unknown) => {
     throw missing(error) ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error;
 };
-/** Never asks anything: Git uses the logins this computer already has, or fails. */
-export async function run(args: string[], cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}): Promise<Result> {
-    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,env:{...quiet,...env}}).catch(absent);
+async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}, input?: string): Promise<Result> {
+    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,input,env:{...quiet,...env}}).catch(absent);
     if (stopped) throw new RepositoryError("git-failed",stopped === "size" ? "Git answered with too much data." : "Git did not finish in time.");
     return {code,out:out.toString("utf8"),err};
 }
+/** With the real settings of a folder, which nobody has checked. Never asks anything. */
+export const run = (args: Args<"safe" | "note">, cwd: string, env?: NodeJS.ProcessEnv) => start(args,cwd,undefined,env);
+/** Makes a new repository, which has no settings of its own yet. Git uses the logins this computer already has, or fails. */
+export const clone = (options: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv) => start(["clone",...options],cwd,timeout,env);
 /** A change that goes on when this server ends. A later one finds it through the lock of the repository. */
-async function lasting(args: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv): Promise<Result> {
+async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
     const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all}).catch(absent);
     if (timedOut) throw new RepositoryError("git-failed","Git did not finish in time.");
@@ -60,14 +64,16 @@ export interface PrivateSettings {
  * the path of the main folder in `git worktree list` and `%(worktreepath)`, which Git derives from the place of the settings.
  */
 export async function withPrivateSettings<T>({directory,common}: {directory: string; common: string}, path: string | undefined, work: (git: PrivateSettings) => Promise<T>, remote?: string): Promise<T> {
-    const place = mkdtempSync(join(tmpdir(),"ccc-git-"));
+    const place = temporaryPlace("copy");
     try {
         const kept: Setting[] = [], filters = new Set<string>();
         let own = false;
         for (const file of [join(common,"config"),join(directory,"config.worktree")]) {
             if (!existsSync(file) || (file.endsWith(".worktree") && !own)) continue;
             writeFileSync(join(place,"raw"),text(file,1024 * 1024));
-            for (const entry of output(await run(["config","--file",join(place,"raw"),"--no-includes","--null","--list"],place)).split("\0").filter(Boolean)) {
+            const listed = await run(["config","--list","--file",join(place,"raw"),"--no-includes","--null"],place);
+            rmSync(join(place,"raw"));
+            for (const entry of output(listed).split("\0").filter(Boolean)) {
                 const end = entry.indexOf("\n"), key = end < 0 ? entry : entry.slice(0,end), value = end < 0 ? "true" : entry.slice(end + 1);
                 if (key.startsWith("filter.")) filters.add(key.slice(7,key.lastIndexOf(".")));
                 if (key === "extensions.worktreeconfig") own = value !== "false";
@@ -83,12 +89,12 @@ export async function withPrivateSettings<T>({directory,common}: {directory: str
         return await work({env:{GIT_DIR:directory,GIT_COMMON_DIR:place,...(path === undefined ? {} : {GIT_WORK_TREE:path})},filters:[...filters]});
     } finally { rmSync(place,{recursive:true,force:true,maxRetries:3}); }
 }
-type Runner = (args: string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<Result>;
-export interface View { run: Runner; read(args: string[]): Promise<string>; lasting: Runner; filters: string[] }
+type Runner = (args: Args, timeout?: number, env?: NodeJS.ProcessEnv, input?: string) => Promise<Result>;
+export interface View { run: Runner; read(args: Args, input?: string): Promise<string>; lasting: Runner; filters: string[] }
 export const view = <T>(link: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string) =>
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
-        const runner: Runner = (args,timeout,extra) => run(args,cwd,timeout,{...env,...extra});
-        return work({run:runner,read:async args => output(await runner(args)),filters,
+        const runner: Runner = (args,timeout,extra,input) => start(args,cwd,timeout,{...env,...extra},input);
+        return work({run:runner,read:async (args,input) => output(await runner(args,undefined,undefined,input)),filters,
             lasting:(args,timeout = 60000,extra) => lasting(args,cwd,timeout,{...env,...extra})});
     },remote);

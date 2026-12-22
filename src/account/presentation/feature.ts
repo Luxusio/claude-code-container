@@ -1,20 +1,23 @@
 import { z } from "zod";
 import { runtimeFacts } from "../../agent/domain/index.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { nobodyCanTell } from "../../server/application/operations.js";
+import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
 import { nativeAccountPorts, stillSignedIn } from "../composition/native.js";
 import type { Change, Runtime } from "../domain/index.js";
 import type { AccountPorts } from "../ports/index.js";
 
-const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), runtime = z.enum(["claude","codex","antigravity"]);
-const alias = z.string().trim().min(1).max(60), account = z.uuid();
+// The page offers the profiles that exist. Only the name of a new one is typed.
+const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/), newProfile = typed(profile,"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다.");
+const runtime = z.enum(["claude","codex","antigravity"]), account = z.uuid();
+const alias = typed(z.string().trim().min(1).max(60),"별칭은 1자부터 60자까지 쓸 수 있습니다.");
 const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("connect"),profile,runtime,source:profile,alias}),
     z.strictObject({kind:z.literal("disconnect"),profile,account}),
     z.strictObject({kind:z.literal("order"),profile,accounts:z.array(account).max(100)}),
     z.strictObject({kind:z.literal("rename"),account,alias}),
     z.strictObject({kind:z.literal("separate"),profile,separate:z.boolean()}),
-    z.strictObject({kind:z.literal("create"),profile}),
+    z.strictObject({kind:z.literal("create"),profile:newProfile}),
 ]);
 const isRuntime = (value: string): value is Runtime => runtime.safeParse(value).success;
 
@@ -65,14 +68,15 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
         stop?.();
         clearTimeout(retry);
     },actions:{
-        accountList:action(z.strictObject({}),() => accounts.list()),
+        accountList:reading(z.strictObject({}),() => accounts.list()),
+        // Can renew a login on the way.
         accountUsage:action(z.strictObject({}),() => accounts.refresh()),
-        accountPreview:action(z.strictObject({change}),input => accounts.preview(input.change)),
+        accountPreview:reading(z.strictObject({change}),input => accounts.preview(input.change)),
         accountApply:action(z.strictObject({requestId:z.uuid(),stamp:z.string().length(64),change}),input =>
             context.operations.run(input.requestId,"account:" + JSON.stringify([input.change,input.stamp]),async () => {
                 await accounts.apply(input.change,input.stamp);
                 return {applied:true};
-            })),
+            },nobodyCanTell)),
     }};
 };
 export const createAccountFeature: FeatureFactory = accountFeature();

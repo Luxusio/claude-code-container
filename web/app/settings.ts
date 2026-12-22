@@ -1,80 +1,126 @@
 import type { App, Panel, Scope } from "./contract";
-import { choices } from "./dialogs";
-import { h } from "./dom";
+import { button, field, h, input, loading, select, setOptions, toggle } from "../ui";
+import { setText } from "./dom";
+import { failure } from "./failure";
 import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
+import { changeSetting, commandOnly, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
 import "./settings.css";
 
-interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
-const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
-/** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
-/** Offered only while it is the saved one, because the web cannot start it. */
-const terminalOnly = [["opencode","OpenCode"],["gemini","Gemini CLI"]].map(([value,label]) => h("option",{value},label + " (터미널 전용, 웹에서는 Shell)"));
+/** The ccc command knows them, the page cannot start them. Offered only if one is chosen already, so nothing changes unasked. */
+const terminalOnly = commandOnly.map(({value,label}) => ({value,label:label + " (터미널 전용, 웹에서는 Shell)"}));
 
+/** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
-    let saved: Settings | undefined, preview: {current: Settings; incoming: Settings} | undefined;
-    const tool = choices(tools), showRead = h("input",{type:"checkbox"});
-    const seconds = h("input",{type:"number",min:"3",max:"300",required:true}), warning = h("input",{type:"number",min:"0",max:"100",required:true});
-    const message = h("p",{class:"hint"}), diff = h("div",{class:"diff"});
-    message.setAttribute("role","status");
-    const row = (label: string, input: HTMLElement) => h("label",{class:"setting"},label,input);
-    const button = (label: string, run: () => void | Promise<void>, primary = false) => h("button",{type:"button",class:primary ? "primary" : "plain",onclick:() => void run()},label);
-    const changes = h("section",{hidden:true},h("h2",{},"변경 내용"),diff,h("div",{class:"line"},button("적용",apply,true),button("취소",() => { if (saved) fill(saved); reset(); })));
-    const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("프로젝트·세션 목록 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
-        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(); },true)),changes);
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다."),controls,message,
-        h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),h("div",{class:"line"},button("설정 파일",() => page().store.show({page:"settings-file"})))));
+    const inputs = new Map<Name,HTMLInputElement | HTMLSelectElement>();
+    const message = h("span",{attrs:{role:"status"}}), undo = button("되돌리기",takeBack), trouble = h("div",{class:"ui-stack"});
+    undo.hidden = true;
+    /** The last change. Several steps of one field, for example with its arrows, are one change. */
+    let last: {name: Name; before: Value; now: Value} | undefined;
+    let work: Promise<void> = Promise.resolve();
 
-    const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
-    /** With `was`, a field that no longer shows that value was changed by the user and is left alone. */
-    function fill(s: Settings, was?: Settings) {
-        const now = entered();
-        for (const option of terminalOnly) {
-            const known = [s,saved].some(v => v?.defaultTool === option.value);
-            if (known && !tool.contains(option)) tool.append(option);
-            if (!known) option.remove();
-        }
-        if (!was || now.defaultTool === was.defaultTool) tool.value = s.defaultTool;
-        if (!was || now.inbox.showRead === was.inbox.showRead) showRead.checked = s.inbox.showRead;
-        if (!was || now.inbox.refreshSeconds === was.inbox.refreshSeconds) seconds.value = String(s.inbox.refreshSeconds);
-        if (!was || now.usage.warningPercent === was.usage.warningPercent) warning.value = String(s.usage.warningPercent);
+    function choice(name: Name, label: string) {
+        const control = select(tools,{onchange(value) { void change(name,value); }});
+        inputs.set(name,control);
+        return field(label,control).root;
     }
-    function reset(text = "") { preview = undefined; changes.hidden = true; message.textContent = text; }
-    controls.oninput = () => reset();
-    /** Another window or an imported file may have changed the settings. Only what the user entered here stays. */
+    function number(name: keyof typeof ranges, label: string) {
+        const range = ranges[name], control = input({type:"number",range:[...range],oninput:() => shown.error()});
+        const shown = field(label,control);
+        control.required = true;
+        control.onchange = () => {
+            if (control.checkValidity()) void change(name,control.valueAsNumber);
+            else shown.error(range[0] + "부터 " + range[1] + "까지의 정수를 입력하세요. 저장하지 않았습니다.");
+        };
+        inputs.set(name,control);
+        return shown.root;
+    }
+    function onOff(name: Name, label: string) {
+        const control = toggle(label,{onchange(value) { void change(name,value); }});
+        inputs.set(name,control.querySelector("input")!);
+        return control;
+    }
+    /** `keep`: a number that is being typed is not taken away. */
+    function fill(s: Settings, keep = true) {
+        for (const [name,control] of inputs) {
+            const value = fields[name].get(s);
+            if (control instanceof HTMLSelectElement) setOptions(control,[...tools,...terminalOnly.filter(o => o.value === value)],String(value));
+            else if (control.type === "checkbox") control.checked = Boolean(value);
+            else if (!keep || document.activeElement !== control) {
+                control.value = String(value);
+                control.dispatchEvent(new Event("input"));
+            }
+        }
+    }
+    function say(text: string, back = false) {
+        setText(message,text);
+        undo.hidden = !back;
+        trouble.replaceChildren();
+    }
+    const changed = ({name,before,now}: NonNullable<typeof last>) => {
+        const of: Field = fields[name];
+        return "저장했습니다. " + of.label + ": " + of.say(before) + " → " + of.say(now);
+    };
+    async function save(name: Name, value: Value, back = false) {
+        const of: Field = fields[name];
+        try {
+            const {before,saved} = await changeSetting(app,name,value);
+            const first = !back && last?.name === name ? last.before : before;
+            last = back || first === value ? undefined : {name,before:first,now:value};
+            if (back || !waiting) fill(saved,!back);
+            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + of.label + ": " + of.say(value);
+            say(last ? changed(last) : same,!!last);
+            void page().store.loadOptions().catch(() => undefined);
+        } catch (error) {
+            // What is shown must be what is stored. Without an answer it stays, and the notice offers to look again.
+            await app.request<Settings>("pageSettings").then(stored => fill(stored,false),() => undefined);
+            say("저장하지 못했습니다.");
+            trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
+        }
+    }
+    /** One write at a time, in the order of the user. */
+    let waiting = 0;
+    function queue(run: () => Promise<void>) {
+        waiting++;
+        work = work.then(() => { waiting--; return run(); });
+        return work;
+    }
+    const change = (name: Name, value: Value) => queue(() => save(name,value));
+    /** The last change can be taken back as long as it is still the stored value. */
     async function load() {
         try {
-            const next = await app.request<Settings>("pageSettings");
-            if (preview && JSON.stringify(next) === JSON.stringify(saved)) return true;
-            const outdated = Boolean(preview);
-            const before = saved; saved = next; fill(next,before); controls.disabled = false;
-            reset(outdated ? "그 사이 설정이 바뀌었습니다. 변경을 다시 검토하세요." : "");
-            return true;
+            const stored = await app.request<Settings>("pageSettings");
+            fill(stored);
+            controls.hidden = false;
+            first.remove();
+            // The file cannot be written either until the user repairs it.
+            controls.inert = stored.problem !== undefined;
+            if (stored.problem) {
+                last = undefined;
+                return say(stored.problem);
+            }
+            if (last && fields[last.name].get(stored) !== last.now) last = undefined;
+            say(last ? changed(last) : "",!!last);
+        } catch (error) {
+            first.remove();
+            say("");
+            trouble.replaceChildren(failure(app,error) ?? "",button("다시 읽기",() => queue(load)));
         }
-        catch (error) { reset("설정을 읽지 못했습니다. " + (error as Error).message); return false; }
     }
-    async function review() {
-        reset();
-        if (!await load()) return;
-        try {
-            preview = await app.request<{current: Settings; incoming: Settings}>("pageSettingsPreview",{candidate:entered()});
-            const {current:a,incoming:b} = preview, shown = (v: boolean) => v ? "표시" : "숨김";
-            saved = a;
-            fill(b);
-            const lines: [string,string,string][] = [["기본 도구",a.defaultTool,b.defaultTool],["확인한 알림",shown(a.inbox.showRead),shown(b.inbox.showRead)],
-                ["목록 갱신 주기",a.inbox.refreshSeconds + "초",b.inbox.refreshSeconds + "초"],["잔여량 경고",a.usage.warningPercent + "%",b.usage.warningPercent + "%"]];
-            diff.replaceChildren(...lines.filter(([,x,y]) => x !== y).map(([label,x,y]) => h("div",{class:"setting"},h("span",{},label),h("b",{},x + " → " + y))));
-            if (diff.childElementCount) changes.hidden = false; else reset("저장된 설정과 같습니다.");
-        } catch { reset("설정 값이 올바르지 않습니다."); }
+    function takeBack() {
+        const {name,before} = last ?? {};
+        if (name === undefined || before === undefined) return;
+        inputs.get(name)?.focus();
+        void queue(() => save(name,before,true));
     }
-    async function apply() {
-        if (!preview) return;
-        const {incoming,current} = preview;
-        try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); void page().store.loadOptions().catch(() => undefined); }
-        catch (error) { reset((error as {code?: string}).code === "changed" ? "그 사이 설정이 바뀌었습니다. 변경 검토로 최신 값과 비교하세요." : (error as Error).message); }
-    }
-    return {setVisible(visible) { if (visible) void load(); },dispose() {}};
+    const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
+        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
+        number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
+    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+        first,controls,h("div",{class:"saved"},message,undo),trouble,h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
+        button("설정 파일",() => page().store.show({page:"settings-file"}))));
+    return {setVisible(visible) { if (visible) void queue(load); },dispose() {}};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
@@ -90,7 +136,7 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         const view = store.view();
         if (!("page" in view)) return;
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
-        for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.section === chosen));
+        for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
         if (!hosts.has(chosen)) {
             const element = h("div",{class:"section-panel"});
             stage.append(element);

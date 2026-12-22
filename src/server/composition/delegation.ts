@@ -1,5 +1,6 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -7,6 +8,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
+import type { SessionNames } from "../adapters/names.js";
 import type { Events } from "../application/events.js";
 import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent, type StartingAgent } from "./agent-start.js";
@@ -23,6 +25,7 @@ export interface DelegationPorts {
     /** Watches a session that was started here and reports its end. */
     observe(project: string, session: string, runtime: string): void;
     report(error: unknown): void;
+    names?: SessionNames;
     container?: SessionPorts["container"];
 }
 interface Beginning { task: Promise<void>; done(): void; fail(error: Error): void }
@@ -52,7 +55,7 @@ export function delegation(ports: DelegationPorts) {
         // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
         const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
         const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
-        if (work && known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        if (known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         if (environment === "docker") checkAgentFolder(checkout.path,cwd);
         const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
         return {environment,profile,checkout,cwd,folder,others,inherited:from?.checkout !== undefined} as const;
@@ -69,12 +72,13 @@ export function delegation(ports: DelegationPorts) {
             return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
                 const {inherited,...at} = await place(project,parent,wanted,work);
                 checkouts = [at.checkout.id,...at.others.map(o => o.checkout.id)];
-                release = ports.sessions().reserve(project,checkouts);
+                release = ports.sessions().reserve(project,checkouts,at.folder);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
-                const prepared = await prepareAgent(ports,{provider,...at,parent,account:work?.account,prompt,joins});
+                const prepared = await prepareAgent(ports,{provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
                 const {refs} = prepared;
+                if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
                 // This start can make the owner forget an ended job. The list notes its end before that.
                 await ports.sessions().list(project).catch(report);
@@ -100,18 +104,20 @@ export function delegation(ports: DelegationPorts) {
             });
         },undefined,{saved,save:value => saveCoordinator(project,value),report,
             resume:(session,provider,finish) => jobs.resume(session,provider,finish),texts:queueFile(project,report)},{
-            async terminal({parent,provider,environment:wanted,task,requestId}: TerminalRequest) {
+            async terminal({parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
                 const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
                 return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
-                    environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
+                    environment,runtime:provider,profile,...(parent ? {parent} : {}),origin,client,cols:100,rows:30,requestId,prompt:{text:delegatedLine + "\n" + task,mode:"terminal"}})).id;
             },
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
+            naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
                 const refs = sessions.find(s => s.id === session && s.source === "ccc")?.refs;
                 if (refs && "environment" in refs) ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
             }).catch(report),
             fact(fact: AgentFact) {
                 if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
+                else if (fact.kind === "activity") events.publish({type:"agent.activity",project,session:fact.id,data:{state:fact.state}});
                 else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
             }});
         coordinators.set(project,{agents,jobs});

@@ -11,8 +11,11 @@ import { maybe, read, text as answer } from "./run.js";
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
  * Git would run them on this computer. The one rule for all of CCC: such a program runs only after the user allowed
  * exactly these commands. The same command in the user's own settings needs no question.
+ *
+ * Settings that decide where or how Git connects follow the same rule: with them Git would hand the login of the user,
+ * which the container never had, to another computer.
  */
-export type Setting = readonly [key: string, value: string];
+export type Setting = readonly [key: string, value: string, /** Digest of the original, if a login is left out here. */ original?: string];
 
 /** Settings whose value is a command. Not here: core.fsmonitor and `ext::` addresses, which CCC never uses (process.ts),
  *  and editors and pagers, for which it always sets another program. */
@@ -20,8 +23,16 @@ const programs = new RegExp("^(core\\.(sshcommand|hookspath|gitproxy|askpass|alt
     + "|gpg\\.(.*\\.)?(program|defaultkeycommand)|filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver|diff\\.(external|.*\\.(command|textconv))"
     + "|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\..*\\.update|hook\\..*\\.command|trailer\\..*\\.(command|cmd)|gc\\.recentobjectshook"
     + "|lfs\\.(extension\\..*\\.(clean|smudge)|customtransfer\\..*\\.path|standalonetransferagent))$","s");
+/** Settings of `http` that change neither the place, nor the login, nor how the other side is checked. New ones of Git count until they are listed. */
+const harmlessHttp = "version|postbuffer|lowspeed(limit|time)|maxrequests|minsessions|keepalive(idle|interval|count)|noepsv|maxretries|maxretrytime|retryafter";
+/** Where Git connects, through what, whom it trusts there and which login it sends. Not here: the address of a remote, without
+ *  which nothing works, `protocol.ext`, which never counts (process.ts), and what Git LFS notes on its own (`lfs.<address>.access` and `locksverify`). */
+const connections = new RegExp("^(http\\.(.*\\.)?(?!(" + harmlessHttp + ")$)[^.]+|url\\..*\\.(push)?insteadof|credential\\..+"
+    + "|remote\\..*\\.(proxy|proxyauthmethod|lfs(push)?url)|protocol\\.((?!ext\\.).*\\.)?allow|ssh\\.variant|transfer\\.(credentialsinurl|bundleuri)"
+    + "|fetch\\.(bundleuri|uriprotocols)|lfs\\.(push)?url)$","s");
 /** Words that such a setting, or a file with more settings, cannot do without. */
-const hint = /include|worktreeconfig|command|cmd|hook|proxy|askpass|helper|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs/i;
+const hint = new RegExp("\\[(http|url|credential|protocol|ssh|transfer|fetch)|include|worktreeconfig|command|cmd|hook|proxy|askpass|helper"
+    + "|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs","i");
 const sizeLimit = 1024 * 1024;
 
 export interface Settings { own: Setting[]; user: Set<string> }
@@ -32,7 +43,7 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     // A pipe in the place of the file would hold Git up until its time is over.
     if ("common" in link && existsSync(join(link.common,"config"))) try { text(join(link.common,"config"),sizeLimit); }
     catch { throw new ServerError("not-readable","저장소의 설정 파일을 읽을 수 없습니다."); }
-    const {code,out,truncated} = await read({cwd},["config","--show-scope","--null","--list"],{codes:[0,1,128]});
+    const {code,out,truncated} = await read({cwd},["config","--list","--show-scope","--null"],{codes:[0,1,128]});
     if (code === 128 || truncated) return undefined;
     const parts = out.toString("utf8").split("\0"), user = new Set<string>(), own: Setting[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
@@ -42,12 +53,37 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     }
     return {own,user};
 }
-/** The commands of the repository that the user has not set up for all repositories. */
+const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
+const hidden = "•••";
+/** An address without its login and without the values of its query. */
+const openAddress = (value: string) => value.replace(/(:\/\/)[^/?#]*@/g,"$1" + hidden + "@").replace(/^[^/?#:@]*:[^/?#]*@/,hidden + "@")
+    .replace(/([?&][^=&#]*=)[^&#]+/g,"$1" + hidden);
+/** Only plain words of an address or of a printed text are left out of a command, so that no part of a program can hide there. */
+const openCommand = (value: string) => value.replace(/(:\/\/)[\w.~%:+=-]+@/g,"$1" + hidden + "@")
+    .replace(/(\b(?:echo|printf)\b[^;&|`$()<>\n]*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
+const openKey = (key: string) => {
+    const [,section,sub,name] = partsOf(key);
+    return sub === undefined ? key : [section,openAddress(sub),name].join(".");
+};
+/** A setting as the page may show it. The digest keeps two apart that differ only in their login. */
+function open(key: string, value: string): Setting {
+    const name = partsOf(key)[3] ?? "";
+    let shown: string;
+    if (programs.test(key)) shown = openCommand(value);
+    else if (name === "extraheader") shown = value && [...(/^[\w-]+:/.exec(value) ?? []),hidden].join(" ");
+    else if (/(secret|password)$/.test(name)) shown = hidden;
+    else shown = openAddress(value);
+    const shownKey = openKey(key);
+    return shownKey === key && shown === value ? [key,value] : [shownKey,shown,digest(key,value)];
+}
+/** The commands and connections of the repository that the user has not set up for all repositories. */
 export function commandsIn({own,user}: Settings): Setting[] {
     const found = new Map<string,Setting>();
     for (const [key,value] of own) {
         const command = programs.test(key) && value !== "" && (!key.startsWith("submodule.") || value.startsWith("!"));
-        if (command && !user.has(same(key,value))) found.set(same(key,value),[key,value]);
+        // An empty helper only ends the list of those before it. Any other empty value has a meaning, such as "off".
+        const connection = connections.test(key) && !programs.test(key);
+        if ((command || connection) && !user.has(same(key,value))) found.set(same(key,value),open(key,value));
     }
     return [...found.values()];
 }
@@ -77,16 +113,16 @@ export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""
         if (link.kind === "broken" || suspicious(link.common)) {
             const settings = await settingsOf(folder);
             if (!settings) throw new ServerError("not-readable","서브모듈의 Git 설정을 읽을 수 없습니다: " + prefix + name);
-            found.push(...commandsIn(settings).map(([key,value]): Setting => [prefix + name + ": " + key,value]));
+            found.push(...commandsIn(settings).map(([key,...rest]): Setting => [prefix + name + ": " + key,...rest]));
         }
         found.push(...await submoduleCommands(folder,directory,prefix + name + "/"));
     }
     return found;
 }
 
-/** By the digest of the shared Git directory: a digest of each command that the user has allowed there. */
+/** By the digest of the shared Git directory: a digest of each setting that the user has allowed there. */
 const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
-export const commandsId = (commands: Setting[]) => digest(...commands.flat());
+export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
 /** Working copies of one repository can have different commands, so each one is remembered on its own. */
 export function notAllowed(common: string, commands: Setting[]) {
     const known = new Set(commands.length ? store.read()[common]?.split(" ") : []);
@@ -98,8 +134,10 @@ export function trust(common: string, commands: Setting[]) {
 /** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
     const keys = new Set(refused.map(([key]) => key));
-    const sections = refused.flatMap(([key]) => key.startsWith("lfs.") ? ["lfs."] : key.startsWith("filter.") ? [key.slice(0,key.lastIndexOf(".") + 1)] : []);
-    return own.filter(([key]) => !keys.has(key) && !sections.some(section => key.startsWith(section)));
+    const sections = refused.map(([key]) => key).filter(key => programs.test(key) && /^(lfs|filter)\./.test(key))
+        .map(key => key.startsWith("lfs.") ? "lfs." : key.slice(0,key.lastIndexOf(".") + 1));
+    // `refused` has the names as they are shown.
+    return own.filter(([key]) => !keys.has(openKey(key)) && !sections.some(section => openKey(key).startsWith(section)));
 }
 /** The filters of this folder that the user has allowed, as they are in this moment. */
 export async function allowedFilters(cwd: string, common: string): Promise<Setting[]> {
@@ -117,7 +155,7 @@ export interface PrivateFiles { config: string; lists: Map<string,string> }
 export function writeSettings(settings: Setting[], place: string, base: string): PrivateFiles {
     const files: PrivateFiles = {config:"",lists:new Map()};
     for (const [key,value] of settings) {
-        const [,section,sub,name] = /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
+        const [,section,sub,name] = partsOf(key);
         if (!section) continue;
         let used = value;
         if (lists.includes(key)) {
@@ -145,12 +183,10 @@ export function fillPlace(place: string, common: string, files: PrivateFiles) {
     }
 }
 
-const views = new Map<string,number>(), unusedMs = 10 * 60000;
-let root: string | undefined;
 /** Removes the settings that a killed process left behind: they can hold a login. */
-function clearViews() {
+function clearPlaces() {
     for (const name of readdirSync(tmpdir())) {
-        const pid = Number(/^ccc-git-view-(\d+)-/.exec(name)?.[1]);
+        const pid = Number(/^ccc-git-(?:view|copy)-(\d+)-/.exec(name)?.[1]);
         if (!pid) continue;
         try { process.kill(pid,0); }
         catch (error) {
@@ -159,6 +195,16 @@ function clearViews() {
         }
     }
 }
+let cleared = false;
+/** A folder for copies of settings: a view stays while this process runs, a copy only for one piece of work. */
+export function temporaryPlace(kind: "view" | "copy") {
+    if (!cleared) clearPlaces();
+    cleared = true;
+    return mkdtempSync(join(tmpdir(),`ccc-git-${kind}-${process.pid}-`));
+}
+
+const views = new Map<string,number>(), unusedMs = 10 * 60000;
+let root: string | undefined;
 /**
  * How Git reads this folder from now on: with the settings of this very moment, and without commands that are not
  * allowed. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
@@ -166,8 +212,7 @@ function clearViews() {
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
     const kept = without(own,refused).filter(([key]) => !/^include(if\..*)?\.path$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
     if (!root) {
-        clearViews();
-        const made = root = mkdtempSync(join(tmpdir(),`ccc-git-view-${process.pid}-`));
+        const made = root = temporaryPlace("view");
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));
     }
     const links = ["objects","reftable","logs","worktrees","info","lfs"].filter(name => existsSync(join(common,name)));

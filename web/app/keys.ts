@@ -1,0 +1,9 @@
+/** Arrow keys, Home and End among a list of buttons. True if the key was used. */
+export function moveFocus(event: KeyboardEvent, items: HTMLElement[]) {
+    const at = items.indexOf(document.activeElement as HTMLElement), last = items.length - 1;
+    const steps: Record<string,number> = {ArrowDown:Math.min(at + 1,last),ArrowUp:Math.max(at - 1,0),Home:0,End:last};
+    if (last < 0 || event.isComposing || !Object.hasOwn(steps,event.key)) return false;
+    event.preventDefault();
+    items[steps[event.key]].focus();
+    return true;
+}

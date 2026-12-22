@@ -1,0 +1,51 @@
+import { icon } from "../atoms";
+import { h, mark } from "../element";
+import "./menu.css";
+
+export interface MenuItem {
+    label: string;
+    icon?: string;
+    danger?: boolean;
+    /** Why it cannot be used now. Shown below the label. */
+    blocked?: string;
+    run(): unknown;
+}
+/** Opens a list of actions below a button. The items are asked for anew each time. */
+export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
+    const list = h("div",{class:"ui-menu",popover:"auto",attrs:{role:"menu"}});
+    const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
+    opener.popoverTargetElement = list;
+    mark(opener,"aria-haspopup","menu");
+    opener.after(list);
+    // A button that is put into the page later brings its menu along.
+    opener.addEventListener("pointerdown",() => { if (!list.isConnected) opener.after(list); });
+    opener.addEventListener("keydown",event => {
+        if (!list.isConnected) opener.after(list);
+        if (event.key === "ArrowDown") { event.preventDefault(); list.showPopover(); }
+    });
+    list.addEventListener("beforetoggle",event => {
+        if ((event as ToggleEvent).newState !== "open") return;
+        list.replaceChildren(...items().map(item => h("button",{type:"button",tabIndex:-1,class:item.danger ? "danger" : "",
+            attrs:{role:"menuitem",...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
+            if (item.blocked) return;
+            list.hidePopover();
+            item.run();
+        }},item.icon && icon(item.icon),h("span",{},item.label,item.blocked && h("small",{class:"ui-quiet"},item.blocked)))));
+    });
+    list.addEventListener("toggle",event => {
+        if ((event as ToggleEvent).newState !== "open") return;
+        const place = opener.getBoundingClientRect(), {width,height} = list.getBoundingClientRect();
+        list.style.left = Math.max(8,Math.min(place.left,innerWidth - width - 8)) + "px";
+        list.style.top = Math.max(8,place.bottom + 4 + height < innerHeight ? place.bottom + 4 : place.top - height - 4) + "px";
+        entries()[0]?.focus();
+    });
+    list.addEventListener("keydown",event => {
+        const all = entries(), at = all.indexOf(document.activeElement as HTMLButtonElement);
+        const next = ({ArrowDown:at + 1,ArrowUp:at - 1 + all.length,Home:0,End:all.length - 1} as Record<string,number>)[event.key];
+        if (event.key === "Tab") list.hidePopover();
+        if (next === undefined) return;
+        event.preventDefault();
+        all[next % all.length]?.focus();
+    });
+    return list;
+}

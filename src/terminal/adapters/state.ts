@@ -6,6 +6,7 @@ import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state
 import { inspectDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { cccHome, runDir } from "../../home-layout.js";
 import { readPrivateJson } from "../../private-json.js";
+import { origins } from "../domain/origin.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 
 export const protocol = 1;
@@ -22,7 +23,8 @@ export type OwnerDescriptor = z.infer<typeof descriptor>;
 
 const record = z.object({
     id:z.uuid(), project:z.string().min(1), title:z.string(), mode:z.enum(["pty","pipe"]),
-    refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional()}),
+    refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional(),
+        origin:z.enum(origins).optional(), forkOf:z.string().optional()}),
     cwd:z.string(), cols:z.int(), rows:z.int(), pid:z.int().positive(), started:z.string().optional(), createdAt:z.number(),
     state:z.enum(["running","exited","lost","unknown"]), endedAt:z.number().optional(), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
     cleanup:z.object({file:z.string(), args:z.array(z.string()), remains:z.array(z.string()).optional()}).optional(),
@@ -35,7 +37,7 @@ const mine = (uid: number) => !process.getuid || uid === process.getuid();
 export function assertPrivateDirectory(directory: string) {
     const stat = lstatSync(directory);
     if (!stat.isDirectory() || !mine(stat.uid) || (process.platform !== "win32" && (stat.mode & 0o077)))
-        throw new TerminalError("state-unreadable","Expected a private directory owned by this user: " + directory);
+        throw new TerminalError("state-unreadable","Expected a private directory owned by this user: " + directory,undefined,{file:directory});
 }
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
@@ -50,7 +52,7 @@ export function preparePrivateDirectory(directory: string) {
 function readPrivate(path: string, limit: number): unknown {
     const found = readPrivateJson(path,limit);
     if (found.kind === "missing") return undefined;
-    if (found.kind !== "value") throw new TerminalError("state-unreadable","This terminal state file is " + found.kind + ": " + path);
+    if (found.kind !== "value") throw new TerminalError("state-unreadable","This terminal state file is " + found.kind + ": " + path,undefined,{file:path});
     return found.value;
 }
 

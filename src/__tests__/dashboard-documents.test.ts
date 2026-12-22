@@ -253,6 +253,18 @@ it("helpers of a session that ended are not shown as running, and rows say how a
     expect((await call("dashboardQuery",{query:"recentSessions"})).rows.map((r: any) => [r.phase,r.job,r.exitCode])).toEqual([["open",false,undefined],["failed",true,1],["open",false,undefined]]);
 });
 
+it("recent sessions put whoever waits first, but not what the user has archived", async () => {
+    const session = (id: string, createdAt: number, more = {}) => ({
+        id,source:"ccc",title:id,state:"running",mode:"pty",completed:false,createdAt,refs:{runtime:"claude",checkouts:[]},...more,
+    });
+    const waiting = {activity:{state:"waiting",since:1}};
+    const list = [session("archived",1,{...waiting,completed:true}),session("waits",2,waiting),session("new",3)];
+    const projects = {list:() => [{id:randomUUID(),name:"P",checkouts:[]}]};
+    const {call} = feature({},{projects,sessions:{list:async () => ({sessions:list})}});
+    const {rows} = await call("dashboardQuery",{query:"recentSessions"});
+    expect(rows.map((r: {id: string}) => r.id)).toEqual(["waits","new","archived"]);
+});
+
 it("the button and the run list work with the real automation feature", async () => {
     const projects = nativeProjects(), events = createEvents(Date.now,() => {}), services: Services = {};
     const context = {events,projects,services,sessions:{list:async () => ({sessions:[]})},owner:{},operations:{},origin:() => "",report() {}} as unknown as FeatureContext;
@@ -284,4 +296,29 @@ it("a connected folder without Git is neither a failure nor a repository without
         const {call} = feature(f.services,{projects:f.projects}), changed = () => call("dashboardQuery",{query:"changedRepositories"});
         expect(await changed()).toEqual({rows:[],checked:1,failed:0});
     } finally { box.close(); }
+});
+
+it("settings of an unreadable file come with the problem", async () => {
+    const {call} = feature(), damaged = '{"defaultTool":"cod';
+    expect(await call("settingsRead")).not.toHaveProperty("problem");
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    writeFileSync(join(home,".ccc/config.json"),damaged);
+    const {problem,...expected} = await call("settingsRead");
+    expect(problem).toContain("~/.ccc/config.json");
+    await expect(call("settingsSave",{change:{defaultTool:"codex"},expected})).rejects.toThrow();
+    expect(readFileSync(join(home,".ccc/config.json"),"utf8")).toBe(damaged);
+});
+
+it("exports no defaults in the place of settings that cannot be read", async () => {
+    const {call} = feature();
+    await call("dashboardSave",save(JSON.parse(written)));
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    for (const text of ['{"defaultTool":"cod','{"defaultTool":"codex","inbox":{"refreshSeconds":1}}']) {
+        writeFileSync(join(home,".ccc/config.json"),text);
+        expect((await call("settingsRead")).problem).toContain("~/.ccc/config.json");
+        await expect(call("settingsExport")).rejects.toMatchObject({code:"not-readable",message:expect.stringContaining("~/.ccc/config.json")});
+        // One dashboard travels without the settings.
+        const {file} = await call("settingsExport",{only:{kind:"dashboard",id:"work"}});
+        expect(file.dashboards).toHaveLength(1);
+    }
 });
