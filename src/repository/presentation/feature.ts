@@ -54,6 +54,7 @@ export const createRepositoryFeature: FeatureFactory = context => {
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
         repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
             contents:z.string().regex(/^[0-9a-f]{64}$/).optional(),deletesBranch:z.boolean().optional()}),input => answer(() => repositories.clean(input))),
+        repositoryForget:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.forget(project,copy))),
         repositoryRelink:action(z.strictObject({...checkout,path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),
             ({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
         repositoryProviders:reading(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),

@@ -17,7 +17,9 @@ const limit = 64 * 1024 * 1024;
 
 export interface Result { code: number | null; out: string; err: string }
 const absent = (error: unknown) => {
-    throw missing(error) ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error;
+    // A file in place of the folder in which Git should start.
+    const isBlocked = (error as NodeJS.ErrnoException).code === "ENOTDIR";
+    throw missing(error) || isBlocked ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error;
 };
 async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}, input?: string): Promise<Result> {
     const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,input,env:{...quiet,...env}}).catch(absent);

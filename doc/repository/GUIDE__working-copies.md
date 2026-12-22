@@ -67,7 +67,9 @@ An interrupted copy can be removed without completing it. Its files are compared
 
 A moved copy that is connected again, with the panel or as a new folder, stays a copy at its new place if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
 
-If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
+If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`. If a removal had begun, but Git cannot say what is registered, the same happens and `branchEnd` is `unknown`.
+
+Taking a copy off the list never depends on Git. Only deleting files and branches does. `repositoryForget` drops the record of a copy, asks nothing outside and deletes nothing: the folder, its registration and its branch stay. The panel offers it for every copy that is not connected, for example if its repository is damaged, another folder is in its place or the user wants to keep it. Only a copy that CCC prepares right now answers `unfinished`.
 
 A program that is not a CCC session but has its working directory in the copy is not detected.
 
