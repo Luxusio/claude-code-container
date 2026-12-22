@@ -87,7 +87,8 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
             if (found) lost(to,-1);
             // The text first, then its record: a text without a record is dropped by the next server.
-            if (!stored()) {
+            // CCC's own notice is made only once and nobody could send it again, so it waits in memory for the next save.
+            if (!stored() && !isEnd(id)) {
                 records.splice(0,records.length,...before);
                 if (found) lost(to,1);
                 try { keep(); } catch { /* Without a record the text is dropped later. */ }
