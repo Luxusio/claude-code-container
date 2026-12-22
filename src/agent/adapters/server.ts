@@ -28,7 +28,8 @@ const savedState = z.object({
     keys:z.array(z.object({hash:z.string().regex(/^[a-f0-9]{64}$/),id:z.uuid()})),
     sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider,
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
-        job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
+        job:z.boolean().optional(),lost:z.int().optional(),removed:z.boolean().optional(),over:z.boolean().optional(),
+        unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */

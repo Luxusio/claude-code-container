@@ -109,7 +109,7 @@ sandbox(async t => {
     await opener.focus();
     await page.route("**/api",async route => {
         const {action} = route.request().postDataJSON() ?? {};
-        if (action !== "accountUsage") return route.continue();
+        if (action !== "accountList") return route.continue();
         const response = await route.fetch(), body = await response.json();
         body.profiles.find(p => p.name === "work").separate = true;
         await route.fulfill({response,json:body});
@@ -174,8 +174,8 @@ sandbox(async t => {
     const usage = Promise.withResolvers(), entry = page.getByRole("menuitem",{name:"연결 해제"});
     await page.route("**/api",async route => {
         const {action} = route.request().postDataJSON() ?? {};
-        if (action !== "accountUsage") return route.continue();
-        await usage.promise;
+        if (action === "accountUsage") await usage.promise;
+        if (action !== "accountList") return route.continue();
         const response = await route.fetch(), body = await response.json();
         for (const account of body.accounts) account.sessions = 2;
         await route.fulfill({response,json:body});

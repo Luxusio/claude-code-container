@@ -4,7 +4,7 @@ import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
 import { startSession, undecided } from "./start";
-import { stopSession } from "./stop";
+import { stopLabel, stopSession } from "./stop";
 
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
@@ -32,6 +32,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setButton(add,{blocked:scope.session ? "" : "세션을 먼저 선택하세요."});
         end.hidden = empty.hidden = false;
         if (current) empty.hidden = true; else end.hidden = true;
+        if (current) end.textContent = stopLabel(current);
         surface.show(current,focus);
     }
     async function open() {

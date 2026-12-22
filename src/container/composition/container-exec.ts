@@ -210,17 +210,22 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             if (!connection.url) return;
             if (connection.generation) assertClipboardClientAssetsCurrent(target, bindings.assetDirectory);
             // The bridge starts for every session and reuses an existing X11 daemon.
-            const environment: string[] = [];
-            if (connection.url) environment.push("-e", `CCC_CLIPBOARD_URL=${connection.url}`);
-            if (connection.token) environment.push("-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`);
-            if (connection.generation) environment.push("-e", `CCC_CLIPBOARD_GENERATION=${connection.generation}`);
-            const started = runtimeSpawnSync(["exec", "-d", ...environment, target, "/usr/local/bin/ccc-x11-bridge"],
-                { stdio: "ignore", timeout: 15000 });
-            if (started.error || started.status !== 0) throw new Error("Clipboard synchronization could not start; existing sessions were preserved.");
-            if (!readiness.required) return;
-            const ready = runtimeSpawnSync(["exec", ...environment, target, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"],
-                { stdio: "ignore", timeout: 15000 });
-            if (ready.error || ready.status !== 0) throw new Error("Clipboard synchronization did not become ready; retry after the host clipboard is available.");
+            const environment: Array<[string, string]> = [["CCC_CLIPBOARD_URL", connection.url]];
+            if (connection.token) environment.push(["CCC_CLIPBOARD_TOKEN", connection.token]);
+            if (connection.generation) environment.push(["CCC_CLIPBOARD_GENERATION", connection.generation]);
+            // Other users of this computer can read arguments, so the token travels in a private file.
+            const file = writeOwnedEnvFile(environment);
+            try {
+                const started = runtimeSpawnSync(["exec", "-d", "--env-file", file.path, target, "/usr/local/bin/ccc-x11-bridge"],
+                    { stdio: "ignore", timeout: 15000 });
+                if (started.error || started.status !== 0) throw new Error("Clipboard synchronization could not start; existing sessions were preserved.");
+                if (!readiness.required) return;
+                const ready = runtimeSpawnSync(["exec", "--env-file", file.path, target, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"],
+                    { stdio: "ignore", timeout: 15000 });
+                if (ready.error || ready.status !== 0) throw new Error("Clipboard synchronization did not become ready; retry after the host clipboard is available.");
+            } finally {
+                file.dispose();
+            }
         },
         observeCommandEnvironment() {
             const forwarded = collectForwardedEnv(process.env);

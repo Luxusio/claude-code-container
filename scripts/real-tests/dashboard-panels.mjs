@@ -106,6 +106,8 @@ try {
     file.dashboards[0].widgets.push({id:"go",type:"ccc.action",rect:[0,100,2,1],automationId:"rm-all"},{id:"evil",type:"evil.page",rect:[4,100,2,1]});
     file.dashboards.push({schemaVersion:1,id:"team",title:"팀 화면",columns:6,widgets:[{id:"a",type:"ccc.attention",rect:[0,0,6,3]}]});
     const state = () => readFileSync(join(home,".ccc/server/dashboard/documents.json"),"utf8"), stored = state();
+    // The event of the last save leads to one more reading a moment later.
+    await delay(1000);
     await page.evaluate(() => { window.calls.length = 0; });
     const chooser = page.waitForEvent("filechooser"); await more("가져오기");
     await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(file))});

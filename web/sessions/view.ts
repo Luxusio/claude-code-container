@@ -10,15 +10,17 @@ import { relations } from "../app/tree";
 import { badge, button, empty, h } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { stateDot } from "./parts/session";
+import { withoutTerminal } from "./parts/state";
 import { pathBack } from "./parts/work";
-import { stopSession } from "./stop";
+import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
 
 const archiving = "완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. "
-    + "가득 차면 보관하지 않은 끝난 세션부터 출력과 함께 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다.";
+    + "가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. "
+    + "실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.";
 
 /** Where a session runs. A place without protection stands out. */
 function placeBadge(environment: string) {
@@ -96,7 +98,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s)),
             own && s.fork && button("포크",() => void forkSession(app,s),{kind:"quiet",blocked:forkBlocked(s),data:{action:"fork"}}),
             own && quiet(s.completed ? "보관 해제" : "보관","archive",() => complete(s,!s.completed),archiving),
-            own && quiet(ended ? "제거" : "종료","stop",() => void stop(s))].filter(e => !!e)));
+            (own || ended) && quiet(stopLabel(s),"stop",() => void stop(s))].filter(e => !!e)));
     }
     async function stop(s: Session) {
         if (await stopSession(app,s) && scope.session === s.id) app.select(after(s));
@@ -143,9 +145,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
-            if (changed) body.replaceChildren(empty(sessionState(s).tone === "running"
-                ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다." : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다.",
-            {title:runtimes[s.refs.runtime] ?? s.refs.runtime}),h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
+            if (changed) body.replaceChildren(empty(withoutTerminal(s.state),{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
+                h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else surface.show(s,chosen);
     }
     const off = store.on(draw);

@@ -130,7 +130,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         const began = Date.now();
         before = server.url;
         await server.end(signal);
-        await page.locator(center + " .note").getByText(/CCC 서버에 연결되어 있지 않습니다/).waitFor();
+        await page.locator(center + " .note").getByText(/서버 연결이 끊겼습니다/).waitFor();
         await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
         await page.keyboard.insertText("\x03echo late > \"$HOME/late\"\n");
         await page.locator(center + " .note").getByText(/입력을 보내지 않았습니다/).waitFor();
@@ -202,6 +202,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
     await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
+    // It stays listed until it is removed.
+    const remove = page.locator(center + " [data-action=stop]").getByText("제거",{exact:true});
+    await remove.waitFor();
+    await remove.click();
+    await page.locator("dialog").getByRole("button",{name:"제거",exact:true}).click();
     // Without its session nothing leads to the terminal, so it is listed.
     await page.locator(`.tree [data-key="s:${other.id}"]`).waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");

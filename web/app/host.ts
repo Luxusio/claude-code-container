@@ -1,7 +1,7 @@
 import { RequestError, type App, type Panel, type PanelEntry, type Scope } from "./contract";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
-import { loading as loadingPart } from "../ui/molecules/layout";
+import { loading as loadingPart } from "../ui/molecules/empty";
 import { notice } from "../ui/molecules/notice";
 import { explain } from "./errors";
 import { load as loadPart, page } from "./page";

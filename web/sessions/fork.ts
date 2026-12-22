@@ -7,8 +7,9 @@ import { aboutConversation, samePlace } from "./resume";
 import { startSession, undecided } from "./start";
 
 /** Why the conversation cannot be copied. Empty if it can. */
-export function forkBlocked({fork,refs}: Session) {
+export function forkBlocked({fork,refs,state}: Session) {
     if (fork === "unsupported") return runtimes[refs.runtime] + "에는 대화를 복사해 새 세션으로 여는 문서화된 명령이 없습니다.";
+    if (fork === "unknown" && state !== "running") return "이 세션의 CLI가 대화를 알려 주지 않아 복사할 대화를 알 수 없습니다.";
     if (fork === "unknown") return "CLI가 아직 대화를 알려 주지 않았습니다. 첫 메시지를 보낸 뒤 포크할 수 있습니다.";
     return "";
 }

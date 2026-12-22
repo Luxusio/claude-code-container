@@ -114,6 +114,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!content.isConnected) root.replaceChildren(content);
         const live = s.phase === "open" || s.phase === "running";
         setText(channel,!["claude","codex"].includes(s.runtime) ? nameOf(s.runtime) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
+            : s.phase === "unknown" ? "CCC는 이 세션의 상태를 확인할 수 없습니다. 메시지를 받을 수 없습니다."
             : !live ? "끝난 세션입니다. 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;

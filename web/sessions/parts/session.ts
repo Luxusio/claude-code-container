@@ -16,7 +16,7 @@ export const workWords = (work: Work): Child[] => [h("span",{},workText(work)),w
 function besides(s: ShownSession, tool?: string) {
     const {tone,mark,label} = sessionState(s);
     if (mark === "waiting" || mark === "ready") return h("small",{class:mark},label);
-    if (s.source === "external") return h("small",{},tone === "running" ? "외부 터미널" : "끝난 세션");
+    if (s.source === "external" && s.state !== "unknown") return h("small",{},s.state === "running" ? "외부 터미널" : "끝난 세션");
     return tone === "running" ? tool && h("small",{},tool) : h("small",{},label);
 }
 export interface RowOptions {

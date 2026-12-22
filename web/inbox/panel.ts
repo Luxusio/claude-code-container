@@ -1,13 +1,12 @@
 import "./panel.css";
 import type { App, Panel, PanelModule } from "../app/contract";
-import { explain } from "../app/errors";
+import { createReading } from "../app/reading";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { button, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { select, setOptions } from "../ui/atoms/select";
 import { h, type Child } from "../ui/element";
-import { empty, loading } from "../ui/molecules/layout";
-import { notice as failureNotice } from "../ui/molecules/notice";
+import { empty } from "../ui/molecules/empty";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "./parts/notice";
 
 interface Notice {
@@ -18,8 +17,7 @@ interface Notice {
 const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변을 먼저 입력하세요.";
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel => {
-    let visible = false, abort: AbortController | undefined, notices: Notice[] = [], loaded = false;
-    let projects = new Map<string,string>();
+    let notices: Notice[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = new Map<string,string>(), requests = new Map<string,{meaning: string; id: string}>(), sending = new Set<string>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
@@ -27,13 +25,29 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
     const show = select([{value:"attention",label:"확인 필요"},{value:"all",label:"전체"},...Object.entries(noticeKinds).map(([value,label]) => ({value,label}))],
         {value:"attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
     const project = select([everyProject],{label:"프로젝트",onchange:() => draw()});
-    const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), list = h("div",{class:"inbox-list"},loading());
+    const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list"});
     const all = button("모두 확인",() => act("",async () => {
         const ids = shown().filter(n => !n.read && !n.answerable).map(n => n.id);
         for (let i = 0; i < ids.length; i += 1000) await app.request("inboxRead",{ids:ids.slice(i,i + 1000)});
     }));
     all.hidden = true;
-    root.replaceChildren(h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),list));
+    root.replaceChildren(h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
+    const reading = createReading(app), found = reading.reader({of:() => "all",place:problem,events:["inbox.changed"],
+        async read(_all,signal) {
+            const [{notices},{projects}] = await Promise.all([app.request<{notices: Notice[]}>("inboxList",{},signal),
+                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+            return {notices,projects};
+        },
+        draw(now) {
+            if (!now) return;
+            notices = now.notices;
+            for (const id of drafts.keys()) if (!notices.some(n => n.id === id && n.answerable)) drafts.delete(id);
+            if (now.projects.length !== projects.size || now.projects.some(p => projects.get(p.id) !== p.name)) {
+                projects = new Map(now.projects.map(p => [p.id,p.name]));
+                setOptions(project,[everyProject,...now.projects.map(p => ({value:p.id,label:p.name}))]);
+            }
+            draw();
+        }});
 
     function shown() {
         const wanted = (n: Notice) => show.value === "all" || (show.value === "attention" ? n.attention || drafts.has(n.id) : n.kind === show.value);
@@ -43,9 +57,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         if (sending.has(id)) return false;
         sending.add(id);
         draw();
-        try { await run(); return true; }
-        catch (error) { app.failed(error,{check:read}); return false; }
-        finally { sending.delete(id); await read(); draw(); }
+        try {
+            await found.during(() => run().finally(() => sending.delete(id)));
+            return true;
+        } catch (error) {
+            app.failed(error,{check:found.refresh});
+            return false;
+        } finally { draw(); }
     }
     async function answer(n: Notice, choice?: string) {
         const text = drafts.get(n.id)?.trim() || undefined, meaning = JSON.stringify([n.revision,choice,text]);
@@ -103,7 +121,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         run() { touched = true; show.value = "all"; draw(); }}} : {});
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw() {
-        if (!loaded) return;
+        if (!found.value()) return;
         const rows = shown(), wanted: Node[] = [];
         for (const n of rows) {
             const key = JSON.stringify([n,sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
@@ -119,34 +137,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
     }
-    async function read() {
-        if (!visible) return;
-        abort?.abort();
-        const mine = abort = new AbortController();
-        try {
-            const [found,names] = await Promise.all([app.request<{notices: Notice[]}>("inboxList",{},mine.signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},mine.signal)]);
-            if (mine.signal.aborted) return;
-            notices = found.notices;
-            loaded = true;
-            for (const id of drafts.keys()) if (!notices.some(n => n.id === id && n.answerable)) drafts.delete(id);
-            if (names.projects.length !== projects.size || names.projects.some(p => projects.get(p.id) !== p.name)) {
-                projects = new Map(names.projects.map(p => [p.id,p.name]));
-                setOptions(project,[everyProject,...names.projects.map(p => ({value:p.id,label:p.name}))]);
-            }
-            draw();
-        } catch (error) {
-            if (mine.signal.aborted) return;
-            const shown = !loaded && explain(error);
-            if (shown) list.replaceChildren(failureNotice(shown,{again:read,check:read})); else app.failed(error,{again:read,check:read});
-        }
-    }
-    const unwatch = app.onEvents(["inbox.changed"],() => void read());
     // The saved preference decides only how the list starts. Without it the list starts as usual.
     app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
-    return {
-        setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else abort?.abort(); },
-        dirty: () => drafts.size > 0,
-        dispose() { visible = false; abort?.abort(); unwatch(); root.replaceChildren(); },
-    };
+    return reading.panel({dirty:() => drafts.size > 0,dispose() { root.replaceChildren(); }});
 };

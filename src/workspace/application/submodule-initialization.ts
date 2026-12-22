@@ -1,3 +1,4 @@
+import { withoutLogin } from "../domain/remote-address.js";
 import type { WorkspaceSubmoduleInitializationPorts } from "../ports/submodule-initialization.js";
 
 export function createWorkspaceSubmoduleInitialization(ports: WorkspaceSubmoduleInitializationPorts) {
@@ -19,7 +20,10 @@ export function createWorkspaceSubmoduleInitialization(ports: WorkspaceSubmodule
                 branch = current && current !== "HEAD" ? current : "";
             }
             const remoteUrl = ports.originUrl(repository.path);
-            const url = remoteUrl || repository.path;
+            // The address becomes part of a commit that others may receive.
+            const publicUrl = withoutLogin(remoteUrl);
+            if (publicUrl !== remoteUrl) ports.reportLoginLeftOut(repository.name);
+            const url = publicUrl || repository.path;
             ports.addSubmodule(root, repository.name, url, branch);
         }
 
