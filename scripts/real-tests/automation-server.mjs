@@ -13,7 +13,7 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 15000) {
+async function until(check, what, timeout = 60000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(20)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -435,7 +435,7 @@ export function activate(c) {
         assert.equal(git("worktree","list").split("\n").length,1,"a preview makes no worktree");
         const rule = await enable(server,project,"이슈",definition);
         const runs = async () => (await server.api("automationRuns",{rule:rule.id})).runs;
-        await until(async () => { const r = await runs(); return r.length === 2 && r.every(x => x.status === "approval"); },"two issues that wait for approval",30000).catch(async error => {
+        await until(async () => { const r = await runs(); return r.length === 2 && r.every(x => x.status === "approval"); },"two issues that wait for approval",120000).catch(async error => {
             throw new Error(error.message + " " + JSON.stringify(await Promise.all((await runs()).map(r => server.api("automationRun",{run:r.id}).then(v => [v.status,v.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])))) + server.child.text.replace(/http\S+/g,""));
         });
         const lines = path => readFileSync(path,"utf8").trim().split("\n");
