@@ -43,7 +43,7 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
   sheets name what follows. A plain `git cherry-pick --continue` leaves out the first commit of the list, applied or not,
   so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own note in
-  `.git/sequencer/ccc-settled` names, by author and time, or by the same change. If it is not, the panel applies it before the others.
+  `.git/sequencer/ccc-settled` names, or by the same author, time and change. If it is not, the panel applies it before the others.
   If the traces do not settle it (`unsure`), for example after a commit in a terminal, the panel says so. Continue then
   applies that commit, skip leaves it out, and the text names the command for the terminal.
   A series with options such as `-x` is not repeated here. The text names the commands. Signing and `--no-edit` are repeated.
@@ -66,7 +66,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Single lines are applied with a patch made here from the bytes of the current diff. The diff is identified by the
   object IDs of both sides. Binary files, links, submodules and renames are staged as a whole.
 - A push names the commit it expects on the remote. After a broken connection the remote is read. If it cannot be read,
-  the answer is `unconfirmed` and nothing is sent again.
+  the answer is `unconfirmed` and nothing is sent again. Also after a refusal the panel calls the remote unchanged only
+  if the remote itself just said so.
 - Merge, rebase and conflicts are always read from the repository. No copy is kept in the server or the page.
 - Index work waits per folder. Work on branches and worktrees takes `withRepositoryLock`, which `src/repository` uses
   too. Git's own locks and expected values protect against programs outside CCC. A fetch or push waits only for others
@@ -84,8 +85,9 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit
   is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
   reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
-  places, nobody knows what would be lost, and the copy stays. It also stays while the repository or another copy reads
-  objects from it (`objects/info/alternates`). An ignored clone also names what only its tags or its
+  places, nobody knows what would be lost, and the copy stays (`not-readable`). It also stays while the repository or
+  another copy reads objects from it (`objects/info/alternates`), or a folder is a worktree of a repository in it
+  (`used-elsewhere`, with the folders). An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds

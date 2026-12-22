@@ -16,7 +16,8 @@ interface Overview { folders: Folder[]; repositories: Repository[]; others: Othe
 interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
 interface Facts {
-    path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number; submoduleWork: string[]; nested: string[];
+    path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number;
+    submoduleWork: string[]; users: string[]; unreadable: string[]; nested: string[];
     files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
     objections: {code: string}[];
 }
@@ -58,6 +59,8 @@ register("repository",{...taken,...withTraces({
     dirty:"커밋하지 않은 변경이 있습니다.",
     unpushed:"다른 곳에 없는 커밋이 있습니다. 먼저 Push하거나 로컬에서 합치세요.",
     "submodule-work":"서브모듈에 다른 곳에 없는 작업이 있습니다.",
+    "used-elsewhere":"다른 폴더가 이 사본 안의 저장소를 사용합니다. 정리하면 그 폴더를 Git으로 쓸 수 없습니다.",
+    "not-readable":"Git이 읽지 못하는 저장소가 안에 있어 무엇이 사라지는지 알 수 없습니다. 정리하지 않습니다.",
     locked:"Git에서 잠근 작업 사본입니다. 그 폴더에서 git worktree unlock을 실행한 뒤 다시 시도하세요.",
     operation:"진행 중인 Git 작업을 먼저 끝내거나 중단하세요.",
     unfinished:"아직 준비 중인 작업 사본입니다. 끝난 뒤 다시 시도하세요. 계속 이 상태면 이어서 준비를 누르세요.",
@@ -338,12 +341,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
 
     /** All reasons at once, each with what it is about. */
-    function refused({objections,commits,unpushed,files,submoduleWork,nested,release}: Facts, folder?: Folder) {
+    function refused({objections,commits,unpushed,files,submoduleWork,users,unreadable,nested,release}: Facts, folder?: Folder) {
         const lines = objections.map(({code}) => explain(new RequestError(code,"",undefined,{action:"repositoryClean"}))!.text);
         const subjects = commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ");
         if (commits.length) lines.push("커밋: " + subjects + (unpushed > 5 ? " 외 " + (unpushed - 5) + "개" : ""));
         if (files.length) lines.push("파일: " + some(files));
         if (submoduleWork.length) lines.push("서브모듈: " + submoduleWork.join(", "));
+        if (users.length) lines.push("사용하는 폴더: " + some(users));
+        if (unreadable.length) lines.push("읽지 못하는 저장소: " + some(unreadable));
         if (nested.length) lines.push("안에 있는 폴더: " + some(nested));
         if (release) lines.push(release);
         const inGit = folder && objections.some(({code}) => ["dirty","unpushed","operation"].includes(code));

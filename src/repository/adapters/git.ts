@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type View } from "./safe-git.js";
+import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
@@ -22,6 +22,9 @@ function remoteFailure(err: string) {
     if (/host key verification failed/i.test(err)) return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
 }
+
+/** Undefined only if Git says with exit code 1 that there is no such thing. With any other code it could not look, which proves nothing. */
+const found = (result: Result) => result.code === 1 ? undefined : output(result).trim();
 
 const within = <T>(path: string, work: (view: View) => Promise<T>) => view(linked(path),path,work);
 
@@ -139,9 +142,10 @@ function modules(root: string): string[] {
         return existsSync(join(place,"HEAD")) && existsSync(join(place,"objects")) ? [place,...modules(join(place,"modules"))] : modules(place);
     });
 }
-/** `work` has to be saved first. `lost` are commits that the user can agree to lose, and nobody knows what is in `unreadable`. */
-interface Holdings { work: string[]; ignored: string[]; lost: string[]; unreadable: string[] }
-const nothing = (): Holdings => ({work:[],ignored:[],lost:[],unreadable:[]});
+/** `work` has to be saved first. `users` are folders that stay and would break without this one. `lost` are commits that
+ *  the user can agree to lose, and nobody knows what is in `unreadable`. */
+interface Holdings { work: string[]; users: string[]; ignored: string[]; lost: string[]; unreadable: string[] }
+const nothing = (): Holdings => ({work:[],users:[],ignored:[],lost:[],unreadable:[]});
 function include(all: Holdings, more: Holdings) {
     for (const key of Object.keys(all) as (keyof Holdings)[]) all[key].push(...more[key]);
 }
@@ -174,17 +178,17 @@ function sources(objects: string, found = new Set<string>()) {
 }
 /** Repositories that stay but read objects from a folder that goes. They would break, and what they seem to have is not theirs. */
 function borrowers(stays: string[], removed: string[]): Holdings {
-    const found = nothing(), going = removed.map(path => real(path) ?? path);
+    const all = nothing(), going = removed.map(path => real(path) ?? path);
     for (const store of stays.flatMap(place => [place,...modules(join(place,"modules"))])) try {
         const used = [...sources(join(store,"objects"))].some(source => going.some(folder => below(folder,source) !== undefined));
-        if (used) found.work.push(store + " (uses objects of this copy)");
-    } catch { found.unreadable.push(store); }
-    return found;
+        if (used) all.users.push(store);
+    } catch { all.unreadable.push(store); }
+    return all;
 }
 /** What a repository that disappears as a whole holds. */
 async function heldBy(git: View, name: string, stays: string[]): Promise<Holdings> {
     const used = await users(git);
-    if (used.length) return {...nothing(),work:used.map(path => name + " (worktree: " + path + ")")};
+    if (used.length) return {...nothing(),users:used};
     return {...nothing(),lost:(await lostWith(git,stays)).map(commit => name + ": " + commit)};
 }
 /** Submodules of a worktree keep their commits in a directory that disappears with it, also after `git submodule deinit`. */
@@ -342,20 +346,21 @@ export const nativeGit: Git = {
             const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
             const places = [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
             // A branch without a commit has no HEAD, but its folder can still hold files.
-            const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
+            const started = found(await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])) !== undefined;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
             const rows = await entries(git), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
             const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
             include(held,work);
             const ignored = [...await ignoredIn(git),...held.ignored];
-            const nested: string[] = [], lost = [...held.lost], unreadable = [...held.unreadable];
+            const nested: string[] = [], users = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
                 const found = await workIn(folder,relative(path,folder),[],true);
                 nested.push(...found.work);
+                users.push(...found.users);
                 lost.push(...found.lost);
                 unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,lost,unreadable,hidden:await hiddenEdits(git,path,rows),nested};
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git,path,rows),nested};
         });
     },
     registeredWork,
@@ -377,10 +382,10 @@ export const nativeGit: Git = {
     },
     async origin(common) {
         const url = await query(common,["config","--get","remote.origin.url"]);
-        const head = await query(common,["symbolic-ref","--quiet","refs/remotes/origin/HEAD"]);
+        const head = found(await query(common,["symbolic-ref","--quiet","refs/remotes/origin/HEAD"]));
         // The branch may be gone from the remote while its name is still noted here.
-        const present = head.code === 0 && (await query(common,["rev-parse","--verify","--quiet",head.out.trim() + "^{commit}"])).code === 0;
-        return {url:url.code === 0 ? url.out.trim() : undefined,defaultBranch:present ? head.out.trim().replace(/^refs\/remotes\/origin\//,"") : undefined};
+        const present = head !== undefined && found(await query(common,["rev-parse","--verify","--quiet",head + "^{commit}"])) !== undefined;
+        return {url:found(url),defaultBranch:present ? head.replace(/^refs\/remotes\/origin\//,"") : undefined};
     },
     async refresh(common, url) {
         await view({directory:common,common},undefined,async ({run}) => {
@@ -411,7 +416,7 @@ export const nativeGit: Git = {
         }
         return found;
     },
-    ancestor:async (common, older, newer) => (await query(common,["merge-base","--is-ancestor",older,newer])).code === 0,
+    ancestor:async (common, older, newer) => found(await query(common,["merge-base","--is-ancestor",older,newer])) !== undefined,
     async worktrees(common) {
         return listed(await inside(common,["worktree","list","--porcelain"]));
     },
