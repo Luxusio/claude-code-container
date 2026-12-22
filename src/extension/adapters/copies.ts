@@ -37,6 +37,16 @@ async function readTree(root: string, skip: (path: string, directory: boolean) =
     return files;
 }
 
+/** The system refused to read a file. Any other exception is an error in this code. */
+const isSystem = (error: unknown): error is NodeJS.ErrnoException => typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string";
+const isAbsent = (error: unknown) => isSystem(error) && ["ENOENT","ENOTDIR"].includes(error.code!);
+/** Only reading a source can fail like this. The same error in the folder of CCC is one of CCC. */
+function unreadable(root: string, error: unknown): unknown {
+    if (!isSystem(error)) return error;
+    const inside = error.path?.startsWith(root + sep) ? ": " + relative(root,error.path).split(sep).join("/") : "";
+    return new ExtensionError("folder-unreadable",
+        "확장 폴더를 읽지 못했습니다 (" + error.code + ")" + inside + ". 폴더와 권한을 확인한 뒤 다시 시도하세요.");
+}
 /** What a source offers for a copy, and which private files were left out. */
 export interface Content { files: SourceFile[]; omitted: string[] }
 /** A folder the user connected. Version control data, command links of packages and private files are not part of it. */
@@ -47,7 +57,10 @@ export async function readFolder(path: string): Promise<Content & {path: string}
         root = await realpath(path);
         // Checked first, so a wrong choice such as the home folder is never read.
         if (!lstatSync(join(root,manifestFile)).isFile()) throw new Error();
-    } catch { throw new ExtensionError("folder-invalid","이 폴더에 " + manifestFile + " 파일이 없습니다. 확장 폴더를 선택하세요."); }
+    } catch (error) {
+        if (isSystem(error) && !isAbsent(error)) throw unreadable(root ?? path,error);
+        throw new ExtensionError("folder-invalid","이 폴더에 " + manifestFile + " 파일이 없습니다. 확장 폴더를 선택하세요.");
+    }
     const named: string[] = [];
     const all = await readTree(root,(p,directory) => {
         if (/(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)$/.test(p)) return true;
@@ -55,7 +68,7 @@ export async function readFolder(path: string): Promise<Content & {path: string}
         const hidden = directory ? isPrivateFolder(p) : isPrivatePath(p);
         if (hidden) named.push(directory ? p + "/" : p);
         return hidden;
-    });
+    }).catch((error: unknown) => { throw unreadable(root,error); });
     const {files,omitted} = withoutPrivate(all);
     return {path:root,files,omitted:[...named,...omitted].sort()};
 }
@@ -90,7 +103,11 @@ export const copies: Copies & {directory: typeof folder; verify(extension: strin
     },
     async verify(extension,revision) {
         let files;
-        try { files = await readTree(folder(extension,revision),() => false); } catch { /* reported below */ }
+        try { files = await readTree(folder(extension,revision),() => false); }
+        catch (error) {
+            // A copy that cannot be read is not known to differ. A link or a missing file in it is a difference.
+            if (!(error instanceof ExtensionError) && !isAbsent(error)) throw error;
+        }
         if (!files || revisionOf(files) !== revision)
             throw new ExtensionError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. 확장이 자기 코드 폴더에 파일을 썼을 수도 있습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
         return files;

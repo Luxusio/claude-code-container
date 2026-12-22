@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copies } from "../extension/adapters/copies.js";
+import { readRepository } from "../extension/adapters/git-source.js";
 import { extensionHost } from "../extension/adapters/host.js";
 import { defaultLimits } from "../extension/adapters/process.js";
 import { extendedCommand } from "../extension/composition/session-command.js";
@@ -377,6 +378,7 @@ it("files written by relative path stay apart from the copy, across a crash, a r
 function rawHost(script: string, events: Partial<Parameters<typeof extensionHost>[0]["events"]> = {}) {
     const quiet = {contributions:vi.fn(),problem:vi.fn(),gaveUp:vi.fn(),idle:vi.fn(),...events};
     const host = extensionHost({directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],prepare:async () => undefined,admit:items => items,
+        failure:error => error as {code: string; message: string},report:vi.fn(),
         call:async () => null,events:quiet,limits:{...defaultLimits,grace:200},
         launcher:{command:process.execPath,args:["-e",`const pipe = new (require("node:net").Socket)({fd:3}); pipe.on("error",() => {}); pipe.on("close",() => process.exit()); pipe.resume();
             const line = (t,ids) => JSON.stringify({t,contributions:ids.map(id => ({kind:"queries",id,data:{},methods:["run"]}))}) + "\\n"; ${script}`]}});
@@ -606,4 +608,89 @@ it("reports a full disk and an error in CCC under their own names, and only fail
 
     writeExtension(folder,"export function activate() { throw new Error('mine'); }",{version:"3.0.0"});
     expect(await s.call("extensionReload",{extension:id})).toMatchObject({status:502,kind:"outside",message:expect.stringContaining("mine")});
+});
+
+/** Runs, but its folder is not followed, so only a request reads it. */
+async function connected(s: Server, folder: string) {
+    await s.connect(writeExtension(folder,code("")));
+    const active = (await s.find("test.one")).active!;
+    expect(await s.call("extensionRestore",{extension:"test.one",revision:active})).toMatchObject({status:200});
+    return {active};
+}
+it("takes a closed folder of CCC for no failure of the extension, and a closed folder of the extension for one, both without a path", async () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    cleanup.push(() => vi.restoreAllMocks());
+    const s = server(), folder = join(home,"one"), id = "test.one", {active} = await connected(s,folder);
+    const all = join(home,".ccc/server/extensions/copies"), change = (version: string) => writeExtension(folder,code("",version),{version});
+    const reload = () => s.call("extensionReload",{extension:id});
+    for (const [closed,version] of [[all,"2.0.0"],[join(all,id),"3.0.0"]]) {
+        change(version);
+        chmodSync(closed,0o500);
+        try {
+            const answer = await reload();
+            expect(answer).toMatchObject({status:502,code:"disk",kind:"outside"});
+            const {problem} = await s.find(id);
+            expect(problem).toMatchObject({code:"disk",message:expect.stringContaining("권한")});
+            expect(JSON.stringify([answer,problem])).not.toContain(home);
+        } finally { chmodSync(closed,0o700); }
+    }
+    // Any other error of the file system in the folder of CCC is a defect with a number.
+    const lost = Object.assign(new Error("ENOENT: no such file, rename '" + home + "/x'"),{code:"ENOENT",syscall:"rename",path:home + "/x"});
+    const save = vi.spyOn(copies,"save").mockRejectedValue(lost);
+    change("4.0.0");
+    expect(await reload()).toMatchObject({status:500,code:"internal",kind:"defect",incident:expect.any(String)});
+    expect((await s.find(id)).problem).toMatchObject({code:"internal"});
+    save.mockRestore();
+
+    // The same error while the folder of the extension is read.
+    const part = join(folder,"lib");
+    mkdirSync(part);
+    chmodSync(part,0);
+    try {
+        const answer = await reload();
+        expect(answer).toMatchObject({status:400,code:"folder-unreadable",message:expect.stringMatching(/\(EACCES\): lib\./)});
+        expect(answer.message).not.toContain(home);
+        expect((await s.find(id)).problem).toMatchObject({code:"folder-unreadable",message:answer.message});
+    } finally { chmodSync(part,0o700); }
+    expect((await s.find(id)).versions.some(v => v.revision === active)).toBe(true);
+});
+
+it("does not call a copy changed that it cannot read, and blames no extension for a start that CCC could not prepare", async () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    cleanup.push(() => vi.restoreAllMocks());
+    const s = server(), id = "test.one", {active} = await connected(s,join(home,"one")), copy = copies.directory(id,active);
+    await s.call("extensionEnable",{extension:id,enabled:false});
+    chmodSync(copy,0);
+    try { expect(await s.call("extensionEnable",{extension:id,enabled:true})).toMatchObject({status:502,code:"disk"}); }
+    finally { chmodSync(copy,0o700); }
+    rmSync(join(copy,"main.mjs"));
+    expect(await s.call("extensionEnable",{extension:id,enabled:true})).toMatchObject({code:"integrity"});
+});
+
+it("tells a program that the system could not begin from one that crashed, also for a use and an event", async () => {
+    const cause = Object.assign(new Error("EMFILE: too many open files, open '/home/me/x'"),{code:"EMFILE",syscall:"open"}), report = vi.fn();
+    const problem = vi.fn(), base = {directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],
+        admit:(items: never[]) => items,call:async () => null,limits:defaultLimits,failure:() => ({code:"internal",message:"CCC"}),report,
+        events:{contributions:vi.fn(),problem,gaveUp:vi.fn(),idle:vi.fn()}};
+    const missing = extensionHost({...base,prepare:async () => undefined,launcher:{command:join(home,"none"),args:[]}} as never);
+    await expect(missing.start()).rejects.toMatchObject({code:"ENOENT",syscall:expect.stringContaining("spawn")});
+    const host = extensionHost({...base,prepare:async () => { throw cause; }} as never);
+    cleanup.push(() => host.stop());
+    await expect(host.invoke({kind:"queries",id:"a",method:"run",args:[],write:true})).rejects.toBe(cause);
+    // Its caller tells about it.
+    expect(report).not.toHaveBeenCalled();
+    host.deliver("l",{});
+    await until(() => report.mock.calls.length,"report");
+    expect(report).toHaveBeenCalledExactlyOnceWith(cause);
+    expect(JSON.stringify(problem.mock.calls)).not.toMatch(/EMFILE|home/);
+});
+
+it("does not say that Git is missing when only the temporary folder of CCC is", async () => {
+    const bin = join(home,"git-bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin,"git"),"#!/bin/sh\n/bin/rm -rf \"$PWD\"\n",{mode:0o700});
+    vi.stubEnv("PATH",bin);
+    await expect(readRepository("https://git.example/x.git")).rejects.toMatchObject({code:"ENOENT"});
+    rmSync(join(bin,"git"));
+    await expect(readRepository("https://git.example/x.git")).rejects.toMatchObject({code:"git-missing"});
 });

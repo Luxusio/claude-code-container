@@ -160,7 +160,8 @@ export function extensionProcess(options: ProcessOptions) {
     const streamsClosed = new Promise<void>(done => { child.on("close",() => done()); });
     const drained = Promise.race([streamsClosed,exited.then(() => new Promise<void>(done => { setTimeout(done,500).unref(); }))]);
 
-    function finish(exit: string) {
+    /** `unstarted`: the system could not begin the process, which is no failure of the extension. */
+    function finish(exit: string, unstarted?: Error) {
         if (closed) return;
         closed = true;
         clearInterval(life); clearTimeout(activation);
@@ -168,7 +169,7 @@ export function extensionProcess(options: ProcessOptions) {
         signal();
         const why = reason ?? {code:"crashed",message:"프로세스가 예기치 않게 끝났습니다" + exit + "."};
         const error = new ExtensionError(why.code,why.message);
-        failed(error);
+        failed(unstarted ?? error);
         for (const call of pending.values()) { clearTimeout(call.late); call.reject(error); }
         pending.clear();
         emitters.clear();
@@ -176,7 +177,7 @@ export function extensionProcess(options: ProcessOptions) {
         gone();
         if (!stopping) options.exited(why);
     }
-    child.on("error",error => finish(" (" + error.message + ")"));
+    child.on("error",error => finish(" (" + error.message + ")",child.pid === undefined ? error : undefined));
     child.on("exit",(code,sent) => finish(" (" + (sent ?? "종료 코드 " + code) + ")"));
     send({t:"start",directory:options.directory,main:options.main,id:options.id,version:options.version,settings:options.settings});
 
