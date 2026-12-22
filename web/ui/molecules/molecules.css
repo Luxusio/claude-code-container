@@ -17,16 +17,7 @@
 .ui-toast:has(>.ui-notice){padding:0;border:0;position:relative}.ui-toast>.ui-notice{padding-right:40px}.ui-toast>.ui-notice+.ui-button{position:absolute;top:6px;right:6px}
 .ui-toast>.ui-notice:is(.state,.outside,.unsure){background:linear-gradient(var(--yellow-soft),var(--yellow-soft)),var(--bg-raised)}
 .ui-count{padding:0 6px;border-radius:var(--radius-small);background:var(--chip);font-size:var(--size-small)}
-.ui-row{display:flex;align-items:center;gap:6px;min-width:0}
-.ui-row-main{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:32px;padding:4px 8px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
-:is(button,a).ui-row-main{cursor:pointer;text-decoration:none}:is(button,a).ui-row-main:hover{background:var(--hover)}.ui-row-main[aria-current]{background:var(--active)}
-.ui-row-main[aria-expanded]:before{content:"";flex:none;width:5px;height:5px;margin:0 3px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:-45deg}
-.ui-row-main[aria-expanded=true]:before{rotate:45deg}
-.ui-row-text{flex:1;display:flex;align-items:baseline;gap:10px;min-width:0}.ui-row-text>:first-child{flex:0 1 auto}.ui-row-text>.ui-quiet{margin-left:auto;flex:0 1 auto}
-.ui-row.stacked .ui-row-text{flex-direction:column;align-items:stretch;gap:1px}.ui-row.stacked .ui-quiet{margin:0;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
 .ui-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.ui-effects{padding:10px 13px;border:1px solid var(--border-strong);border-radius:var(--radius-card)}.ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
-.ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}
 .ui-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 16px;color:var(--muted)}.ui-empty p{margin:0}.ui-empty strong{color:var(--text)}
 .ui-spinner{width:16px;height:16px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:ui-turn .8s linear infinite}
 .ui-section{padding:14px;margin:12px 0;border:1px solid var(--border);border-radius:var(--radius-card)}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}

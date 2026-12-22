@@ -131,7 +131,7 @@ it("the first view takes the parts it shows, not the lists of all parts", () => 
     expect(first).toContain("ui/atoms/button.ts");
     // A list of parts brings every part along. The others wait until something needs them.
     const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/molecules/menu.ts","ui/molecules/tabs.ts",
-        "app/attention.ts","app/messages.ts","sessions/parts/work.ts"];
+        "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","sessions/parts/work.css"];
     expect(later.filter(file => !all.has(file))).toEqual([]);
     expect(later.filter(file => first.has(file))).toEqual([]);
 });

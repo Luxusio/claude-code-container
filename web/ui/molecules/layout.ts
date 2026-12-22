@@ -1,5 +1,6 @@
 import { dot, type Tone } from "../atoms/badge";
 import { h, newId, type Child } from "../element";
+import "./layout.css";
 
 /** One entry of a list. With `open` the whole line is a button, with `href` a link to a page outside of CCC, which opens in a new tab.
  *  An address that is no web page is not linked. Other actions stand behind it, never inside it.

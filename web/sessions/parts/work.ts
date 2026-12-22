@@ -1,3 +1,4 @@
+import "./work.css";
 import { helperWords } from "../../../src/agent/domain/index.js";
 import { badge, button, h, time } from "../../ui";
 import { stateDot, toolMark, workWords } from "./session";
