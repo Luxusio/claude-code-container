@@ -37,7 +37,7 @@ export async function agentCli(args: string[], entry: string) {
         const response = await fetch("http://127.0.0.1:" + data.port + "/" + path, {method: "POST", redirect: "error",
             headers: {Authorization: "Bearer " + key, "Content-Type": "application/json"}, body: JSON.stringify(params),
             signal: stream ? undefined : AbortSignal.timeout(5000)});
-        if (!response.ok) throw new Error("Agent request refused. Check the session, capacity and command.");
+        if (!response.ok) throw new Error(await response.text() || "Agent request refused. Check the session, capacity and command.");
         return response;
     }
     if (action === "open" && (target === "claude" || target === "codex")) {

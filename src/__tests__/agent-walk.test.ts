@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import { answerTo, lifetime } from "../agent/domain/message.js";
-import { within, type CreatePermission } from "../agent/domain/permission.js";
+import { covered, within, type CreatePermission } from "../agent/domain/permission.js";
 import { active, AgentError, working, type Notice, type Provider } from "../agent/domain/session.js";
 import type { Finish, TerminalRequest } from "../agent/ports/host.js";
 import { one, planned, walk, type World } from "./helpers/walk.js";
@@ -86,6 +86,17 @@ function world(): World {
     let count = 0, room = 0;
     let asked: {parent?: string; mode: "job" | "terminal"; request: string; own: boolean} | undefined;
 
+    const permission = (id: string) => host.registry.list().find(s => s.id === id)!.create!;
+    /** Runs a change of links or permissions. True if CCC said that it is done, so a crash must not undo it. */
+    function certain(change: () => unknown) {
+        try { change(); }
+        catch (error) {
+            if (error instanceof AgentError && ["unavailable","not-saved"].includes(error.code)) return false;
+            throw error;
+        }
+        expect(saved()!.sessions,"a confirmed link or permission is stored").toEqual(host.registry.saved());
+        return true;
+    }
     function take(id: string, message: string) {
         expect(taken.has(message),"a message that was read is not delivered again").toBe(false);
         taken.set(message,{certain:!full});
@@ -159,11 +170,22 @@ function world(): World {
         draw => {
             const id = one(draw,ids());
             const create = {enabled:draw(2) === 1,depth:draw(4),children:draw(9),runtimes:providers,environments:environments.slice(draw(2))};
-            return id ? ["permit " + short(id) + " " + JSON.stringify(create),() => host.registry.permit(id,create)] : undefined;
+            return id ? ["permit " + short(id) + " " + JSON.stringify(create),() => {
+                const before = permission(id);
+                if (certain(() => host.registry.permit(id,create))) return;
+                expect(covered(permission(id),create),"what the user takes back is gone at once").toBe(true);
+                expect(covered(permission(id),before),"nothing more is allowed that could not be stored").toBe(true);
+            }] : undefined;
         },
         draw => {
             const a = one(draw,ids()), b = one(draw,ids()), on = draw(4) > 0;
-            return a && b ? [(on ? "link " : "unlink ") + short(a) + " " + short(b),() => host.registry.link(a,b,on)] : undefined;
+            return a && b ? [(on ? "link " : "unlink ") + short(a) + " " + short(b),() => {
+                const before = host.registry.connected(a,b), stored = certain(() => host.registry.link(a,b,on));
+                expect(host.registry.connected(a,b),"a link is there if it was stored, and gone at once").toBe(on && (stored || before));
+                if (on) return;
+                const waiting = host.registry.messages().filter(m => m.state === "queued" && [a,b].includes(m.from) && [a,b].includes(m.to));
+                expect(waiting,"no message waits behind a removed link").toEqual([]);
+            }] : undefined;
         },
         draw => {
             // Some senders use an ID that means something to CCC, such as that of their own question.

@@ -557,3 +557,32 @@ it("does not forget the parent of a new child, nor its limits", async () => {
     expect(registry.list().find(s => s.id === child)).toMatchObject({parent,create:{enabled:false}});
     expect(registry.list().some(s => s.id === parent)).toBe(true);
 });
+
+it("takes a link or a permission back at once, says when that is not stored, and gives nothing that it cannot store", () => {
+    let stored = true;
+    const {registry} = setup({changed:() => stored});
+    const a = registry.open("claude",undefined,"local"), b = registry.open("codex",a,"local"), c = registry.open("codex",undefined,"local");
+    const of = (id: string) => registry.list().find(s => s.id === id)!.create!, wide = of(a);
+    registry.link(a,c,true);
+    registry.send(a,c,"x","m1");
+    stored = false;
+    for (const other of [b,c]) {
+        expect(() => registry.link(a,other,false)).toThrow(code("not-saved"));
+        expect(registry.connected(a,other)).toBe(false);
+        expect(() => registry.link(a,other,true)).toThrow(code("unavailable"));
+        expect(registry.connected(a,other)).toBe(false);
+    }
+    expect(registry.messages()).toMatchObject([{id:"m1",state:"undeliverable",reason:"unlinked"}]);
+
+    expect(() => registry.permit(a,{...wide,children:8})).toThrow(code("unavailable"));
+    expect(of(a)).toEqual(wide);
+    // Only the part that takes something back applies, also for the sessions below.
+    expect(() => registry.permit(a,{...wide,children:8,runtimes:["codex"]})).toThrow(code("not-saved"));
+    expect(of(a)).toEqual({...wide,runtimes:["codex"]});
+    expect(of(b).runtimes).toEqual(["codex"]);
+    stored = true;
+    registry.link(a,b,true);
+    expect(registry.connected(a,b)).toBe(true);
+    expect(registry.permit(a,{...wide,children:8})).toBe(false);
+    expect(of(a).children).toBe(8);
+});
