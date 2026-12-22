@@ -761,8 +761,8 @@ it.each([["ended",{session:"over"}],["cancelled",{state:"dismissed"}],["failed",
     expect(w.open).not.toHaveBeenCalled();
     expect(w.prepare).not.toHaveBeenCalled();
 });
-it("still starts what the user queued under the old key when only an automation gave the new one up", async () => {
-    const w = leftover({},{state:"dismissed",withdrawn:true,origin:"auto"});
+it.each([{state:"dismissed",withdrawn:true},{state:"left"}] as const)("still starts what the user queued under the old key when only an automation gave the new one up: %o", async present => {
+    const w = leftover({},{origin:"auto",...present});
     await w.starter.pump();
     await w.settled();
     expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",state:"started",origin:"manual"}]);
@@ -786,6 +786,16 @@ it.each(["dismissed","failed","left"] as const)("continues in the folder of a mo
     expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-9",state:"started",checkouts:worked.checkouts});
     expect(w.state.records).toHaveLength(1);
     expect(w.prepare).not.toHaveBeenCalled();
+});
+it("continues in the later folder when an issue was worked on under both keys", async () => {
+    const w = twice({session:"over"},{key:"XY-9",state:"failed"}), later = [{...worked.checkouts![0],checkout:"app-9"}];
+    Object.assign(w.state.records[0],worked);
+    Object.assign(w.state.records[1],worked,{checkouts:later});
+    w.state.connected.add("app-9");
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"two",key:"XY-9",state:"started",checkouts:later});
+    expect(w.state.records).toHaveLength(1);
 });
 /** The first record runs under the old key. The other one has the new key, and its connection leads to the same service by now. */
 function joined(present: Partial<IssueRecord>) {

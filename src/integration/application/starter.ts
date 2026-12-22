@@ -100,8 +100,9 @@ export function createStarter(ports: StartPorts) {
         if (works(present)) return false;
         if (works(record)) return true;
         // A wait that is left over does not start again what ended or what the user cancelled. An automation that gave up decided nothing for others.
-        if (record.state === "waiting") return !!present.withdrawn;
-        return record.state === "started" && present.state !== "started" && present.state !== "waiting";
+        if (record.state === "waiting") return !!present.withdrawn || present.state === "left";
+        // Folders under the present key hold later work than what ended under the old one.
+        return record.state === "started" && !present.checkouts && present.state !== "started" && present.state !== "waiting";
     }
     /** Two records of one issue become one. Both keep being found by all their keys, and what the user asked for stays his.
      *  Folders go along to one that has none and is not started. */
