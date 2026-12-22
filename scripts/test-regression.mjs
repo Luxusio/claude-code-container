@@ -91,6 +91,7 @@ function run(name, command) {
 }
 
 const problems = [];
+const skipped = [];
 const total = { passed: 0, failed: 0, skipped: 0 };
 const firstLine = text => (text ?? "").split("\n")[0].slice(0, 300);
 
@@ -108,7 +109,9 @@ function readReport(name, partFiles, outcome) {
         const failed = result.assertionResults.filter(test => test.status === "failed");
         total.passed += result.assertionResults.filter(test => test.status === "passed").length;
         total.failed += failed.length;
-        total.skipped += result.assertionResults.filter(test => !["passed", "failed"].includes(test.status)).length;
+        const left = result.assertionResults.filter(test => !["passed", "failed"].includes(test.status));
+        total.skipped += left.length;
+        if (left.length > 0) skipped.push(`${file}: ${left.length} of ${result.assertionResults.length}`, ...left.map(test => `    ${test.fullName}`));
         for (const test of failed) problems.push(`${file}\n    ${test.fullName}\n    ${firstLine(test.failureMessages[0])}`);
         if (failed.length === 0 && result.status === "failed") problems.push(`${file}\n    ${firstLine(result.message)}`);
         if (result.status === "failed") found++;
@@ -151,5 +154,6 @@ const summary = [
     ...problems,
 ].join("\n");
 writeFileSync(join(results, "summary.txt"), summary + "\n");
+writeFileSync(join(results, "skipped.txt"), skipped.join("\n") + "\n");
 console.log(`\n${summary}`);
 process.exitCode = interrupted || problems.length > 0 ? 1 : 0;

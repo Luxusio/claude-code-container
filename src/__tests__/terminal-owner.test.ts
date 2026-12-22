@@ -2,13 +2,13 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
-import { preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
+import { lockFile, preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { recovered, type SessionRecord } from "../terminal/domain/session.js";
@@ -345,7 +345,8 @@ local("hands over the journal while an owner is still ending its shells", async 
     await until(client,id,"ready\r\n");
     const first = ownerPid(home)!;
     process.kill(first,"SIGTERM");
-    await new Promise(next => setTimeout(next,60));
+    // It keeps this lock from the moment it starts to end until its shells have ended.
+    await vi.waitFor(() => expect(existsSync(lockFile(join(home,".ccc/server/pty")))).toBe(true),{interval:5});
     const next = await start(connect());
     expect(ownerPid(home)).not.toBe(first);
     expect(await gone(first)).toBe(true);

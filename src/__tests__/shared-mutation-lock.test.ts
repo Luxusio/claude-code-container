@@ -1710,9 +1710,9 @@ describe("device-lab shared mutation lock", () => {
         }
     });
 
-    it("keeps budgeted host locks out of an occupied async identity queue and preserves the live owner", async () => {
+    it("keeps budgeted host locks out of an occupied async identity queue and preserves the live owner", async context => {
         const identity = readDeviceRuntimeProcessIdentity(process.pid);
-        if (!identity) return;
+        if (!identity) return context.skip("This computer does not tell when a process started.");
         let release!: () => void;
         let occupied!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
