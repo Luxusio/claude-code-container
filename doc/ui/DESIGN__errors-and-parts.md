@@ -72,16 +72,14 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `accountList`, `accountUsage`, `accountPreview`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `environmentList`, `-Ready`, `-State`, `-Operation`, `-Review`, `-Left`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
 | Area | Buttons | Dialogs, forms | Inputs, selects, fields | Failure as text | Colors | `disabled` | Own table of codes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| accounts | 18 | 1 | 6 | 4 | 6 | 1 | `codes`, 10 entries |
 | app | 41 | 4 | 5 | 9 | 67 | 8 | no; `dialogs.ts` and `explain` in `messages.ts` go last |
 | automation | 36 | 6 | 8 | 4 | 29 | 2 | no |
-| environments | 12 | 0 | 1 | 2 | 11 | 3 | `problems` and `engines` in `words.ts`, also used by sessions |
 | extensions | 13 | 4 | 8 | 13 | 15 | 14 | no |
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
@@ -96,11 +94,11 @@ Parts of domains worth having. Each exists several times today.
 | --- | --- | --- | --- |
 | session state and row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | the same phase is "실행 중", "열려 있음" or "상태 미확인", "결과 미확인"; four sets of tones |
 | tool name and mark | sessions | `runtimes` in `app/labels.ts`, `graph/draw.ts`, `messages`, `automation`, `integrations/mapping.ts`, `accounts`, `tools` in `environments` | Shell or 셸; `agy` known only in two places; the mark only in the sidebar |
-| remaining usage | accounts | `app/usage.ts`, `dashboard/widgets.ts`, `accounts/panel.ts` | the limit for the warning is a setting, fixed at 20, or missing; three sets of words for "조회 실패" |
+| remaining usage | accounts: `web/accounts/parts/usage.ts` | `app/usage.ts`, `dashboard/widgets.ts` | the limit for the warning is a setting, fixed at 20, or missing; three sets of words for "조회 실패" |
 | notice | inbox | `inbox/panel.ts` (uses `web/inbox/parts/notice.ts`), `dashboard/widgets.ts` | the widget prints only a dot by the raw name of the kind |
 | project picker | sessions | `inbox`, `graph`, `dashboard`, `automation`, `integrations/mapping.ts`, `environments` | first entry "모든 프로젝트", none, or a default; archived ones only in some |
-| profile picker | accounts | `sessions/create.ts`, `integrations/mapping.ts`, `environments`, `automation` | sign-in state shown only when a session is created |
-| container state | environments | `environments/panel.ts`, `sessions/create.ts` | shared words already, two drawings |
+| profile picker | accounts: `web/accounts/parts/profile.ts` | `sessions/create.ts`, `integrations/mapping.ts`, `automation` | sign-in state shown only when a session is created |
+| container state | environments: `web/environments/parts/container.ts` | `sessions/create.ts` | shared words already, two drawings |
 | state of a run | automation | `automation/panel.ts`, `dashboard/widgets.ts` | words shared through `automation/model.ts`, tones are not |
 | state of a folder | repositories | in `web/repositories/parts/folder.ts` (`folderPlace`, `folderProblem`), used by `repositories/panel.ts`; still own drawings in `sessions/view.ts`, `files/panel.ts` | "폴더를 찾을 수 없음" or a sentence |
 
@@ -111,7 +109,6 @@ Only what this change touched was split: a wrongly built request is `bad-request
 | Code | Meanings |
 | --- | --- |
 | `invalid` | a value the user typed; a folder or command that could not be used at the start of a terminal |
-| `conflict` | a request ID used for something else (a mistake of the page, now shown as `state`); a profile name that is taken (`input`) |
 | `closing` | the server refused because it ends; the request was cut off and may have happened (now always `unsure`) |
 | `cancelled` | the user cancelled; the state changed underneath |
 | `refused` | a service said no; the start of a session was withdrawn |

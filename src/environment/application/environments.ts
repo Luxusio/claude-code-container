@@ -14,7 +14,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
     const list = () => builtin.map(e => ({...e,source:"ccc"}));
 
     const profile = (value = "default") => {
-        if (!ports.profiles().includes(value)) throw ports.refuse("invalid","Select an existing profile.");
+        if (!ports.profiles().includes(value)) throw ports.refuse("unknown-profile","Select an existing profile.");
         return value;
     };
     const local = "Local uses the login of this computer. Select Docker for a CCC profile.";

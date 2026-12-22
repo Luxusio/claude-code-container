@@ -7,8 +7,8 @@ import { kindOf } from "../failure/domain/index.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["accounts","app","automation","environments","extensions","files","git","integrations","messages","sessions","terminal"];
-const mostAreas = 11;
+const notMigrated = ["app","automation","extensions","files","git","integrations","messages","sessions","terminal"];
+const mostAreas = 9;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -127,6 +127,7 @@ it("notices each thing that a panel must not bring", () => {
     expect(code("const link = '#p/1', label = '이슈 #12'")).toEqual([]);
     expect(code("const t = {busy:'x',changed:'y',conflict:'z',other:'w'}")).toEqual(["texts for codes"]);
     expect(code("register('x',{...wrap({busy:'x',changed:'y',conflict:'z'}),limit:'l'})")).toEqual([]);
+    expect(code("register('x',{busy:'x',changed:'y',conflict:'z'})")).toEqual([]);
     expect(code("const t = {question:'a',approval:'b',conflict:'c',limit:'d',completed:'e',failed:'f',unknown:'g'}")).toEqual([]);
     expect(code("say((error as Error).message); say(error.message); say(commit.message)")).toEqual(["error.message","error.message"]);
     expect(own("x/a.css","/* #fff */ .x{color:var(--text)}")).toEqual([]);
