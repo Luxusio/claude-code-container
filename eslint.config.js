@@ -13,7 +13,10 @@ export default tseslint.config(
         files: ["src/**/*.ts", "packages/*/src/**/*.ts"],
         extends: [tseslint.configs.base],
         plugins: { n: pluginN },
+        // The names come from Node, not from the browser library that TypeScript adds by itself.
+        languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname, lib: ["es2022"] } },
         rules: {
+            "@typescript-eslint/no-floating-promises": "error",
             "n/no-unsupported-features/node-builtins": [
                 "error",
                 { version: ">=20.19.0" },

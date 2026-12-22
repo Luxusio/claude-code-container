@@ -13,12 +13,12 @@ import { commandLimit, startsManyProcesses } from "./limits.js";
 startsManyProcesses();
 
 /** The real feature with real Git and state files in a temporary HOME. Only the session list is a stand-in. */
-export function gitSandbox() {
+export function gitSandbox(name = "app") {
     const home = realpathSync(mkdtempSync("/tmp/ccc-g-"));
     const saved = {HOME:process.env.HOME,USERPROFILE:process.env.USERPROFILE,GIT_CONFIG_GLOBAL:process.env.GIT_CONFIG_GLOBAL,GIT_CONFIG_NOSYSTEM:process.env.GIT_CONFIG_NOSYSTEM};
     Object.assign(process.env,{HOME:home,USERPROFILE:home,GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"});
     writeFileSync(join(home,"gitconfig"),"[user]\n\tname = 김 테스트\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");
-    const root = join(home,"app");
+    const root = join(home,name);
     mkdirSync(root);
     const git = (...args: string[]) => execFileSync("git",args,{cwd:root,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     const put = (name: string, content: string | Buffer) => { mkdirSync(dirname(join(root,name)),{recursive:true}); writeFileSync(join(root,name),content); };
@@ -43,7 +43,7 @@ export function gitSandbox() {
         const rows = async (path: string, layer?: string) => (await status()).changes.filter(r => r.path === path && (!layer || r.layer === layer));
         const preview = (request: Request) => api<Preview>("gitPreview",{request});
         const run = (request: Request, ids: Record<string,string>, requestId: string = randomUUID()) => api<Outcome>("gitRun",{request,seen:ids,requestId});
-        return {projects,services,base,api,status,rows,preview,run,
+        return {projects,services,actions:Object.keys(made.actions!),base,api,status,rows,preview,run,
             async go(request: Request) { return run(request,(await preview(request)).ids); },
             async stage(list: Row[], kind: "stage" | "unstage" = "stage") { return run({kind,files:list.map(r => r.id)},Object.fromEntries(list.map(r => [r.id,r.seen]))); }};
     }
