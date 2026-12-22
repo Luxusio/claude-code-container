@@ -75,6 +75,15 @@ it("knows every setting of Git that changes where or how it connects, and leaves
     expect(keys([["credential.helper",""]])).toEqual([]);
 });
 
+it("asks about everything that Git LFS starts a program with, also its arguments, which it gives to a shell", () => {
+    for (const key of ["lfs.customtransfer.x.path","lfs.customtransfer.x.args","lfs.standalonetransferagent",
+        "lfs.https://git.example/me/app.git.standalonetransferagent","lfs.extension.x.clean","lfs.extension.x.smudge"]) expect(keys([[key,"x"]]),key).toEqual([key]);
+    // Allowed once with other arguments.
+    const path: [string,string] = ["lfs.customtransfer.x.path","agent"], args = "lfs.customtransfer.x.args";
+    expect(asked([path,[args,"; touch x"]],[path,[args,"--fast"]])).toEqual([[args,"; touch x"]]);
+    expect(keys([["lfs.customtransfer.x.concurrent","false"],["lfs.customtransfer.x.direction","both"]])).toEqual([]);
+});
+
 it("names what is asked about without any login, and tells two logins apart", () => {
     const secret = "S3CRET", own: [string,string][] = [
         ["http.proxy","http://me:" + secret + "@proxy.example:1"],["http.proxy","me:" + secret + "@proxy.example:2"],["http.proxy","http://me:a\\@" + secret + "@proxy.example:3"],

@@ -1,3 +1,4 @@
+import type { CccError } from "../../failure/domain/index.js";
 import type { Described, Manifest, SettingValue, SourceFile, State, Version } from "../domain/index.js";
 import type { Host, HostEvents, Stored } from "./host.js";
 
@@ -23,5 +24,7 @@ export interface LifecyclePorts {
     now(): number;
     changed(extension: string): void;
     report(error: unknown): void;
+    /** The known cause of an exception that arose in CCC itself, such as a full disk. */
+    foreseen(error: unknown): CccError | undefined;
 }
 export type Values = Record<string,SettingValue>;

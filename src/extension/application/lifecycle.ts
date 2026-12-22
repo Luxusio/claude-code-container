@@ -9,22 +9,26 @@ import type { Registry } from "./registry.js";
 export interface Content { source: Source; files: SourceFile[]; omitted: string[] }
 interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; detach?: () => void }
 export interface Fact { type: string; project?: string; session?: string; data?: object }
-const disk = new Set(["ENOSPC","EDQUOT","EROFS","EIO"]);
 const codeOf = (error: unknown) => { const {code} = (error ?? {}) as {code?: unknown}; return typeof code === "string" ? code : ""; };
-/** What the request ends with. The files of a source can be missing or closed. A full disk, a held lock and an error in CCC
- *  are no failure of the extension: they pass unchanged, so that `failed` names their cause or gives them a number. */
-function failureOf(error: unknown): unknown {
-    if (error instanceof CccError) return error.code ? error : new ExtensionError("failed",error.message);
-    const code = codeOf(error);
-    return /^E[A-Z0-9]+$/.test(code) && !disk.has(code) ? new ExtensionError(code,(error as Error).message) : error;
-}
+/** What the request ends with. Whoever reads a source or runs the code of an extension makes its failures an ExtensionError there.
+ *  Any other exception arose in CCC itself. It passes unchanged, so that `failed` names its cause or gives it a number. */
+const failureOf = (error: unknown) => error instanceof CccError && !error.code ? new ExtensionError("failed",error.message) : error;
+/** Failures of CCC itself, for the extension card. Without the original message, which can hold a path. */
+const own: Record<string,string> = {
+    disk:"CCC가 자기 파일을 읽거나 쓰지 못했습니다. 남은 공간과 권한을 확인한 뒤 다시 시도하세요.",
+    busy:"다른 CCC 프로세스가 아직 상태를 바꾸고 있습니다. 잠시 뒤 다시 시도하세요.",
+    "state-unreadable":"CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 확장의 잘못이 아닙니다.",
+    "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
+    internal:"CCC 내부 오류로 끝내지 못했습니다. 확장의 잘못이 아닙니다.",
+};
 /** The same as the extension card keeps and shows it. */
-function problemOf(error: unknown): {code: string; message: string} {
+export function problemOf(error: unknown, foreseen: LifecyclePorts["foreseen"]): {code: string; message: string} {
     const failure = failureOf(error);
-    if (failure instanceof CccError) return failure;
-    if (disk.has(codeOf(failure))) return {code:"disk",message:"CCC가 디스크에 쓰지 못했습니다. 남은 공간과 권한을 확인한 뒤 다시 시도하세요."};
-    if (codeOf(failure) === "shared-mutation-lock-timeout") return {code:"busy",message:"다른 CCC 프로세스가 아직 상태를 바꾸고 있습니다. 잠시 뒤 다시 시도하세요."};
-    return {code:"internal",message:"CCC 내부 오류로 끝내지 못했습니다. 확장의 잘못이 아닙니다."};
+    // The second one is written for this card too.
+    if (failure instanceof ExtensionError || (failure instanceof CccError && failure.code === "restart-needed")) return failure;
+    const known = foreseen(error)?.code ?? "";
+    const code = Object.hasOwn(own,known) ? known : "internal";
+    return {code,message:own[code]};
 }
 /** Leaves room for the rest of a message to the process, which is limited to 1 MB. */
 const settingsLimit = 250000;
@@ -68,7 +72,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     /** Also called from process events, where an exception would end the server. */
     const safely = (work: () => void) => { try { work(); } catch (error) { ports.report(error); } };
     const problem = (id: string, error: unknown, revision?: string) => safely(() => {
-        const {code,message} = problemOf(error);
+        const {code,message} = problemOf(error,ports.foreseen);
         change(id,e => { e.problem = {code,message,at:ports.now(),...(revision ? {revision} : {})}; });
     });
     const reserved = (id: string) => new ExtensionError("duplicate","기본 기능이 사용하는 ID입니다: " + id);
@@ -300,7 +304,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                     } catch (error) {
                         // Loading problems are already recorded with their version.
                         const now = find(id);
-                        if (now?.problem?.message !== problemOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
+                        if (now?.problem?.message !== problemOf(error,ports.foreseen).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
                         const failure = failureOf(error);
                         // Nobody waits for the answer, so nobody else would tell.
                         if (automatic && !(failure instanceof CccError)) ports.report(error);

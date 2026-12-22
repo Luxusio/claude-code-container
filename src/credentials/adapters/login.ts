@@ -61,10 +61,10 @@ function renew(host: LoginHost, tool: Tool, source: string, file: string, expire
     return startRenewal(file, expiresAt, [binary, "app-server", "--listen", "stdio://"], { ...options, input });
 }
 
-/** Fails with ENOENT if the Antigravity CLI is not installed. */
+/** Undefined if the Antigravity CLI is not installed. */
 export async function readAntigravityUsage(host = nativeLoginHost()): Promise<unknown> {
     const binary = program(host, "agy");
-    if (!binary) throw Object.assign(new Error("Antigravity CLI not installed"), { code: "ENOENT" });
+    if (!binary) return undefined;
     return JSON.parse(await run(host, binary, ["--no-server", "usage", "--json"]));
 }
 
