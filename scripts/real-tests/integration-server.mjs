@@ -356,7 +356,7 @@ async function page({connection,project,close}) {
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session();
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
-        await p.locator(".tree").getByText(/^team\/app#7 Forge 이슈 B · Claude \d+$/).waitFor();
+        await p.locator(".tree").getByText("team/app#7 Forge 이슈 B",{exact:true}).waitFor();
 
         // Removed and added again, for example to repair it: the running issue is known.
         const running = async () => (await server.api("integrationState")).records.filter(r => r.key === "team/app#7").map(r => [r.state,r.main]);

@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { treeRows, type TreeSession } from "../../web/app/tree.js";
+import { nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
 import { decode, encode } from "../../web/files/text.js";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputPorts } from "../../web/terminal/input.js";
@@ -20,6 +21,24 @@ it("nests sessions below their creator at any depth, each once, and keeps the pl
     // A damaged relation hides nothing and does not loop.
     expect(treeRows([s("a","b"),s("b","a"),s("c","c")]).active.map(r => r.id).sort()).toEqual(["a","b","c"]);
     expect(treeRows([s("a"),s("a")]).active).toHaveLength(1);
+});
+
+it("puts whoever waits for the user first, together with what it is nested in", () => {
+    const waiting = {activity:{state:"waiting"}}, ready = {activity:{state:"ready"}};
+    expect(shape(treeRows([s("a"),s("b",undefined,ready),s("c"),s("d","c"),s("e","c",waiting),s("f")]).active)).toEqual(["0c","1e","1d","0a","0b","0f"]);
+    // The user has put it away, so it does not push itself to the front.
+    expect(shape(treeRows([s("a"),s("b",undefined,{...waiting,completed:true})]).active)).toEqual(["0a"]);
+});
+
+it("shows what an agent reported, and claims nothing for a session that reported nothing", () => {
+    const session = {id:"a",project:"p",source:"ccc" as const,title:"Claude 2",label:"Claude 2",state:"running" as const,mode:"pty" as const,refs:{runtime:"claude"}};
+    expect(sessionState(session)).toEqual({tone:"running",mark:"running",label:"실행 중"});
+    const labels = {working:"작업 중",waiting:"답변 필요",ready:"확인하세요",idle:"대기"} as const;
+    for (const [state,label] of Object.entries(labels)) expect(sessionState({...session,activity:{state:state as keyof typeof labels,since:1}})).toEqual({tone:"running",mark:state,label});
+    expect(sessionState({...session,state:"unknown",activity:{state:"waiting",since:1}})).toMatchObject({mark:"unknown",label:"상태 미확인"});
+    expect(nameOf(session)).toEqual({name:"Claude 2"});
+    expect(nameOf({...session,title:"로그인 오류 고치기"})).toEqual({name:"로그인 오류 고치기",tool:"Claude 2"});
+    expect(nameOf({...session,title:"PAY-1 결제 · Claude 2"})).toEqual({name:"PAY-1 결제",tool:"Claude 2"});
 });
 
 function terminal(send: InputPorts["send"], image: InputPorts["image"] = async () => "") {

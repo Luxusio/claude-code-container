@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Registry } from "../../agent/application/registry.js";
+import { browseFolders } from "../../project/adapters/browse.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { callAboutListed, type OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -13,6 +15,7 @@ const project = {project:z.uuid()};
 const checkout = {...project,checkout:z.uuid()};
 const path = {path:z.string().min(1).max(4096)};
 const session = {...project,id:z.uuid()};
+const named = {...project,session:z.uuid()};
 const holder = {...session,client:z.uuid()};
 /** `<extension>/<id>` of an installed extension. */
 const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
@@ -31,17 +34,24 @@ const schemas = {
         runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
-    sessionClaim:z.strictObject(holder),
+    /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
+    sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(64).optional()}),
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
     sessionForget:z.strictObject(session),
     sessionComplete:z.strictObject({...session,completed:z.boolean()}),
+    /** The user looks at this session. */
+    sessionSeen:z.strictObject(named),
+    /** An empty title returns to the automatic name. */
+    sessionRename:z.strictObject({...named,title:z.string().max(1000)}),
+    folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 
 /** Requests of the web page. Paths are accepted only to connect a folder, never to run something in it. */
-export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; events: Events; features?: Feature[]; changed(): Promise<void>}) {
+export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; events: Events; features?: Feature[]; changed(): Promise<void>;
+    agents?(project: string): Pick<Registry,"list" | "seen"> | undefined}) {
     const {projects,owner,sessions,events,features = []} = ports;
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
@@ -78,7 +88,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         sessionList:({project}) => sessions.list(project),
         sessionStart:input => sessions.start(input),
         sessionRead:input => owner.call("read",input),
-        sessionClaim:input => callAboutListed(owner,"claim",input),
+        sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
@@ -92,6 +102,16 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
             if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
             return value;
         },
+        sessionSeen({project,session}) {
+            const agents = ports.agents?.(project);
+            // A shell, or an agent that an earlier server coordinates, has nothing to look at.
+            if (agents?.list().some(a => a.id === session)) agents.seen(session);
+        },
+        async sessionRename({project,session,title}) {
+            await sessions.rename(project,session,title);
+            events.publish({type:"session.renamed",project,session});
+        },
+        folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
         try {

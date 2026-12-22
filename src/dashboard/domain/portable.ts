@@ -24,12 +24,15 @@ function secretName(key: string, value?: unknown) {
 /** `NAME=value` as in a list of variables, a command or an address. */
 const assigned = (text: string) => [...text.matchAll(/(?<![\w.-])([A-Za-z_][\w.-]*)=(?=[^\s=])/g)].some(([,name]) => secretName(name));
 
+/** A known form of a token, a login in an address, or a variable whose name says that it is secret. */
+export const looksSecret = (text: string) => secretValue.some(p => p.test(text)) || basic(text) || assigned(text);
+
 /** Leaves out what must not travel in a file: tokens, environment values and folders of this computer.
  *  Every omission is listed, so the user knows what to enter again. */
 export function withoutPrivate<T>(value: T, path = ""): {value: T; omitted: string[]} {
     const omitted: string[] = [];
     const visit = (item: unknown, at: string): unknown => {
-        if (typeof item === "string") return secretValue.some(p => p.test(item)) || basic(item) || assigned(item) || localPath.test(item) || /^\/[^/\s]+\//.test(item) ? undefined : item;
+        if (typeof item === "string") return looksSecret(item) || localPath.test(item) || /^\/[^/\s]+\//.test(item) ? undefined : item;
         if (Array.isArray(item)) return item.flatMap((entry,i) => {
             const next = visit(entry,at + "[" + i + "]");
             if (next === undefined) omitted.push(at + "[" + i + "]");

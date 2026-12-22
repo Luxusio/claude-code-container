@@ -192,6 +192,34 @@ container, not isolation between processes of one UID. CCC pins the Codex
 session-flags hook to the hash of its static command and supplies no global hook
 bypass. The host leaves persistent Codex hook trust unchanged.
 
+## What an agent is doing
+
+CCC passes one more constant hook to Claude Code and Codex. It posts the name of
+the event, and the type of a notification, to `/activity` of the coordinator.
+`src/agent/domain/activity.ts` holds the rules. An open question from
+`notify_operator` counts as waiting until it is answered or the user gives the
+session a prompt. Jobs report only such questions. The state is saved with the
+coordinator. While no server runs, events are lost and the last state stays.
+
+The hook runs in the background, gives up after two seconds and prints nothing,
+so it decides nothing. Neither CLI offers the background for `Interrupt`; it runs
+there with a limit of two seconds.
+
+Of a prompt only the first line leaves the CLI, at most 200 characters, and only
+if CCC answers that the session has no name yet. `src/agent/domain/name.ts`
+makes the name or refuses a line that could hold a secret. Names are in
+`~/.ccc/server/sessions/names.json`. `sessions.nameFromPrompt: false` in the
+settings turns this off.
+
+Codex runs a hook only with its trusted hash. The documents do not describe it.
+CCC follows `codex-rs/hooks/src/engine/discovery.rs` of 2026-12-22: SHA-256 of
+the event label and the normalized handler as JSON with sorted keys. Neither the
+hash nor any of these hooks was checked with a real CLI. Claude Code versions
+that do not know an event skip it; very old ones ignored all settings then.
+
+`agent-activity.test.ts` runs the real hook commands against a coordinator, and
+`scripts/real-tests/web-attention.cjs` runs them from stand-in CLIs in a browser.
+
 ## Tests
 
 `src/__tests__/messages-registry.test.ts` and `agent-coordinator.test.ts` cover
