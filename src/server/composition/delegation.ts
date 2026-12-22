@@ -80,11 +80,15 @@ export function delegation(ports: DelegationPorts) {
                 const {refs} = prepared;
                 if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
+                // This start can make the owner forget an ended job. The list notes its end before that.
+                await ports.sessions().list(project).catch(report);
                 agent = await prepared.begin({session,key,port:port(),...(work ? {} : {task})});
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
                     refs,command:agent.command};
             },(pid,error) => {
                 release();
+                // Without a reason: nobody confirmed the start, and the owner does not list it.
+                if (pid === undefined && !error) agents.registry.over(session);
                 if (pid === undefined) agent?.failed();
                 else agent?.started(pid);
                 if (pid !== undefined) {

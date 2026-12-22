@@ -1,6 +1,6 @@
 import "../app/work-tokens.css";
 import "./draw.css";
-import { activities, phases, runtimes } from "../sessions/parts/state";
+import { activities, phases, runtimes, unknownResult } from "../sessions/parts/state";
 import type { Tone } from "../ui";
 import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
@@ -28,6 +28,7 @@ const activityTones: Record<keyof typeof activities,Tone> = {working:"good",wait
 /** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
 export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity">): {tone: Tone; label: string} {
     if (v.state === "lost") return {tone:"bad",label:"연결 유실"};
+    if (v.state === "exited" && v.phase === "unknown") return {tone:"off",label:unknownResult};
     if (v.state === "unknown" || v.phase === "unknown") return {tone:"wait",label:"상태 미확인"};
     const outcome = v.job && v.state !== "running" && v.phase && v.phase !== "open" && v.phase !== "running" ? phases[v.phase] : undefined;
     if (v.phase === "cancelling" || outcome) return {tone:v.phase === "failed" ? "bad" : "off",label:outcome ?? phases.cancelling};

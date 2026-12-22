@@ -24,6 +24,8 @@ export interface TerminalPorts {
     ended(): void;
 }
 const notNow = (text: string): NoticeContent => ({kind:"state",text});
+/** Only the process that holds the terminals has their output. */
+const outputGone = "이 세션의 출력은 더 이상 남아 있지 않습니다";
 /** How often a window asks for an input that another one may have left. */
 const askEvery = 4000;
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
@@ -175,7 +177,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
                 const range = lost > 0 ? "출력 " + lost.toLocaleString("ko-KR") + "자(" + output.missing!.from.toLocaleString("ko-KR") + "–" + output.missing!.to.toLocaleString("ko-KR") + ")가 보관 한도를 넘어 빠졌습니다"
-                    : "이전 출력은 이 화면에만 남아 있습니다";
+                    : cursor ? "이전 출력은 이 화면에만 남아 있습니다" : outputGone;
                 // Styles set by the missing part must not colour what follows.
                 await write("\x1b[!p\x1b[0m\r\n\x1b[33m── " + range + " ──\x1b[0m\r\n");
                 root.dataset.missing = String(lost);
@@ -201,7 +203,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 input.revoke(input.mark());
-                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined});
+                const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
+                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
                 ports.ended();
                 return;
             }

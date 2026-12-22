@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
 import type { HomeLayoutMigrationOptions } from "../home/ports/home-layout-migration.js";
 
 const fixture = vi.hoisted(() => ({
@@ -382,6 +383,34 @@ describe("normalized main command dispatch", () => {
         await expect(run(["--default", "not-a-supported-tool"])).rejects.toMatchObject({ status: 1 });
         expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Unknown tool: not-a-supported-tool"));
         expectNoAlternativeEffects();
+    });
+
+    it.each([
+        ["usage"], ["settings", "--all"], ["inbox"], ["agent"], ["agent", "build"], ["agent", "--help"],
+    ])("gives a word that is no command of CCC to the project: %j", async (...args) => {
+        fixture.launch.mockResolvedValue(0);
+        preloadNativeRuntimeFixture(await import("../container-runtime.js"));
+        await run(args).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
+        expect(fixture.launch.mock.calls[0].slice(0, 2)).toEqual([fixture.project, args]);
+    });
+
+    it("starts Gemini with its own program and flags", async () => {
+        fixture.launch.mockResolvedValue(0);
+        preloadNativeRuntimeFixture(await import("../container-runtime.js"));
+        await run(["gemini", "-p", "hello"]).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
+        expect(fixture.launch.mock.calls[0][1]).toEqual(["gemini", "--yolo", "-p", "hello"]);
+    });
+
+    it("changes no profile while the connected accounts cannot be read", async () => {
+        const state = join(fixture.home, ".ccc/server/account/connections.json");
+        mkdirSync(join(state, ".."), { recursive: true, mode: 0o700 });
+        writeFileSync(state, "{", { mode: 0o600 });
+        fixture.profiles.add("work");
+        await expect(run(["profile", "rm", "work"])).rejects.toMatchObject({ code: "state-unreadable" });
+        await expect(run(["profile", "add", "new"])).rejects.toMatchObject({ code: "state-unreadable" });
+        expect(fixture.removeProfile).not.toHaveBeenCalled();
+        expect(fixture.createProfile).not.toHaveBeenCalled();
+        expect(readFileSync(state, "utf8")).toBe("{");
     });
 
     it("keeps help informational before runtime, profile, home layout or remote effects", async () => {

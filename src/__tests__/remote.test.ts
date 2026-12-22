@@ -717,6 +717,7 @@ function nativeRemoteFixture() {
       if (body.includes('docker images -q')) return nativeResult(0, state.image ? 'sha256abc\n' : '')
       if (body.includes('docker run -d')) return state.reserve ? nativeResult(0, 'ccc-container-id=' + remoteContainerId + '\n') : nativeResult(1, '', undefined, 'docker error')
       if (body.includes('mkdir -p /project/')) return nativeResult(state.prepare ? 0 : 1, '', undefined, state.prepare ? '' : 'container disappeared')
+      if (body.includes('docker exec -i ')) return nativeResult(0, 'ccc-env=/tmp/ccc-env.Ab12\n')
       if (body.includes('docker stop') && state.busy) return nativeResult(42, 'ccc-remote-sessions-active\n')
       return nativeResult(0)
     }

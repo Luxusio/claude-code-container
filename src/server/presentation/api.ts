@@ -128,7 +128,7 @@ export function sessionApi(ports: {
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
-        sessionForget:input => callAboutListed(owner,"forget",input),
+        sessionForget:input => sessions.remove(input),
         async sessionComplete(input) {
             const {project,id:session,completed} = input;
             const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;

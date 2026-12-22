@@ -515,8 +515,8 @@ it("native project setup and clipboard bridge keep their existing argv and strea
     expect(() => ports.installProjectTools(f.finalId, "/project/path with spaces")).not.toThrow();
     ports.startClipboardBridge(f.finalId, {url: "http://127.0.0.1:4321", token: "literal:token $(not shell)"});
     expect(f.spawn).toHaveBeenNthCalledWith(1, "docker", ["exec", "-w", "/project/path with spaces", f.finalId, "sh", "-c", "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], {stdio: "inherit"});
-    expect(f.spawn).toHaveBeenNthCalledWith(2, "docker", ["exec", "-d", "-e", "CCC_CLIPBOARD_URL=http://127.0.0.1:4321", "-e", "CCC_CLIPBOARD_TOKEN=literal:token $(not shell)", f.finalId, "/usr/local/bin/ccc-x11-bridge"], {stdio: "ignore", timeout: 15000});
-    expect(f.spawn).toHaveBeenNthCalledWith(3, "docker", ["exec", "-e", "CCC_CLIPBOARD_URL=http://127.0.0.1:4321", "-e", "CCC_CLIPBOARD_TOKEN=literal:token $(not shell)", f.finalId, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"], {stdio: "ignore", timeout: 15000});
+    expect(f.spawn).toHaveBeenNthCalledWith(2, "docker", ["exec", "-d", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge"], {stdio: "ignore", timeout: 15000});
+    expect(f.spawn).toHaveBeenNthCalledWith(3, "docker", ["exec", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"], {stdio: "ignore", timeout: 15000});
 });
 
 it("native post-exit conversation report retains the pinned target and piped UTF-8 recipe", () => {
