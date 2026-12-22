@@ -71,6 +71,9 @@ import {
     initWithSubmodules,
 } from "../worktree.js";
 import { workspaceRemovalFailureNote, assertRemovableWorkspace, strandedBranchNotice } from "../index.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 // Fixture homes are private even when production drops inherited Git configuration selectors.
 let gitFixtureHome: string;
