@@ -16,6 +16,7 @@ accounts at the same time, and one account can serve several profiles.
 | Sessions per account | `~/.ccc/run/accounts-<cli>/`, one file per live process |
 | Login of one session | `/dev/shm/ccc-login-<id>` in the container, access token only |
 | Everything else of that session | `/home/ccc/.ccc-session-<id>` in the container, links to the profile |
+| Work of a session whose own name was taken | `ccc-kept/` in the profile folder |
 
 A connected profile chooses among its connected accounts only. Without a connection
 it behaves as before: the CLI uses the login inside the profile. The pool variables
@@ -66,26 +67,45 @@ to keep accounts apart.
 Folders and files with work of the user, such as plans, file history and tasks of Claude, are
 created in the profile before the session starts, so a CLI that writes them for the first time
 writes there. Anything else that a CLI created itself moves to the profile when the session
-ends, unless the table leaves it out or the profile already has something of that name. This
-also happens after CCC was killed, and at the next start with an account after the container was
-stopped. It cannot happen if the container is removed first.
+ends. CCC never deletes work of a session because its name is taken:
+
+| What the session left | What happens to it |
+| --- | --- |
+| Something with a new name | Moves to the profile under its own name |
+| The same content as in the profile | Nothing to keep |
+| Something whose name the profile has with other content | Moves to `ccc-kept/<day>-<session ID>/` in the profile folder, with its own name |
+| Files that the CLI itself writes again and again: `settings.json`, `config.toml`, histories (`rewritten` in the table) | Only the newest version, in `ccc-kept/latest/`, so they do not pile up |
+| A folder in which a program had a socket or pipe | Moves to `ccc-kept/<day>-<session ID>/`, so later sessions do not share it |
+| Logins, caches, databases, logs and process state (`ended` in the table), names with a leading dot | Ends with the session |
+| Files in the home folder of Antigravity (`~`), also caches such as `~/go` | Stay in the container, in `~/.ccc-mac-<login hash>/home/`. The next session of this account in this container has them in its `~` again. If two sessions at the same time created the same name, the later one goes to `ccc-kept/<day>-<session ID>/` in `~/.gemini` |
+
+The profile folder is `~/.ccc/profiles/<name>/claude` or `codex`, for Antigravity `~/.gemini` and
+`~/.gemini/antigravity-cli`. CCC names the place when it uses `ccc-kept`. This message is only information: it can come late or be
+missed. CCC never empties `ccc-kept` apart from replacing a file in `latest` by a newer one. Delete there what you do not need.
+
+This also happens after CCC was killed, and at the next start with an account after the container was
+stopped. An interruption at any moment leaves the source or the finished copy, and the next cleanup goes
+on from there. If a file cannot be copied, for example because the disk is full or the profile folder is
+read-only, it stays in the session folder in the container. CCC says so, and the next start with an account
+in this container tries again. The session does not wait for that. The login is removed from that folder in any case.
+
+Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean`, the environment page), it looks in the
+container for work of sessions. If there is any, it starts the container once and moves it, also the conversations that
+Antigravity keeps per account and the files of its home folder: to `ccc-kept/<day>-<container ID>/account-<login hash>/`.
+They are not lost then, but CCC cannot continue the conversations, and sessions in a new container do not see the files. CCC cannot
+tell a cache from work, so this copy also has caches such as `~/go`. If something is left or CCC cannot tell, the container stays and
+the message names the folders and the command that removes exactly this container. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed
+replacement on the page also try to move the work first, then remove the container in any case and say what was still in it.
+`ccc @<branch> rm` does not look for work yet.
+
+While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
+broken off, the next cleanup of the same session removes it and copies again. If the container was
+removed by other means before that, the incomplete copy stays, because CCC cannot know from another container that this
+session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
 
 A shared folder of the profile that is a link to a place the container does not have is left out
 of the session, and the session starts without it. Only a conversation folder like this refuses the start.
 
-If a file cannot be copied, for example because the disk is full or the profile folder is read-only, it
-stays in the session folder in the container. CCC says so, and the next start with an account in this
-container tries again. The session does not wait for that. If the profile has a file of that name by then,
-CCC names it before it removes the one of the earlier session. The login is removed from that folder in any case.
-
-While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
-broken off, the next cleanup of the same session removes it and copies again. If the container was
-removed before that, the incomplete copy stays, because CCC cannot know from another container that this
-session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
-
-A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
-folder if the profile has one too, and is lost with it. CCC names such files when the session ends,
-or at the next start with an account in this container if CCC was killed before.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
 own sign-in are not signed in there. Change settings in a session that uses the profile's own login.
 
@@ -159,7 +179,7 @@ environments and sessions read it there.
 | CLI | Files | Other account | Renewed login while running |
 | --- | --- | --- | --- |
 | Claude, Codex | In the profile, survive a new container | Refused, never verified | Read by the running process |
-| Antigravity 1.6.1 | Per account in the container, lost with it | Refused | Not read. Resume the conversation |
+| Antigravity 1.6.1 | Per account in the container. Kept as files when CCC removes it | Refused | Not read. Resume the conversation |
 
 The prompt hook that CCC adds to Claude and Codex sends the `session_id` that both CLIs
 document on its standard input ([Claude](https://code.claude.com/docs/en/hooks),
