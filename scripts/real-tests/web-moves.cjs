@@ -28,8 +28,7 @@ sandbox(async t => {
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
     const page = await t.page(context,server.url), l = s => page.locator(s), tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
     await t.start(page,"one");
-    await page.getByRole("button",{name:"Extension 화면"}).click();
-    await l('#extra [data-extension="test.kit/board"]').click();
+    await t.tool(page,"test.kit/board");
     const panel = l('[data-panel="test.kit/board"]'), frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
     await frame.getByText("project ").waitFor();
     const mark = await frame.locator("#name").textContent();

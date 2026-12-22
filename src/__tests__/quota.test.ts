@@ -44,7 +44,7 @@ it("collects only the runtime of the session and never passes another account of
     expect(load).toHaveBeenCalledExactlyOnceWith(["codex"]);
     expect(usage.accounts.map((a: Quota) => a.profile)).toEqual(["spare","work"]);
     expect(usage).not.toHaveProperty("account");
-    expect(usageSummary(usage)).toBe("Codex · 사용 중인 계정 미확인");
+    expect(usageSummary(usage)).toBe("Codex · 계정별 잔여량");
     await expect(unknown.usage("shell")).rejects.toMatchObject({code:"unsupported"});
 
     const accountOf = () => ({account:"work",label:"회사",runtime:"codex"});
@@ -55,7 +55,7 @@ it("collects only the runtime of the session and never passes another account of
     // Its account is known but cannot be read. Other accounts are not offered instead.
     accounts.usageOf.mockResolvedValueOnce(undefined);
     const unread = await known.usage("codex");
-    expect(usageSummary(unread)).toBe("Codex · 회사 · 잔여량 미제공");
+    expect(usageSummary(unread)).toBeUndefined();
     expect(unread.accounts).toEqual([]);
     expect(load).toHaveBeenCalledOnce();
 });
@@ -93,4 +93,15 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     await expect(call("pageSettingsApply",{candidate:current,expected:current})).rejects.toMatchObject({code:"changed"});
     expect(read()).toEqual({...original,defaultTool:"codex",inbox:current.inbox,usage:current.usage});
     expect(await call("pageOptions",{})).toMatchObject({defaultTool:"codex",profiles:[{id:"default",name:"default"}]});
+});
+
+it.skipIf(process.platform === "win32")("names the agents that a start on this computer would not find", async () => {
+    const {call} = page(async () => []);
+    vi.stubEnv("PATH",join(home,"bin"));
+    expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","antigravity"]);
+    mkdirSync(join(home,"bin"));
+    for (const name of ["codex","agy"]) writeFileSync(join(home,"bin",name),"",{mode:0o755});
+    // Not a program that could be started.
+    writeFileSync(join(home,"bin/claude"),"",{mode:0o644});
+    expect((await call("pageOptions",{})).missing).toEqual(["claude"]);
 });

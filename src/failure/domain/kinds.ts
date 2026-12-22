@@ -7,7 +7,7 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 /** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
 export const codes = {
     input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
-        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside",
+        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
             "folder-taken",
         "id-changed","image-large","image-type","incompatible","input","invalid","invalid-name","manifest-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large",

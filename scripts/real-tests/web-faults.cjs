@@ -213,17 +213,25 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const choice = l("dialog select[name=account]");
     assert.equal(await choice.isVisible(),false);
     await l("dialog select[name=environment]").selectOption("docker");
+    await l("dialog .further summary").click();
     await l("dialog select[name=profile]").selectOption("work");
     await choice.waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)"]);
     await choice.selectOption(accounts[1].id);
     let asked;
+    // A container that was there when the dialog looked.
+    answers.environmentReady = route => json(route,{environment:"docker",profile:"work",ready:true});
+    await l("dialog select[name=profile]").selectOption("default");
+    await l("dialog select[name=profile]").selectOption("work");
+    await choice.selectOption(accounts[1].id);
+    await l("dialog button[type=submit]:enabled").waitFor();
     answers.sessionStart = route => { asked = route.request().postDataJSON(); return json(route,{code:"account-limit",message:"limit",details:{retryAt:new Date(2027,0,2,15,30).getTime()}},409); };
     await l("dialog button[type=submit]").click();
     await l("dialog .problem").getByText(/1월 2일/).waitFor();
     assert.deepEqual([asked.account,asked.profile,asked.environment],[accounts[1].id,"work","docker"]);
     // Really asked: there is no container, so nothing is started for an agent either.
     delete answers.sessionStart;
+    delete answers.environmentReady;
     const before = (await sessions("two")).length;
     await l("dialog button[type=submit]").click();
     await l("dialog .problem").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();

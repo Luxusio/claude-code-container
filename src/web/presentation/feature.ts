@@ -4,6 +4,7 @@ import { collectQuota } from "../../credentials/adapters/quota.js";
 import type { Provider as QuotaProvider, Quota } from "../../credentials/domain/quota.js";
 import { applySettings, portableSettings, previewSettings } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
+import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 
@@ -23,7 +24,8 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
     return {actions:{
         pageOptions:action(z.strictObject({}),() => {
             const {defaultTool,inbox} = portableSettings();
-            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),defaultTool,refreshSeconds:inbox.refreshSeconds};
+            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
+                defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds};
         }),
         pageSettings:action(z.strictObject({}),() => portableSettings()),
         pageSettingsPreview:action(z.strictObject({candidate:z.unknown()}),({candidate}) => {

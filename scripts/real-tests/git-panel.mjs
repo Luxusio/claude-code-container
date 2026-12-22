@@ -233,7 +233,7 @@ const steps = {
         console.log("  commit of a removed copy and deleted branch found and brought back");
 
         git("switch","-qc","side",first); put("a.txt","side\n"); git("commit","-qam","side"); git("switch","-q","main"); try { git("merge","side"); } catch { /* conflict */ }
-        await page.getByText("병합 진행 중").waitFor(); await text("작업 변경 보기").click(); await row("a.txt").click(); await page.locator(".git-conflict textarea").fill("long careful hand resolution\n");
+        await page.getByText("병합 진행 중").waitFor(); await page.getByLabel("커밋 상세 닫기").click(); await row("a.txt").click(); await page.locator(".git-conflict textarea").fill("long careful hand resolution\n");
         page.removeAllListeners("dialog"); page.once("dialog",d => d.dismiss()); await text("이쪽 전체 사용").first().click(); await delay(500); assert.equal(await page.locator(".git-conflict textarea").inputValue(),"long careful hand resolution\n"); assert.notEqual(git("ls-files","-u"),"");
         page.on("dialog",d => d.accept()); await text("이쪽 전체 사용").first().click(); await page.locator(".git-notice pre",{hasText:"long careful hand resolution"}).waitFor(); assert.equal(git("ls-files","-u"),""); git("merge","--abort");
         console.log("  typed resolution asked about and kept for copying");

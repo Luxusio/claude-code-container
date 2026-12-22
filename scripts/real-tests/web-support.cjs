@@ -78,6 +78,12 @@ async function sandbox(run, extra = {}) {
             await page.locator("dialog").waitFor({state:"detached"});
             await page.locator(center + " .stage[data-owner=true]").waitFor();
         },
+        /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
+        async tool(page, name) {
+            const button = page.locator(`.tools :is([data-tool="${name}"],[data-extension="${name}"],[data-action="${name}"])`);
+            if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
+            await button.click();
+        },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();
             await page.locator(where + " .stage[data-owner=true]").waitFor();

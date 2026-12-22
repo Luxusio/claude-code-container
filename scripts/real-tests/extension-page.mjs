@@ -67,7 +67,7 @@ await sandbox(async t => {
         // The style sheets of all other panels stay loaded. None of them may change this one.
         const other = await t.page(context,server.url);
         await t.start(other,"one");
-        for (const name of ["git","files","terminal","repositories","messages"]) { await other.locator(`[data-tool="${name}"]`).first().click(); await other.locator(`[data-panel="${name}"]`).waitFor(); }
+        for (const name of ["git","files","terminal","repositories","messages"]) { await t.tool(other,name); await other.locator(`[data-panel="${name}"]`).waitFor(); }
         for (const name of ["graph","dashboard","inbox","automation","settings","accounts","integrations","environments","system"]) {
             await other.evaluate(n => { location.hash = "#v/" + n; },name);
             await t.delay(400);

@@ -26,7 +26,7 @@ await sandbox(async t => {
         page = await t.page(context,server.url);
         page.setDefaultTimeout(20000);
         await page.locator(`.tree [data-key="p:${project}"]`).click();
-        await page.locator('[data-tool="repositories"]').click();
+        await t.tool(page,"repositories");
         panel = page.locator(".repos");
         await panel.locator("section").first().waitFor();
     }

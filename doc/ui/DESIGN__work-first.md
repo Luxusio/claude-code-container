@@ -27,12 +27,16 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 ## 3. Start
 
 - Without a project the page shows a start screen instead of an empty Inbox: choose a folder, then the first session, in one flow. Later the page opens at the last session, or at the project.
-- `folderBrowse {path?}` lists folders only: `{path, parent?, entries: [{name, repository, project?}]}`, starts in the home folder, leaves out hidden folders, follows no link silently, at most 500 entries and says when it cut. Typing a path stays possible.
+- `folderBrowse {path?}` lists folders only: `{path, parent?, entries: [{name, repository, project?}]}`, starts in the home folder, leaves out hidden folders, follows no link silently, at most 500 entries and says when it cut. Typing a path stays possible, also below `~/`.
+- A folder that the system does not let CCC read is refused with `folder-unreadable`. `folder-invalid` is only for a path that names no folder.
+- A folder that was clicked is the choice at once, before its list has arrived.
 
 ## 4. New session
 
 - The first choice always works: Docker only if it is ready or can be prepared, otherwise this computer, with one line that says why. The saved default of the user stays the default if it works.
 - The main button says what happens: 시작, or 컨테이너 준비하고 시작. A start that cannot work is disabled with its reason beside it.
+- `pageOptions` names in `missing` the tools that a start on this computer would not find. They are marked, are not the first choice, and cannot be started there.
+- The dialog opens at once and loads its choices inside. There is one at a time.
 - Tool and place are visible. Profile, account, working copy and further folders are under 고급, open if one of them differs from its usual value.
 
 ## 5. Input
@@ -41,7 +45,7 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 
 ## 6. The rest of the page
 
-- Git: a commit in 기록 opens its details below the list in a narrow panel and beside it in a wide one. The tab stays 기록. The Git tool shows the number of changed files.
+- Git: a commit in 기록 opens its details below the list in a narrow panel and beside it in a wide one. The tab stays 기록. A late answer never changes the tab. The Git tool shows the number of changed files, and `?` when it cannot be read.
 - Tools have names. Git, 파일 and 터미널 are always there; the others are under 더보기, which shows a mark if one has news. At 560 px and below only icons with labels for screen readers.
 - ⌘K opens a command list: go to a session or project, new session, open a tool or page, settings. Keyboard only, Korean composition safe. The filter of the sidebar stays.
 - 메시지: conversation first. Children, links and permissions are closed sections.

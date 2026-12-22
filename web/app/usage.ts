@@ -8,15 +8,17 @@ interface Usage { runtime: string; at: number; warningPercent: number; /** Only 
 const problems = {ready:"",login:"로그인을 확인하세요",failed:"조회 실패",unsupported:"사용량을 제공하지 않음",limited:"조회가 잠시 제한됨"};
 const time = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
-/** The short text of the bar. Numbers appear only for an account that is known to serve this session. */
+/** The short text of the bar, or nothing if it would not help the user. Numbers appear only for an account that is known to serve this session. */
 export function usageSummary(usage: Usage) {
     const name = runtimes[usage.runtime] ?? usage.runtime;
     const own = usage.account === undefined ? undefined : usage.accounts[0];
     if (own) {
         const lowest = own.windows.reduce<Window | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
-        return name + " · " + (usage.account ?? own.profile) + " · " + (lowest ? lowest.label + " " + lowest.remaining + "% 남음" : problems[own.state] || "잔여량 미제공");
+        const problem = own.state === "login" || own.state === "limited" ? problems[own.state] : undefined;
+        const said = lowest ? lowest.label + " " + lowest.remaining + "% 남음" : problem;
+        return said && name + " · " + (usage.account ?? own.profile) + " · " + said;
     }
-    return name + (usage.account ? " · " + usage.account + " · 잔여량 미제공" : " · 사용 중인 계정 미확인");
+    return usage.accounts.some(a => a.windows.length) ? name + " · 계정별 잔여량" : undefined;
 }
 
 export function createUsage(app: App) {
@@ -27,7 +29,9 @@ export function createUsage(app: App) {
     let target = "", abort: AbortController | undefined, timer = 0, next: (() => void) | undefined;
 
     function draw(usage: Usage) {
-        setText(label,usageSummary(usage));
+        const text = usageSummary(usage);
+        if (text) setText(label,text);
+        button.hidden = !text;
         button.title = "잔여량 상세";
         details.replaceChildren(h("h2",{},(runtimes[usage.runtime] ?? usage.runtime) + " 계정별 잔여량"),
             h("p",{class:"quiet"},usage.account ? "이 세션은 " + usage.account + " 계정을 사용합니다." + (usage.accounts.length ? "" : " 이 계정의 잔여량은 지금 조회할 수 없습니다.")
@@ -47,8 +51,9 @@ export function createUsage(app: App) {
             draw(usage);
         } catch {
             if (key !== target) return;
-            setText(label,"잔여량 조회 실패");
-            details.replaceChildren(h("p",{},"잔여량을 조회하지 못했습니다. 1분 뒤 다시 조회합니다."));
+            // An earlier number would look like the present one.
+            if (details.matches(":popover-open")) details.hidePopover();
+            button.hidden = true;
         }
         timer = window.setTimeout(() => { next = () => void read(project,session); if (!document.hidden) { const run = next; next = undefined; run(); } },60000);
     }
@@ -61,9 +66,7 @@ export function createUsage(app: App) {
         clearTimeout(timer);
         next = undefined;
         if (details.matches(":popover-open")) details.hidePopover();
-        details.replaceChildren(h("p",{},"조회하는 중…"));
-        setText(label,"잔여량 조회 중…");
-        button.hidden = !key;
+        button.hidden = true;
         if (key) void read(project!,session!);
     }};
 }
