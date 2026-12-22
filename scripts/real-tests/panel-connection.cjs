@@ -121,9 +121,9 @@ sandbox(async t => {
         page => page.locator(center + " .stage[data-owner]").waitFor(),page => t.tool(page,id),page => page.locator(`[data-panel="${id}"]`));
 
     await check("session: the terminal goes on",async () => {
-        const page = await opened(place);
-        await page.locator(center + " .stage[data-owner]").waitFor();
-        if (await page.locator(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+        const page = await opened("#v/inbox");
+        // A session of its own: this page has the input from the start, and does not wait until another window counts as closed.
+        await t.start(page,"one");
         await page.locator(center + " .term-screen:not([hidden]) .xterm-screen").click();
         await t.line(page,"echo before-$((1+1))");
         await t.sees(page,"before-2");
