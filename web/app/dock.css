@@ -1,9 +1,9 @@
 #docks{height:100%;min-height:0;min-width:0;overflow:hidden}
 #docks .dockview-theme-dark{--dv-group-view-background-color:#19191a;--dv-tabs-and-actions-container-background-color:#202022;--dv-activegroup-visiblepanel-tab-background-color:#303033;--dv-activegroup-hiddenpanel-tab-background-color:#202022;--dv-separator-border:#414144;--dv-active-sash-color:#8db7fb}
-#docks .dv-content-container{container-type:inline-size}
+#docks .dv-render-overlay{container-type:inline-size}
 #docks .dv-tab{padding:0 9px}
 #docks .dv-default-tab{display:flex;align-items:center;gap:4px}
 #docks .dv-tab .icon{padding:2px}
 #docks .dv-tab .icon svg{height:11px;width:11px}
-.dock-panel{height:100%;width:100%}
+.dock-place,.dock-panel{height:100%;width:100%}
 .dock-panel[data-panel=session] .panel-body,.dock-panel[data-panel=terminal] .panel-body{overflow:hidden}

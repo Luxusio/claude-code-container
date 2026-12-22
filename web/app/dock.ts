@@ -4,7 +4,7 @@ import "./dock.css";
 import { chosenSizes, fromDock, frontPanel, groupOf, movePanel, panelsOf, removePanel, sameStructure, toDock, type DockState, type LayoutNode, type Side } from "../../src/dashboard/domain/index.js";
 import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
-import { h, icon } from "./dom";
+import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
 import { sessionPanel } from "./workspace";
 
@@ -19,6 +19,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** A panel opened for a certain folder keeps it until the user moves to another project or session. */
     const own = new Map<string,Scope>();
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
+    /** Dockview throws its elements away when it is arranged anew. The panels lie in these places and wait in `aside`
+     *  meanwhile, so that they never leave the document. */
+    const places = new Map<string,HTMLElement>(), aside = h("div",{hidden:true});
+    document.body.append(aside);
     /** The wide arrangement as the saved document or the user left it. In a narrow window all panels share one tab strip,
      *  and what the user opens or closes there changes this one. The size of the window never does. */
     let desktop: LayoutNode = {tabs:[sessionPanel.id]};
@@ -43,10 +47,14 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const panel = dock.getPanel(id);
         if (panel) dock.removePanel(panel);
         parts.get(id)?.host.dispose();
+        parts.get(id)?.root.remove();
         parts.delete(id);
+        places.delete(id);
         own.delete(id);
     }
     const dock = createDockview(root,{
+        // A covered panel stays in the document too. Otherwise a frame in it would load anew with every change of the tab.
+        defaultRenderer:"always",
         theme:themeDark, disableFloatingGroups:true, disableAutoResizing:true, defaultTabComponent:"tab",
         createTabComponent:({id}) => {
             const element = h("div",{class:"dv-default-tab",data:{tab:id}},known.get(id)?.title ?? "");
@@ -58,8 +66,26 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             }
             return {element,init() {}};
         },
-        createComponent:({id}) => ({element:part(id).root,init() {}}),
+        createComponent:({id}) => {
+            const element = h("div",{class:"dock-place"});
+            places.set(id,element);
+            return {element,init() {}};
+        },
     });
+    /** Brings each panel to its place, once Dockview has put that into the document. */
+    function settlePlaces() {
+        for (const [id,place] of places) {
+            const {root} = part(id);
+            // One that Dockview has not shown yet stays aside until then.
+            if (place.isConnected && root.parentElement !== place) keepPut(place,root);
+        }
+    }
+    /** For every change that makes Dockview build its elements anew. */
+    function rebuild(run: () => void) {
+        for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
+        rearrange(run);
+        settlePlaces();
+    }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. */
     function rearrange(run: () => void) {
@@ -76,6 +102,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (state) dock.fromJSON(state as unknown as ReturnType<typeof dock.toJSON>);
     }
     function sync() {
+        settlePlaces();
         for (const [id,{host}] of parts) {
             const visible = active && !document.hidden && dock.getPanel(id)?.api.isVisible === true;
             if (visible) host.setScope(own.get(id) ?? scope);
@@ -101,6 +128,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         rearrange(() => dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,inactive,
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
             initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined}));
+        settlePlaces();
         if (!narrow || changing || groupOf(desktop,id)) return;
         const wide = position(id,panelsOf(desktop));
         edited(movePanel(desktop,id,wide.panel && groupOf(desktop,wide.panel) || [],wide.side,.4));
@@ -110,7 +138,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
         if (narrow) edited({tabs:[sessionPanel.id]});
-        rearrange(() => { dock.clear(); open(sessionPanel.id); });
+        rebuild(() => { dock.clear(); open(sessionPanel.id); });
     }
     function settle() {
         if (changing || !active) return;
@@ -140,7 +168,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         apply(next) {
             desktop = next;
             if (narrow) {
-                rearrange(() => {
+                rebuild(() => {
                     changing = true;
                     try {
                         for (const panel of [...dock.panels]) if (panel.id !== sessionPanel.id && !groupOf(next,panel.id)) dock.removePanel(panel);
@@ -150,7 +178,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 settle();
                 return;
             }
-            rearrange(() => {
+            rebuild(() => {
                 changing = true;
                 try { load(); } catch { dock.clear(); } finally { changing = false; }
                 open(sessionPanel.id);
@@ -170,7 +198,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
             if (!next && selected) { const front = frontPanel(desktop,selected); if (shape(front) !== shape(desktop)) edited(front); }
             narrow = next;
-            rearrange(() => {
+            rebuild(() => {
                 changing = true;
                 try {
                     dock.clear();
@@ -201,6 +229,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         /** Extensions come and go while the page is open. */
         setEntries(next: PanelEntry[]) {
             known = list(next);
+            for (const panel of dock.panels) {
+                const title = known.get(panel.id)?.title;
+                if (title === undefined || title === panel.title) continue;
+                panel.setTitle(title);
+                const label = root.querySelector<HTMLElement>(`[data-tab="${CSS.escape(panel.id)}"]`);
+                if (label) label.firstChild!.textContent = title;
+            }
             // Not a change of the user: the place of such a panel stays in the saved arrangement.
             changing = true;
             try { for (const id of new Set([...parts.keys(),...dock.panels.map(panel => panel.id)])) if (!known.has(id)) remove(id); } finally { changing = false; }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
-import { maximumDocuments, maximumFile, maximumText, addWidget, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
+import { maximumDocuments, maximumFile, maximumText, addWidget, bounded, moved, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
     updateWidget, withoutPrivate, type DashboardDocument, type GraphSession, type Known } from "../dashboard/domain/index.js";
 import { createDashboardFeature } from "../dashboard/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -82,6 +82,15 @@ it("random moves never overlap, leave the grid or lose a widget", () => {
     }
     expect(errors(doc)).toEqual([]);
     expect(doc.widgets).toHaveLength(14);
+});
+
+it("moving a widget never changes its size", () => {
+    expect(moved([1,0,6,60],12)).toEqual([1,0,6,60]);
+    expect(moved([9.4,180,6,60],12)).toEqual([6,140,6,60]);
+    expect(moved([-2,-1,1,1],12)).toEqual([0,0,1,1]);
+    // Another width leaves the height alone.
+    expect(bounded([1,0,7,60],12,[2,2])).toEqual([1,0,7,60]);
+    expect(bounded([1,0,1,1],12,[2,2])).toEqual([1,0,2,2]);
 });
 
 it("differences name the widget, not its position", () => {

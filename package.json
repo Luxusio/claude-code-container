@@ -69,7 +69,7 @@
     "test:durability:device-lab:real": "node scripts/durability/run.mjs real",
     "test:durability:device-lab:real:self": "node --test scripts/durability/*.self-test.mjs",
     "test:watch": "node scripts/run-vitest.mjs",
-    "lint": "eslint src/ packages/hyper-v/src/ packages/device-lab/src/",
+    "lint": "eslint src/ web/ packages/hyper-v/src/ packages/device-lab/src/",
     "install:global": "node scripts/install.js",
     "uninstall:global": "node scripts/install.js --uninstall",
     "prepublishOnly": "npm run build",

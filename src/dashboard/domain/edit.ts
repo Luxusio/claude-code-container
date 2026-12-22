@@ -2,8 +2,13 @@ import { maximumRows, overlap, type DashboardDocument, type Rect, type WidgetEnt
 
 /** Visual changes. Each returns a new document and touches only the named fields, so everything else survives. */
 const clamp = (value: number, low: number, high: number) => Math.max(low,Math.min(high,value));
+/** A new place. The size stays, also one that dragging would not allow. */
+export function moved([x,y,width,height]: Rect, columns: number): Rect {
+    return [clamp(Math.round(x),0,columns - width),clamp(Math.round(y),0,maximumRows - height),width,height];
+}
+/** A new size within the limits of the widget and the grid. */
 export function bounded(rect: Rect, columns: number, minimum: readonly [number, number] = [1,1]): Rect {
-    const width = clamp(Math.round(rect[2]),Math.min(minimum[0],columns),columns), height = clamp(Math.round(rect[3]),minimum[1],40);
+    const width = clamp(Math.round(rect[2]),Math.min(minimum[0],columns),columns), height = clamp(Math.round(rect[3]),minimum[1],maximumRows);
     return [clamp(Math.round(rect[0]),0,columns - width),clamp(Math.round(rect[1]),0,maximumRows - height),width,height];
 }
 /** The moved widget gets its place. Widgets in its way go down, in reading order. */
