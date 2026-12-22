@@ -21,17 +21,19 @@ async function loose(repo: Repository, now: Snapshot, next: string): Promise<{fa
     return !only?.total ? {facts:{},confirm:{}} : {facts:{lost:only.commits,commitCount:only.total},
         confirm:{confirm:{field:"loose",message:`어느 브랜치에도 없는 커밋 ${only.total}개가 남겨집니다. 계속 쓰려면 먼저 그 커밋에 브랜치를 만드세요.`}}};
 }
+/** The branch itself, if this is only another name of it. */
+export const realBranch = async (repo: Repository, ref: string) => await maybe(repo,["rev-parse","--verify","--quiet","--symbolic-full-name",ref]) || ref;
 async function switchTo(repo: Repository, ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo.cwd,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
-    if (now !== ref && now !== (await aliases(repo)).get(ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
+    if (now !== ref && now !== await realBranch(repo,ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
     return {state:"done",head:await headOf(repo),branch:short(ref)};
 }
 export async function switchBranch({repo,now,around}: Context, {branch}: Of<"switch">): Promise<Plan> {
-    const [target,sessions,list,outside,links] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd),
-        aliases(repo)]);
-    const elsewhere = list.filter(w => !w.here), other = usedBy(elsewhere,branch) ?? usedBy(elsewhere,links.get(branch) ?? branch);
+    const [target,sessions,list,outside,real] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd),
+        realBranch(repo,branch)]);
+    const elsewhere = list.filter(w => !w.here), other = usedBy(elsewhere,branch) ?? usedBy(elsewhere,real);
     const reason = unfinished(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.") : !target ? blocked("missing","브랜치가 더 이상 없습니다.")
         : short(branch).startsWith("-") ? blocked("invalid-name","-로 시작하는 브랜치는 Git이 옵션으로 읽습니다. 먼저 이름을 바꾸세요.")
         : other ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + other.path) : now.branch === short(branch) ? blocked("same","이미 이 브랜치에서 작업 중입니다.")

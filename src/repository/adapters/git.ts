@@ -78,9 +78,11 @@ const listed = (raw: string) => raw.split(/\n\n/).filter(Boolean).map(block => {
 /**
  * What a repository that would disappear as a whole holds alone. `reasons` keep it, each as an addition to its name. The
  * commits of `tags` are only held by these tags. Releases are often tagged like that, so the user can agree to lose them.
- * `kept` excludes commits that another copy of this repository holds. Other than that, only its remotes count.
+ * The same goes for a commit of `recorded`, those that the repository around this one names for its submodules.
+ * `stays` is another copy of this repository, whose commits are not lost. Other than that, only the remotes count.
  */
-async function onlyHere(git: View, kept: string): Promise<{reasons: string[]; tags: string[]}> {
+async function onlyHere(git: View, stays?: string, recorded: string[] = []): Promise<{reasons: string[]; tags: string[]}> {
+    const kept = await keptIn(stays);
     // Another folder works with this repository and would be left without it. Asked with the private settings, because
     // the real ones of a submodule name its folder, and Git stops if that is gone.
     const used = listed(await git.read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path));
@@ -93,15 +95,31 @@ async function onlyHere(git: View, kept: string): Promise<{reasons: string[]; ta
     // Branches and the stash. A tag beside them does not make them less of a work of the user.
     if ((await missing(["--max-count=1",others,"--glob=refs/*"],places)).length) return {reasons:[""],tags:[]};
     // `--all` also covers the HEAD of every worktree. That of an untouched submodule is often the commit of a tag.
-    if ((await missing(["--max-count=1",others,"--all"],[...places,"--tags"])).length) return {reasons:[""],tags:[]};
+    const pinned: string[] = [];
+    if ((await missing(["--max-count=1",others,"--all"],[...places,"--tags"])).length) {
+        const head = (await git.read(["rev-parse","--verify","HEAD"])).trim();
+        const beyond = async () => (await missing(["--max-count=1",others,"--all"],[...places,"--tags",head])).length > 0;
+        if (!recorded.includes(head) || await beyond() || !await fetched(git,head)) return {reasons:[""],tags:[]};
+        if (!await checkedOut(stays,head)) pinned.push(head.slice(0,8));
+    }
     const lost = new Set(await missing(["--tags"],places));
-    if (!lost.size) return {reasons:[],tags:[]};
+    if (!lost.size) return {reasons:[],tags:pinned};
     const rows = (await git.read(["for-each-ref","--format=%(refname:lstrip=2) %(objectname) %(*objectname)","refs/tags"])).split("\n");
     const tags = rows.map(row => row.split(" ")).flatMap(([name,...shas]) => {
         const sha = shas.find(sha => lost.has(sha));
         return sha ? [name + " (" + sha.slice(0,8) + ")"] : [];
     });
-    return {reasons:tags.length ? [] : [""],tags};
+    return {reasons:tags.length ? [] : [""],tags:[...tags,...pinned]};
+}
+/** Whether HEAD came to this commit by a checkout, as `git submodule update` does it. One that was made here is work of the user. */
+async function fetched({read}: View, commit: string) {
+    const moves = (await read(["log","-g","--format=%H %gs","HEAD","--"])).split("\n").filter(move => move.startsWith(commit));
+    return moves.at(-1)?.startsWith(commit + " checkout: ") ?? false;
+}
+/** Whether the HEAD of a repository that stays is this commit or a later one. */
+async function checkedOut(place: string | undefined, commit: string) {
+    if (!place || !existsSync(join(place,"HEAD"))) return false;
+    return view({directory:place,common:place},undefined,async ({run}) => (await run(["merge-base","--is-ancestor",commit,"HEAD"])).code === 0).catch(() => false);
 }
 /** Commits of a repository that stays, as input of `onlyHere`. Only refs count: they keep a commit for good. */
 async function keptIn(place: string | undefined) {
@@ -148,11 +166,12 @@ function counterpart(stays: string | undefined, directory: string, place: string
  */
 async function submoduleWork(path: string, directory: string, rows: Entry[], stays?: string, prefix = ""): Promise<Holdings & {present: boolean}> {
     const found: Holdings = {work:[],ignored:[],tags:[]}, seen = new Set<string>();
+    const recorded = rows.filter(row => row.mode === "160000").map(row => row.sha);
     for (const name of submodules(path,rows)) {
         const folder = join(path,name), link = readLink(folder);
         if (link.kind === "none") { found.work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file)); continue; }
         seen.add(link.kind === "broken" ? folder : link.directory);
-        const inner = await workIn(folder,prefix + name,link.kind === "broken" ? undefined : counterpart(stays,directory,link.directory));
+        const inner = await workIn(folder,prefix + name,link.kind === "broken" ? undefined : counterpart(stays,directory,link.directory),recorded);
         found.work.push(...inner.work);
         found.ignored.push(...inner.ignored);
         found.tags.push(...inner.tags);
@@ -162,21 +181,21 @@ async function submoduleWork(path: string, directory: string, rows: Entry[], sta
         // Those inside a submodule that is present were checked with it.
         if ([...seen].some(s => place === s || place.startsWith(join(s,"modules")))) continue;
         seen.add(place);
-        const name = prefix + relative(root,place), kept = await keptIn(counterpart(stays,directory,place));
-        const {reasons,tags} = await view({directory:place,common:place},undefined,git => onlyHere(git,kept)).catch(() => ({reasons:[""],tags:[]}));
+        const name = prefix + relative(root,place), other = counterpart(stays,directory,place);
+        const {reasons,tags} = await view({directory:place,common:place},undefined,git => onlyHere(git,other,recorded)).catch(() => ({reasons:[""],tags:[]}));
         found.work.push(...reasons.map(reason => name + reason));
         found.tags.push(...tags.map(tag => name + ": " + tag));
     }
     return {present:seen.size > 0,...found};
 }
 /** Everything in this folder that exists nowhere else: in itself and in its submodules. */
-async function workIn(folder: string, name: string, stays?: string): Promise<Holdings> {
+async function workIn(folder: string, name: string, stays?: string, recorded?: string[]): Promise<Holdings> {
     try {
         const link = linked(folder), state = await status(folder);
         return await view(link,folder,async git => {
             const rows = await entries(git), own = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git,folder,rows)).length > 0
                 || (link.kind === "worktree" && state.head !== undefined && (await lonely(git,["HEAD"],["--branches","--remotes"],0)).unpushed > 0);
-            const {reasons,tags} = own ? {reasons:[""],tags:[]} : link.kind === "worktree" ? {reasons:[],tags:[]} : await onlyHere(git,await keptIn(stays));
+            const {reasons,tags} = own ? {reasons:[""],tags:[]} : link.kind === "worktree" ? {reasons:[],tags:[]} : await onlyHere(git,stays,recorded);
             const deeper = await submoduleWork(folder,link.directory,rows,stays,name + "/");
             return {work:[...reasons.map(reason => name + reason),...deeper.work],
                 ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored],
@@ -193,7 +212,11 @@ async function registeredWork(common: string, path: string) {
     const root = join(common,"worktrees");
     const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
     if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
-    const all = await Promise.all(registrations.map(registration => submoduleWork(path,registration,[],common)));
+    const all = await Promise.all(registrations.map(async registration => {
+        // Its index is still there and names the commits of its submodules.
+        const rows = await view({directory:registration,common},undefined,entries).catch(() => []);
+        return submoduleWork(path,registration,rows,common);
+    }));
     return {work:all.flatMap(found => found.work),tags:all.flatMap(found => found.tags)};
 }
 /** Folders with a Git marker of their own. Git does not look for them in directories it ignores. */

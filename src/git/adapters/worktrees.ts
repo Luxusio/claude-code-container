@@ -3,7 +3,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
-import { usedBy } from "./branches.js";
+import { realBranch, usedBy } from "./branches.js";
 import { parseWorktrees } from "../domain/porcelain.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
@@ -68,7 +68,7 @@ export async function addedWorktree(repo: Repository, around: Surroundings, requ
     if (!seen.path || !seen.from) return undefined;
     // Git goes on without the server that started it.
     if (surviving(repo.commonDir)) return undefined;
-    const branch = request.branch && "refs/heads/" + request.branch;
+    const branch = request.branch && await realBranch(repo,"refs/heads/" + request.branch);
     const known = (await worktrees(repo)).some(w => w.path === seen.path && w.head === seen.from && w.branch === branch);
     const result = known ? await made(repo,around,seen.path) : undefined;
     return result && withNote(result,filled(seen.path) ? undefined : noFiles);
@@ -92,7 +92,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const list = await around.worktrees(repo);
     const name = request.branch === undefined ? undefined : await branchName(repo,request.branch), ref = "refs/heads/" + name;
     const existing = name ? await commitOf(repo,ref) : undefined;
-    const from = existing ?? await commitOf(repo,request.from), user = existing && usedBy(list,ref);
+    const from = existing ?? await commitOf(repo,request.from), user = existing && (usedBy(list,ref) ?? usedBy(list,await realBranch(repo,ref)));
     // The place is chosen here, next to the main working copy. The page only chooses the branch.
     const label = (name ?? from?.slice(0,8) ?? "copy").replace(/[^\p{L}\p{N}._-]+/gu,"-");
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
@@ -105,6 +105,8 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
         const start = name ? [] : ["--detach"], again = name ?? from!;
         const first = await (name && !existing ? empty(["--no-track","-b",name],from!) : empty(start,again));
         if (first.code !== 0) throw failed(first);
+        // As `git worktree list` names it: the name can stand for another branch.
+        const branch = name && await realBranch(repo,ref);
         let note = await guardedFiles(path);
         if (note === undefined) {
             // Only `git worktree add` runs the hook with the right variables, so the empty copy makes room for a complete one.
@@ -117,7 +119,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
         }
         const result = await made(repo,around,path);
         if (!result) throw failed(first);
-        const moved = result.head !== from || result.branch !== name;
+        const moved = result.head !== from || result.branch !== branch?.replace("refs/heads/","");
         if (moved) note = [note,"작업 사본은 만들었지만 post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: "
             + [result.branch,result.head!.slice(0,8)].filter(Boolean).join(" ")].filter(Boolean).join(" ");
         return withNote(result,note);
@@ -179,7 +181,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
 }
 const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: ";
 type Seen = Awaited<ReturnType<WorkingCopies["look"]>>;
-const tagText = ({tags}: Seen) => `태그 ${tags.length}개에만 있는 커밋이 함께 지워집니다. 원격에 그 태그가 없으면 되찾을 수 없습니다.`;
+const tagText = ({tags}: Seen) => `태그나 서브모듈 기록에만 남은 커밋이 함께 지워집니다(${tags.length}건). 원격에 없으면 되찾을 수 없습니다.`;
 /** The words of this panel for what the shared check found. */
 function refusal({code,message}: {code: string; message: string}, {facts,hidden,status}: Seen, changes: number) {
     switch (code) {
