@@ -2,6 +2,7 @@ import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { activities, nameOf } from "./labels";
 import { page } from "./page";
+import { waits } from "./tree";
 import type { Session, Store } from "./store";
 import "./activity.css";
 
@@ -13,14 +14,13 @@ const listeners = new Set<() => void>();
 const retry = 3000;
 /** The tools that say what they do. */
 const reporting = new Set(["claude","codex"]);
-const waits = (s: Session) => s.activity?.state === "waiting" && !s.completed;
 const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
 /** Turns the notices of this browser on and off. It appears with the first agent that says what it does. */
 export function noticeSwitch(app: App, store: Store) {
-    const button = iconButton("bell","",() => void toggle().catch(error => app.say((error as Error).message,"error")));
+    const button = iconButton("bell","",() => void turn().catch(app.failed));
     button.dataset.action = "notices";
-    async function toggle() {
+    async function turn() {
         if (noticesOn()) localStorage.setItem(wish,"off");
         // Browsers ask only after a click of the user, and only once.
         else if (await Notification.requestPermission() === "granted") {

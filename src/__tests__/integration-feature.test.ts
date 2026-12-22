@@ -261,6 +261,7 @@ it("waits for the account and for a container without repeating the start at onc
     await new Promise(next => setTimeout(next,150));
     expect(w.start).toHaveBeenCalledTimes(1);
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
+    expect(w.start).toHaveBeenLastCalledWith(expect.objectContaining({origin:"automation"}));
 });
 it("links and creates a merge request for the branch of the connected folder", async () => {
     const w = world(), s = await tracker([tmf(1)]), hub = await github(token);

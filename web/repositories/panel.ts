@@ -1,42 +1,40 @@
+import "./panel.css";
 import { RequestError, type App, type PanelModule, type Scope } from "../app/contract";
+import { explain, register } from "../app/errors";
+import { createReading } from "../app/reading";
+import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, row, section, select, setButton, setOptions,
+    type ButtonOptions, type Child, type Field, type NoticeActions, type Tone } from "../ui";
+import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
 
-type Folder = {checkout: string; path: string; state: "ready" | "missing" | "replaced"; repository?: string; links?: string; inside?: string; sessions: number; copy?: string;
-    base?: {ref: string; sha: string}; target?: string; head?: string; branch?: string; ahead?: number; behind?: number; changes?: number; operation?: string; emptySubmodules?: number; unreadable?: boolean};
-type Repository = {id: string; kind: "folder" | "managed"; name: string; url?: string};
-type Other = {copy: string; path: string; branch: string; state: string; missing: boolean};
-type Overview = {folders: Folder[]; repositories: Repository[]; others: Other[]};
-type Candidate = {ref: string; sha: string};
-type Facts = {path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; changes: number; unpushed: number; sessions: number; submoduleWork: string[]; nested: string[]; files: string[]; commits: {sha: string; subject: string}[];
-    ignored: string[]; ignoredCount: number; contents: string; objections: {code: string; message: string}[]};
-type Remote = {id: string; name: string; cloneUrl: string; defaultBranch?: string};
+interface Folder extends FolderFacts {
+    checkout: string; repository?: string; inside?: string; sessions: number; copy?: string; base?: {ref: string; sha: string}; target?: string;
+    head?: string; branch?: string; ahead?: number; behind?: number; changes?: number; operation?: string; emptySubmodules?: number;
+}
+interface Repository { id: string; kind: "folder" | "managed"; name: string; url?: string }
+interface Other { copy: string; path: string; branch: string; state: string; missing: boolean }
+interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
+interface Provider { id: string; title: string }
+interface Candidate { ref: string; sha: string }
+interface Facts {
+    path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number; submoduleWork: string[]; nested: string[];
+    files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
+    objections: {code: string}[];
+}
+interface Remote { id: string; name: string; cloneUrl: string }
 
-const css = `
-.repos{height:100%;overflow:auto;padding:14px 16px;font-size:13px;line-height:1.5;container-type:inline-size}
-.repos [hidden]{display:none!important}
-.repos h3{font-size:13px;margin:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.repos section{padding:12px 0;border-bottom:1px solid var(--border,#38383b)}
-.repos .repos-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.repos .repos-line>h3{flex:0 1 auto;min-width:0}
-.repos .repos-end{margin-left:auto}
-.repos small,.repos .repos-note{color:var(--muted,#a5a5ad);font-size:12px}
-.repos .repos-folder{padding:9px 0 2px 10px;margin-top:8px;border-left:2px solid var(--border,#38383b)}
-.repos .repos-path{overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;color:var(--muted,#a5a5ad)}
-.repos .repos-path+.repos-line,.repos .repos-path+.repos-note{margin-top:5px}
-.repos .repos-warn{color:#e6be61}
-.repos button{font:inherit;color:inherit;font-size:12px;padding:4px 9px;border:1px solid var(--border,#48484d);border-radius:5px;background:transparent;cursor:pointer}
-.repos button:hover:not(:disabled){background:#8882}
-.repos button:disabled{opacity:.5;cursor:default}
-.repos form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px}
-.repos label{display:grid;gap:3px;flex:1 1 170px;min-width:0;font-size:12px}
-.repos :is(input,select){font:inherit;color:inherit;min-width:0;width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid var(--border,#48484d);border-radius:5px;background:transparent}
-.repos option{color:initial}
-.repos .repos-status{min-height:20px;overflow-wrap:anywhere}
-.repos .repos-status:not(:empty){position:sticky;top:-14px;z-index:1;margin:0 -16px;padding:6px 16px;background:#181819}
-.repos .repos-status[data-kind=error]{color:#f29c9e}
-.repos .repos-found{display:block;width:100%;text-align:left;margin-top:5px}
-`;
-/** What the user can do next. Codes without an entry keep the message of the server. */
-const messages: Record<string,string> = {
+const some = (names: string[]) => names.slice(0,5).join(", ") + (names.length > 5 ? " 등" : "");
+/** What a failed request left behind or stumbled over. */
+function traces({files,lock,left}: {files?: string[]; lock?: string; left?: string[]}) {
+    return (files?.length ? "\n파일: " + some(files) : "") + (lock ? "\n실행 중인 Git이 없으면 이 파일을 지우고 이어서 준비하세요: " + lock : "")
+        + (left?.length ? "\n작업이 있을 수 있어 남겨 둔 폴더: " + left.join(", ") : "");
+}
+/** Making a copy can end with any refusal and leave a folder, so every text can name what is left. */
+const withTraces = (texts: Record<string,string>) => Object.fromEntries(Object.entries(texts).map(([code,text]) =>
+    [code,(details: Record<string,unknown>) => text + traces(details)]));
+// The message of the server holds the name of the other project.
+const taken = {"folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요."};
+register("checkout",taken);
+register("repository",{...taken,...withTraces({
     "base-missing":"기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.",
     "base-ambiguous":"같은 이름의 기준이 서로 다른 커밋을 가리킵니다. 하나를 고르세요.",
     "default-missing":"원격 저장소의 기본 브랜치를 알 수 없습니다. 기준 브랜치를 입력하거나 서버에서 기본 브랜치를 지정하세요.",
@@ -45,9 +43,6 @@ const messages: Record<string,string> = {
     "branch-invalid":"브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요.",
     "folder-in-way":"만들 위치에 이미 폴더가 있습니다. 폴더를 옮기거나 다른 브랜치 이름을 쓰세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 경로를 확인하세요. 이미 연결된 폴더라면 새 위치를 연결하거나 정리한 뒤 다시 시도하세요.",
-    "folder-replaced":"이 위치에 다른 폴더가 있습니다. 새 위치를 연결하세요.",
-    "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",
-    "folder-invalid":"폴더의 전체 경로를 입력하세요.",
     "links-broken":"폴더 위치와 Git 연결 정보가 다릅니다. CCC는 이 정보를 고치지 않습니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요.",
     "different-repository":"같은 저장소가 아닙니다. 기존 연결을 해제하고 새 폴더로 연결하세요.",
     "url-invalid":"저장소 주소를 확인하세요. 예: https://host/group/name.git. 주소에 로그인 정보는 넣지 않습니다.",
@@ -56,17 +51,16 @@ const messages: Record<string,string> = {
     "remote-unreachable":"원격 저장소를 읽을 수 없습니다. 주소와 네트워크를 확인하세요.",
     "source-missing":"CCC가 복제한 원본 폴더가 없어졌습니다. ~/.ccc/repositories에 되돌려 놓은 뒤 다시 시도하세요.",
     "git-missing":"Git을 찾을 수 없습니다. Git을 설치한 뒤 다시 시도하세요.",
-    "filter-local":"이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. Git 패널에서 명령을 확인해 허용하거나 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요.",
     "files-changed":"시작 커밋과 내용이 다른 파일이 있습니다. 그대로 이어서 준비하면 덮어쓰게 됩니다. 파일을 옮기거나 지운 뒤 다시 시도하세요.",
-    "no-shared":"함께 쓰는 폴더가 연결되어 있지 않습니다. 원래 폴더를 다시 연결하거나 따로 작업하세요.",
+    "no-shared":"함께 쓰는 폴더가 연결되어 있지 않습니다. 원래 폴더를 다시 연결하거나 작업 사본을 만드세요.",
     "repository-empty":"아직 커밋이 없는 저장소입니다. 첫 커밋을 올린 뒤 추가하세요.",
     "in-use":"이 폴더를 쓰는 세션이나 컨테이너를 먼저 종료하세요.",
     dirty:"커밋하지 않은 변경이 있습니다.",
-    unpushed:"다른 곳에 없는 커밋이 있습니다. 먼저 push하거나 로컬에서 합치세요.",
+    unpushed:"다른 곳에 없는 커밋이 있습니다. 먼저 Push하거나 로컬에서 합치세요.",
     "submodule-work":"서브모듈에 다른 곳에 없는 작업이 있습니다.",
-    locked:"잠긴 worktree입니다. Git에서 잠금을 푸세요.",
+    locked:"Git에서 잠근 작업 사본입니다. 그 폴더에서 git worktree unlock을 실행한 뒤 다시 시도하세요.",
     operation:"진행 중인 Git 작업을 먼저 끝내거나 중단하세요.",
-    unfinished:"아직 준비 중인 사본입니다. 끝난 뒤 다시 시도하세요. 계속 이 상태면 이어서 준비를 누르세요.",
+    unfinished:"아직 준비 중인 작업 사본입니다. 끝난 뒤 다시 시도하세요. 계속 이 상태면 이어서 준비를 누르세요.",
     "not-ours":"CCC가 만든 폴더가 아니어서 정리하지 않습니다.",
     nested:"다른 작업 폴더가 안에 있습니다. 먼저 정리하거나 옮기세요.",
     "last-folder":"프로젝트의 마지막 폴더입니다. 계속 쓰려면 다른 폴더를 먼저 연결한 뒤 정리하세요. 더 쓰지 않으면 프로젝트를 보관하세요.",
@@ -76,336 +70,415 @@ const messages: Record<string,string> = {
     "unknown-repository":"이 프로젝트에 연결되지 않은 저장소입니다. 목록을 새로고침하세요.",
     "unknown-checkout":"연결이 해제된 폴더입니다. 목록을 새로고침하세요.",
     "unknown-copy":"이미 정리된 작업 사본입니다.",
-    "unknown-project":"프로젝트를 찾을 수 없습니다. 다시 선택하세요.",
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다.",
-    "state-unreadable":"CCC의 저장된 상태를 읽을 수 없습니다. 파일은 그대로 두었습니다.",
-    "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
-    failed:"요청을 끝내지 못했습니다. 다시 시도하세요.",
-    invalid:"요청을 처리하지 못했습니다. 입력을 확인하고 다시 시도하세요.",
-    unconfirmed:"완료 여부를 확인할 수 없습니다. 목록을 새로고침해 상태를 확인하세요.",
-    "provider-failed":"저장소 서비스가 응답하지 않습니다. 설정에서 연결을 확인하세요.",
-};
-function explain(error: unknown) {
-    if (!(error instanceof RequestError)) return "요청을 확인할 수 없습니다. 연결을 확인하세요.";
-    // Only Git itself knows what went wrong here.
-    const text = error.code === "git-failed" ? "Git이 작업을 끝내지 못했습니다. 원인을 해결한 뒤 다시 시도하세요. (" + error.message + ")" : messages[error.code] ?? error.message;
-    const {left,files,lock} = (error.details ?? {}) as {left?: string[]; files?: string[]; lock?: string};
-    return text + (files?.length ? " 파일: " + some(files) : "") + (lock ? " 실행 중인 Git이 없으면 이 파일을 지우고 이어서 준비하세요: " + lock : "") + (left?.length ? " 작업이 있을 수 있어 남겨 둔 폴더: " + left.join(", ") : "");
-}
-const some = (names: string[]) => names.slice(0,5).join(", ") + (names.length > 5 ? " 등" : "");
+    unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
+}),
+    "git-failed":details => "원인을 해결한 뒤 다시 시도하세요." + (details.reason ? "\nGit의 답: " + details.reason : "") + traces(details),
+    "provider-failed":({service}) => (service ? service + "에서 답을 받지 못했습니다. " : "") + "설정에서 연결을 확인하세요.",
+    "filter-local":{next:{label:"Git 열기",panel:"git"},text:details => "이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. "
+        + "Git 화면에서 명령을 확인해 허용하거나 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요." + traces(details)},
+});
 const short = (ref: string) => /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0,8) : ref.replace(/^refs\/(heads|remotes|tags)\//,"");
+const waiting = "앞선 작업이 끝나면 누를 수 있습니다.";
 
-function add<K extends keyof HTMLElementTagNameMap>(parent: Node, tag: K, cls = "", text = "") {
-    const item = document.createElement(tag);
-    if (cls) item.className = cls;
-    item.textContent = text;
-    parent.appendChild(item);
-    return item;
+interface Work {
+    /** Only for reading, or for a request that carries its request ID. */
+    repeat?: boolean;
+    /** Where the user can correct this mistake. */
+    at?(error: RequestError): Field | undefined;
 }
-function field(form: HTMLElement, title: string, placeholder: string, required = false) {
-    const label = add(form,"label","",title), input = add(label,"input");
-    input.placeholder = placeholder;
-    input.required = required;
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    return input;
-}
+/** A form above the list. One is open at a time. */
+interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement[]; fields: Field[] }
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
-    const box = add(root,"div","repos");
-    add(box,"style","",css);
-    const head = add(box,"div","repos-line");
-    add(head,"h3","","저장소");
-    const refresh = add(head,"button","repos-end","새로고침");
-    const status = add(box,"div","repos-status repos-note");
-    status.setAttribute("role","status");
-    const list = add(box,"div");
-    const forkBox = add(box,"section"), moveBox = add(box,"section"), folderBox = add(box,"section"), addBox = add(box,"section");
-    let scope = first, visible = false, stale = true, generation = 0, working = false, disposed = false;
+    let scope = first, working = false, disposed = false;
+    let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
+    let connected = new Set<string>();
 
-    function say(text = "", error = false) { status.textContent = text; status.dataset.kind = error ? "error" : ""; }
+    const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), outdated = h("div"), slot = h("div");
+    const list = h("div",{class:"repos-list",tabIndex:-1});
+    const adding = act("원격 저장소 추가",() => open(addForm),{kind:"main"}), connecting = act("내 폴더 연결",() => open(folderForm));
+    const refresh = iconButton("refresh","새로고침",() => overview.refresh());
+    const bar = h("div",{class:"repos-bar"},adding,connecting,refresh);
+    const box = h("div",{class:"repos"},bar,h("div",{class:"repos-status"},said,wrong,outdated),h("div",{class:"repos-body"},slot,list));
+    root.append(box);
+
+    /** The one place that says what is going on, how it went or why it failed. */
+    function show(content: string | HTMLElement = "") {
+        said.textContent = typeof content === "string" ? content : "";
+        wrong.replaceChildren(...typeof content === "string" ? [] : [content]);
+    }
+    const check = async () => { if (await overview.refresh()) show(); };
+    function failure(error: unknown, {again}: NoticeActions = {}) {
+        const shown = explain(error);
+        if (!shown) return undefined;
+        const {next} = shown;
+        return notice(shown,{again,check,close:() => show(),
+            next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}});
+    }
+    /** A button of this panel. While something runs, the others say that they have to wait. */
+    function act(label: string, run: () => unknown, options: ButtonOptions = {}) {
+        const made: HTMLButtonElement = button(label,() => { pressed = made; return run(); },{...options,blocked:working ? waiting : ""});
+        return made;
+    }
+    function lock() {
+        for (const b of box.querySelectorAll<HTMLButtonElement>(".ui-button")) if (b !== pressed) setButton(b,{blocked:working ? waiting : ""});
+    }
     /** One write at a time. Buttons come back when the real answer is known. */
-    async function work(text: string, run: () => Promise<string | void>) {
-        if (working || !scope.project) return;
-        const project = scope.project;
+    async function work(text: string, run: () => Promise<string | HTMLElement | void>, {repeat = false,at}: Work = {}): Promise<void> {
+        const {project} = scope;
+        if (working || !project) return;
         working = true;
         lock();
-        say(text);
-        let result: string | void, failed = false;
-        try { result = await run(); }
-        catch (error) { result = explain(error); failed = true; }
-        working = false;
-        if (disposed) return;
-        lock();
-        if (scope.project !== project) return;
-        await load();
-        say(result ?? "",failed);
+        show(text);
+        let result: string | HTMLElement | void = undefined, error: unknown, failed = false;
+        // What it found can be pressed at once, while the list is still read again.
+        const free = () => {
+            working = false;
+            lock();
+            pressed = undefined;
+        };
+        try { result = await overview.during(() => run().finally(free)); }
+        catch (thrown) { error = thrown; failed = true; }
+        if (disposed || working || scope.project !== project) {
+            // The user went on to something else, and still has to hear how it ended.
+            if (failed) app.failed(error); else if (typeof result === "string") app.say(result);
+            return;
+        }
+        const refusal = failed && error instanceof RequestError ? error : undefined;
+        const place = refusal?.kind !== "input" || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
+        if (place) {
+            place.error(explain(error)?.text);
+            place.root.querySelector("input")?.focus();
+        }
+        // One cause that also stops the reading is said once.
+        const known = failed && overview.says(error);
+        show(place || known ? "" : failed ? failure(error,{again:repeat ? () => work(text,run,{repeat,at}) : undefined}) : result ?? "");
     }
-    const lock = () => { for (const button of box.querySelectorAll("button")) button.disabled = working; };
     /** A lost answer or an unknown outcome keeps the ID, so pressing again asks for the same thing and not for a second one.
      *  Every other refusal is final for its ID: the server would repeat it although the cause is gone. */
     function intents() {
         let key = "", id = "";
-        return async <T>(action: string, input: object): Promise<T> => {
-            const now = JSON.stringify([action,input]);
-            if (key !== now || !id) { key = now; id = crypto.randomUUID(); }
-            try { const value = await app.request<T>(action,{...input,requestId:id}); id = ""; return value; }
-            catch (error) { if (error instanceof RequestError && !["unconfirmed","aborted","offline"].includes(error.code)) id = ""; throw error; }
+        return async <T>(action: string, params: object): Promise<T> => {
+            const now = JSON.stringify([action,params]);
+            if (key !== now || !id) {
+                key = now;
+                id = crypto.randomUUID();
+            }
+            try {
+                const value = await app.request<T>(action,{...params,requestId:id});
+                id = "";
+                return value;
+            } catch (error) {
+                if (error instanceof RequestError && !["unconfirmed","aborted","offline"].includes(error.code)) id = "";
+                throw error;
+            }
         };
     }
     const write = {fork:intents(),add:intents(),target:intents(),clean:intents()};
-    function button(parent: Node, text: string, run: () => void) {
-        const item = add(parent,"button","",text);
-        item.type = "button";
-        item.disabled = working;
-        item.onclick = run;
-        return item;
-    }
 
-    // Branch off
-    forkBox.hidden = true;
-    const forkTitle = add(forkBox,"h3"), forkForm = add(forkBox,"form");
-    const base = field(forkForm,"기준 브랜치 또는 커밋","비우면 현재 커밋"), branch = field(forkForm,"새 브랜치 이름","비우면 자동");
-    const choices = add(forkBox,"div","repos-line");
-    add(forkForm,"button","","작업 사본 만들기");
-    button(forkForm,"취소",() => { forkBox.hidden = true; });
-    add(forkBox,"p","repos-note","커밋된 내용에서 시작합니다. 커밋하지 않은 변경은 원래 폴더에만 남습니다.");
+    function open(form: Form) {
+        // The button that opened it is the one in use, also if it lies in the list.
+        const from = document.activeElement;
+        if (opened !== form) opener = from instanceof HTMLElement && box.contains(from) ? from : undefined;
+        for (const input of form.inputs) input.value = "";
+        for (const field of form.fields) field.error();
+        opened = form;
+        slot.replaceChildren(form.root);
+        // Its buttons were out of reach if something began or ended while it was closed.
+        lock();
+        bar.hidden = true;
+        show();
+        form.first.focus();
+    }
+    function close() {
+        if (!opened) return;
+        const inside = opened.root.contains(document.activeElement);
+        opened = undefined;
+        slot.replaceChildren();
+        bar.hidden = false;
+        if (inside) (opener?.isConnected ? opener : adding).focus();
+    }
+    function entry(action: string, send: () => Promise<void> | undefined, content: Child[], after: Child[] = [], cancel = true) {
+        const accept = button(action,undefined,{kind:cancel ? "main" : "plain",submit:true});
+        return h("form",{noValidate:true,async onsubmit(event: SubmitEvent) {
+            event.preventDefault();
+            if (working) return;
+            pressed = accept;
+            setButton(accept,{busy:true});
+            try { await send(); }
+            finally {
+                setButton(accept,{busy:false});
+                pressed = undefined;
+            }
+        }},...content,h("div",{class:"ui-actions"},accept,cancel && act("취소",close)),...after);
+    }
+    /** What the user typed, or nothing after saying at the field that it is needed. */
+    function needed(field: Field, input: HTMLInputElement, text: string) {
+        const value = input.value.trim();
+        if (value) return value;
+        field.error(text);
+        input.focus();
+        return undefined;
+    }
+    function typing(label: string, placeholder: string, hint?: string) {
+        const control = input({placeholder,code:true,oninput:() => made.error()}), made: Field = field(label,control,hint ? {hint} : {});
+        return {control,field:made};
+    }
+    const formRoot = (title: Child, ...content: Child[]) => h("section",{class:"ui-section repos-form"},h("header",{},title),...content);
+
+    // A new working copy
     let forking: Repository | undefined;
+    const base = typing("기준 브랜치 또는 커밋",""), branch = typing("새 브랜치 이름","비우면 자동"), choices = h("div",{class:"ui-actions"});
+    const forkTitle = h("h3");
+    const forkForm: Form = {inputs:[base.control,branch.control],fields:[base.field,branch.field],first:base.control,
+        root:formRoot(forkTitle,entry("만들기",() => makeFork(),[h("div",{class:"repos-fields two"},base.field.root,branch.field.root),choices],
+            [h("p",{class:"ui-quiet"},"커밋된 내용에서 시작합니다. 커밋하지 않은 변경은 원래 폴더에만 남습니다.")]))};
     function openFork(repository: Repository) {
         forking = repository;
-        forkTitle.textContent = repository.name + " 따로 작업";
-        base.placeholder = repository.kind === "managed" ? "비우면 원격 기본 브랜치" : "비우면 현재 커밋";
-        base.value = branch.value = "";
+        forkTitle.textContent = repository.name + " 작업 사본 만들기";
+        base.control.placeholder = repository.kind === "managed" ? "비우면 원격 기본 브랜치" : "비우면 현재 커밋";
         choices.replaceChildren();
-        forkBox.hidden = false;
-        base.focus();
+        open(forkForm);
     }
-    const makeFork = (offline = false) => {
-        const repository = forking, project = scope.project;
-        if (!repository) return;
-        void work("작업 사본을 만드는 중…",async () => {
+    function offer(error: unknown) {
+        const {candidates = [],known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
+        choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(true))] : [],
+            ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : " 로컬"),() => {
+                base.control.value = ref;
+                base.field.error();
+                choices.replaceChildren();
+                base.control.focus();
+            })));
+    }
+    function makeFork(offline = false) {
+        const repository = forking, {project} = scope;
+        if (!repository) return undefined;
+        const from = base.control.value.trim(), name = branch.control.value.trim();
+        const params = {project,repository:repository.id,...(from ? {base:from} : {}),...(name ? {branch:name} : {}),...(offline ? {offline} : {})};
+        return work("작업 사본을 만드는 중입니다.",async () => {
             choices.replaceChildren();
             try {
-                const made = await write.fork<{path: string; branch: string}>("repositoryFork",{project,repository:repository.id,...(base.value.trim() ? {base:base.value.trim()} : {}),...(branch.value.trim() ? {branch:branch.value.trim()} : {}),...(offline ? {offline} : {})});
-                forkBox.hidden = true;
+                const made = await write.fork<{branch: string}>("repositoryFork",params);
+                if (opened === forkForm) close();
                 return made.branch + " 브랜치로 만들었습니다. 세션을 시작할 때 이 폴더를 고르세요.";
             } catch (error) {
-                const {candidates,known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
-                if (known) button(choices,"마지막으로 받은 " + short(known.ref) + "  " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(true));
-                for (const {ref,sha} of candidates ?? []) button(choices,short(ref) + "  " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? "  원격" : "  로컬"),() => { base.value = ref; choices.replaceChildren(); });
+                offer(error);
                 throw error;
             }
-        });
-    };
-    forkForm.onsubmit = event => { event.preventDefault(); makeFork(); };
+        },{repeat:true,at({code,details}) {
+            if (opened !== forkForm) return undefined;
+            const aboutBase = code.startsWith("base-") || code === "default-missing" || (details as {field?: string} | undefined)?.field === "base";
+            return aboutBase ? base.field : branch.field;
+        }});
+    }
 
-    // New place of a folder
-    moveBox.hidden = true;
-    add(moveBox,"h3","","옮긴 폴더 다시 연결");
-    const movePath = add(moveBox,"div","repos-path"), moveForm = add(moveBox,"form"), place = field(moveForm,"새 위치","/Users/me/project",true);
-    add(moveForm,"button","","연결");
-    button(moveForm,"취소",() => { moveBox.hidden = true; });
+    // The new place of a folder that was moved
     let moving: Folder | undefined;
-    moveForm.onsubmit = event => {
-        event.preventDefault();
-        const folder = moving, project = scope.project;
-        if (folder) void work("폴더를 확인하는 중…",async () => {
-            await app.request("repositoryRelink",{project,checkout:folder.checkout,path:place.value.trim()});
-            moveBox.hidden = true;
-            return "새 위치로 연결했습니다.";
-        });
-    };
+    const place = typing("새 위치","/Users/me/project"), movePath = h("div",{class:"folder-path"});
+    const moveForm: Form = {inputs:[place.control],fields:[place.field],first:place.control,root:formRoot(h("h3",{},"옮긴 폴더 다시 연결"),movePath,
+        entry("연결",() => {
+            const folder = moving, {project} = scope, path = needed(place.field,place.control,"폴더의 전체 경로를 입력하세요.");
+            if (!folder || !path) return undefined;
+            return work("폴더를 확인하는 중입니다.",async () => {
+                await app.request("repositoryRelink",{project,checkout:folder.checkout,path});
+                if (opened === moveForm) close();
+                return "새 위치로 연결했습니다.";
+            },{at:() => opened === moveForm ? place.field : undefined});
+        },[place.field.root]))};
+    function openMove(folder: Folder) {
+        moving = folder;
+        movePath.textContent = folder.path;
+        open(moveForm);
+    }
 
-    // Connect a folder of this computer
-    const connectFolder = (place: string) => {
-        const project = scope.project;
-        void work("폴더를 연결하는 중…",async () => { await app.request("checkoutConnect",{project,path:place}); path.value = ""; return "폴더를 연결했습니다."; });
-    };
-    add(folderBox,"h3","","내 폴더 연결");
-    const folderForm = add(folderBox,"form"), path = field(folderForm,"폴더 경로","/Users/me/project",true);
-    add(folderForm,"button","","연결");
-    add(folderBox,"p","repos-note","현재 브랜치와 변경을 그대로 둡니다. 연결을 해제해도 폴더는 지우지 않습니다.");
-    folderForm.onsubmit = event => { event.preventDefault(); connectFolder(path.value.trim()); };
+    // A folder of this computer
+    const path = typing("폴더 경로","/Users/me/project","현재 브랜치와 변경을 그대로 둡니다. 연결을 해제해도 폴더는 지우지 않습니다.");
+    const folderForm: Form = {inputs:[path.control],fields:[path.field],first:path.control,root:formRoot(h("h3",{},"내 폴더 연결"),entry("연결",() => {
+        const value = needed(path.field,path.control,"폴더의 전체 경로를 입력하세요.");
+        return value ? connectFolder(value) : undefined;
+    },[path.field.root]))};
+    function connectFolder(place: string) {
+        const {project} = scope;
+        return work("폴더를 연결하는 중입니다.",async () => {
+            await app.request("checkoutConnect",{project,path:place});
+            if (opened === folderForm) close();
+            return "폴더를 연결했습니다.";
+        },{at:() => opened === folderForm ? path.field : undefined});
+    }
 
-    // Managed repository
-    add(addBox,"h3","","원격 저장소 추가");
-    const addForm = add(addBox,"form"), url = field(addForm,"저장소 주소","https://host/group/name.git",true);
-    add(addForm,"button","","추가");
-    add(addBox,"p","repos-note","CCC가 원본을 한 번만 복제하고, 이 프로젝트용 작업 폴더를 만듭니다.");
-    const addRepository = (address: string) => {
-        const project = scope.project;
-        void work("저장소를 복제하는 중… 크기에 따라 몇 분 걸릴 수 있습니다.",async () => {
-            const {name} = await write.add<{name: string}>("repositoryAdd",{project,url:address});
-            url.value = "";
-            results.replaceChildren();
-            return name + " 저장소를 추가했습니다.";
-        });
-    };
-    addForm.onsubmit = event => { event.preventDefault(); addRepository(url.value.trim()); };
-    const search = add(addBox,"form"), service = add(add(search,"label","","서비스에서 찾기"),"select"), query = field(search,"이름","저장소 이름");
-    add(search,"button","","찾기");
-    const results = add(addBox,"div");
+    // A repository that CCC manages
+    const url = typing("저장소 주소","https://host/group/name.git","CCC가 원본을 한 번만 복제하고, 이 프로젝트용 작업 폴더를 만듭니다.");
+    const service = select([]), query = typing("이름","저장소 이름"), results = h("div");
+    const search = entry("찾기",() => work("저장소를 찾는 중입니다.",async () => {
+        results.replaceChildren();
+        const {repositories} = await app.request<{repositories: Remote[]}>("repositorySearch",{provider:service.value,query:query.control.value.trim()});
+        results.replaceChildren(...repositories.map(({name,cloneUrl}) => row({title:name,detail:cloneUrl,open:() => addRepository(cloneUrl)})));
+        return repositories.length ? "추가할 저장소를 고르세요." : "찾은 저장소가 없습니다.";
+    },{repeat:true,at:() => query.field}),[h("div",{class:"repos-fields two"},field("서비스에서 찾기",service).root,query.field.root)],[results],false);
+    search.classList.add("repos-search");
     search.hidden = true;
-    search.onsubmit = event => {
-        event.preventDefault();
-        void work("저장소를 찾는 중…",async () => {
+    const addForm: Form = {inputs:[url.control,query.control],fields:[url.field,query.field],first:url.control,
+        root:formRoot(h("h3",{},"원격 저장소 추가"),entry("추가",() => {
+            const address = needed(url.field,url.control,"저장소 주소를 입력하세요.");
+            return address ? addRepository(address) : undefined;
+        },[url.field.root]),search)};
+    function addRepository(address: string) {
+        const {project} = scope;
+        return work("저장소를 복제하는 중입니다. 크기에 따라 몇 분 걸릴 수 있습니다.",async () => {
+            const {name} = await write.add<{name: string}>("repositoryAdd",{project,url:address});
             results.replaceChildren();
-            const {repositories} = await app.request<{repositories: Remote[]}>("repositorySearch",{provider:service.value,query:query.value.trim()});
-            for (const item of repositories) {
-                const row = button(results,item.name,() => addRepository(item.cloneUrl));
-                row.classList.add("repos-found");
-                row.title = item.cloneUrl;
-            }
-            return repositories.length ? "추가할 저장소를 고르세요." : "찾은 저장소가 없습니다.";
-        });
-    };
-    async function loadProviders() {
-        const {providers} = await app.request<{providers: {id: string; title: string}[]}>("repositoryProviders").catch(() => ({providers:[]}));
-        const chosen = service.value;
-        service.replaceChildren();
-        for (const {id,title} of providers) add(service,"option","",title).value = id;
-        if (providers.some(p => p.id === chosen)) service.value = chosen;
+            if (opened === addForm) close();
+            return name + " 저장소를 추가했습니다.";
+        },{repeat:true,at:() => opened === addForm ? url.field : undefined});
+    }
+    function offerProviders(providers: Provider[]) {
+        setOptions(service,providers.map(({id,title}) => ({value:id,label:title})));
         search.hidden = !providers.length;
     }
 
-    function clean(copy: string) {
-        const project = scope.project;
-        void work("정리할 수 있는지 확인하는 중…",async () => {
+    /** All reasons at once, each with what it is about. */
+    function refused({objections,commits,unpushed,files,submoduleWork,nested,release}: Facts, folder?: Folder) {
+        const lines = objections.map(({code}) => explain(new RequestError(code,"",undefined,{action:"repositoryClean"}))!.text);
+        const subjects = commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ");
+        if (commits.length) lines.push("커밋: " + subjects + (unpushed > 5 ? " 외 " + (unpushed - 5) + "개" : ""));
+        if (files.length) lines.push("파일: " + some(files));
+        if (submoduleWork.length) lines.push("서브모듈: " + submoduleWork.join(", "));
+        if (nested.length) lines.push("안에 있는 폴더: " + some(nested));
+        if (release) lines.push(release);
+        const inGit = folder && objections.some(({code}) => ["dirty","unpushed","operation"].includes(code));
+        return notice({kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},{close:() => show(),
+            next:inGit ? {label:"Git 열기",run:() => openGit(folder.checkout)} : undefined});
+    }
+    function losses({path,branch,missing,newBranch,ignored,ignoredCount,tags}: Facts) {
+        const items: {text: string; tone: Tone}[] = missing ? [{text:"폴더는 이미 없습니다. 목록에서만 지웁니다.",tone:"off"}] : [{text:path + " 폴더를 지웁니다.",tone:"bad"},
+            newBranch ? {text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다.",tone:"wait"} : {text:"브랜치는 남습니다.",tone:"good"}];
+        if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
+            + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
+        if (tags.length) items.push({tone:"bad",text:"다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고, 원격에 없으면 되찾을 수 없습니다: " + tags.join(", ")});
+        return effects(items);
+    }
+    const openGit = (checkout: string) => app.open("git",{project:scope.project,checkout});
+    function clean(copy: string, folder?: Folder) {
+        const {project} = scope;
+        return work("정리할 수 있는지 확인하는 중입니다.",async () => {
             const facts = await app.request<Facts>("repositoryInspect",{project,copy});
-            if (facts.objections.length) {
-                const lines = facts.objections.map(o => messages[o.code] ?? o.message);
-                if (facts.commits.length) lines.push("커밋: " + facts.commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ") + (facts.unpushed > 5 ? " 외 " + (facts.unpushed - 5) + "개" : ""));
-                if (facts.files.length) lines.push("파일: " + some(facts.files));
-                if (facts.submoduleWork.length) lines.push("서브모듈: " + facts.submoduleWork.join(", "));
-                if (facts.nested.length) lines.push("안에 있는 폴더: " + facts.nested.slice(0,5).join(", "));
-                throw new RequestError("refused",lines.join(" "));
-            }
-            const text = facts.missing ? "폴더는 이미 없습니다. 목록에서만 지웁니다." : facts.path + " 폴더를 지웁니다." + (facts.newBranch ? " CCC가 만든 " + facts.branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다." : " 브랜치는 남습니다.")
-                + (facts.ignoredCount ? " Git이 무시하는 파일 " + facts.ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: " + facts.ignored.slice(0,20).join(", ")
-                    + (facts.ignoredCount > 20 ? " 외 " + (facts.ignoredCount - 20) + "개" : "") : "");
-            if (!await app.confirm({title:"작업 사본 정리",text,action:"정리",danger:true})) return;
-            say("정리하는 중…");
+            if (facts.objections.length) return refused(facts,folder);
+            if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return;
+            show("정리하는 중입니다.");
             await write.clean("repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {}),contents:facts.contents});
             return "작업 사본을 정리했습니다.";
         });
     }
-    function disconnect(folder: Folder) {
-        const project = scope.project;
-        void work("연결을 해제하는 중…",async () => {
-            if (!await app.confirm({title:"연결 해제",text:folder.path + " 연결만 해제합니다. 폴더와 변경은 그대로 남습니다.",action:"연결 해제"})) return;
-            await app.request("checkoutDisconnect",{project,checkout:folder.checkout});
+    function disconnect({checkout,path}: Folder) {
+        const {project} = scope;
+        return work("",async () => {
+            if (!await app.confirm({title:"연결을 해제할까요?",text:path + " 폴더와 변경은 그대로 남습니다.",action:"연결 해제"})) return;
+            show("연결을 해제하는 중입니다.");
+            await app.request("checkoutDisconnect",{project,checkout});
             return "연결을 해제했습니다. 폴더는 그대로 있습니다.";
         });
     }
     function merge(folder: Folder) {
-        const project = scope.project;
-        void work("합칠 폴더를 찾는 중…",async () => {
-            const find = (create?: true) => write.target<{checkout: string; branch: string; source: string}>("repositoryTarget",{project,checkout:folder.checkout,create});
+        const {project} = scope;
+        return work("합칠 폴더를 찾는 중입니다.",async () => {
+            const {checkout} = folder;
+            const find = (create?: true) =>
+                write.target<{checkout: string; branch: string; source: string}>("repositoryTarget",{project,checkout,create});
             const found = await find().catch(async error => {
                 if (!(error instanceof RequestError) || error.code !== "target-folder") throw error;
                 const {branch,path} = error.details as {branch: string; path: string};
-                const text = branch + " 브랜치를 쓰는 폴더가 없습니다. 합칠 폴더 " + path + "를 새로 만듭니다. 이 폴더를 정리할 때까지 다른 폴더에서는 " + branch + " 브랜치로 전환할 수 없습니다.";
-                return await app.confirm({title:"합칠 폴더 만들기",text,action:"만들기"}) ? find(true) : undefined;
+                const text = branch + " 브랜치를 쓰는 폴더가 없습니다. 합칠 폴더 " + path + "를 새로 만듭니다. 이 폴더를 정리할 때까지 다른 폴더에서는 "
+                    + branch + " 브랜치로 전환할 수 없습니다.";
+                return await app.confirm({title:"합칠 폴더를 만들까요?",text,action:"만들기"}) ? find(true) : undefined;
             });
             if (!found) return;
-            const {checkout,branch:into,source} = found;
-            app.open("git",{project,checkout});
-            return into + " 폴더를 Git에 열었습니다. 거기서 " + source + " 브랜치를 합친 뒤 이 사본을 정리하세요.";
+            openGit(found.checkout);
+            return found.branch + " 폴더를 Git에 열었습니다. 거기서 " + found.source + " 브랜치를 합친 뒤 이 작업 사본을 정리하세요.";
         });
     }
-    let connected = new Set<string>();
-    function drawFolder(parent: Node, folder: Folder, alone: boolean) {
-        const row = add(parent,"div","repos-folder"), line = add(row,"div","repos-line");
-        const ready = folder.state === "ready" && !folder.links && !folder.unreadable;
-        if (folder.state !== "ready") add(line,"span","repos-warn",folder.state === "missing" ? "폴더를 찾을 수 없음" : "다른 폴더로 바뀜");
-        else if (folder.links) add(line,"span","repos-warn",folder.links === "source-missing" ? "Git 원본을 찾을 수 없음" : "Git 연결 위치가 다름");
-        else if (folder.unreadable) add(line,"span","repos-warn","Git 상태를 읽을 수 없음");
-        else if (folder.changes !== undefined) {
-            add(line,"strong","",folder.branch ?? "브랜치 없음 " + (folder.head?.slice(0,8) ?? ""));
-            add(line,"span",folder.changes ? "repos-warn" : "repos-note",folder.changes ? "변경 " + folder.changes : "변경 없음");
-            if (folder.ahead || folder.behind) add(line,"span","repos-note",[folder.ahead ? "앞섬 " + folder.ahead : "",folder.behind ? "뒤처짐 " + folder.behind : ""].filter(Boolean).join(" · "));
-            if (folder.operation) add(line,"span","repos-warn",folder.operation + " 진행 중");
-        }
-        if (folder.sessions) add(line,"span","repos-note","세션 " + folder.sessions);
-        if (folder.copy) add(line,"span","repos-note","CCC 작업 사본" + (folder.base ? " · 기준 " + short(folder.base.ref) + " " + folder.base.sha.slice(0,8) : ""));
-        add(row,"div","repos-path",folder.path);
-        if (folder.inside) add(row,"div","repos-note","저장소 " + folder.inside + "의 하위 폴더입니다. Git과 작업 사본은 저장소 폴더를 연결하면 쓸 수 있습니다.");
-        if (folder.emptySubmodules) add(row,"div","repos-note","서브모듈 " + folder.emptySubmodules + "개가 비어 있습니다. 필요하면 이 폴더에서 git submodule update --init을 실행하세요.");
-        const tools = add(row,"div","repos-line");
-        if (ready && folder.repository) button(tools,"Git",() => app.open("git",{project:scope.project,checkout:folder.checkout}));
-        if (ready && folder.target) button(tools,"로컬에서 합치기",() => merge(folder));
-        if (folder.state !== "ready") button(tools,"새 위치 연결",() => { moving = folder; movePath.textContent = folder.path; place.value = ""; moveBox.hidden = false; place.focus(); });
-        if (folder.inside && !connected.has(folder.inside)) button(tools,"저장소 폴더 연결",() => connectFolder(folder.inside!));
-        if (folder.copy) button(tools,"정리",() => clean(folder.copy!));
-        if (!alone) button(tools,"연결 해제",() => disconnect(folder));
+    function resume({copy}: Other) {
+        const {project} = scope;
+        return work("이어서 준비하는 중입니다.",async () => {
+            await app.request("repositoryResume",{project,copy});
+            return "작업 사본을 준비했습니다.";
+        });
     }
-    function draw({folders,repositories,others}: Overview) {
-        const page = document.createDocumentFragment(), alone = folders.length === 1;
+
+    const quiet = (text: string) => h("span",{class:"ui-quiet"},text);
+    /** `id` names the thing in the list, so that the keyboard stays on the same button when the list is drawn anew. */
+    const inRow = (id: string) => (label: string, run: () => unknown, kind?: ButtonOptions["kind"]) => act(label,run,{kind,data:{key:id + " " + label}});
+    function gitMarks({changes,ahead,behind,operation}: Folder): Child[] {
+        if (changes === undefined) return [];
+        const distance = [ahead ? "앞섬 " + ahead : "",behind ? "뒤처짐 " + behind : ""].filter(Boolean).join(" · ");
+        return [changes ? badge("변경 " + changes,"wait") : quiet("변경 없음"),operation && badge(operation + " 진행 중","wait"),distance && quiet(distance)];
+    }
+    function folderRow(folder: Folder, alone: boolean) {
+        const {checkout,copy,inside,base:from,sessions,emptySubmodules} = folder, make = inRow(checkout), ready = !folderProblem(folder);
+        const title = ready && folder.changes !== undefined ? folder.branch ?? "브랜치 없음 " + (folder.head?.slice(0,8) ?? "") : undefined;
+        return h("div",{class:"repos-folder"},folderPlace(folder,{title,marks:[...ready ? gitMarks(folder) : [],sessions > 0 && quiet("세션 " + sessions)]}),
+            copy && h("p",{class:"ui-quiet"},"CCC 작업 사본" + (from ? " · 기준 " + short(from.ref) + " " + from.sha.slice(0,8) : "")),
+            inside && h("p",{class:"ui-quiet"},"저장소 " + inside + "의 하위 폴더입니다. Git과 작업 사본은 저장소 폴더를 연결하면 쓸 수 있습니다."),
+            !!emptySubmodules && h("p",{class:"ui-quiet"},"서브모듈 " + emptySubmodules + "개가 비어 있습니다. 필요하면 이 폴더에서 git submodule update --init을 실행하세요."),
+            h("div",{class:"ui-actions"},ready && folder.repository && make("Git 열기",() => openGit(checkout)),
+                ready && folder.target && make("로컬에서 합치기",() => merge(folder)),
+                folder.state !== "ready" && make("새 위치 연결",() => openMove(folder)),
+                inside && !connected.has(inside) && make("저장소 폴더 연결",() => connectFolder(inside)),
+                h("div",{class:"repos-apart"},copy && make("정리",() => clean(copy,folder),"quiet"),!alone && make("연결 해제",() => disconnect(folder),"quiet"))));
+    }
+    function otherRow(other: Other) {
+        const make = inRow(other.copy), {path,branch,state,missing} = other;
+        const stopped = missing ? "폴더 없음" : state === "planned" ? "준비가 중단됨" : state === "removing" ? "정리가 중단됨" : undefined;
+        return h("div",{class:"repos-folder"},folderPlace({path,state:"ready"},{title:branch,marks:[stopped ? badge(stopped,"wait") : badge("연결 해제됨")]}),
+            h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
+                state === "ready" && !missing && make("다시 연결",() => connectFolder(path)),
+                h("div",{class:"repos-apart"},make("정리",() => clean(other.copy),"quiet"))));
+    }
+    function draw(overview: Overview) {
+        const {folders,repositories,others} = overview, alone = folders.length === 1;
         connected = new Set(folders.map(f => f.path));
-        for (const repository of repositories) {
-            const section = add(page,"section"), line = add(section,"div","repos-line");
-            add(line,"h3","",repository.name).title = repository.url ?? repository.name;
-            add(line,"small","",repository.kind === "managed" ? "CCC 관리" : "내 저장소");
-            button(line,"따로 작업",() => openFork(repository)).classList.add("repos-end");
-            for (const folder of folders) if (folder.repository === repository.id) drawFolder(section,folder,alone);
-        }
-        for (const [title,plain] of [["저장소의 하위 폴더",folders.filter(f => !f.repository && f.inside)],["Git 없는 폴더",folders.filter(f => !f.repository && !f.inside)]] as const) if (plain.length) {
-            const section = add(page,"section");
-            add(section,"h3","",title);
-            for (const folder of plain) drawFolder(section,folder,alone);
-        }
-        if (others.length) {
-            const section = add(page,"section");
-            add(section,"h3","","연결되지 않은 작업 사본");
-            for (const other of others) {
-                const row = add(section,"div","repos-folder"), line = add(row,"div","repos-line");
-                add(line,"strong","",other.branch);
-                add(line,"span","repos-warn",other.missing ? "폴더 없음" : other.state === "planned" ? "준비가 중단됨" : other.state === "removing" ? "정리가 중단됨" : "연결 해제됨");
-                add(row,"div","repos-path",other.path);
-                const tools = add(row,"div","repos-line");
-                if (other.state === "planned") button(tools,"이어서 준비",() => void work("이어서 준비하는 중…",async () => { await app.request("repositoryResume",{project:scope.project,copy:other.copy}); return "작업 사본을 준비했습니다."; }));
-                else if (other.state === "ready" && !other.missing) button(tools,"다시 연결",() => void work("연결하는 중…",async () => { await app.request("checkoutConnect",{project:scope.project,path:other.path}); return "다시 연결했습니다."; }));
-                button(tools,"정리",() => clean(other.copy));
-            }
-        }
-        list.replaceChildren(page);
+        const rows = (some: Folder[]) => some.map(f => folderRow(f,alone));
+        const origin = ({kind,url}: Repository) => kind === "managed" ? "CCC 관리" + (url ? " · " + url : "") : "내 저장소";
+        const parts = repositories.map(r => section(r.name,rows(folders.filter(f => f.repository === r.id)),{hint:origin(r),
+            actions:[inRow(r.id)("작업 사본 만들기",() => openFork(r))]}));
+        const inside = folders.filter(f => !f.repository && f.inside), plain = folders.filter(f => !f.repository && !f.inside);
+        if (inside.length) parts.push(section("저장소의 하위 폴더",rows(inside)));
+        if (plain.length) parts.push(section("Git 없는 폴더",rows(plain)));
+        if (others.length) parts.push(section("연결되지 않은 작업 사본",others.map(otherRow)));
+        const {activeElement} = document, key = list.contains(activeElement) ? (activeElement as HTMLElement).dataset.key : undefined;
+        list.replaceChildren(...parts);
+        const same = (b: HTMLElement) => b.dataset.key === key;
+        if (key !== undefined) ([...list.querySelectorAll<HTMLElement>("[data-key]")].find(same) ?? list).focus({preventScroll:true});
     }
-    async function load() {
-        stale = true;
-        if (!visible || disposed) return;
-        const request = ++generation, {project} = scope;
-        for (const part of [folderBox,addBox]) part.hidden = !project;
-        if (!project) { list.replaceChildren(); return say("프로젝트를 선택하세요."); }
-        try {
-            const [overview] = await Promise.all([app.request<Overview>("repositoryList",{project}),loadProviders()]);
-            if (request !== generation || disposed) return;
-            stale = false;
-            draw(overview);
-            if (status.dataset.kind !== "error" && !working) say();
-        } catch (error) { if (request === generation && !disposed) say(explain(error),true); }
-    }
-    refresh.onclick = () => { say("확인하는 중…"); void load(); };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = app.onEvents(["repository.changed","project.changed","git.changed","session.started","session.ended"],(events,gap) => {
-        if (!gap && !events.some(e => !e.project || e.project === scope.project)) return;
-        stale = true;
-        clearTimeout(timer);
-        if (visible && !working) timer = setTimeout(() => void load(),200);
-    });
-    return {
-        setVisible(next) { const shown = next && !visible; visible = next; if (shown && stale) void load(); },
+    const reading = createReading(app), overview = reading.reader({of:() => scope.project,place:outdated,
+        events:["repository.changed","project.changed","git.changed","session.started","session.ended"],
+        about:event => !event.project || event.project === scope.project,
+        async read(project,signal) {
+            // Searching is an extra. The address can always be typed.
+            const extra = app.request<{providers: Provider[]}>("repositoryProviders",{},signal).catch(() => ({providers:[]}));
+            const found = await app.request<Overview>("repositoryList",{project},signal);
+            return {found,providers:(await extra).providers};
+        },
+        draw(now) {
+            bar.hidden = !scope.project || !!opened;
+            if (!now) return list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+            offerProviders(now.providers);
+            draw(now.found);
+        }});
+    return reading.panel({
         setScope(next) {
             const changed = next.project !== scope.project;
             scope = next;
             if (!changed) return;
-            generation++;
             forking = moving = undefined;
-            forkBox.hidden = moveBox.hidden = true;
-            list.replaceChildren();results.replaceChildren();
-            say();
-            void load();
+            close();
+            results.replaceChildren();
+            show();
         },
-        dirty:() => [base,branch,place,path,url].some(i => i.value.trim() !== "" && !i.closest("section")!.hidden),
-        dispose() { disposed = true; generation++; clearTimeout(timer); stop(); box.remove(); },
-    };
+        dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
+        dispose() {
+            disposed = true;
+            box.remove();
+        },
+    });
 };

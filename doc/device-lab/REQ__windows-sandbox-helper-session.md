@@ -10,7 +10,7 @@ The requested outcome is to prevent CCC from causing these repeated dialogs.
 The requirements below are derived repair obligations, rather than additional
 user feature requests. They address the missing recovery-launch publication in
 `providers/backends/windows-sandbox.mjs`, inherited connection evidence in
-`src/device-lab/domain/lifecycle/windows-sandbox-lifecycle.ts`, and helper-calling
+`packages/device-lab/src/device-lab/domain/lifecycle/windows-sandbox-lifecycle.ts`, and helper-calling
 recording status in `providers/application/direct-recording.mjs`. Paths are
 relative to `packages/device-lab/`. The existing lifecycle boundary is described
 in [Windows Sandbox lifecycle](GUIDE__windows-sandbox-stop.md).

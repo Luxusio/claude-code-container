@@ -61,7 +61,7 @@ reach and fail native Buffer counting. Exceptions are not converted or rescued.
 
 ## Retained ownership and verification boundaries
 
-`createWorkspace`, `removeWorkspace` and the CLI's `prepareWorktreeUnlocked`
+`createWorkspace`, `removeWorkspace` and the CLI's `prepareWorktree`
 continue to call the public facade at their existing validation points. Native
 path resolution, filesystem effects, Git operations and private helper ownership
 stay with their current callers. All create, remove and repair ownership fences,

@@ -189,7 +189,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
+            profile:plan.profile,origin:"automation",client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,
@@ -265,6 +265,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
+        // An earlier CCC drops the place of a connection, and its token does not fit without it. Only the place it was entered for counts.
+        // Before anything looks for a token, also the watches that start next.
+        const placed = (c: Connection) => {
+            const kind = kinds.find(k => k.kind === c.kind);
+            const place = kind && c.place === undefined && !secrets.has(c) ? leadOf(kind,c.settings).place : undefined;
+            return place !== undefined && secrets.has({...c,place}) ? place : undefined;
+        };
+        if (settings.read().connections.some(placed)) settings.update(s => { for (const c of s.connections) c.place ??= placed(c); });
         void refreshLeads().catch(report);
         // They are back, or work with other values of the extension now.
         const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);

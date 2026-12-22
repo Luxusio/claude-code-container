@@ -11,7 +11,7 @@ import type { Places } from "../ports/index.js";
 export const originalsDirectory = () => join(cccHome(),"repositories");
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Git on macOS creates files under the composed form of their name, whatever form it was given. */
-const composed = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
+export const composed = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
 /** Git answers with real paths, so a plan needs them too. Works for a folder that does not exist yet. */
 function resolved(path: string): string {
     try { return realPath(path); } catch { return dirname(path) === path ? path : join(resolved(dirname(path)),basename(path)); }

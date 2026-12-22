@@ -8,6 +8,8 @@ import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/eng
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
 const lookAgain = 900000, noticeAgain = 60000;
+/** Pause of a step whose events came during its look twice in a row or more. It doubles each time. */
+const hurryAgain = 1000;
 /** The run cannot go on now. Everything that is known has been stored. */
 class Suspended extends Error {}
 
@@ -37,8 +39,8 @@ export function createEngine(ports: EnginePorts) {
     const {runs} = ports;
     const active = new Map<string,{abort: AbortController; again: boolean; task: Promise<void>}>();
     let closing = false;
-    /** Latest events, for a step that began to wait just after its event had come. */
-    const heard: ((wait: Wait) => boolean)[] = [], hurried = new Set<string>();
+    /** Latest events, for a step that began to wait just after its event had come. `hurried`: how many looks in a row of a step missed one. */
+    const heard: ((wait: Wait) => boolean)[] = [], hurried = new Map<string,number>();
     let events = 0;
     /** Time of the next attempt to store notices that the Inbox did not take. */
     let noticesAt: number | undefined;
@@ -85,7 +87,15 @@ export function createEngine(ports: EnginePorts) {
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
         const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
         const looks = reason === "limit" || reason === "event";
-        const until = given.until ?? (looks ? ports.now() + lookAgain : undefined);
+        const key = id + "|" + path, count = events - since;
+        const awaited = {...given,key:String(given.key).slice(0,200)} as Wait;
+        // Its event may have come while the step was still looking.
+        const missed = looks && count > 0 && (count > heard.length || heard.slice(-count).some(concerns => concerns(awaited)));
+        const inRow = missed ? (hurried.get(key) ?? 0) + 1 : 0;
+        if (missed) hurried.set(key,inRow); else hurried.delete(key);
+        const usual = given.until ?? (looks ? ports.now() + lookAgain : undefined);
+        // The first time it looks again at once. A step may cause such events itself, so it then looks less and less often, but no event is lost.
+        const until = inRow > 1 ? Math.min(usual ?? Infinity,ports.now() + Math.min(lookAgain,hurryAgain * 2 ** (inRow - 2))) : usual;
         const changedNothing = Object.values(before.activities).every(a => a.path === path || a.state === "skipped" || isControl(a.operation) || a.operation === "code"
             || ports.operation(a.operation,before.revisions)?.effect === "read");
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
@@ -99,12 +109,7 @@ export function createEngine(ports: EnginePorts) {
             if (a.limited !== undefined && !held(run.rule,a.limited,id)) announceLimit(run,a.limited);
         }
         if (run.paused || run.ended) { void takeBack(id); return; }
-        // Its event may have come while the step was still looking. Once, so that a step cannot wake itself forever.
-        const key = id + "|" + path, count = events - since;
-        const missed = looks && count > 0 && (count > heard.length || heard.slice(-count).some(concerns => concerns(a.wait!)));
-        if (!missed || hurried.delete(key)) return;
-        hurried.add(key);
-        change(id,r => r.activities[path].wait?.id === a.wait!.id ? [{type:"woken",path}] : undefined);
+        if (inRow === 1) change(id,r => r.activities[path].wait?.id === a.wait!.id ? [{type:"woken",path}] : undefined);
     }
     /** Nothing may start outside for a run that the user stopped. */
     async function takeBack(id: string, ready = !active.has(id)) {

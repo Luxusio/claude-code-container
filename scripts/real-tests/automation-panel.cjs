@@ -9,11 +9,12 @@ const { join } = require("node:path");
 const { once } = require("node:events");
 
 const harness = `
+import "./web/app/tokens.css";
 import { mount } from "./web/automation/panel";
 import { RequestError } from "./web/app/contract";
-const request = async (action, params = {}) => { const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params})}); const v = await r.json(); window.calls.push(action); if (!r.ok) throw new RequestError(v.code,v.message,v.details); return v; };
-Object.assign(window,{calls:[],said:[],asked:[],selected:[]});
-const app = {request,open() {},select:s => window.selected.push(s),say:t => window.said.push(t),confirm:async q => { window.asked.push(q); return true; },
+const request = async (action, params = {}) => { const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params})}); const v = await r.json(); window.calls.push(action); if (!r.ok) throw new RequestError(v.code,v.message,v.details,{kind:v.kind,action,original:v.message}); return v; };
+Object.assign(window,{calls:[],failures:[],said:[],asked:[],selected:[]});
+const app = {request,open() {},select:s => window.selected.push(s),say:t => window.said.push(t),failed:e => window.failures.push(e.code ?? String(e)),confirm:async q => { window.asked.push(q); return true; },
   onEvents(types,handle) { let on = true; (async () => { let after = 0; while (on) { const v = await request("eventList",{after,wait:5000}).catch(() => undefined); if (!v) return; after = v.sequence; const e = v.events.filter(e => types.includes(e.type)); if (e.length || v.gap) handle(e,v.gap); } })(); return () => { on = false; }; }};
 request("projectList").then(({projects}) => { window.panel = mount(document.getElementById("panel"),app,{project:projects[0].id}); window.panel.setVisible(true); });
 `;
@@ -24,11 +25,11 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
     let browser, web;
     try {
         const url = await new Promise((done,fail) => { setTimeout(() => fail(Error("no server")),15000).unref(); server.stdout.on("data",c => { const m = /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(String(c)); if (m) done(m[0]); }); });
-        const { build } = await import("esbuild-wasm");
-        const bundle = (await build({stdin:{contents:harness,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false})).outputFiles[0].text;
+        const { build } = await import("esbuild-wasm"), { pageStyles } = await import("../lib/page-styles.mjs");
+        const bundle = (await build({stdin:{contents:harness,resolveDir:process.cwd(),loader:"ts"},bundle:true,plugins:[pageStyles],format:"esm",target:"es2022",write:false})).outputFiles[0].text;
         web = createServer(async (req,res) => {
             if (req.url === "/panel.js") return res.setHeader("Content-Type","text/javascript").end(bundle);
-            if (req.url !== "/api") return res.setHeader("Content-Type","text/html").end('<!doctype html><meta charset=utf-8><style>body{margin:0;background:#19191a;font-family:system-ui}#panel{height:100vh}</style><div id=panel></div><script type=module src=/panel.js></script>');
+            if (req.url !== "/api") return res.setHeader("Content-Type","text/html").end('<!doctype html><meta charset=utf-8><style>body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#panel{height:100vh}</style><div id=panel></div><script type=module src=/panel.js></script>');
             let body = ""; for await (const c of req) body += c;
             const r = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body}).catch(() => undefined);
             res.statusCode = r?.status ?? 502; res.end(r ? await r.text() : "{}");
@@ -71,14 +72,18 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await tab("화면 편집");
         await page.locator(".cm-content").getByText("한글").waitFor();
         await tab("미리보기");
-        await page.locator(".auto-main .auto-primary",{hasText:"미리보기"}).last().click();
+        await page.getByRole("button",{name:"미리보기",exact:true}).click();
         await page.getByText("쓰기 권한").first().waitFor();
         await shot("preview");
         assert(!(await page.evaluate(() => window.calls)).includes("sessionStart"));
         await click("적용하고 켜기");
+        // The code is shown as it was written, and only this answer allows it.
+        const review = page.getByRole("dialog",{name:"코드 검토: code"});
+        await review.locator("pre").getByText("{ return {한글: 1}; }",{exact:false}).waitFor();
+        await shot("review");
+        await review.getByRole("button",{name:"검토함"}).click();
         await page.getByText("적용한 버전 1",{exact:false}).waitFor();
-        const asked = await page.evaluate(() => window.asked.map(q => q.title));
-        assert.deepEqual(asked,["코드 검토: code"]);
+        await page.locator("dialog").waitFor({state:"detached"});
         await click("직접 시작");
         const answer = page.getByLabel("답변",{exact:true});
         await answer.waitFor();
@@ -94,7 +99,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await api("sessionClaim",{project:target.project,id:target.session,client});
         await api("sessionInput",{project:target.project,id:target.session,client,data:"exit\r"});
         // The end of the session reaches the open page without a click.
-        await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+        await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         await shot("done");
         // A rule for every project asks for one at the start. Its end reaches the Inbox only because the rule says so.
         await click("새 자동화");
@@ -116,22 +121,27 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         const place = page.getByLabel("시작할 프로젝트");
         await place.waitFor();
         await click("직접 시작");
-        await page.waitForFunction(() => window.said.at(-1) === "시작할 프로젝트를 선택하세요.");
+        await page.getByText("시작할 프로젝트를 선택하세요.",{exact:true}).waitFor();
         await place.selectOption({index:1});
         await click("직접 시작");
-        await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+        await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
+        await page.getByText("기록 · 시도 1회").first().click();
         await page.getByText("작업 폴더",{exact:false}).first().waitFor();
         assert.deepEqual((await api("inboxList",{})).notices.filter(n => n.kind === "completed").map(n => n.title),["모든 프로젝트용"]);
         await shot("project");
         await page.setViewportSize({width:380,height:760});
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".auto-main").scrollWidth <= document.querySelector(".auto-main").clientWidth + 1),"fits a narrow window");
+        assert(await page.evaluate(() => {
+            const all = document.documentElement, main = document.querySelector(".auto-main");
+            return all.scrollWidth <= innerWidth && all.scrollHeight <= innerHeight && main.scrollWidth <= main.clientWidth + 1;
+        }),"fits a narrow window");
+        await page.waitForTimeout(300);
         await shot("narrow");
         const before = await page.evaluate(() => { window.panel.setVisible(false); return window.calls.filter(c => c !== "eventList").length; });
         await page.waitForTimeout(1500);
         assert.equal(await page.evaluate(() => window.calls.filter(c => c !== "eventList").length),before,"a hidden panel asks nothing");
         await page.evaluate(() => window.panel.dispose());
         assert.equal(await page.evaluate(() => document.getElementById("panel").childElementCount),0);
-        assert.deepEqual(errors,[]);
+        assert.deepEqual([errors,await page.evaluate(() => window.failures)],[[],[]]);
         console.log("PASS automation panel");
     } finally {
         await browser?.close(); web?.closeAllConnections(); web?.close();

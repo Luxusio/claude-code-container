@@ -6,10 +6,20 @@ export class StandInElement extends EventTarget {
     className = ""; dataset: Record<string,string> = {}; children: (StandInElement | string)[] = []; attributes = new Map<string,string>();
     isConnected = true; hidden = false; style: Record<string,string> = {};
     constructor(readonly tag: string) { super(); }
-    append(...nodes: (StandInElement | string)[]) { this.children.push(...nodes); }
-    replaceChildren(...nodes: (StandInElement | string)[]) { this.children = nodes; }
+    private parent?: StandInElement;
+    append(...nodes: (StandInElement | string)[]) {
+        for (const n of nodes) if (typeof n !== "string") n.parent = this;
+        this.children.push(...nodes);
+    }
+    replaceChildren(...nodes: (StandInElement | string)[]) {
+        this.children = [];
+        this.append(...nodes);
+    }
     after() { /* no parent */ }
-    remove() { this.isConnected = false; }
+    remove() {
+        this.isConnected = false;
+        if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
+    }
     setAttribute(name: string, value: string) { this.attributes.set(name,value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
@@ -21,6 +31,7 @@ export class StandInElement extends EventTarget {
     set textContent(text: string) { this.children = text ? [text] : []; }
     get all(): StandInElement[] { return this.children.flatMap(c => typeof c === "string" ? [] : [c,...c.all]); }
     querySelector(selector: string) { return this.all.find(e => e.className.split(" ").includes(selector.slice(1))) ?? null; }
+    querySelectorAll(tag: string) { return this.all.filter(e => e.tag === tag); }
     /** Presses it like a user. Says whether the browser would go on, for example send the form. */
     press() {
         const event = new Event("click",{cancelable:true});
@@ -31,6 +42,7 @@ export class StandInElement extends EventTarget {
 export function standInPage() {
     const create = (_space: string, tag = _space) => new StandInElement(tag);
     vi.stubGlobal("document",{createElement:create,createElementNS:create,body:new StandInElement("body")});
+    vi.stubGlobal("MutationObserver",class { observe() { /* nothing changes by itself */ } disconnect() { /* nothing to end */ } });
     vi.stubGlobal("innerWidth",1000);
     vi.stubGlobal("innerHeight",1000);
 }

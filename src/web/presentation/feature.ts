@@ -2,10 +2,11 @@ import { z } from "zod";
 import { factsOf } from "../../agent/domain/index.js";
 import { collectQuota } from "../../credentials/adapters/quota.js";
 import type { Provider as QuotaProvider, Quota } from "../../credentials/domain/quota.js";
-import { applySettings, portableSettings, previewSettings } from "../../home/presentation/settings.js";
+import { applySettings, portableSettings, previewSettings, settingsProblem } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
+import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 
 const invalid = () => new ServerError("invalid","The settings have an invalid format or value.");
 
@@ -21,12 +22,13 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
         return data;
     }
     return {actions:{
-        pageOptions:action(z.strictObject({}),() => {
+        pageOptions:reading(z.strictObject({}),() => {
             const {defaultTool,inbox} = portableSettings();
-            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),defaultTool,refreshSeconds:inbox.refreshSeconds};
+            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
+                defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds};
         }),
-        pageSettings:action(z.strictObject({}),() => portableSettings()),
-        pageSettingsPreview:action(z.strictObject({candidate:z.unknown()}),({candidate}) => {
+        pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
+        pageSettingsPreview:reading(z.strictObject({candidate:z.unknown()}),({candidate}) => {
             try { return previewSettings(candidate); } catch { throw invalid(); }
         }),
         pageSettingsApply:action(z.strictObject({candidate:z.unknown(),expected:z.unknown()}),({candidate,expected}) => {
@@ -34,7 +36,7 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
             try { return applySettings(candidate,expected); }
             catch { throw new ServerError("changed","The settings changed since the preview. Review them again."); }
         }),
-        pageUsage:action(z.strictObject({project:z.uuid(),session:z.uuid()}),async ({project,session}) => {
+        pageUsage:reading(z.strictObject({project:z.uuid(),session:z.uuid()}),async ({project,session}) => {
             const found = (await sessions.list(project)).sessions.find(s => s.id === session);
             if (!found) throw new ServerError("not-found","Refresh the session list.");
             const {runtime} = found.refs, provider = factsOf(runtime)?.tool;

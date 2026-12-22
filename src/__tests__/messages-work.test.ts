@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { busySessions } from "../repository/composition/working-copies.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
 import { readCoordinator, saveCoordinator, serverDirectory } from "../server/adapters/state.js";
 import { createEvents, type ServerEvent } from "../server/application/events.js";
@@ -14,7 +15,7 @@ import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { TerminalError } from "../terminal/domain/session.js";
-import { alive, gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
 let home: string, project: string, checkout: string, more: string;
@@ -153,6 +154,12 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
     expect(s.coordinator.registry.list()).toHaveLength(1);
     nativeProjects().archive(project,true);
     await expect(s.service.start(work())).rejects.toMatchObject({code:"archived"});
+    // Neither does a session that still runs there start anything.
+    const parent = s.coordinator.registry.open("claude",undefined,"local"), before = runs().length;
+    s.coordinator.registry.placed(parent,{checkout});
+    const id = await s.coordinator.registry.adopt(parent,{provider:"codex",task:"/do more",mode:"job",environment:"local",request:randomUUID()});
+    await vi.waitFor(() => expect(s.coordinator.registry.outcome(id)).toMatchObject({state:"failed",reason:expect.stringContaining("Restore the project")}));
+    expect(runs()).toHaveLength(before);
 });
 
 it.skipIf(process.platform === "win32")("settles the account of delegated work in every outcome", {timeout:40000}, async () => {
@@ -225,12 +232,104 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
     writeFileSync(join(home,"go"),"");
 });
 
+it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", {timeout:40000}, async () => {
+    let s = await server();
+    const listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.source,x.state]);
+    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,
+        requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"}});
+    const phase = (id: string) => s.coordinator.registry.list().find(a => a.id === id)?.phase;
+    const stop = async (id: string) => {
+        await s.owner.call("claim",{project,id,client:s.client});
+        await s.owner.call("stop",{project,id,client:s.client});
+        await vi.waitFor(() => expect(phase(id)).toBe("completed"));
+    };
+    // Opened with `ccc agent open` in the user's own terminal: CCC never lists it any other way.
+    const own = s.coordinator.registry.open("codex",undefined,"docker",undefined,{});
+    s.coordinator.close(own);
+    const removed = await open(), dropped = await open();
+    await stop(removed.id);
+    await stop(dropped.id);
+    const job = (await s.service.start(work())).session, kept = (await s.service.start(work())).session;
+    for (const id of [job,kept]) await s.service.wait(project,id);
+    for (const id of [removed.id,job]) await s.sessions.remove({project,id});
+    // As if the owner had made room for other sessions.
+    for (const id of [dropped.id,kept]) await s.owner.call("forget",{project,id});
+    const rest = [[own,"external","exited"],[kept,"external","exited"]];
+    expect(await listed()).toEqual(rest);
+    expect(await s.service.outcome(project,job)).toMatchObject({state:"completed"});
+    s.stop();
+    s = await server();
+    expect(await listed()).toEqual(rest);
+});
+
+it.skipIf(process.platform === "win32")("forgets agents that were lost with the terminal owner once the list is full", {timeout:90000}, async () => {
+    let s = await server();
+    const start = (extra: object) => s.sessions.start({project,environment:"local",runtime:"shell",client:s.client,cols:80,rows:24,
+        requestId:randomUUID(),...extra});
+    const listed = async () => (await s.sessions.list(project)).sessions;
+    const busy = async () => (await busySessions({projects:nativeProjects(),sessions:s.sessions} as never)(project)).length;
+    const lost = await start({runtime:"codex",prompt:{text:"hold terminal",mode:"terminal"}});
+    const job = (await s.service.start(work({prompt:"hold job"}))).session;
+    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    // A crash of the owner, as after a restart of the computer.
+    process.kill(ownerPid(home)!,"SIGKILL");
+    for (const {pid} of runs()) {
+        if (alive(pid)) process.kill(pid,"SIGKILL");
+        expect(await gone(pid)).toBe(true);
+    }
+    await vi.waitFor(() => expect(s.coordinator.registry.list().map(a => a.phase)).toEqual(["unknown","unknown"]),{timeout:10000});
+    // Only jobs start now, and no page asks for the list.
+    for (let i = 0; i < 16; i++) await s.service.wait(project,(await s.service.start(work({prompt:"job " + i}))).session);
+    for (let i = 0; i < 16; i++) {
+        const {id} = await start({});
+        await s.owner.call("stop",{project,id,client:s.client});
+    }
+    const outside = async () => (await listed()).filter(x => x.source === "external").map(x => [x.id,x.state,x.agent?.phase]);
+    expect((await listed()).some(x => x.id === lost.id)).toBe(false);
+    // Nobody knows what the job did, but it does not run.
+    expect(await outside()).toEqual([[job,"exited","unknown"]]);
+    expect(await busy()).toBe(0);
+    s.stop();
+    s = await server();
+    expect(await outside()).toEqual([[job,"exited","unknown"]]);
+    expect(await busy()).toBe(0);
+    await s.sessions.remove({project,id:job});
+    expect(await outside()).toEqual([]);
+    expect(await s.service.outcome(project,job)).toMatchObject({state:"unknown"});
+});
+
+it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until the user removes it, and no start that never happened", {timeout:40000}, async () => {
+    let unanswered = false;
+    const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
+        if (method === "start" && unanswered) throw new TerminalError("unconfirmed","no answer");
+        return owner.call(method as "start",params,launch);
+    }}) as unknown as OwnerClient);
+    const {registry} = s.coordinator, listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.state]);
+    // The owner began an empty list because it could not read the earlier one.
+    const id = registry.open("codex",undefined,"docker",undefined,{checkout,checkouts:[checkout],profile:"default"});
+    await expect(s.sessions.remove({project,id})).rejects.toBeInstanceOf(TerminalError);
+    registry.close(id,"unknown");
+    expect(await listed()).toEqual([[id,"unknown"]]);
+    await s.sessions.remove({project,id});
+    expect(await listed()).toEqual([]);
+
+    unanswered = true;
+    const start = s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID()});
+    await expect(start).rejects.toMatchObject({code:"unconfirmed"});
+    expect(await listed()).toHaveLength(1);
+    await vi.waitFor(async () => expect(await listed()).toEqual([]),{timeout:15000,interval:200});
+    const {session} = await s.service.start(work());
+    expect(await s.service.wait(project,session)).toMatchObject({state:"unknown"});
+    expect(await listed()).toEqual([[session,"exited"]]);
+});
+
 it.skipIf(process.platform === "win32")("starts a child where its parent worked, also after the terminal owner forgot that one", {timeout:60000}, async () => {
     let s = await server();
     const open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"},...extra} as never);
     const end = async (id: string) => {
         await s.owner.call("claim",{project,id,client:s.client}); await s.owner.call("stop",{project,id,client:s.client});
-        await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.find(x => x.id === id)).toMatchObject({source:"external",state:"exited"}));
+        await s.owner.call("forget",{project,id});
+        await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.some(x => x.id === id)).toBe(false));
     };
     const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; },{timeout:10000});
     const adopt = (parent: string, task: string, mode: "job" | "terminal" = "job") => s.coordinator.registry.adopt(parent,{provider:"codex",task,mode});

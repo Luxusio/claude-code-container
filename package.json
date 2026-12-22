@@ -32,6 +32,7 @@
     "README.md",
     "doc/hyper-v-windows/GUIDE__typed-library-support.md",
     "doc/system/",
+    "doc/extension/GUIDE__extensions.md",
     "scripts/workspace-build.mjs",
     "scripts/windows-lx-workspace-link.mjs",
     "packages/device-lab/providers/state/windows-system-powershell.mjs"

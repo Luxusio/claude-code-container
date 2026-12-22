@@ -85,7 +85,7 @@ try {
     const claudes = async () => (await server.api("sessionList",{project:project.id})).sessions.filter(s => s.refs.runtime === "claude" && s.state !== "exited");
 
     // CCC opened these sessions. The page takes the input right before it controls one.
-    const close = async id => { await server.api("sessionClaim",{project:project.id,id,client}); await server.api("sessionStop",{project:project.id,id,client}); };
+    const close = async id => { await server.api("sessionClaim",{project:project.id,id,client}); await server.api("sessionStop",{project:project.id,id,client}); await server.api("sessionForget",{project:project.id,id}); };
 
     tracker.issues = [1,2,3,4,5].map(n => issue(n));
     await server.api("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
@@ -231,7 +231,7 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto(server.url);
         await p.locator(".project").first().waitFor();
-        for (const name of ["Inbox","대시보드","자동화","Graph"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
+        for (const name of ["Inbox","대시보드","자동화","세션 관계"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await p.waitForTimeout(300); }
         await open();
@@ -437,6 +437,7 @@ async function page({connection,project,close}) {
         await panel.waitFor({state:"hidden"});
         await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
+        await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
         await services.selectOption({label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();

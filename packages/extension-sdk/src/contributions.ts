@@ -1,3 +1,5 @@
+import type { CoreCall } from "./operations.js";
+
 /** What an extension can add. Data only: an extension never receives keys, databases, locks or processes. */
 export interface Setting {
     key: string;
@@ -25,7 +27,7 @@ export interface StepContext {
     /** Set when the step runs again because the user answered its `answer` or `approval` wait. */
     answer?: {choice?: string; text?: string};
     /** Only operations that the extension's permissions allow. */
-    call(operation: string, input: unknown): Promise<unknown>;
+    readonly call: CoreCall;
 }
 /** `wait` ends the attempt without failing. The run continues when the wait is answered or due.
  *  `cause` names what is missing: an account, a login, a free place, or a setting that the user has to change for this
@@ -60,12 +62,16 @@ export interface AutomationTrigger {
     watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown; earlier?: EarlierEvents}) => void, signal: AbortSignal,
         told?: (problem?: {message: string; user?: boolean}) => void): void;
 }
+/** Saved in the layout, which can be exported. A secret belongs in the `settings` of the extension. */
+export type WidgetSetting = Setting & {type: Exclude<Setting["type"], "secret">};
 export interface Widget {
     id: string;
     title: string;
     minimum: [columns: number, rows: number];
-    settings: Setting[];
-    /** Name of a read action, or a page of the extension shown in an isolated frame. */
+    settings: WidgetSetting[];
+    /** A query of this extension, or a page of it shown in an isolated frame. A query gets `{project?, settings}`.
+     *  Its answer is a list, or an object with a list in `rows`: up to 100 rows, each with its first plain value as the
+     *  title and the others beside it. Anything else is shown as text. */
     source: {query: string} | {page: string};
 }
 export interface PanelView { id: string; title: string; place: "center" | "right" | "below"; page: string }
@@ -98,9 +104,10 @@ export interface RepositoryProvider {
 }
 export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}, signal: AbortSignal): void | Promise<void> }
 
-/** Reads something for a page or widget of the same extension. Must not change anything. */
+/** Reads something for a page or widget of the same extension. Must not change anything.
+ *  `context.project` is the `project` of `parameters`, if the page passes one. */
 export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
-/** An extra command that Git and Graph offer for a checkout or for selected commits. */
+/** An extra command that the Git panel offers for a checkout or for selected commits. */
 export interface GitAction {
     id: string;
     title: string;

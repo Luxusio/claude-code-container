@@ -579,3 +579,31 @@ it("names a session after the runtime of the extension", async () => {
     const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,extended:request => extendedCommand(s.service,request)});
     expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
 });
+
+it("reports a full disk and an error in CCC under their own names, and only failures of the extension as such", async () => {
+    const printed = vi.spyOn(console,"error").mockImplementation(() => undefined);
+    cleanup.push(() => vi.restoreAllMocks());
+    const s = server(), folder = join(home,"one"), id = "test.one";
+    const {extensions:[{waiting}]} = await s.call("extensionConnect",{path:writeExtension(folder,code(""))});
+    const approve = () => s.call("extensionApprove",{extension:id,revision:waiting!.revision,permissions:waiting!.permissions});
+    vi.spyOn(copies,"prepareData").mockRejectedValueOnce(new TypeError("Cannot read /home/me/x"));
+    expect(await approve()).toMatchObject({status:500,code:"internal",kind:"defect",incident:expect.any(String)});
+    expect(printed.mock.calls.join("\n")).toContain("TypeError");
+    expect((await s.find(id)).problem).toMatchObject({code:"internal",message:expect.stringContaining("CCC 내부 오류")});
+    expect(JSON.stringify(await s.list())).not.toContain("/home/me");
+
+    await s.call("extensionEnable",{extension:id,enabled:true});
+    expect((await s.find(id)).state).toBe("running");
+    const save = vi.spyOn(copies,"save"), full = () => Object.assign(new Error("ENOSPC: no space left on device, write '/home/me/x'"),{code:"ENOSPC"});
+    // The folder is not followed meanwhile, so only this request reads it.
+    save.mockRejectedValue(full());
+    writeExtension(folder,code("","b"),{version:"2.0.0"});
+    expect(await s.call("extensionReload",{extension:id})).toMatchObject({status:502,code:"disk",kind:"outside"});
+    expect((await s.find(id)).problem).toMatchObject({code:"disk",message:expect.stringContaining("남은 공간")});
+    expect(JSON.stringify(await s.list())).not.toContain("/home/me");
+    expect((await who(s)).version).toBe("a");
+    save.mockRestore();
+
+    writeExtension(folder,"export function activate() { throw new Error('mine'); }",{version:"3.0.0"});
+    expect(await s.call("extensionReload",{extension:id})).toMatchObject({status:502,kind:"outside",message:expect.stringContaining("mine")});
+});

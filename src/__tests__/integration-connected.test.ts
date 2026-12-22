@@ -425,6 +425,27 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);
 });
+it("finds the token of an extension again after an earlier CCC wrote the settings without its place", {timeout:60000}, async () => {
+    let w = await serve([]);
+    const folder = writeExtension(join(home,"sites"),sites(""),{id:"test.sites",name:"Sites",capabilities:["issueTrackers"]});
+    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:folder});
+    await w.call("extensionApprove",{extension:"test.sites",revision:waiting.revision,permissions:waiting.permissions});
+    const save = (name: string, settings: object) => w.call("integrationConnectionSave",{kind:"test.sites/work",name,settings:{site:"mine",tenant:1,...settings}});
+    for (const name of ["Same","Moved"]) {
+        const c = await save(name,{hostname:"one"});
+        expect(c.place).toBeDefined();
+        await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
+    }
+    await w.stop();
+    const file = join(home,".ccc/server/integration/settings.json"), stored = JSON.parse(readFileSync(file,"utf8"));
+    for (const c of stored.content.connections) delete c.place;
+    stored.content.connections[1].settings.hostname = "two";
+    writeFileSync(file,JSON.stringify(stored),{mode:0o600});
+    w = await serve([]);
+    const saved = async () => (await w.call("integrationState")).connections.map((c: any) => c.saved.length);
+    // The token of the other one was entered for another host.
+    await until(async () => JSON.stringify(await saved()) === "[1,0]","token of the same place");
+});
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", {timeout:60000}, async () => {
     let w = await serve([]);
     await install(w);

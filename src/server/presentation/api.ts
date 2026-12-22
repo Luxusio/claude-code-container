@@ -31,7 +31,7 @@ const schemas = {
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
@@ -45,6 +45,8 @@ const schemas = {
     sessionSeen:z.strictObject(named),
     /** An empty title returns to the automatic name. */
     sessionRename:z.strictObject({...named,title:z.string().max(1000)}),
+    /** Lists a session of an agent like one of the user. */
+    sessionPin:z.strictObject({...named,pinned:z.boolean()}),
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
@@ -55,9 +57,14 @@ function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): 
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const {issues} = parsed.error;
-    if (issues.every(isTyped)) throw new ServerError("invalid",issues[0].message);
     // Only names that the schema itself has. Anything else was sent, and could be a secret.
     const {shape = {}} = schema as {shape?: object};
+    if (issues.every(isTyped)) {
+        const [{message,path}] = issues, [field] = path;
+        // A form with several fields shows it at the right one.
+        const known = path.length === 1 && Object.hasOwn(shape,field);
+        throw new ServerError("invalid",message,known ? {field} : undefined);
+    }
     attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
     throw new ServerError("bad-request","The page sent a request that this server does not understand.");
 }
@@ -67,7 +74,7 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 export function sessionApi(ports: {
     projects: Projects;
     owner: OwnerClient;
-    sessions: Omit<Sessions,"isStarting"> & Partial<Pick<Sessions,"isStarting">>;
+    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold">>;
     events: Events;
     features?: Feature[];
     changed(): Promise<void>;
@@ -77,14 +84,11 @@ export function sessionApi(ports: {
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
-    /** Refuses to take a folder away while a session works in it or is about to. */
+    /** Refuses to take a folder away while a session works in it. */
     async function checkUnused(project: string, checkout: string) {
-        // A start can enter the list while that is on its way here, so both are asked twice.
-        const starting = () => sessions.isStarting?.(project,checkout) ?? false;
-        const before = starting();
         const {sessions:open} = await sessions.list(project);
         const runs = open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout));
-        if (before || runs || starting()) throw new ProjectError("in-use","End the sessions in this folder first.");
+        if (runs) throw new ProjectError("in-use","End the sessions in this folder first.");
     }
     async function published<T>(value: T) { await ports.changed(); return value; }
 
@@ -109,20 +113,22 @@ export function sessionApi(ports: {
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
         checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),
         async checkoutDisconnect({project,checkout}) {
-            await checkUnused(project,checkout);
-            await askBeforeDisconnect(features,project,checkout);
-            // Asking takes time, and a session may have started meanwhile.
-            await checkUnused(project,checkout);
-            return published(projects.disconnect(project,checkout));
+            const release = sessions.hold?.(project,checkout);
+            try {
+                await checkUnused(project,checkout);
+                await askBeforeDisconnect(features,project,checkout);
+                return await published(projects.disconnect(project,checkout));
+            } finally { release?.(); }
         },
         sessionList:({project}) => sessions.list(project),
-        sessionStart:input => sessions.start(input),
+        // Whoever has this page is the user. The schema refuses a request that says something else.
+        sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
         sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
-        sessionForget:input => callAboutListed(owner,"forget",input),
+        sessionForget:input => sessions.remove(input),
         async sessionComplete(input) {
             const {project,id:session,completed} = input;
             const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
@@ -140,6 +146,10 @@ export function sessionApi(ports: {
         async sessionRename({project,session,title}) {
             await sessions.rename(project,session,title);
             events.publish({type:"session.renamed",project,session});
+        },
+        async sessionPin({project,session,pinned}) {
+            await sessions.pin(project,session,pinned);
+            events.publish({type:"session.pinned",project,session});
         },
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };

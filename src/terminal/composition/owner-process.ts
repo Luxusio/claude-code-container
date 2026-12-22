@@ -21,7 +21,8 @@ const watchMs = 1000;
 
 function earlier(directory: string): SessionRecord[] {
     try {
-        return readJournal(directory).map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
+        const now = Date.now();
+        return readJournal(directory).map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone",now));
     } catch (error) {
         // Never overwrite evidence of sessions that may still run.
         console.error("Session journal set aside: " + (error as Error).message);
@@ -48,14 +49,26 @@ async function main() {
         const owner = published();
         return owner !== undefined && (owner.id !== id || process.platform === "win32" || existsSync(owner.socket));
     };
+    /** Why the last write failed. The state check tries again: a session missing here would be forgotten if this process died. */
+    let unsaved = "";
+    const save = () => {
+        const other = published();
+        // Two owners can only meet if all state was deleted. Never overwrite the other's journal.
+        if (!sessions || (other && other.id !== id)) return void (unsaved = "");
+        try {
+            writeJournal(directory,id,sessions.records());
+            unsaved = "";
+        } catch (error) {
+            // The names of temporary files differ each time. One line per cause is enough.
+            const cause = (error as NodeJS.ErrnoException).code ?? "unknown";
+            if (cause !== unsaved) console.error("Session journal not saved: " + (error as Error).message);
+            unsaved = cause;
+        }
+    };
     const journal = () => {
         // The end of a session counts as use, so its output stays readable for a while.
         lastUse = Date.now();
-        const other = published();
-        // Two owners can only meet if all state was deleted. Never overwrite the other's journal.
-        if (!sessions || (other && other.id !== id)) return;
-        try { writeJournal(directory,id,sessions.records()); }
-        catch (error) { console.error("Session journal not saved: " + (error as Error).message); }
+        save();
     };
     async function listen(manager: TerminalSessions) {
         const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); },() => void shutdown()));
@@ -133,6 +146,7 @@ async function main() {
                     journal();
                 },{waitMs:5000});
             }
+            if (unsaved) save();
             reported = "";
         })().catch(error => {
             const {message} = error as Error;

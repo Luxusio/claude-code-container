@@ -4,16 +4,19 @@ import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { inspectDeviceRuntimeProcessIdentity, ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
-import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
+import { featureDirectory, jsonStore, lockDirectory } from "../../server/adapters/json-store.js";
 import { fold, shortened, type Fact, type NewFact, type Run } from "../domain/run.js";
 import type { RunStore } from "../ports/engine.js";
 
-/** Ended runs that stay readable, how long each one stays at least, how many are removed at once, and IDs of removed runs per file. There are 256 files. */
-export interface Kept { runs: number; age: number; atOnce: number; ids: number }
-const folder = "automation-runs", usual: Kept = {runs:500,age:3600000,atOnce:20,ids:1000};
+/** Ended runs that stay readable, how long each one stays at least unless there are `most`, how many are removed at once,
+ *  and IDs of removed runs per file. There are 256 files. */
+export interface Kept { runs: number; age: number; most: number; atOnce: number; ids: number }
+const folder = "automation-runs", usual: Kept = {runs:500,age:3600000,most:2000,atOnce:20,ids:1000};
+/** A temporary file this old belongs to a server that crashed while it wrote. */
+const leftover = 3600000;
 const driver = z.object({instance:z.uuid(),pid:z.int().positive(),startToken:z.string(),commandHash:z.string()});
 const schema = z.object({facts:z.array(z.looseObject({at:z.number(),type:z.string()})),driver:driver.optional()});
-const store = (id: string) => jsonStore({file:folder + "/" + id + ".json",version:1,schema,initial:() => ({facts:[]})});
+const store = (id: string) => jsonStore({file:folder + "/" + id + ".json",version:1,schema,initial:() => ({facts:[]}),crowded:true});
 /** A removed run leaves its ID, so that its event does not start it again. IDs are hashes and spread evenly. */
 const removed = (id: string) => jsonStore<Record<string,number>>({file:"automation-ended/" + id.slice(0,2) + ".json",version:1,schema:z.record(z.string(),z.number()),initial:() => ({})});
 const facts = (content: z.infer<typeof schema>) => content.facts as unknown as Fact[];
@@ -42,6 +45,10 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
         cache.set(id,{stamp,run});
         return run;
     }
+    function removeLeftover(path: string, at: number) {
+        try { if (at - statSync(path).mtimeMs > leftover) unlinkSync(path); }
+        catch { /* its writer was faster */ }
+    }
     /** Every write replaces a file, which changes the folder. While that did not happen, memory is right. */
     function refresh() {
         const at = Date.now(), {mtimeNs:stamp} = statSync(place(),{bigint:true});
@@ -50,7 +57,10 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
         const names = new Set<string>();
         for (const name of readdirSync(place())) {
             const id = /^([a-f0-9-]{36})\.json$/.exec(name)?.[1];
-            if (!id) continue;
+            if (!id) {
+                if (name.endsWith(".tmp")) removeLeftover(join(place(),name),at);
+                continue;
+            }
             names.add(id);
             // An ended run stays as it is. One damaged record must not hide the others.
             if (!cache.get(id)?.run.ended) try { read(id); } catch (error) { report(error); }
@@ -97,14 +107,16 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
             return true;
         }),
         release:id => { store(id).update(content => { if (content.driver?.instance === me?.instance) delete content.driver; }); },
-        admission:(rule,decide) => withSharedMutationLock(join(place(),"rule-" + rule + ".lock"),() => decide(open().filter(r => r.rule === rule)),{waitMs:15000,reclaimStale:true}),
+        admission:(rule,decide) => withSharedMutationLock(join(lockDirectory(folder),"rule-" + rule + ".lock"),() => decide(open().filter(r => r.rule === rule)),{waitMs:15000,reclaimStale:true}),
         /** Removes the runs that ended first, a few at a time. `needed` keeps those that still explain something. */
         trim(needed) {
             const ended = all(r => !!r.ended), surplus = ended.length - kept.runs;
             if (surplus <= 0) return;
             // The due time of a schedule is found again after a restart. A later start by hand does not replace its run.
             const newest = new Set(new Map(ended.map(r => [r.rule + r.event.type,r.id])).values()), before = now() - kept.age;
-            const old = ended.sort((a,b) => a.ended!.at - b.ended!.at).slice(0,surplus).filter(r => r.ended!.at <= before && !newest.has(r.id) && !needed(r)).slice(0,kept.atOnce);
+            const overflow = ended.length - kept.most;
+            const old = ended.sort((a,b) => a.ended!.at - b.ended!.at).slice(0,surplus)
+                .filter((r,i) => (i < overflow || r.ended!.at <= before) && !newest.has(r.id) && !needed(r)).slice(0,kept.atOnce);
             const shards = new Map<string,Run[]>();
             // Earlier due times never come back. Their IDs would only push out those of issues and webhooks.
             for (const run of old) if (run.event.type !== "schedule") shards.set(run.id.slice(0,2),[...shards.get(run.id.slice(0,2)) ?? [],run]);

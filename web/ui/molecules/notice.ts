@@ -12,22 +12,26 @@ export interface NoticeContent {
     /** Everything that helps to find the cause, to be copied. Without private values. */
     copy?: string;
 }
+/** What the user can do about it. */
+export interface NoticeStep { label: string; run(): unknown; data?: Record<string,string> }
 export interface NoticeActions {
     /** Repeats the same thing. Offered only where that is safe: never when it may have taken effect. */
     again?(): unknown;
     /** Reads the present state, for a failure that may have taken effect. */
     check?(): unknown;
-    next?: {label: string; run(): unknown};
+    /** Several only where the user has to decide between them. */
+    next?: NoticeStep | NoticeStep[];
     close?(): void;
 }
 async function copyText(text: string) {
     await navigator.clipboard.writeText(text);
 }
-export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}) {
+/** `strip`: along the edge of what it is about, such as a terminal or an editor, and as low as its text allows. */
+export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
     const {kind,title,text,incident,copy} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
-        next && button(next.label,() => next.run()),
+        ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
         again && kind === "outside" && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },
@@ -36,7 +40,7 @@ export function notice(content: NoticeContent, {again,check,next,close}: NoticeA
         close && button("닫기",close,{kind:"quiet"}),
     ];
     // Only what the user cannot have expected interrupts a screen reader.
-    return h("div",{class:"ui-notice " + kind,attrs:{role:kind === "defect" ? "alert" : "status"}},
+    return h("div",{class:"ui-notice " + kind + (strip ? " strip" : ""),attrs:{role:kind === "defect" ? "alert" : "status"}},
         title && h("strong",{},title,incident && h("code",{},incident)),
         h("p",{},text),
         actions.some(Boolean) && h("div",{class:"ui-actions"},...actions));

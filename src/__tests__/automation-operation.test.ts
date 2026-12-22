@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { AutomationStep, AutomationTrigger, StepResult } from "@ccc/extension-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { codeSupported } from "../automation/adapters/sandbox.js";
@@ -495,7 +495,7 @@ it("does not touch queued runs while no place is free",async () => {
 },60000);
 
 it("removes old runs while it works, and still knows their events",async () => {
-    const s = await serve({kept:{runs:4,age:0,atOnce:50,ids:100}});
+    const s = await serve({kept:{runs:4,age:0,most:2000,atOnce:50,ids:100}});
     const rare = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("t","transform",{})]});
     clock += 300000; s.round(); await s.engine.idle();
     const rule = enable(s,on("issue.found",[step("t","transform",{})]));
@@ -517,7 +517,7 @@ it("removes old runs while it works, and still knows their events",async () => {
 },60000);
 
 it("does not repeat a scheduled run after a restart, although a start by hand came later and old runs were removed",async () => {
-    const options = {kept:{runs:4,age:0,atOnce:50,ids:100}}, s = await serve(options);
+    const options = {kept:{runs:4,age:0,most:2000,atOnce:50,ids:100}}, s = await serve(options);
     const daily = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",time:"00:05",days:[0,1,2,3,4,5,6]}},limit:1,steps:[step("w","fake/write")]});
     clock += 300000; s.round(); await s.engine.idle();
     clock += 1000;
@@ -534,7 +534,7 @@ it("does not repeat a scheduled run after a restart, although a start by hand ca
 },60000);
 
 it("keeps a run that waited for days after its end, before runs that ended earlier",async () => {
-    const kept = {runs:4,age:0,atOnce:50,ids:100}, s = await serve({kept});
+    const kept = {runs:4,age:0,most:2000,atOnce:50,ids:100}, s = await serve({kept});
     const slow = enable(s,manual([step("a","ask",{question:"?"})])), waiting = await start(s,slow);
     await start(s,slow).then(run => s.engine.answer(run,"a#1",{text:"끝"}));
     const rule = enable(s,on("issue.found",[step("t","transform",{})]));
@@ -723,3 +723,19 @@ it("names a session after the rule that starts it, and a run after its issue",as
     const {actions} = createAutomationFeature(context), {input,run} = actions!.automationRuns;
     expect((await run(input.parse({rule}) as never) as {runs: {subject?: object}[]}).runs.map(r => r.subject)).toEqual([{key:"AB-1",title:"제목"},undefined]);
 });
+
+it("keeps the locks of runs out of their folder, removes files of crashed writers and bounds the runs of one hour",async () => {
+    const s = await serve({kept:{runs:4,age:3600000,most:8,atOnce:50,ids:100}});
+    const folder = join(home,".ccc/server/automation-runs"), rule = enable(s,on("issue.found",[step("t","transform",{})]));
+    const send = async (id: string) => { const {runs:[run]} = await s.receive({id,type:"issue.found",project,data:{}}); await s.engine.idle(); clock++; return run; };
+    const first = await send("0"), old = join(folder,first + ".json.1.tmp"), fresh = join(folder,first + ".json.2.tmp");
+    for (const file of [old,fresh]) writeFileSync(file,"{");
+    utimesSync(old,new Date(0),new Date(0));
+    for (let i = 1; i < 12; i++) await send(String(i));
+    s.round();
+    const names = readdirSync(folder);
+    expect(names.filter(name => !name.endsWith(".json")).sort()).toEqual([basename(fresh),"locks"]);
+    expect(runsOf(s,rule)).toHaveLength(8);
+    expect(await send("0")).toBe(first);
+    expect(runsOf(s,rule)).toHaveLength(8);
+},60000);

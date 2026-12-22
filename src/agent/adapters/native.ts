@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Delivered } from "../domain/message.js";
 import { waitingNotifications } from "../domain/activity.js";
+import { delegatedLine } from "../domain/name.js";
 import type { Provider } from "../domain/session.js";
 
 // The hook is constant. Neither message contents nor the bearer are shell input.
@@ -106,7 +107,7 @@ export interface Prompt { text: string; mode: "terminal" | "job" }
 export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = []) {
     // `=` keeps the option of Claude from also taking the arguments that follow.
     const more = folders.map(folder => "--add-dir=" + folder);
-    const prompt = given?.text ?? (task && "Delegated task:\n" + task);
+    const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
     const job = prompt !== undefined && prompt !== "" && given?.mode !== "terminal";
     const opening = prompt && !job ? [prompt] : [];
     if (provider === "claude") {

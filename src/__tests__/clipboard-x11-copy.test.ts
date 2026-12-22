@@ -79,6 +79,7 @@ function clipboardServer(credential: () => string = () => token, requestLog: () 
     return createServer((req, res) => {
         requestLog().push({ method: req.method!, path: req.url!, auth: req.headers.authorization });
         if (req.headers.authorization !== `Bearer ${credential()}`) { res.writeHead(401).end(); return; }
+        if (req.url === "/health") { res.writeHead(200).end(JSON.stringify({ service: "ccc-clipboard", valid: true })); return; }
         if (req.method === "GET" && failHostReads) { res.writeHead(503).end("Clipboard read failed"); return; }
         if (req.method === "POST" && req.url === "/clipboard/text") {
             const chunks: Buffer[] = [];
@@ -479,6 +480,8 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         const next = await privateEndpoint("new-session-token", current);
         env.CCC_CLIPBOARD_URL = `http://127.0.0.1:${next.port}`;
         env.CCC_CLIPBOARD_TOKEN = "new-session-token";
+        server.closeAllConnections();
+        server.close();
         launchBridge();
         await waitFor(() => first.exitCode !== null || first.signalCode !== null, 8000);
         expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
@@ -488,6 +491,25 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(existsSync(portFile)).toBe(false);
         expect(posts).toEqual([]);
     }, 20000);
+
+    it("stays with the server of the first session while it answers, and moves to another session's when it ends", async () => {
+        env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";
+        const first = launchBridge();
+        expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
+        const other = await privateEndpoint("second-session-token", { image: null, text: Buffer.from("second") });
+        env.CCC_CLIPBOARD_URL = `http://127.0.0.1:${other.port}`;
+        env.CCC_CLIPBOARD_TOKEN = "second-session-token";
+        const second = launchBridge();
+        await waitFor(() => second.exitCode !== null, 8000);
+        expect(second.exitCode).toBe(0);
+        expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
+        hostText = Buffer.from("still the first server");
+        await waitFor(async () => (await read()).equals(hostText), 8000);
+        server.closeAllConnections();
+        server.close();
+        await waitFor(async () => (await read()).equals(Buffer.from("second")), 8000);
+        expect(first.exitCode).toBeNull();
+    }, 30000);
 
     it("replaces an owned bridge when its pinned bearer changes on the same endpoint", async () => {
         env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";

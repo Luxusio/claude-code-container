@@ -297,3 +297,28 @@ it("a connected folder without Git is neither a failure nor a repository without
         expect(await changed()).toEqual({rows:[],checked:1,failed:0});
     } finally { box.close(); }
 });
+
+it("settings of an unreadable file come with the problem", async () => {
+    const {call} = feature(), damaged = '{"defaultTool":"cod';
+    expect(await call("settingsRead")).not.toHaveProperty("problem");
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    writeFileSync(join(home,".ccc/config.json"),damaged);
+    const {problem,...expected} = await call("settingsRead");
+    expect(problem).toContain("~/.ccc/config.json");
+    await expect(call("settingsSave",{change:{defaultTool:"codex"},expected})).rejects.toThrow();
+    expect(readFileSync(join(home,".ccc/config.json"),"utf8")).toBe(damaged);
+});
+
+it("exports no defaults in the place of settings that cannot be read", async () => {
+    const {call} = feature();
+    await call("dashboardSave",save(JSON.parse(written)));
+    mkdirSync(join(home,".ccc"),{recursive:true});
+    for (const text of ['{"defaultTool":"cod','{"defaultTool":"codex","inbox":{"refreshSeconds":1}}']) {
+        writeFileSync(join(home,".ccc/config.json"),text);
+        expect((await call("settingsRead")).problem).toContain("~/.ccc/config.json");
+        await expect(call("settingsExport")).rejects.toMatchObject({code:"not-readable",message:expect.stringContaining("~/.ccc/config.json")});
+        // One dashboard travels without the settings.
+        const {file} = await call("settingsExport",{only:{kind:"dashboard",id:"work"}});
+        expect(file.dashboards).toHaveLength(1);
+    }
+});

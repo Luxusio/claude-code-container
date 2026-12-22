@@ -18,7 +18,7 @@ function toolPreferences(readToolOverride: () => string | undefined = () => unde
         saveDefaultTool: (toolName) => updateCccConfig((config) => {
             config.defaultTool = toolName;
         }),
-        findTool: (name) => getToolByName(name === "gemini" ? "agy" : name),
+        findTool: (name) => getToolByName(name),
         getDefaultTool: () => getDefaultTool(),
     });
 }
