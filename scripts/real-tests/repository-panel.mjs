@@ -35,7 +35,7 @@ await sandbox(async t => {
     /** Answers the question of the page and returns its text. */
     async function agree() {
         const dialog = page.locator("dialog[open]"), text = await dialog.locator("p").first().textContent();
-        await dialog.locator("button[type=submit]").click();
+        await dialog.locator(".ui-actions button").last().click();
         return text;
     }
     /** Styles of every panel are on one page. No rule of another one may reach into this one by a class name. */
