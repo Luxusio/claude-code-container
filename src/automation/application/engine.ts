@@ -108,9 +108,9 @@ export function createEngine(ports: EnginePorts) {
     }
     /** Nothing may start outside for a run that the user stopped. */
     async function takeBack(id: string, ready = !active.has(id)) {
-        const run = runs.read(id);
-        if (!run || !(run.paused && !run.ended) && run.ended?.outcome !== "cancelled") { owed.delete(id); return; }
         try {
+            const run = runs.read(id);
+            if (!run || !(run.paused && !run.ended) && run.ended?.outcome !== "cancelled") { owed.delete(id); return; }
             for (const a of Object.values(run.activities)) {
                 // A pause keeps questions open. An answer may arrive meanwhile. A step that is at work finishes.
                 const waits = a.state === "waiting" ? !!run.ended || !asks(a.wait) : a.state === "ready" ? !!run.ended || a.waits > 0 && !a.answer : a.state === "started" && !!run.ended;
