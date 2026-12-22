@@ -3,11 +3,11 @@ import { settingValues } from "../../src/extension/domain/index.js";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
+import { createReading } from "../app/reading";
 import { runRow } from "../automation/parts/run";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
-import { showReadingFailure } from "./failure";
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
@@ -81,7 +81,8 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
 };
 interface Trackers { connections: {id: string; name: string; token: boolean}[]; watches: {connection: string; query: string; enabled: boolean}[] }
 /** The issue widget exists only for users who connected a tracker. */
-export const issuesConnected = (app: App) => app.request<Trackers>("integrationState").then(s => s.connections.some(c => c.token),() => false);
+export const issuesConnected = (app: App, signal: AbortSignal) => app.request<Trackers>("integrationState",{},signal)
+    .then(s => s.connections.some(c => c.token),() => false);
 async function readIssues(app: App, entry: WidgetEntry, signal: AbortSignal): Promise<Answer> {
     const {connections,watches} = await app.request<Trackers>("integrationState",{},signal), usable = connections.filter(c => c.token);
     const settings = (entry.settings ?? {}) as {connection?: unknown; query?: unknown}, watch = watches.find(w => w.enabled && usable.some(c => c.id === w.connection));
@@ -186,43 +187,33 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     if (sample) { body.replaceChildren(...view(samples[query] ?? {},app,catalog)); return still; }
     if (!widget.available) return tell(body,query === "issues" ? "연동 설정에서 이슈 서비스를 연결하면 표시됩니다." : "지금은 사용할 수 없습니다.");
 
-    let visible = false, timer = 0, soon = 0, last = "", abort: AbortController | undefined, current = scope;
     if (typeof entry.project === "string" && !catalog.projects.some(p => p.id === entry.project))
         return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 편집에서 다른 범위를 고르세요.");
-    const project = () => typeof entry.project === "string" ? entry.project : entry.scope === "project" ? current.project : undefined;
-    async function read() {
-        clearTimeout(timer); clearTimeout(soon);
-        abort?.abort();
-        if (!visible) return;
-        const mine = abort = new AbortController(), at = project();
-        try {
-            const answer = own ? await app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters:{...(at ? {project:at} : {}),settings:valuesOf(widget!,entry)}},mine.signal)
-                : query === "issues" ? await readIssues(app,entry,mine.signal) : query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
-                : await app.request<Answer>("dashboardQuery",{query,...(at ? {project:at} : {}),...(entry.limit ? {limit:entry.limit} : {})},mine.signal);
-            if (mine.signal.aborted) return;
-            const now = JSON.stringify(answer);
-            if (now === last) return;
-            const top = body.scrollTop, left = body.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
-            last = now;
-            body.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
+    let current = scope;
+    const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
+    function ask(at: {project?: string}, signal: AbortSignal) {
+        if (own) {
+            const parameters = {...at,settings:valuesOf(widget!,entry)};
+            return app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters},signal);
+        }
+        if (query === "issues") return readIssues(app,entry,signal);
+        if (query === "attention") return app.request<Answer>("inboxList",at,signal);
+        return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
+    }
+    reading.reader({place:problem,events:own ? [] : events[query],every:own ? 60000 : intervals[query],read:ask,
+        of() {
+            const project = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? current.project : undefined;
+            return project ? {project} : {};
+        },
+        draw(answer) {
+            if (!answer) return content.replaceChildren();
+            const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
+            content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
                 : view(answer,app,catalog)));
             body.scrollTop = top;
             // The drawing of the relations scrolls sideways by itself.
-            if (left) body.querySelector(".graph-canvas")?.scrollTo({left});
-        } catch (error) {
-            if (mine.signal.aborted) return;
-            last = "";
-            showReadingFailure(body,app,error,read);
-        } finally {
-            if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),own ? 60000 : intervals[query]);
-        }
-    }
-    const unwatch = (own ? [] : events[query]).length ? app.onEvents(events[query],() => { clearTimeout(soon); if (visible) soon = window.setTimeout(() => void read(),300); }) : () => {};
-    body.replaceChildren(loading());
-    const stop = () => { abort?.abort(); clearTimeout(timer); clearTimeout(soon); };
-    return {
-        setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else stop(); },
-        setScope(next) { const before = project(); current = next; if (project() !== before && visible) void read(); },
-        dispose() { visible = false; stop(); unwatch(); body.replaceChildren(); },
-    };
+            if (left) content.querySelector(".graph-canvas")?.scrollTo({left});
+        }});
+    body.replaceChildren(problem,content);
+    return reading.panel({setScope(next) { current = next; },dispose() { body.replaceChildren(); }});
 }
