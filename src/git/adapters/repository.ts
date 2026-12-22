@@ -2,15 +2,19 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { jsonStore } from "../../server/adapters/json-store.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { conflicted, parseRaw, parseStatus2, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
-import { disarm, maybe, read, text } from "./run.js";
+import { digest, fileState } from "./files.js";
+import { maybe, read, text, type Place } from "./run.js";
+import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, trust, viewOf, type Setting } from "./settings.js";
 
-export interface Repository { cwd: string; gitDir: string; commonDir: string; name: string; common: string; untrusted?: Status["untrusted"] }
+export { digest, fileState } from "./files.js";
+
+export interface Repository extends Place { gitDir: string; commonDir: string; name: string; common: string;
+    /** Commands of the settings that the user has not allowed yet. */
+    refused: Setting[]; untrusted?: Status["untrusted"] }
 export interface Item extends Row { entry: Entry }
 export type Unseen = Omit<Item,"seen">;
 export interface Snapshot extends Omit<Status,"changes"> {
@@ -23,29 +27,11 @@ export interface Snapshot extends Omit<Status,"changes"> {
 /** Per layer, so that many edited files never hide a staged one. */
 const rowLimit = 1000;
 
-export const digest = (...parts: (string | Buffer)[]) => {
-    const hash = createHash("sha256");
-    for (const part of parts) hash.update(part).update("\0");
-    return hash.digest("hex").slice(0,24);
-};
 const rowId = (layer: Layer, path: string) => digest(layer,path);
 
-const trust = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
-/**
- * Git runs content filters and merge drivers of the configuration even for a question. The configuration inside the
- * repository can be written by anything that can write there, for example a container. Such commands run only after the
- * user allowed exactly these. Until then reading goes without them and nothing is changed.
- */
-async function ownCommands(cwd: string) {
-    const {out,code} = await read(cwd,["config","--show-scope","-z","--get-regexp","^(filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver)$"],{codes:[0,1,128]});
-    if (code === 128) return undefined;
-    const parts = out.toString("utf8").split("\0"), user = new Set<string>(), own: string[] = [];
-    for (let i = 0; i + 1 < parts.length; i += 2) if (["local","worktree"].includes(parts[i])) own.push(parts[i + 1]); else user.add(parts[i + 1]);
-    return [...new Set(own)].filter(setting => !user.has(setting)).map(setting => { const at = setting.indexOf("\n"); return [setting.slice(0,at),setting.slice(at + 1)]; });
-}
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
-    trust.update(all => { all[repo.common] = id; });
+    trust(repo.common,repo.refused);
 }
 
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
@@ -54,22 +40,13 @@ export async function openRepository(folder: string): Promise<Repository> {
     const cwd = await realpath(folder);
     const marker = await lstat(join(cwd,".git")).catch(() => { throw none(); });
     if (!marker.isFile() && !marker.isDirectory()) throw none();
-    const [paths,commands] = await Promise.all([maybe(cwd,["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"]),ownCommands(cwd)]);
-    const [gitDir,commonDir] = paths?.split("\n") ?? [];
-    if (!commonDir || !commands) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
-    const real = await realpath(commonDir), common = digest(real), id = digest(...commands.flat());
-    const open = commands.length > 0 && trust.read()[common] !== id;
-    disarm(cwd,!open ? [] : [...new Set(commands.map(([key]) => key.slice(0,key.lastIndexOf("."))))].flatMap((name): [string,string][] => name.startsWith("merge.") ? [[name + ".driver",""]]
-        : [[name + ".clean",""],[name + ".smudge",""],[name + ".process",""],[name + ".required","false"]]));
-    return {cwd,gitDir:await realpath(gitDir),commonDir:real,name:basename(cwd),common,...(open ? {untrusted:{id,commands:commands.map(([key,value]) => key + " = " + value)}} : {})};
-}
-
-/** Size, times and inode of a working file. Changes with every rewrite and needs no reading. */
-export async function fileState(cwd: string, path: string) {
-    try {
-        const s = await lstat(join(cwd,path),{bigint:true});
-        return [s.mode,s.size,s.mtimeNs,s.ctimeNs,s.ino].join(".");
-    } catch { return "missing"; }
+    const [paths,settings] = await Promise.all([maybe({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"]),settingsOf(cwd)]);
+    const [directory,commonDir] = paths?.split("\n") ?? [];
+    if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
+    const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
+    const refused = notAllowed(common,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
+    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,refused,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
+        ...(refused.length ? {untrusted:{id:commandsId(refused),commands:refused.map(([key,value]) => key + " = " + value)}} : {})};
 }
 
 const indexes = new Map<string,{state: string; hash: string}>();
@@ -79,7 +56,7 @@ export async function indexHash(repo: Repository, env?: NodeJS.ProcessEnv) {
     const known = indexes.get(repo.gitDir);
     if (!env && known?.state === state) return known.hash;
     const hash = createHash("sha256");
-    const {truncated} = await read(repo.cwd,["ls-files","-s","-z"],{env,limit:1024 * 1024 * 1024,timeout:60000,onData:chunk => hash.update(chunk)});
+    const {truncated} = await read(repo,["ls-files","-s","-z"],{env,limit:1024 * 1024 * 1024,timeout:60000,onData:chunk => hash.update(chunk)});
     if (truncated) throw new ServerError("too-large","저장소가 너무 커서 이 화면에서 다룰 수 없습니다.");
     const value = hash.digest("hex").slice(0,40);
     if (!env) indexes.set(repo.gitDir,{state,hash:value});
@@ -96,12 +73,12 @@ export async function series(repo: Repository) {
     const steps = todo?.split("\n").flatMap(text => { const found = /^(pick|revert) ([0-9a-f]+)/.exec(text); return found ? [found] : []; });
     if (!steps?.length) return undefined;
     return {kind:steps[0][1] === "pick" ? "cherry-pick" as const : "revert" as const,todo:steps.map(step => step[2]),
-        began:head && await commitOf(repo,head),safe,moved:safe !== await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"])};
+        began:head && await commitOf(repo,head),safe,moved:safe !== await maybe(repo,["rev-parse","--verify","--quiet","HEAD"])};
 }
 export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;
 /** Options of the series that applying one of its commits again has to repeat. Undefined: some that are not repeated here. */
 export async function repeated(repo: Repository) {
-    const raw = await maybe(repo.cwd,["config","--file",join(repo.gitDir,"sequencer","opts"),"-z","--list"]) ?? "", options: string[] = [];
+    const raw = await maybe(repo,["config","--file",join(repo.gitDir,"sequencer","opts"),"-z","--list"]) ?? "", options: string[] = [];
     for (const entry of raw.split("\0").filter(Boolean)) {
         const [key,value = ""] = entry.split("\n");
         // Git also stores this one, without a key, if the user signs every commit.
@@ -115,8 +92,8 @@ export async function repeated(repo: Repository) {
 export const mark = (id: string, sha?: string) => " [ccc " + id + (sha ? " " + sha : "") + "]";
 /** Changes of single commits as Git compares them, without line numbers. A merge counts against its first parent, as with `-m 1`. */
 async function patchIds(repo: Repository, shas: string[]) {
-    const {out,truncated} = await read(repo.cwd,["diff-tree","--stdin","--patch","--diff-merges=first-parent","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
-    const ids = truncated ? "" : await text(repo.cwd,["patch-id","--stable"],{input:out});
+    const {out,truncated} = await read(repo,["diff-tree","--stdin","--patch","--diff-merges=first-parent","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
+    const ids = truncated ? "" : await text(repo,["patch-id","--stable"],{input:out});
     return new Map(ids.split("\n").filter(Boolean).map(entry => entry.split(" ").reverse() as [string,string]));
 }
 /**
@@ -125,8 +102,8 @@ async function patchIds(repo: Repository, shas: string[]) {
  */
 async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: string): Promise<"yes" | "no" | "unknown"> {
     const from = moved && safe || began;
-    const [raw,moves] = await Promise.all([maybe(repo.cwd,["log","-z","--no-show-signature","--max-count=500","--format=%H%n%an%n%ae%n%at%n%s%n%B","HEAD",...(from ? ["--not",from] : []),"--"],{limit:32 * 1024 * 1024}),
-        maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=500","--format=%H %gs","HEAD","--"])]);
+    const [raw,moves] = await Promise.all([maybe(repo,["log","-z","--no-show-signature","--max-count=500","--format=%H%n%an%n%ae%n%at%n%s%n%B","HEAD",...(from ? ["--not",from] : []),"--"],{limit:32 * 1024 * 1024}),
+        maybe(repo,["log","-g","--no-show-signature","--max-count=500","--format=%H %gs","HEAD","--"])]);
     if (raw === undefined) return "unknown";
     const made = raw.split("\0").filter(Boolean).map(entry => { const [id,name,email,at,subject,...body] = entry.split("\n"); return {id,author:[name,email,at].join("\n"),subject,body:body.join("\n")}; });
     // Commits of the panel, with the commit whose conflict they settled.
@@ -134,7 +111,7 @@ async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: s
     const named = kind === "revert" ? "This reverts commit " + sha : "(cherry picked from commit " + sha + ")";
     if (made.some(commit => marked.get(commit.id) === sha || commit.body.includes(named))) return "yes";
     // A cherry-pick keeps the author and the time, also if its conflict was committed by hand.
-    const [wanted,...earlier] = kind === "revert" ? [] : (await text(repo.cwd,["log","-z","--no-show-signature","--max-count=100","--format=%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
+    const [wanted,...earlier] = kind === "revert" ? [] : (await text(repo,["log","-z","--no-show-signature","--max-count=100","--format=%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
     const [author,subject] = wanted ? [wanted.slice(0,wanted.lastIndexOf("\n")),wanted.slice(wanted.lastIndexOf("\n") + 1)] : [];
     const like = made.filter(commit => commit.author === author && !marked.has(commit.id));
     const same = like.filter(commit => commit.subject === subject).map(commit => commit.id);
@@ -155,7 +132,7 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
     const at = (name: string) => join(repo.gitDir,name);
     const commit = async (sha?: string) => {
         if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return undefined;
-        const subject = await maybe(repo.cwd,["log","-1","--no-show-signature","--format=%s",sha,"--"]);
+        const subject = await maybe(repo,["log","-1","--no-show-signature","--format=%s",sha,"--"]);
         return subject === undefined ? undefined : {sha,subject};
     };
     const short = (ref?: string) => ref?.replace(/^refs\/heads\//,"");
@@ -188,16 +165,16 @@ export const identify = (repo: Repository, rows: Unseen[]) => Promise.all(rows.m
 }));
 /** Everything a commit would contain now, read from the index itself. `id` and `seen` are those of the staged rows. */
 export async function staged(repo: Repository, head: string): Promise<FileChange[]> {
-    const {out,truncated} = await read(repo.cwd,["diff","--cached","--raw","-z","--no-abbrev","--find-renames","--no-ext-diff","--no-relative","--ignore-submodules=dirty",...(head ? [head] : []),"--"],{limit:256 * 1024 * 1024,timeout:60000});
+    const {out,truncated} = await read(repo,["diff","--cached","--raw","-z","--no-abbrev","--find-renames","--no-ext-diff","--no-relative","--ignore-submodules=dirty",...(head ? [head] : []),"--"],{limit:256 * 1024 * 1024,timeout:60000});
     if (truncated) throw new ServerError("too-large","저장소가 너무 커서 이 화면에서 다룰 수 없습니다.");
     return parseRaw(out.toString("utf8")).map(({code,path,from,modes,hashes}) => ({id:rowId("staged",path),seen:digest(code,from ?? "",...modes,...hashes,""),path,code,...(from ? {from} : {})}));
 }
 
 export async function snapshot(repo: Repository): Promise<Snapshot> {
-    const look = (renames: string) => read(repo.cwd,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
+    const look = (renames: string) => read(repo,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
     const [first,refs,config,index] = await Promise.all([
         look("--find-renames"),
-        read(repo.cwd,["for-each-ref","--format=%(refname) %(objectname)"],{limit:32 * 1024 * 1024}),
+        read(repo,["for-each-ref","--format=%(refname) %(objectname)"],{limit:32 * 1024 * 1024}),
         fileState(repo.commonDir,"config"), // a new remote has no refs yet
         indexHash(repo),
     ]);
@@ -231,7 +208,7 @@ export const publicStatus = ({changes,all:_all,unlisted:_unlisted,...rest}: Snap
 
 /** Commit ID of a name that Git itself listed or created. */
 export async function commitOf(repo: Repository, name: string) {
-    const sha = await maybe(repo.cwd,["rev-parse","--verify","--quiet","--end-of-options",name + "^{commit}"]);
+    const sha = await maybe(repo,["rev-parse","--verify","--quiet","--end-of-options",name + "^{commit}"]);
     return sha && /^[0-9a-f]{40,64}$/.test(sha) ? sha : undefined;
 }
 export async function requireCommit(repo: Repository, name: string) {
@@ -240,7 +217,7 @@ export async function requireCommit(repo: Repository, name: string) {
     return sha;
 }
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>
-    (await read(repo.cwd,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
+    (await read(repo,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
 /** Known to be on a remote, as of the last fetch or push. */
 export const published = async (repo: Repository, sha: string) =>
-    (await text(repo.cwd,["for-each-ref","--count=1","--format=x","--contains",sha,"refs/remotes"])).trim() !== "";
+    (await text(repo,["for-each-ref","--count=1","--format=x","--contains",sha,"refs/remotes"])).trim() !== "";

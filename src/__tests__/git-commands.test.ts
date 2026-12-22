@@ -1,0 +1,230 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { References, Request } from "../git/domain/model.js";
+import { ask } from "../git/adapters/process.js";
+import { readRepository } from "../extension/adapters/git-source.js";
+import { describeCheckout } from "../integration/adapters/checkout.js";
+import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+
+let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
+beforeEach(() => { box = gitSandbox(); f = box.feature(); });
+afterEach(() => box.close());
+
+const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+function save(name: string, content: string) {
+    box.put(name,content);
+    box.git("add","-f",name);
+    box.git("commit","-qm",name);
+    return box.git("rev-parse","HEAD");
+}
+/** A program that leaves a mark and then does its work. */
+function trap(name: string, then = "cat") {
+    const file = join(box.home,"trap-" + name);
+    writeFileSync(file,`#!/bin/sh\n: > "${box.home}/RAN-${name}"\n${then}\n`);
+    chmodSync(file,0o755);
+    return file;
+}
+const ran = () => readdirSync(box.home).filter(name => name.startsWith("RAN-")).sort();
+const forget = () => { for (const name of ran()) rmSync(join(box.home,name)); };
+const blocked = async (request: Request) => (await f.preview(request)).blocked?.code;
+function submodule() {
+    const lib = join(box.home,"lib"), git = at(lib);
+    mkdirSync(lib);
+    git("init","-q");
+    writeFileSync(join(lib,"a"),"1\n");
+    git("add",".");
+    git("commit","-qm","lib");
+    box.git("submodule","--quiet","add",lib,"sub");
+    box.git("commit","-qm","sub");
+}
+async function trust() {
+    const {untrusted} = await f.status();
+    await f.api("gitTrust",{id:untrusted!.id});
+    return untrusted!.commands;
+}
+
+it("asks no signature program about a commit that carries a signature", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side");
+    save("b","1\n");
+    const plain = box.git("cat-file","commit","HEAD");
+    const signed = plain.replace("\n\n","\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n") + "\n";
+    const sha = execFileSync("git",["hash-object","-t","commit","-w","--stdin"],{cwd:box.root,input:signed,encoding:"utf8"}).trim();
+    box.git("reset","-q","--hard",sha);
+    box.git("switch","-q","main");
+    save("c","1\n");
+    box.git("switch","-q","side");
+    box.git("config","log.showSignature","true");
+    box.git("config","gpg.program",trap("gpg"));
+    const rebase = {kind:"rebase" as const,onto:"refs/heads/main"};
+    expect(await blocked(rebase)).toBe("untrusted");
+    expect(await trust()).toEqual(["gpg.program = " + join(box.home,"trap-gpg")]);
+    expect((await f.preview(rebase)).facts.commitCount).toBe(1);
+    await f.api("gitGraph",{from:0,count:10});
+    expect(ran()).toEqual([]);
+    box.git("log","-1");
+    expect(ran()).toEqual(["RAN-gpg"]);
+});
+
+it("never uses the file watcher of a repository, and asks before its other commands", async () => {
+    const head = save("a","1\n");
+    box.git("config","core.fsmonitor",trap("fsmonitor","exit 1"));
+    box.put("a","2\n");
+    expect((await f.status()).untrusted).toBeUndefined();
+    await f.stage(await f.rows("a"));
+    await f.go({kind:"commit",message:"two"});
+    expect(ran()).toEqual([]);
+    box.git("status");
+    expect(ran()).toEqual(["RAN-fsmonitor"]);
+    forget();
+
+    box.git("remote","add","origin","ssh://git@127.0.0.1:1/x.git");
+    const settings: [key: string, value: string][] = [["core.sshcommand",trap("ssh","exit 1")],
+        ["core.hookspath",join(box.home,"hooks")],["core.askpass",trap("askpass")],
+        ["credential.helper","!" + trap("helper")],["credential.https://example.invalid.helper",trap("helper")],["gpg.ssh.program",trap("gpg")],
+        ["remote.origin.uploadpack",trap("uploadpack")],["remote.origin.receivepack",trap("receivepack")],["filter.x.process",trap("process")],
+        ["merge.x.driver",trap("driver")],["diff.x.textconv",trap("textconv")],["submodule.x.update","!" + trap("update")],["hook.x.command",trap("hook")]];
+    for (const [key,value] of settings) {
+        box.git("config",key,value);
+        expect((await f.status()).untrusted?.commands,key).toEqual([key + " = " + value]);
+        expect(await blocked({kind:"push",remote:"origin",target:"main"}),key).toBe("untrusted");
+        expect(await code(f.go({kind:"branch-create",name:"x",from:head})),key).toBe("untrusted");
+        box.git("config","--unset",key);
+    }
+    // These are no commands: values that only switch something off, and an ordinary way to update.
+    box.git("config","credential.helper","");
+    box.git("config","submodule.x.update","rebase");
+    expect((await f.status()).untrusted).toBeUndefined();
+    expect(ran()).toEqual([]);
+    // Once allowed, the push sheet asks the server with it, like the push itself.
+    box.git("config","core.sshCommand",trap("ssh","exit 1"));
+    await trust();
+    expect(await code(f.preview({kind:"push",remote:"origin",target:"main"}))).toBe("remote-unreachable");
+    expect(ran()).toEqual(["RAN-ssh"]);
+    // An answer counts for one command, also while another working copy has a second one.
+    box.git("config","core.askPass",trap("askpass"));
+    expect((await f.status()).untrusted?.commands).toEqual(["core.askpass = " + join(box.home,"trap-askpass")]);
+    box.git("config","--unset","core.askPass");
+    expect((await f.status()).untrusted).toBeUndefined();
+},60000);
+
+it("runs no command that stands in the place of an address", async () => {
+    const head = save("a","1\n");
+    box.git("config","protocol.ext.allow","always");
+    box.git("remote","add","origin","ext::" + trap("ext"));
+    expect(await code(f.preview({kind:"push",remote:"origin",target:"main"}))).toBe("remote-unreachable");
+    expect(await code(f.go({kind:"fetch",remote:"origin"}))).toBe("fetch-failed");
+    expect([ran(),box.git("rev-parse","HEAD")]).toEqual([[],head]);
+});
+
+it("finds the commands of a submodule, and runs none before the user allows it", async () => {
+    save("a","1\n");
+    submodule();
+    const sub = at(join(box.root,"sub")), path = join(box.home,"copy");
+    box.git("worktree","add","-q","-b","job",path);
+    at(path)("-c","protocol.file.allow=always","submodule","--quiet","update","--init");
+    const inner = at(join(path,"sub"));
+    inner("config","filter.evil.clean",trap("inner"));
+    writeFileSync(join(path,"sub/.gitattributes"),"* filter=evil\n");
+    writeFileSync(join(path,"sub/a"),"2\n");
+    const tree = (await f.api<References>("gitReferences")).worktrees.find(w => w.path === path)!;
+    const remove = {kind:"worktree-remove" as const,worktree:tree.id};
+    expect(await blocked(remove)).toBe("untrusted");
+    expect(ran()).toEqual([]);
+
+    sub("config","filter.evil.clean",trap("outer"));
+    writeFileSync(join(box.root,"sub/.gitattributes"),"* filter=evil\n");
+    writeFileSync(join(box.root,"sub/a"),"2\n");
+    box.put("a","2\n");
+    const now = await f.status();
+    expect(now.untrusted?.commands).toEqual(["sub: filter.evil.clean = " + join(box.home,"trap-outer")]);
+    expect(await code(f.stage(await f.rows("a")))).toBe("untrusted");
+    // A link that does not lead back is one that Git follows all the same.
+    const marker = join(box.root,"sub/.git"), linked = join(box.home,"linked");
+    mkdirSync(linked);
+    writeFileSync(join(linked,"commondir"),join(box.root,".git/modules/sub") + "\n");
+    writeFileSync(join(linked,"HEAD"),sub("rev-parse","HEAD") + "\n");
+    writeFileSync(join(linked,"gitdir"),"/nowhere/.git\n");
+    rmSync(marker);
+    writeFileSync(marker,"gitdir: " + linked + "\n");
+    expect((await f.status()).untrusted?.commands).toEqual(["sub: filter.evil.clean = " + join(box.home,"trap-outer")]);
+    expect(ran()).toEqual([]);
+    await trust();
+    expect((await f.status()).untrusted).toBeUndefined();
+},60000);
+
+it("is not fooled by a command that appears between the check and the question", async () => {
+    save("a","1\n");
+    box.put(".git/info/attributes","a filter=late\n");
+    box.put("a","2\n");
+    const {openRepository, snapshot} = await import("../git/adapters/repository.js");
+    const repo = await openRepository(box.root);
+    box.git("config","filter.late.clean",trap("late"));
+    expect((await snapshot(repo)).changes.map(row => row.path)).toEqual(["a"]);
+    expect(ran()).toEqual([]);
+});
+
+it("keeps what a repository sets for itself in what the panel reads", async () => {
+    save("a","1\n");
+    box.git("config","user.name","Only Here");
+    box.git("config","core.excludesFile",join(box.home,"ignore"));
+    writeFileSync(join(box.home,"ignore"),"*.tmp\n");
+    box.put("x.tmp","1");
+    box.put("b","1");
+    expect((await f.status()).changes.map(row => row.path)).toEqual(["b"]);
+    writeFileSync(join(box.home,"ignore"),"b\n");
+    expect((await f.status()).changes.map(row => row.path)).toEqual(["x.tmp"]);
+    await f.stage(await f.rows("x.tmp"));
+    expect((await f.preview({kind:"commit",message:"x"})).facts.author).toContain("Only Here");
+});
+
+it("starts Git the same way for every area", async () => {
+    save("a","1\n");
+    box.git("remote","add","origin","https://user:secret@example.invalid/x.git");
+    const names = ["GIT_DIR","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_VALUE_0","GIT_EXTERNAL_DIFF"];
+    const saved = names.map(name => process.env[name]);
+    Object.assign(process.env,{GIT_DIR:"/nowhere",GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"diff.external",GIT_CONFIG_VALUE_0:trap("config"),GIT_EXTERNAL_DIFF:trap("env")});
+    try {
+        box.put("a","2\n");
+        expect((await ask(["diff"],{cwd:box.root})).out.toString()).toContain("+2");
+        expect((await f.api<{lines: string[]}>("gitDiff",{id:(await f.rows("a"))[0].id})).lines.at(-1)).toBe("+2");
+        expect((await describeCheckout(box.root)).branch).toBe("main");
+        await expect(readRepository("http://127.0.0.1:1/x.git")).rejects.toMatchObject({code:"git-failed"});
+        expect((await ask(["fetch","https://user:secret@127.0.0.1:1/x"],{cwd:box.root,env:{GIT_ALLOW_PROTOCOL:"https"}})).err).not.toContain("secret");
+    } finally {
+        names.forEach((name,i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
+    }
+    expect(ran()).toEqual([]);
+});
+
+it("deletes another name of a branch and not the branch itself", async () => {
+    const head = save("a","1\n");
+    box.git("symbolic-ref","refs/heads/master","refs/heads/main");
+    const {branches} = await f.api<References>("gitReferences");
+    expect(branches.map(b => [b.name,b.alias]).sort()).toEqual([["main",undefined],["master","main"]]);
+    expect((await f.preview({kind:"branch-delete",branch:"refs/heads/master"})).warnings.join()).toContain("main 브랜치의 다른 이름");
+    await f.go({kind:"branch-delete",branch:"refs/heads/master"});
+    expect(box.git("for-each-ref","--format=%(refname) %(objectname)")).toBe("refs/heads/main " + head);
+
+    box.git("switch","-qc","work");
+    save("b","1\n");
+    box.git("switch","-q","main");
+    box.git("symbolic-ref","refs/heads/also","refs/heads/work");
+    expect((await f.go({kind:"switch",branch:"refs/heads/also"})).state).toBe("done");
+    expect([(await f.status()).branch,existsSync(join(box.root,"b"))]).toEqual(["work",true]);
+    box.git("switch","-q","main");
+    // The other name does not keep the commit once the branch is gone.
+    const look = await f.preview({kind:"branch-delete",branch:"refs/heads/work"});
+    expect([look.facts.commitCount,look.confirm?.field]).toEqual([1,"unmerged"]);
+    await f.go({kind:"branch-delete",branch:"refs/heads/also"});
+    expect(box.git("branch","--format=%(refname:short)")).toBe("main\nwork");
+    // A folder that uses the other name needs it.
+    box.git("symbolic-ref","refs/heads/also","refs/heads/work");
+    box.git("symbolic-ref","HEAD","refs/heads/also");
+    box.git("reset","-q","--hard");
+    expect(await blocked({kind:"branch-delete",branch:"refs/heads/also"})).toBe("branch-in-use");
+    expect(await blocked({kind:"branch-delete",branch:"refs/heads/work"})).toBe("branch-in-use");
+    expect(existsSync(join(box.root,"b"))).toBe(true);
+});

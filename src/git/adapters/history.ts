@@ -11,9 +11,9 @@ const step = 200, commitLimit = 300000, kept = 2;
 const graphs: Graph[] = [];
 
 async function tips(repo: Repository, scope: "all" | "head") {
-    const head = await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]);
+    const head = await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]);
     if (scope === "head") return head ? [head] : [];
-    const raw = await text(repo.cwd,["for-each-ref","--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname)","refs/heads","refs/remotes","refs/tags","refs/stash"],{limit:32 * 1024 * 1024});
+    const raw = await text(repo,["for-each-ref","--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname)","refs/heads","refs/remotes","refs/tags","refs/stash"],{limit:32 * 1024 * 1024});
     const found = new Set(head ? [head] : []);
     for (const row of raw.split("\n")) {
         const [type,sha,peeled,target] = row.split(" ");
@@ -29,7 +29,7 @@ async function build(repo: Repository, id: string, from: string[]): Promise<Grap
     if (running) return running;
     const task = (async () => {
         // Stashes are shown, their helper commits are not. HEAD comes first, so it keeps the first lane.
-        const {out} = from.length ? await read(repo.cwd,["rev-list","--topo-order","--parents","--max-count=" + (commitLimit + 1),"--stdin"],{input:from.join("\n") + "\n",limit:128 * 1024 * 1024,timeout:90000}) : {out:Buffer.alloc(0)};
+        const {out} = from.length ? await read(repo,["rev-list","--topo-order","--parents","--max-count=" + (commitLimit + 1),"--stdin"],{input:from.join("\n") + "\n",limit:128 * 1024 * 1024,timeout:90000}) : {out:Buffer.alloc(0)};
         const starts = new Int32Array(commitLimit + 2);
         let total = 0;
         for (let at = 0; at < out.length && total <= commitLimit;) { starts[total++] = at; const next = out.indexOf(10,at); at = next < 0 ? out.length : next + 1; }
@@ -64,14 +64,14 @@ function position(graph: Graph, sha: string) {
 const infoFormat = "%H%x00%s%x00%an%x00%at%x00";
 async function info(repo: Repository, shas: string[]) {
     if (!shas.length) return new Map<string,CommitInfo>();
-    const raw = await text(repo.cwd,["log","--no-walk=unsorted","--no-show-signature","--stdin","--format=" + infoFormat],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
+    const raw = await text(repo,["log","--no-walk=unsorted","--no-show-signature","--stdin","--format=" + infoFormat],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
     return new Map(records(raw,4).map(([sha,subject,author,at]) => [sha,{sha,subject:subject.slice(0,1000),author:author.slice(0,200),at:Number(at)}]));
 }
 /** Commits in the order Git gives them, limited to `count`. `args` never contain page text. */
 export async function commits(repo: Repository, args: string[], count = 50): Promise<{commits: CommitInfo[]; total: number}> {
     const [raw,total] = await Promise.all([
-        text(repo.cwd,["log","--no-show-signature","--topo-order","--max-count=" + count,"--format=" + infoFormat,...args,"--"]),
-        text(repo.cwd,["rev-list","--count",...args,"--"])]);
+        text(repo,["log","--no-show-signature","--topo-order","--max-count=" + count,"--format=" + infoFormat,...args,"--"]),
+        text(repo,["rev-list","--count",...args,"--"])]);
     return {total:Number(total),commits:records(raw,4).map(([sha,subject,author,at]) => ({sha,subject,author,at:Number(at)}))};
 }
 
@@ -97,8 +97,8 @@ export async function graphPage(repo: Repository, {graph:wanted,scope = "all",fr
 }
 async function labels(repo: Repository) {
     const [raw,current] = await Promise.all([
-        text(repo.cwd,["for-each-ref","--format=%(refname)%00%(objectname)%00%(*objectname)%00","refs/heads","refs/remotes","refs/tags","refs/stash"],{limit:32 * 1024 * 1024}),
-        maybe(repo.cwd,["symbolic-ref","--quiet","HEAD"])]);
+        text(repo,["for-each-ref","--format=%(refname)%00%(objectname)%00%(*objectname)%00","refs/heads","refs/remotes","refs/tags","refs/stash"],{limit:32 * 1024 * 1024}),
+        maybe(repo,["symbolic-ref","--quiet","HEAD"])]);
     const map = new Map<string,GraphRow["refs"]>();
     for (const [ref,sha,peeled] of records(raw,3)) {
         if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
@@ -112,10 +112,10 @@ async function labels(repo: Repository) {
 /** Newest matches in message, author or commit ID. The words are data for Git, never a pattern or an option. */
 export async function search(repo: Repository, words: string): Promise<CommitInfo[]> {
     const find = async (option: string) => {
-        const raw = await text(repo.cwd,["log","--all","--no-show-signature","-i","--fixed-strings","--max-count=100",option + words,"--format=" + infoFormat,"--"],{timeout:30000});
+        const raw = await text(repo,["log","--all","--no-show-signature","-i","--fixed-strings","--max-count=100",option + words,"--format=" + infoFormat,"--"],{timeout:30000});
         return records(raw,4).map(([sha,subject,author,at]) => ({sha,subject,author,at:Number(at)}));
     };
-    const byId = /^[0-9a-f]{4,64}$/i.test(words) ? await maybe(repo.cwd,["rev-parse","--verify","--quiet",words + "^{commit}"]) : undefined;
+    const byId = /^[0-9a-f]{4,64}$/i.test(words) ? await maybe(repo,["rev-parse","--verify","--quiet",words + "^{commit}"]) : undefined;
     const rows = [...(byId ? (await info(repo,[byId])).values() : []),...(await Promise.all([find("--grep="),find("--author=")])).flat()];
     return [...new Map(rows.map(r => [r.sha,r])).values()].sort((a,b) => Number(b.sha === byId) - Number(a.sha === byId) || b.at - a.at).slice(0,100);
 }
@@ -123,14 +123,14 @@ export async function search(repo: Repository, words: string): Promise<CommitInf
 const fileLimit = 2000;
 /** Files that differ between two commits. Without `from`, everything in `to`. */
 export async function compare(repo: Repository, from: string | undefined, to: string): Promise<{files: FileChange[]; truncated: boolean}> {
-    const base = from ?? (await maybe(repo.cwd,["hash-object","-t","tree","--stdin"],{input:""}))!;
-    const {out,truncated} = await read(repo.cwd,["diff-tree","-r","-z","--name-status","-M","--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024});
+    const base = from ?? (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
+    const {out,truncated} = await read(repo,["diff-tree","-r","-z","--name-status","-M","--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024});
     const files = parseNames(out.toString("utf8"));
     return {files:files.slice(0,fileLimit),truncated:truncated || files.length > fileLimit};
 }
 export async function commitDetail(repo: Repository, name: string, parent?: string): Promise<CommitDetail> {
     const sha = await requireCommit(repo,name);
-    const raw = await text(repo.cwd,["log","-1","--no-show-signature","--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s%x00%b%x00",sha,"--"],{limit:1024 * 1024});
+    const raw = await text(repo,["log","-1","--no-show-signature","--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s%x00%b%x00",sha,"--"],{limit:1024 * 1024});
     const [,parentText,author,email,at,committer,committedAt,subject,body] = raw.split("\0");
     const parents = parentText ? parentText.split(" ") : [];
     if (parent && !parents.includes(parent)) throw new ServerError("invalid","이 커밋의 부모를 선택하세요.");
@@ -140,23 +140,24 @@ export async function commitDetail(repo: Repository, name: string, parent?: stri
 const refLimit = 3000;
 export async function references(repo: Repository): Promise<Omit<References,"worktrees">> {
     const [raw,remotes,stashes] = await Promise.all([
-        text(repo.cwd,["for-each-ref","--sort=-committerdate","--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00","refs/heads","refs/remotes","refs/tags"],{limit:16 * 1024 * 1024}),
-        text(repo.cwd,["remote"]),stashList(repo)]);
+        text(repo,["for-each-ref","--sort=-committerdate","--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00","refs/heads","refs/remotes","refs/tags"],{limit:16 * 1024 * 1024}),
+        text(repo,["remote"]),stashList(repo)]);
     const branches: Branch[] = [], remote: Branch[] = [], tags: Tag[] = [];
-    const rows = records(raw,8);
-    for (const [ref,sha,peeled,head,upstream,worktree,at,subject] of rows.slice(0,refLimit)) {
+    const rows = records(raw,9);
+    for (const [ref,sha,peeled,head,upstream,worktree,at,subject,symref] of rows.slice(0,refLimit)) {
         if (ref.startsWith("refs/tags/")) { tags.push({name:ref.slice(10),ref,sha:peeled || sha,annotated:peeled !== ""}); continue; }
         if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
-        const branch: Branch = {name:ref.replace(/^refs\/(heads|remotes)\//,""),ref,sha,at:Number(at),subject:subject.slice(0,300),current:head === "*",...(upstream ? {upstream} : {}),...(worktree ? {worktree} : {})};
+        const branch: Branch = {name:ref.replace(/^refs\/(heads|remotes)\//,""),ref,sha,at:Number(at),subject:subject.slice(0,300),current:head === "*",...(upstream ? {upstream} : {}),...(worktree ? {worktree} : {}),
+            ...(symref ? {alias:symref.replace(/^refs\/(heads|remotes)\//,"")} : {})};
         (ref.startsWith("refs/heads/") ? branches : remote).push(branch);
     }
     // Counting is only worth its time for the branches a person looks at.
-    const tracked = await read(repo.cwd,["for-each-ref","--sort=-committerdate","--count=100","--format=%(refname)%00%(upstream:track,nobracket)%00","refs/heads"],{timeout:8000}).then(r => new Map(records(r.out.toString("utf8"),2) as [string,string][]),() => new Map<string,string>());
+    const tracked = await read(repo,["for-each-ref","--sort=-committerdate","--count=100","--format=%(refname)%00%(upstream:track,nobracket)%00","refs/heads"],{timeout:8000}).then(r => new Map(records(r.out.toString("utf8"),2) as [string,string][]),() => new Map<string,string>());
     for (const b of branches) { const track = tracked.get(b.ref); if (track) b.track = track; }
     return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:rows.length > refLimit};
 }
 export async function stashList(repo: Repository): Promise<Stash[]> {
-    const raw = await maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
+    const raw = await maybe(repo,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
     return raw === undefined ? [] : records(raw + "\n",4).map(([sha,name,message,at],i) => ({sha,name:"stash@{" + i + "}",message:message || name,at:Number(at)}));
 }
 /**
@@ -164,20 +165,20 @@ export async function stashList(repo: Repository): Promise<Stash[]> {
  * Git looks at every object for this, so it is only done when the user asks.
  */
 export async function lostCommits(repo: Repository): Promise<{entries: LostCommit[]; truncated: boolean}> {
-    const {out,truncated} = await read(repo.cwd,["fsck","--no-reflogs","--connectivity-only","--no-progress"],{limit:16 * 1024 * 1024,timeout:110000,codes:Array.from({length:32},(_,i) => i)});
+    const {out,truncated} = await read(repo,["fsck","--no-reflogs","--connectivity-only","--no-progress"],{limit:16 * 1024 * 1024,timeout:110000,codes:Array.from({length:32},(_,i) => i)});
     const shas = [...out.toString("utf8").matchAll(/^dangling commit ([0-9a-f]{40,64})$/gm)].map(match => match[1]);
     if (!shas.length) return {entries:[],truncated};
-    const raw = await text(repo.cwd,["log","--no-walk=sorted","--no-show-signature","--stdin","--format=" + infoFormat + "%P%x00"],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
+    const raw = await text(repo,["log","--no-walk=sorted","--no-show-signature","--stdin","--format=" + infoFormat + "%P%x00"],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
     return {entries:records(raw,5).slice(0,200).map(([sha,subject,author,at,parents]) => ({sha,subject:subject.slice(0,1000),author:author.slice(0,200),at:Number(at),stash:parents.includes(" ") && /^(WIP on|On) /.test(subject)})),
         truncated:truncated || shas.length > 200};
 }
 /** Earlier positions of HEAD or a branch. `lost`: no branch, tag or stash leads there any more. */
 export async function reflog(repo: Repository, ref = "HEAD"): Promise<ReflogEntry[]> {
-    const raw = await maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=300","--format=%H%x00%gs%x00%gd%x00%ct%x00%s%x00","--date=unix",ref,"--"]);
+    const raw = await maybe(repo,["log","-g","--no-show-signature","--max-count=300","--format=%H%x00%gs%x00%gd%x00%ct%x00%s%x00","--date=unix",ref,"--"]);
     if (raw === undefined) return [];
     const rows = records(raw + "\n",5);
     const shas = [...new Set(rows.map(r => r[0]))];
     const stashes = (await stashList(repo)).map(entry => entry.sha);
-    const lost = new Set(shas.length ? (await text(repo.cwd,["rev-list","--stdin","--not","--branches","--remotes","--tags",...stashes],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024})).split("\n") : []);
+    const lost = new Set(shas.length ? (await text(repo,["rev-list","--stdin","--not","--branches","--remotes","--tags",...stashes],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024})).split("\n") : []);
     return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action:action.replace(/ \[ccc [0-9a-f]{8}(?: [0-9a-f]+)?\]/,""),at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
 }

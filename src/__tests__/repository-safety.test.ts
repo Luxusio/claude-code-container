@@ -15,7 +15,10 @@ const add = (repositories: Repositories, project: string, url: string) => reposi
 const commit = (folder: string, name: string) => { writeFileSync(join(folder,name),name);git(folder,"add",".");git(folder,"commit","-qm",name); };
 const copyAt = async (repositories: Repositories, project: string, checkout: string) => (await repositories.overview(project)).folders.find(f => f.checkout === checkout)!.copy!;
 const codes = async (repositories: Repositories, project: string, copy: string) => (await repositories.inspect(project,copy)).objections.map(o => o.code);
-const remove = async (repositories: Repositories, project: string, copy: string) => repositories.clean({requestId:id(),project,copy,head:(await repositories.inspect(project,copy)).head});
+const remove = async (repositories: Repositories, project: string, copy: string) => {
+    const {head,contents} = await repositories.inspect(project,copy);
+    return repositories.clean({requestId:id(),project,copy,head,contents});
+};
 /** An empty project folder, so only the managed repository is a repository. */
 function project(projects: ReturnType<typeof client>["projects"], name: string) { mkdirSync(at(name)); return projects.open(at(name)).project.id; }
 
@@ -368,6 +371,57 @@ it("places it by its real path when the home folder is reached through a link", 
         const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch});
         expect([copy.path.startsWith(at("real/.ccc/repositories/worktrees-")),realpathSync(copy.path)]).toEqual([true,copy.path]);
     }
+});
+
+describe("cleaning a copy", () => {
+    const start = async () => {
+        const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
+        const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}), copy = await copyAt(repositories,p,job.checkout);
+        return {work,p,repositories,job,copy};
+    };
+    it("keeps the branch that holds the commits of a detached HEAD, also after a removal that was cut off", async () => {
+        for (const cut of [false,true]) {
+            const {work,p,repositories,job,copy} = await start();
+            commit(job.path,"only-here.txt");
+            const sha = git(job.path,"rev-parse","HEAD");
+            expect(await codes(repositories,p,copy)).toEqual(["unpushed"]);
+            git(job.path,"switch","-q","--detach");
+            const seen = await repositories.inspect(p,copy);
+            expect(seen).toMatchObject({newBranch:false,objections:[]});
+            if (cut) {
+                // The server ends right after the folder is gone.
+                writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
+                await refusal(remove(repositories,p,copy));
+            }
+            await remove(repositories,p,copy);
+            expect([existsSync(job.path),git(work,"for-each-ref","--format=%(refname)","--contains",sha)]).toEqual([false,"refs/heads/job"]);
+            rmSync(work,{recursive:true});
+        }
+    });
+    it("does not take another name of its branch for a place that keeps the commits", async () => {
+        const {work,p,repositories,job,copy} = await start();
+        commit(job.path,"only-here.txt");
+        git(work,"symbolic-ref","refs/heads/also","refs/heads/job");
+        expect(await codes(repositories,p,copy)).toEqual(["unpushed"]);
+        git(work,"tag","kept","job");
+        expect(await codes(repositories,p,copy)).toEqual([]);
+    });
+    it("asks again when an ignored file appeared since the user looked", async () => {
+        const {p,repositories,job,copy} = await start();
+        writeFileSync(join(job.path,".gitignore"),".env\n*.db\n");
+        commit(job.path,"x");
+        git(job.path,"push","-q",".","HEAD:refs/heads/kept");
+        const {head,contents} = await repositories.inspect(p,copy);
+        writeFileSync(join(job.path,".env"),"KEY");
+        const clean = (more: object) => repositories.clean({requestId:id(),project:p,copy,head,...more});
+        expect((await refusal(clean({contents}))).code).toBe("changed");
+        expect((await refusal(clean({}))).code).toBe("changed");
+        expect(readFileSync(join(job.path,".env"),"utf8")).toBe("KEY");
+        const seen = await repositories.inspect(p,copy);
+        expect(seen).toMatchObject({ignored:[".env"],ignoredCount:1});
+        await clean({contents:seen.contents});
+        expect(existsSync(job.path)).toBe(false);
+    });
 });
 
 it("names the repository that a connected folder lies in", async () => {
