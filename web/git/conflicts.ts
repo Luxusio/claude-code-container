@@ -42,23 +42,25 @@ export class Conflicts {
         return data;
     }
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
-        const {app,folder,message,compare} = this.git;
+        const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
         // What was typed is in no file yet, and a resolved conflict does not open again.
         const typed = how.choice !== "content" && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
             const instead = how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용";
             const sure = await app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:`결과 칸에서 고친 내용 대신 ${instead}로 해결합니다. 계속할까요?`,
                 action:"계속",danger:true});
-            if (!sure) return;
+            if (!sure || !here()) return;
         }
         try {
-            await folder.write({kind:"resolve",file:conflict.id,...how},{[conflict.id]:conflict.seen});
+            const {told} = await folder.write({kind:"resolve",file:conflict.id,...how},{[conflict.id]:conflict.seen},() => "해결했습니다.");
+            // The lines of another folder are nothing to close.
+            if (!here()) return;
             this.clear();
             compare.close();
-            if (typed !== undefined) message.say("결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.",{output:typed});
+            if (!told && typed !== undefined) message.say("결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.",{output:typed});
         } catch (error) {
             const marked = error instanceof RequestError && error.code === "confirm";
-            if (!marked) this.git.failed(error);
+            if (!marked || !here() || !folder.visible) this.git.failed(error);
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
                 action:"그대로 처리",danger:true})) return this.resolve(conflict,{...how,markers:true});
         }

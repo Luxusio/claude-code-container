@@ -40,11 +40,13 @@ export class Operation {
     private async trust() {
         const {app,folder} = this.git, wanted = folder.status?.untrusted;
         if (!wanted) return;
+        const here = this.git.choices.now("folder");
         const text = "컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 내용입니다. 허용하면 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. "
             + "프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, Git 로그인이 다른 서버로 전달될 수 있습니다. "
             + "직접 설정한 것이 맞을 때만 허용하세요. •••는 숨긴 로그인 정보입니다.\n\n" + wanted.commands.join("\n");
         if (!await app.confirm({title:"저장소 설정 허용",text,action:"허용",danger:true})) return;
-        try { await folder.read("gitTrust",{id:wanted.id}); }
+        if (!here()) return;
+        try { await folder.change("설정 허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id})); }
         catch (error) { this.git.failed(error); }
         await folder.poll();
     }

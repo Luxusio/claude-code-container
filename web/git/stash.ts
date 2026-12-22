@@ -22,7 +22,7 @@ export class Stashes {
     private drop({sha}: Stash) {
         const look = {label:"내용 보기",run:() => this.git.history.locate(sha)};
         this.git.ask({title:"Stash 삭제",action:"삭제",danger:true,request:() => ({kind:"stash-drop",stash:sha}),
-            done:() => this.git.message.say(`Stash를 삭제했습니다. Git이 정리하기 전까지 커밋 ${sha}에서 되살릴 수 있습니다.`,{next:look})});
+            says:() => ({text:`Stash를 삭제했습니다. Git이 정리하기 전까지 커밋 ${sha}에서 되살릴 수 있습니다.`,next:look})});
     }
     items(stash: Stash): MenuItem[] {
         return [{label:"내용 보기",run:() => void this.git.history.locate(stash.sha)},

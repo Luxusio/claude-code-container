@@ -47,8 +47,8 @@ export class BranchActions {
             action:"삭제",
             danger:true,
             request:() => ({kind:"branch-delete",branch:branch.ref}),
-            done:({head = ""}) => this.git.message.say(`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
-                {next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
+            says:({head = ""}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
+                next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
         });
     }
     merge(source: string, name: string, pull = false) {
@@ -71,7 +71,7 @@ export class BranchActions {
             {label:`${own}을(를) 이 위로 rebase`,run:() => this.git.ask({title:"Rebase",action:"Rebase",request:() => ({kind:"rebase",onto:ref})})}];
     }
     addWorktree(from: string, branch = "") {
-        const {folder,message} = this.git;
+        const {folder} = this.git;
         let wanted = branch;
         this.git.ask({
             title:"새 작업 사본",
@@ -81,9 +81,8 @@ export class BranchActions {
                 wanted = text;
                 refresh();
             }}),{hint:"비우면 브랜치 없이 커밋만 엽니다."}).root],
-            done:({checkout,note}) => {
-                // A note says what a hook did to the copy, and is shown already.
-                if (!note) message.say("작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다.");
+            says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다."}),
+            done:({checkout}) => {
                 if (checkout) void folder.loadRepositories();
                 void folder.loadReferences();
             },

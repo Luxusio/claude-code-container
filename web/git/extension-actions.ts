@@ -10,15 +10,17 @@ export class ExtensionActions {
         return this.git.folder.actions.filter(a => a.target === target).map(a => ({label:a.title + about,run:() => this.run(a,commits)}));
     }
     private async run({id,title,effect,extension}: ExtensionAction, commits: string[]) {
-        const {app,folder,message} = this.git, {checkout} = folder, {project} = folder.scope;
+        const {app,folder,message} = this.git, here = this.git.choices.now("folder");
         const question = {title,text:`확장 ${extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"};
         if (effect === "write" && !await app.confirm(question)) return;
-        if (checkout !== folder.checkout) return;
-        message.say(title + " 실행 중…");
+        if (!here()) return;
+        const end = message.progress(title + " 실행 중…"), requestId = crypto.randomUUID();
         try {
-            const {text} = await app.request<{text: string}>("extensionGitAction",{project,checkout,name:id,commits,requestId:crypto.randomUUID()});
-            if (checkout === folder.checkout) message.say(title,{output:text});
+            const {value,told} = await folder.change<{text: string}>(title,({text}) => ({kind:"info",text}),
+                (send,at) => send("extensionGitAction",{...at,name:id,commits,requestId}));
+            if (!told) message.say(title,{output:value.text});
         } catch (error) { this.git.failed(error); }
+        end();
         await folder.poll();
     }
 }

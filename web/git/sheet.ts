@@ -6,6 +6,7 @@ import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { maybeDone } from "./folder";
 import { outputOf } from "./message";
 
+export interface Said { text: string; next?: {label: string; run(): unknown} }
 export interface SheetOptions {
     title: string;
     action: string;
@@ -16,7 +17,10 @@ export interface SheetOptions {
     fields?(change: () => void): Node[];
     /** What the panel showed when the user asked. Differences are pointed out from the start. */
     shown?: Seen;
+    /** What follows from it, also if the panel shows something else by then. */
     done?(outcome: Outcome): void;
+    /** How it went, if that is more than what the user sees anyway. */
+    says?(outcome: Outcome): Said | undefined;
     /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
     lost?(): Promise<boolean>;
 }
@@ -118,6 +122,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         const shown = explain(error), output = outputOf(error);
         if (!open) return host.failed(error);
         failure = shown?.kind === "input" ? "입력한 내용을 먼저 고치세요." : "이 창을 닫고 현재 상태를 확인한 뒤 다시 여세요.";
+        // The page tells it already if the panel cannot.
+        message.replaceChildren();
         const where = " 다시 보내지 않고 저장소의 실제 상태를 새로 읽었습니다. 이 창을 닫고 변경 목록과 기록에서 상태를 확인한 뒤 결정하세요.";
         if (shown) message.replaceChildren(notice(maybeDone(error) ? {...shown,text:shown.text + where} : shown),...(output ? [output] : []));
         allow();

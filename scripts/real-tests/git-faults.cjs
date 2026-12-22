@@ -20,7 +20,7 @@ function breaking() {
 /** Holds requests back until `go` is called. `answered`: the server has answered by then, and only the page waits. */
 function holding(answered = false) {
     const gate = {waiting:0};
-    const open = new Promise(done => { gate.go = done; });
+    const open = gate.opened = new Promise(done => { gate.go = done; });
     gate.answer = async route => {
         const response = answered ? await route.fetch() : undefined;
         gate.waiting++;
@@ -1013,6 +1013,49 @@ sandbox(async t => {
             await t.delay(1500);
             assert.equal(v.count("gitRun"),2);
             assert.equal(await v.notice.getByText(refused).count(),0);
+            git("reset","-q","--hard");
+        },
+        async "a change goes on after the user left, and the page says how it ended"() {
+            const {git,put} = one;
+            const leave = {
+                "another project":v => v.show(sessions.two),
+                "closed":async v => {
+                    await v.page.locator('.icon[aria-label="Git 닫기"]').click();
+                    await v.panel.waitFor({state:"detached"});
+                },
+            };
+            for (const [where,go] of Object.entries(leave)) for (const works of [true,false]) {
+                const answers = {}, v = await open(answers), gate = holding(), name = where + ", " + (works ? "done" : "failed");
+                put("a.txt","changed for " + name + "\n");
+                await v.row("a.txt").waitFor();
+                answers.gitRun = async route => {
+                    if (works) return gate.answer(route);
+                    gate.waiting++;
+                    await gate.opened;
+                    await fail(route);
+                };
+                await v.row("a.txt").hover();
+                await v.row("a.txt").getByRole("button",{name:"스테이징",exact:true}).click();
+                await t.until(() => gate.waiting,"held");
+                await go(v);
+                gate.go();
+                const told = v.page.getByText("‘one’ 저장소의 스테이징 (프로젝트 one):");
+                await told.waitFor({timeout:5000}).catch(() => assert.fail(name + ": nobody says it"));
+                assert.equal((await told.textContent()).includes("마쳤습니다."),works,name);
+                assert.equal(await told.count(),1,name);
+                assert.equal(git("diff","--cached","--name-only"),works ? "a.txt" : "",name);
+                assert(!await v.notice.isVisible(),name + ": the panel says nothing of it");
+                assert.equal(v.count("gitRun"),1,name);
+                git("reset","-q","--hard");
+                await v.context.close();
+            }
+            // In front of the user only the panel says it.
+            const answers = {gitRun:fail}, v = await open(answers);
+            put("a.txt","changed again\n");
+            await v.row("a.txt").hover();
+            await v.row("a.txt").getByRole("button",{name:"스테이징",exact:true}).click();
+            await v.notice.locator(".ui-notice").waitFor();
+            assert.equal(await v.page.getByText("저장소의 스테이징").count(),0);
             git("reset","-q","--hard");
         },
         async "a cancelled fetch is no failure, also when cancelled at once"() {

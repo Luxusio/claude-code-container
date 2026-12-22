@@ -46,6 +46,11 @@ reading, or closing what it was for, removes it. Branches, graph, list of moves 
 are read again with the next look at the state. The user hears of these repeats only once.
 다시 시도 always repeats the latest reading of its kind.
 
+What changes something goes through `App.change`, for the shown folder with `folder.change`. It goes on when the panel is
+closed or shows another folder. The page then says how it ended (`told`), and the panel does not say it again. `folder.read`
+takes only the names of requests that read. The words about a result that the user must know are in `says` of a sheet,
+because the page needs them too. What follows from the result in the panel is in `done`.
+
 `choices.ts` is the one owner of what is chosen now: the folder, the conversation, what is looked at or looked up in the
 history, the drawn history, the file, and the message that is written. Every change gives a new identity, also when the same
 thing is chosen again. A reading gets the choice that it is made for and asks `current()` before it shows anything. As soon as

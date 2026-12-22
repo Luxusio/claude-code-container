@@ -18,13 +18,27 @@ import { createMenu } from "./menu";
 import { Message } from "./message";
 import { Operation } from "./operation";
 import { Remotes } from "./remotes";
-import { openSheet, type SheetOptions } from "./sheet";
+import { openSheet, type Said, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
 import { joined, operations, short } from "./words";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
 const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
 
+/** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
+function resultOf({altered,indexKept,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
+    if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")
+        + (indexKept ? " · 그 사이 스테이징이 바뀌어 훅의 결과를 스테이징에는 반영하지 않았습니다." : "")};
+    if (state === "conflict") return {kind:"state",text:"충돌이 있습니다. 파일을 하나씩 해결하세요." + (note ? " " + note : "")};
+    if (note === "answer-lost") return {kind:"info",text:"연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다."};
+    if (note && !/^[0-9a-f]{40,64}$/.test(note)) return {kind:"info",text:note};
+    return said && {kind:"info",...said};
+}
+/** The same for the page, when the user looks at something else. */
+function toldOf(outcome: Outcome, said?: Said) {
+    const {kind,text = "마쳤습니다."} = resultOf(outcome,said) ?? {};
+    return kind === "state" ? {kind,text} : text;
+}
 /** Creates the parts, puts them in their places and tells them what is new. */
 class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
@@ -146,25 +160,30 @@ class GitPanel implements Panel, Git {
         return resumed;
     }
     async run(request: Request, seen: Record<string,string>, done?: string) {
+        const here = this.choices.now("folder"), said = done ? {text:done} : undefined;
         try {
-            this.report(await this.folder.write(request,seen),done);
+            const {value,told} = await this.folder.write(request,seen,outcome => toldOf(outcome,said));
+            if (!told) this.report(value,said);
             return true;
         } catch (error) {
             // The user wanted it to end.
-            if (error instanceof RequestError && error.code === "cancelled") this.message.say("가져오기를 취소했습니다.");
+            if (here() && error instanceof RequestError && error.code === "cancelled") this.message.say("가져오기를 취소했습니다.");
             else this.failed(error);
             return false;
         } finally { await this.folder.poll(); }
     }
     ask(options: SheetOptions) {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
+        let told = false;
         this.sheet = openSheet({
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
-            run(request,seen) {
+            async run(request,seen) {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
-                return folder.write(request,seen);
+                const ended = await folder.write(request,seen,outcome => toldOf(outcome,options.says?.(outcome)));
+                ({told} = ended);
+                return ended.value;
             },
             after:() => folder.poll(),
             failed:error => this.failed(error),
@@ -173,21 +192,14 @@ class GitPanel implements Panel, Git {
                 return binary ? ["바이너리 파일"] : lines.slice(Math.max(0,lines.findIndex(line => line.startsWith("@@ "))));
             },
         },{...options,done:outcome => {
-            this.report(outcome);
+            if (!told) this.report(outcome,options.says?.(outcome));
             options.done?.(outcome);
         }});
     }
-    private report(outcome: Outcome, text?: string) {
-        const {altered,state,note = ""} = outcome;
-        if (altered) this.message.say("커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")
-            + (outcome.indexKept ? " · 그 사이 스테이징이 바뀌어 훅의 결과를 스테이징에는 반영하지 않았습니다." : ""),{kind:"state"});
-        else if (state === "conflict") {
-            this.message.say("충돌이 있습니다. 파일을 하나씩 해결하세요." + (note ? " " + note : ""),{kind:"state"});
-            this.history.toChanges();
-        } else if (note === "answer-lost") this.message.say("연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다.");
-        else if (note && !/^[0-9a-f]{40,64}$/.test(note)) this.message.say(note);
-        else if (text) this.message.say(text);
-        else this.message.clear();
+    private report(outcome: Outcome, said?: Said) {
+        const {kind,text,next} = resultOf(outcome,said) ?? {};
+        if (text) this.message.say(text,{kind,next}); else this.message.clear();
+        if (outcome.state === "conflict") this.history.toChanges();
     }
 
     // What is shown ---------------------------------------------------------------

@@ -1,10 +1,14 @@
 import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
-import { RequestError, type App, type Scope } from "../app/contract";
+import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import type { Choices } from "./choices";
 import type { Git } from "./git";
+import { requests } from "./words";
 
 /** A command that an extension adds. */
 export interface ExtensionAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
+/** Requests that only read. They end with the panel, so nothing that changes something may be sent like this. */
+type Question = "gitStatus" | "gitRepositories" | "gitReferences" | "gitGraph" | "gitSearch" | "gitCommitDetail" | "gitCompare" | "gitCommitDiff" | "gitDiff"
+    | "gitConflict" | "gitReflog" | "gitLost" | "gitPointList";
 interface Host {
     /** Something that the buttons depend on is different. */
     draw(): void;
@@ -56,11 +60,23 @@ export class Folder {
         return this.status.running ? "Git이 이 폴더에서 아직 작업 중입니다." : "";
     }
 
-    read<T>(action: string, params: object = {}): Promise<T> {
+    read<T>(action: Question, params: object = {}): Promise<T> {
         return this.app.request<T>(action,{project:this.scope.project,checkout:this.checkout,...params},this.reads.signal);
     }
+    /** Changes something in the shown folder. It goes on when the panel is closed or shows another folder. Then the page tells the
+     *  end (`told`), and nothing here says it again. */
+    change<T>(what: string, done: Change<T>["done"], run: (send: Send, at: {project?: string; checkout?: string}) => Promise<T>) {
+        const {checkout} = this, {project} = this.scope, name = this.repositories.find(r => r.checkout === checkout)?.name;
+        return this.app.change<T>({
+            about:(name ? "‘" + name + "’ 저장소의 " : "") + what,
+            of:{project},
+            shown:() => this.checkout === checkout && this.scope.project === project,
+            done,
+            run:send => run(send,{project,checkout}),
+        });
+    }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    async write(request: Request, seen: Record<string,string>): Promise<Outcome> {
+    async write(request: Request, seen: Record<string,string>, done: Change<Outcome>["done"]) {
         const requestId = crypto.randomUUID();
         // Nothing in this folder waits for a remote that may never answer.
         if (request.kind === "fetch") this.fetches.set(requestId,request.remote);
@@ -69,7 +85,7 @@ export class Folder {
             this.own = true;
         }
         this.host.draw();
-        try { return await this.app.request<Outcome>("gitRun",{project:this.scope.project,checkout:this.checkout,requestId,request,seen}); }
+        try { return await this.change(requests[request.kind],done,(send,at) => send<Outcome>("gitRun",{...at,requestId,request,seen})); }
         finally {
             if (!this.fetches.delete(requestId)) this.writing--;
             this.host.draw();

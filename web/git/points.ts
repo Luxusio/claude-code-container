@@ -19,19 +19,23 @@ export class Points {
         if (!session) return;
         // The same ID for every attempt, so a lost answer does not record twice.
         const note = input({max:500}), requestId = crypto.randomUUID();
+        let told = false;
         const recorded = await form({
             title:"이 대화의 Git 상태 기록",
             action:"기록",
             body:[h("p",{},"이 세션이 쓰는 폴더의 현재 커밋, 브랜치, 변경 여부와 서브모듈 커밋을 적어 둡니다."),
                 tinted("warn","파일 내용은 저장하지 않습니다. 커밋하지 않은 변경은 이 기록으로 되돌릴 수 없습니다."),
                 field("메모 (선택)",note).root],
-            submit:() => app.request("gitPointAdd",{project,session,requestId,note:note.value.trim()}),
+            async submit() {
+                ({told} = await app.change({about:"대화의 Git 상태",of:{project,session},done:() => "기록했습니다.",
+                    run:send => send("gitPointAdd",{project,session,requestId,note:note.value.trim()})}));
+            },
             failed(error) {
                 const shown = explain(error);
                 return shown && notice(shown);
             },
         });
-        if (!recorded) return;
+        if (!recorded || told) return;
         this.git.showTab("graph");
         history.show("points");
         message.say("Git 상태를 기록했습니다.");
@@ -54,8 +58,9 @@ export class Points {
         waiting.remove();
     }
     private card(point: Point) {
+        const {project} = point, about = "기록한 Git 상태 " + (point.note || when(point.at / 1000));
         const remove = async () => {
-            try { await this.git.app.request("gitPointRemove",{project:this.place.project,id:point.id}); }
+            try { await this.git.app.change({about,of:{project},done:() => "삭제했습니다.",run:send => send("gitPointRemove",{project,id:point.id})}); }
             catch (error) { this.git.failed(error); }
             await this.load();
         };

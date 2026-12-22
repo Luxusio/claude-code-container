@@ -50,6 +50,12 @@ export class Message {
     say(text: string, {kind = "info",output,next}: More = {}) {
         this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
     }
+    /** Says what is running. Returns the end of that, for a result that is not shown here. */
+    progress(text: string) {
+        this.say(text);
+        const line = this.root.firstChild;
+        return () => { if (this.root.firstChild === line) this.clear(); };
+    }
     fail(error: unknown, {about = "",again,choice = () => true,repeat = false}: Reading = {}) {
         const shown = explain(error);
         if (!shown || (repeat && this.told.has(about))) return;

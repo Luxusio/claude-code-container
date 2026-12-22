@@ -1,4 +1,5 @@
 import { button, checkbox, field, input, select, setButton } from "../ui";
+import type { Send } from "../app/contract";
 import type { Git } from "./git";
 
 /** Fetch, pull and push. */
@@ -32,16 +33,18 @@ export class Remotes {
             branch:remote ? up.slice(remote.length + 1) : this.git.folder.status?.branch ?? ""};
     }
     private async cancel() {
-        const {app,folder} = this.git, {project} = folder.scope;
-        const stop = async (requestId: string) => {
+        const {folder} = this.git;
+        const stop = async (send: Send, project: string | undefined, requestId: string) => {
             // The server may not have begun with it yet, and then has nothing to stop.
             while (folder.fetches.has(requestId)) {
-                const {stopped} = await app.request<{stopped: boolean}>("gitCancel",{project,requestId});
+                const {stopped} = await send<{stopped: boolean}>("gitCancel",{project,requestId});
                 if (stopped) return;
                 await new Promise(done => setTimeout(done,200));
             }
         };
-        try { await Promise.all([...folder.fetches.keys()].map(stop)); }
+        // The end of the fetch says that it was cancelled.
+        const quiet = () => undefined;
+        try { await folder.change("가져오기 취소",quiet,(send,{project}) => Promise.all([...folder.fetches.keys()].map(id => stop(send,project,id)))); }
         catch (error) { this.git.failed(error); }
     }
     private chooseFetch() {
@@ -59,8 +62,9 @@ export class Remotes {
     }
     private async fetch(remote = this.target.remote) {
         if (!remote) return false;
-        this.git.message.say(remote + "에서 가져오는 중…");
-        return this.git.run({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`);
+        const end = this.git.message.progress(remote + "에서 가져오는 중…");
+        try { return await this.git.run({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`); }
+        finally { end(); }
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
     private async pull() {

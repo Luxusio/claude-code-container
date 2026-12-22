@@ -124,7 +124,7 @@ describe("a change that outlives its panel", () => {
 
 describe("App.request", () => {
     /** Others own these panels. Their changes still end with the panel. */
-    const waiting = ["git/","integrations/"];
+    const waiting = ["integrations/"];
     /** Only looks for the user, but the server may change something of its own on the way: a login is renewed, a dead container is
      *  forgotten. Nobody who closed the panel waits for that. */
     const lookups = new Set(["accountUsage","environmentLeft"]);
