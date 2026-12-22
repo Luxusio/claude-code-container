@@ -1,6 +1,5 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { namesFromPrompt } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
@@ -14,7 +13,7 @@ import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { sessionNames } from "../adapters/names.js";
-import { delegatedJobs } from "../adapters/jobs.js";
+import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
@@ -22,11 +21,12 @@ import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
 import { pastedImage } from "../../web/presentation/images.js";
-import { received, reply, startPage } from "../../web/presentation/server.js";
+import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
 import { delegation } from "./delegation.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
+import { outsideRequests } from "./outside-requests.js";
 import { createSessions } from "./sessions.js";
 
 /** Without a folder it serves the projects that are already connected. */
@@ -44,7 +44,7 @@ async function become(entry: string, folder?: string) {
     function observe(project: string, session: string, runtime: string) {
         if (watched.has(session)) return;
         watched.add(session);
-        void delegatedJobs(owner,project,client).ended(session).then(end => {
+        void sessionEnd(owner,project,session).then(end => {
             watched.delete(session);
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
@@ -72,43 +72,22 @@ async function become(entry: string, folder?: string) {
         async beforeDisconnect(project,checkout) {
             if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
             await askBeforeDisconnect(features,project,checkout);
-        },holdFolder:sessions.holdFolder};
+        },
+        holdFolder:sessions.holdFolder,
+    };
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
-    const api = sessionApi({
-        projects,owner,sessions,events,features,agents:project => hosted(project)?.coordinator.registry,
-        async changed() { await refresh(); events.publish({type:"project.changed"}); },
-    });
-    /** Another `ccc agent serve` of this user. */
-    async function control(req: IncomingMessage, res: ServerResponse) {
-        const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
-        if (req.headers["content-type"] !== "application/json" || given.length !== expected.length || !timingSafeEqual(given,expected)) return void res.writeHead(403).end();
-        try {
-            const {action,path} = JSON.parse((await received(req,131072)).toString("utf8")) as {action?: string; path?: unknown};
-            if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); events.publish({type:"project.changed"}); }
-            else if (action === "hello") repair();
-            else throw new Error("Unknown request");
-            reply(res,200,{id});
-        } catch (error) { reply(res,409,{message:(error as Error).message}); }
+    async function changed() {
+        await refresh();
+        events.publish({type:"project.changed"});
     }
-    const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));
-    async function hook(req: IncomingMessage, res: ServerResponse) {
-        const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
-        const handle = hooks.get(name);
-        if (!handle) return void res.writeHead(403).end();
-        let large = Number(req.headers["content-length"] ?? 0) > 262144;
-        const content = large ? undefined : await received(req,262144).catch((error: {code?: string}) => { large = error.code === "request-large"; return undefined; });
-        if (!content) {
-            if (large) for (const {hookTooLarge} of features) try { hookTooLarge?.[name]?.(path); } catch (error) { report(error); }
-            res.setHeader("Connection","close");
-            return reply(res,413,{code:"too-large"});
-        }
-        const {status,body} = await handle({path,headers:req.headers,body:content});
-        reply(res,status,body);
-    }
-    page.serve({api,image:pastedImage(projects,sessions),
-        outside:(req,res) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => { report(error); res.destroy(); })});
+    const api = sessionApi({projects,owner,sessions,events,features,agents:project => hosted(project)?.coordinator.registry,changed});
+    const outside = outsideRequests({server:{id,key},features,repair,report,async open(path) {
+        projects.open(path);
+        await changed();
+    }});
+    page.serve({api,image:pastedImage(projects,sessions),outside});
     const {server} = page;
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};

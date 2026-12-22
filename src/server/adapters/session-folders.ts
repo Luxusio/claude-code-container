@@ -19,7 +19,7 @@ export function foldersOf(connected: readonly {id: string; path: string}[], {che
 }
 
 /** `checkouts` are the connected folders that the session names, also those that its project does not have any more. */
-export interface WorkingSession { id: string; title: string; project: string; checkouts: readonly string[]; folders: string[] }
+interface WorkingSession { id: string; title: string; project: string; checkouts: readonly string[]; folders: string[] }
 interface Connection { project: string; id: string }
 /** Sessions of all projects that may still run and could work in one of these folders. `folders` says where they do.
  *  The project `also` is asked in any case. */

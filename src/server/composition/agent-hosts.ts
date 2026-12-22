@@ -5,8 +5,9 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { fateOfStart, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { ServerError } from "../adapters/errors.js";
-import { delegatedJobs } from "../adapters/jobs.js";
-import { agentsDirectory, coordinatorIsPublished, coordinatorIsSaved, folderIsServed, publishCoordinator, readCoordinator, withdrawCoordinator } from "../adapters/state.js";
+import { delegatedJobs, sessionEnd } from "../adapters/jobs.js";
+import { agentsDirectory, coordinatorIsPublished, coordinatorIsSaved, folderIsServed, publishCoordinator, readCoordinator,
+    withdrawCoordinator } from "../adapters/state.js";
 import type { InboxService } from "../presentation/services.js";
 import { agentLinks } from "./agent-links.js";
 import type { delegation } from "./delegation.js";
@@ -72,7 +73,8 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         const present = await sessions().list(project).then(list => new Set(list.sessions.filter(s => s.source === "ccc").map(s => s.id)),() => undefined);
         for (const s of agents.registry.saved()) if (s.phase === "open") {
             const terminal = external.get(s.id);
-            // The server ended before this one opened. Whoever asked repeats the request. Delegated ones stay, because an agent would otherwise start them twice.
+            // The server ended before this one opened. Whoever asked repeats the request.
+            // Delegated ones stay, because an agent would otherwise start them twice.
             const missing = !external.has(s.id) && !s.request && present && !present.has(s.id);
             const fate = missing ? await fateOfStart(owner,{project,id:s.id}).catch(() => undefined) : undefined;
             if (fate && fate.kind !== "opened") agents.close(s.id,"never");
@@ -89,7 +91,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         // The earlier server may have ended before it knew whether they opened. The owner tells it below.
         for (const s of agents.registry.saved()) if (s.phase === "open" && s.request) agents.registry.doubt(s.id);
         port = await listen(agents,root,known);
-        const watch = (session: string) => void jobs.ended(session,() => agents.registry.confirm(session)).then(end => {
+        const watch = (session: string) => void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
             if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
         });
         hosts.set(project,{coordinator:agents,port,root,watch,project});
@@ -109,7 +111,8 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             if (!known) {
                 // Archiving hides a project. Agents that still work in it keep their connection.
                 if (project.archived && !hasAgents(project.id)) continue;
-                await host(project.id,checkout.path).catch(error => console.error("Agents are unavailable in " + checkout.path + ": " + (error as Error).message));
+                await host(project.id,checkout.path).catch((error: Error) =>
+                    console.error("Agents are unavailable in " + checkout.path + ": " + error.message));
             } else if (known.root !== checkout.path && !await folderIsServed(checkout.path)) {
                 withdrawCoordinator(known.root,known.coordinator.admin);
                 publishCoordinator(checkout.path,{port:known.port,admin:known.coordinator.admin});

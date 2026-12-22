@@ -8,7 +8,7 @@ const maxTotal = 64;
 /** A holder that was silent for longer is taken for a closed window, unless it is known to be open. */
 const silence = 20000;
 
-export interface StartRequest {
+interface StartRequest {
     project: string;
     client: string;
     size: TerminalSize;

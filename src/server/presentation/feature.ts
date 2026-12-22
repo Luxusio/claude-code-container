@@ -29,7 +29,7 @@ export const typed = <T>(schema: ZodType<T>, rule: string) => z.unknown().transf
 export const reading = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({...action(input,run),reads:true});
 
 /** This server process. Only src/system ends or replaces it. */
-export interface ServerControl {
+interface ServerControl {
     id: string;
     release: string;
     startedAt: number;

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { busySessions } from "../repository/composition/working-copies.js";
-import { delegatedJobs } from "../server/adapters/jobs.js";
+import { delegatedJobs, sessionEnd } from "../server/adapters/jobs.js";
 import { readCoordinator, saveCoordinator, serverDirectory } from "../server/adapters/state.js";
 import { createEvents, type ServerEvent } from "../server/application/events.js";
 import { delegation } from "../server/composition/delegation.js";
@@ -62,14 +62,14 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
     const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,
         started(session) {
             published(session);
-            void jobs.ended(session.id).then(end => { if (end) events.publish({type:"session.ended",project,session:session.id}); });
+            void sessionEnd(used,project,session.id).then(end => { if (end) events.publish({type:"session.ended",project,session:session.id}); });
         },report:e => { throw e; }});
     let port = 0;
     const coordinator = work.coordinate(project,jobs,readCoordinator(project),() => port);
     coordinator.server.listen(0,"127.0.0.1");
     await once(coordinator.server,"listening");
     port = (coordinator.server.address() as {port: number}).port;
-    host = {coordinator,port,watch:session => void jobs.ended(session).then(end => { if (end) coordinator.close(session,end.known ? "closed" : "unknown"); })};
+    host = {coordinator,port,watch:session => void sessionEnd(used,project,session).then(end => { if (end) coordinator.close(session,end.known ? "closed" : "unknown"); })};
     coordinator.save();
     const own = {stop() { coordinator.detach(); owner.close(); }};
     servers.push(own);

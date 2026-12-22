@@ -14,8 +14,9 @@ export interface Folders {
     /** Further folders of the project that it works in. */
     others: {checkout: {id: string}; cwd: string}[];
 }
+interface Wanted { checkout?: string; checkouts?: readonly string[]; folder?: string }
 /** The folders of a session from their IDs. Refuses what the project does not have, and folders that are gone. */
-export function resolveFolders(projects: Pick<Projects,"resolve">, id: string, {checkout:first,checkouts = [],folder}: {checkout?: string; checkouts?: readonly string[]; folder?: string}) {
+export function resolveFolders(projects: Pick<Projects,"resolve">, id: string, {checkout:first,checkouts = [],folder}: Wanted) {
     const {project,checkout,cwd} = projects.resolve(id,first,folder);
     const others = [...new Set(checkouts)].filter(other => other !== checkout.id).map(other => projects.resolve(id,other));
     return {project,checkout,cwd,folder,others} satisfies Folders & {project: object};

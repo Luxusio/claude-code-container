@@ -17,7 +17,7 @@ import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
 import type { HostedProject, SessionPorts, Sessions } from "./sessions.js";
 
-export interface DelegationPorts {
+interface DelegationPorts {
     projects: Projects;
     events: Events;
     entry: string;

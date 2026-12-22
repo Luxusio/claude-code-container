@@ -14,7 +14,7 @@ export interface OperationRecord {
     executor?: Executor;
 }
 export interface Executor { pid: number; started?: string }
-export interface OperationStore {
+interface OperationStore {
     update<T>(change: (records: OperationRecord[]) => T): T;
     /** Requests whose finished record was dropped. */
     dropped: {has(id: string): boolean; add(id: string): void};

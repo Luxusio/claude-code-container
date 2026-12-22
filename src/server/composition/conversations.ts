@@ -92,7 +92,7 @@ export function conversations({accounts,report}: Ports) {
             if (known && before !== container)
                 throw new ServerError("conversation-gone","The container with this conversation was replaced. The conversation was deleted with it.");
             if (!known && !evenIfGone)
-                throw new ServerError("conversation-unverified","CCC does not know whether the container with this conversation was replaced. The conversation may be deleted.");
+                throw new ServerError("conversation-unverified","CCC does not know whether the container of this conversation was replaced since.");
         },
         rememberContainer(session: string, {cwdRef,profile}: SessionReferences, container?: string) {
             if (container === undefined) return;

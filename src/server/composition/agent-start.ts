@@ -75,7 +75,7 @@ function checkPrompt(provider: Provider, {text,mode}: Prompt) {
         throw new ServerError("unsupported","This CLI cannot start with this input.");
 }
 
-export interface AgentCommand {
+interface AgentCommand {
     environment: string;
     provider: Provider;
     cwd: string;
@@ -116,7 +116,7 @@ export function agentCommand(request: AgentCommand): Command {
     return {...command,args:[...command.args,...conversation],cwd,mode,env:{...login,...command.env,...joined}};
 }
 
-export interface AgentStartPorts {
+interface AgentStartPorts {
     entry: string;
     container?: FindContainer;
     /** Read when an agent starts, because features are created later. */
@@ -124,7 +124,7 @@ export interface AgentStartPorts {
     report?(error: unknown): void;
 }
 /** Who works where. The folders were resolved from their IDs before. */
-export interface AgentWork extends Folders {
+interface AgentWork extends Folders {
     provider: Provider;
     environment: string;
     profile: string;
@@ -137,7 +137,7 @@ export interface AgentWork extends Folders {
     /** False: no container was agreed on, so the ordinary `ccc` command finds or creates it. */
     joins?: boolean;
 }
-export interface AgentIdentity {
+interface AgentIdentity {
     session: string;
     key: string;
     port: number;
@@ -147,7 +147,7 @@ export interface AgentIdentity {
     resumeOf?: string;
     signIn?: boolean;
 }
-export interface PreparedAgent {
+interface PreparedAgent {
     refs: SessionReferences;
     /** Takes an account and builds the command. */
     begin(identity: AgentIdentity, hold: Hold): Promise<Command>;
