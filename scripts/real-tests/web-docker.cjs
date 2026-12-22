@@ -104,7 +104,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     }
     // The container of the chosen profile, first in a panel that shows another one, then in a new page.
     for (const fresh of [false,true]) {
-        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l(".dot.running").first().waitFor(); }
+        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l("footer .dot.running").waitFor(); }
         await dialog();
         await l("dialog .further summary").click();
         await l("dialog select[name=profile]").selectOption("work");
@@ -210,7 +210,22 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await page.keyboard.press("Escape");
     await l("dialog").waitFor({state:"detached"});
     refuse("engine-unavailable");
-    await l(".ui-toast").getByText(/컨테이너 준비/).waitFor();
+    const told = l(".ui-toast").filter({hasText:/컨테이너 준비/});
+    await told.waitFor();
+    await told.getByRole("button",{name:"메시지 닫기"}).click();
+    await told.waitFor({state:"detached"});
+    // The dialog stays open, but the part that would show the refusal is hidden once this computer is chosen.
+    answer = undefined;
+    await dialog();
+    await prepare();
+    await t.until(() => answer,"the preparation is asked for again");
+    await box.locator('[data-action="local"]').click();
+    await box.waitFor({state:"hidden"});
+    refuse("engine-unavailable");
+    await told.waitFor();
+    assert.equal(await l("dialog").evaluate(d => d.open),true);
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
 
     held = "sessionStart";
     ready = true;

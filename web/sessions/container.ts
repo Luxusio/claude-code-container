@@ -66,8 +66,10 @@ export function createContainer(app: App, target: () => {project: string; checko
             const answer = await asked;
             if (mine === turn) run(answer);
         } catch (error) {
+            // The request may belong to another container by now.
+            if (mine !== turn) return;
             if (!undecided(error)) request = undefined;
-            if (mine === turn) refuse(refusal(error));
+            refuse(refusal(error));
         }
     }
     function look() {
@@ -86,8 +88,10 @@ export function createContainer(app: App, target: () => {project: string; checko
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
         const params = {...target(),requestId:request};
-        // Whoever closes the dialog knows that the preparation goes on, but not that it failed.
-        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => root.isConnected,done:() => undefined,
+        // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
+        // It is shown here exactly as long as `ask` takes the answer.
+        const mine = turn;
+        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
             run:send => send("environmentPrepare",params)});
         void ask(asked,() => { request = undefined; follow(); });
     }
