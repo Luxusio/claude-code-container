@@ -43,8 +43,9 @@ const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loade
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
 import {mount,RequestError} from "/panel.js";
 window.calls=[];window.said=[];window.selected=[];window.handlers=[];window.failures=[];
-const app={async request(action,input={},signal){calls.push(action);if(action==="settingsRead")return{};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
+const app={async request(action,input={},signal){calls.push(action);if(window.slow===action)await new Promise(done=>{window.release=()=>{window.slow=window.release=undefined;done()}});if(action==="settingsRead")return{};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
+ window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
  onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})})},confirm:async()=>true};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
@@ -158,6 +159,14 @@ try {
     assert.equal(await other.evaluate(o => o.disabled),true);
     await button("취소").click();
     await shot("problems");
+    // The projects are listed after the user left. Nothing is asked or started.
+    await page.evaluate(() => { window.slow = "projectList"; });
+    await office.getByRole("button",{name:"로그인",exact:true}).click();
+    await page.waitForFunction(() => window.release);
+    await page.evaluate(() => { panel.setVisible(false); release(); });
+    await page.waitForTimeout(300);
+    assert.equal(starts.length,0);
+    await page.evaluate(() => panel.setVisible(true));
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
     assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
@@ -167,6 +176,55 @@ try {
     await button("적용").click();
     await office.getByText("로그인 저장됨").waitFor();
     console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
+
+    // The list changes while a menu or a dialog is open.
+    const focused = () => page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
+    const sessions = n => page.evaluate(n => {
+        window.edit = (action, b) => { if (b.accounts) for (const a of b.accounts) a.sessions = n; };
+        calls.length = 0;
+        handlers[0]([],false);
+    },n);
+    const listed = async () => { await page.waitForFunction(() => calls.includes("accountList")); await page.waitForTimeout(300); };
+    await company.getByRole("button",{name:"회사 메뉴",exact:true}).click();
+    await page.getByRole("menuitem",{name:"이름 변경"}).waitFor();
+    await sessions(3);
+    await listed();
+    assert.equal(await page.getByRole("menuitem",{name:"이름 변경"}).isVisible(),true,"an open menu stays");
+    assert.notEqual(await focused(),"");
+    await page.keyboard.press("Escape");
+    await office.getByText("세션 3개 실행 중").waitFor();
+    assert.equal(await focused(),"회사 메뉴");
+    await company.getByRole("button",{name:"계정 연결"}).focus();
+    await page.keyboard.press("Enter");
+    await dialog.waitFor();
+    await sessions(4);
+    await office.getByText("세션 4개 실행 중").waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"detached"});
+    assert.equal(await focused(),"계정 연결","the focus returns to the button that was drawn again");
+    // The user tries to cancel a change that is already being sent.
+    await choose(company,"회사 메뉴","이름 변경");
+    await dialog.getByLabel("계정 별칭").fill("새 회사");
+    await page.evaluate(() => { window.slow = "accountPreview"; });
+    await button("저장").click();
+    await button("취소").click({force:true});
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    assert.equal(await dialog.count(),1,"it does not look cancelled while it happens");
+    await page.evaluate(() => release());
+    await company.getByText("새 회사",{exact:true}).waitFor();
+    // The preview or the list of projects comes after the user left.
+    for (const fails of [false,true]) {
+        await page.evaluate(() => { window.slow = "accountPreview"; failures.length = 0; });
+        await choose(company,"새 회사 메뉴","연결 해제");
+        await page.waitForFunction(() => window.release);
+        await page.evaluate(fails => { if (fails) window.lost = "accountPreview"; panel.setVisible(false); release(); },fails);
+        await page.waitForTimeout(300);
+        assert.equal(await dialog.count(),0,"no question over another page");
+        assert.deepEqual(await page.evaluate(() => failures),[]);
+        await page.evaluate(() => panel.setVisible(true));
+    }
+    await page.evaluate(() => { window.edit = undefined; });
+    console.log("ok an open menu, the focus and a running change survive updates; a late preview does not open elsewhere");
 
     await page.evaluate(() => { panel.setVisible(false); calls.length = 0; handlers[0]([],false); });
     await page.waitForTimeout(300);

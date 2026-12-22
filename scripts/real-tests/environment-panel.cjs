@@ -25,6 +25,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);},open(){},select(){},async confirm(){return true;},
     async request(action,params={}){
      w.log.push([action,params]);
+     if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
      const s=w.server;
      if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
      if(action==="projectList")return{projects};
@@ -134,6 +135,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
   await button("중지").nth(1).click();
   await dialog.getByText("끝나는 세션 1개").waitFor();
+  await dialog.getByText("/work/<b>old</b> · 프로필 work",{exact:true}).waitFor();
   await picture("left");
   await press("세션을 끝내고 중지");
   await root.getByText("중지하는 중",{exact:true}).waitFor();
@@ -149,6 +151,41 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await dialog.getByRole("button",{name:/중지$/}).click();await dialog.waitFor({state:"detached"});
   assert.deepEqual(await page.evaluate(()=>window.failures),[["unconfirmed",["check"]]]);
   assert.equal(await count("environmentStop"),stops+1);
+
+  // The review takes a moment. Meanwhile the user looks at another container or leaves the panel.
+  const released=async()=>{await page.evaluate(()=>window.release());await page.waitForTimeout(200);};
+  const slowly=async(name,action="environmentReview")=>{await page.evaluate(a=>{window.slow=a;},action);await name.click();await page.waitForFunction(()=>window.release);};
+  await slowly(button("중지"));
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await released();
+  assert.equal(await dialog.count(),0,"no question about a container that is not shown");
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page1.id);
+  await slowly(button("교체"));
+  await page.evaluate(()=>{window.failures.length=0;window.fail=["environmentReview","busy","state"];window.view.setVisible(false);});
+  await released();
+  assert.deepEqual(await page.evaluate(()=>window.failures),[],"nothing is said about it on another page");
+  await page.evaluate(()=>window.view.setVisible(true));
+  await slowly(button("교체"));
+  await page.evaluate(()=>window.view.setVisible(false));
+  await released();
+  assert.equal(await dialog.count(),0,"no question over another page");
+  await page.evaluate(()=>window.view.setVisible(true));
+  // An update of the panel itself does not suppress it.
+  await slowly(button("중지"));
+  await page.evaluate(()=>window.emit([],true));
+  await released();
+  await dialog.getByText("앱 · /work/app · 프로필 default",{exact:true}).waitFor();
+  // The refusal comes after the user tried to cancel.
+  const accept=dialog.getByRole("button",{name:/중지$/});
+  await slowly(accept,"environmentStop");
+  await page.evaluate(()=>{window.fail=["environmentStop","busy","state"];});
+  await page.keyboard.press("Escape");await page.keyboard.press("Escape");
+  await dialog.getByRole("button",{name:"취소"}).click({force:true});
+  await released();
+  await dialog.locator(".ui-notice").waitFor();
+  await press("취소");
+  await dialog.waitFor({state:"detached"});
+  console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});

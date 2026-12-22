@@ -70,6 +70,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         await load("accountList");
     }
 
+    /** The user left the panel. A question that comes late must not open over another page. */
+    const away = () => disposed || !visible;
     const look = (change: Change) => app.request<Preview>("accountPreview",{change});
     /** Nothing while a field of the form says it. */
     const shownIn = (own?: Field) => (error: unknown): Child => {
@@ -99,7 +101,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function review(change: Change, title: string, action = "적용", danger = false): Promise<void> {
         let preview: Preview;
         try { preview = await look(change); }
-        catch (error) { return app.failed(error,{again:() => review(change,title,action,danger)}); }
+        catch (error) { return away() ? undefined : app.failed(error,{again:() => review(change,title,action,danger)}); }
+        if (away()) return;
         const shown = h("div",{class:"acct-preview"});
         const show = () => shown.replaceChildren(effects(preview.effects.map(effectOf)));
         show();
@@ -153,6 +156,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function signIn(profile: string, runtime: Runtime) {
         try {
             const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
+            if (away()) return;
             const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
             if (!project) return app.say("먼저 프로젝트를 추가하세요.");
             const otherwise = runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 "
@@ -169,7 +173,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function more(label: string, key: string, items: () => MenuItem[]) {
         const opener = iconButton("more",label,undefined,{data:{key}});
         const around = h("span",{},opener);
-        menu(opener,items);
+        // An update waits while a menu is open, so it is drawn now.
+        menu(opener,items).addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") draw(); });
         return around;
     }
     /** What is known about a stored login, without asking anyone. */
@@ -243,12 +248,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("p",{class:"ui-quiet"},"Antigravity는 대화를 알려 주지 않아 마지막 대화를 엽니다. CLI 안의 목록에는 이 프로필의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."))]);
     }
 
-    /** Unchanged cards stay in place, so the focus and an open menu survive an update. */
+    /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
     function draw() {
-        if (disposed || !visible) return;
+        if (away()) return;
         const shown = failed === undefined ? undefined : explain(failed);
         problem.replaceChildren(...shown ? [notice(shown,{again:reload,check:reload})] : []);
         if (!list) return content.replaceChildren(...shown ? [] : [loading()]);
+        if (content.querySelector(".ui-menu:popover-open")) return;
         const data = list, free = data.logins.filter(l => !l.account), wanted: HTMLElement[] = [];
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
             const key = JSON.stringify(about);

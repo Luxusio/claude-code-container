@@ -170,6 +170,38 @@ sandbox(async t => {
     assert.equal(now().tokens.refresh_token,"");
     assert.equal(now().tokens.access_token,token);
     await shot("connected");
+    // The usage arrives while a menu is open, as in the first seconds after opening the panel.
+    const usage = Promise.withResolvers(), entry = page.getByRole("menuitem",{name:"연결 해제"});
+    await page.route("**/api",async route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action !== "accountUsage") return route.continue();
+        await usage.promise;
+        const response = await route.fetch(), body = await response.json();
+        for (const account of body.accounts) account.sessions = 2;
+        await route.fulfill({response,json:body});
+    });
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await work.getByRole("button",{name:"회사 메뉴"}).click();
+    await entry.waitFor();
+    const known = usageArrives();
+    usage.resolve();
+    await known; await t.delay(300);
+    assert.equal(await entry.isVisible(),true,"an open menu stays");
+    await page.keyboard.press("Escape");
+    await work.getByText("세션 2개 실행 중").waitFor();
+    await page.unroute("**/api");
+    // The preview arrives after the user opened another settings page.
+    const seen = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await seen.promise; await route.continue(); });
+    const previewed = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountPreview");
+    await release();
+    await l("[data-section=environments]").click();
+    seen.resolve();
+    await previewed; await t.delay(200);
+    assert.equal(await dialog.count(),0,"a question opens over another page");
+    await page.unroute("**/api");
+    await l("[data-section=accounts]").click();
+    console.log("ok an open menu survives the usage, and a late preview does not open over another page");
     // Styles of other panels stay in the page after they were opened once. None of them may reach this panel.
     for (const name of await l(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section))) { await l(`[data-section=${name}]`).click(); await t.delay(120); }
     await l("[data-section=accounts]").click();

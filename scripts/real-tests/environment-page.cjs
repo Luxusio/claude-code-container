@@ -19,11 +19,12 @@ sandbox(async t => {
     const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
         {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
     const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
-    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready;
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
+        if (action === "environmentReview") await review;
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
         if (action === "environmentLeft") return answer({containers:left});
         if (action === "environmentReady" && ready) return answer(ready);
@@ -111,10 +112,22 @@ sandbox(async t => {
     await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
     assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace","dialog");
+    await question.getByText("app · 프로필 work",{exact:true}).waitFor();
     const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();
     await look("replace-hover","dialog");
     await answer("취소").click();
+    // The answer of Docker comes after the user opened another settings page.
+    const late = Promise.withResolvers();
+    review = late.promise;
+    const arrived = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentReview");
+    await button("중지").click();
+    await section("accounts").click();
+    late.resolve();
+    await arrived;
+    await t.delay(200);
+    assert.equal(await question.count(),0,"a question opens over another page");
+    await section("environments").click();
     await refresh({container:{state:"stopped",id,outdated:false},operation:{id:"x",action:"stop",state:"failed",phase:"stopping",at:1,code:"unconfirmed",message:"details"}});
     await look("stopped");
     assert.deepEqual(await foreign(page,".environments",["env","container-"]),[],"another panel styles the class names of this one");

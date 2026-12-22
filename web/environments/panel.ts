@@ -31,6 +31,7 @@ const conversations = {kept:"진행 중인 작업은 끊기고 대화 기록은 
 const identity = (error: unknown) => error instanceof RequestError ? [error.code,error.incident,error.original] : String(error);
 const unsure = (error: unknown) => error instanceof RequestError && ["unsure","defect"].includes(error.kind);
 
+const named = (place: string, profile = "default") => place + " · 프로필 " + profile;
 /** What stopping or replacing ends. Names and paths come from outside and are only ever set as text. */
 function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
     const lines = (items: string[]) => h("ul",{},...items.map(text => h("li",{},text)));
@@ -209,7 +210,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
-            button("중지",() => void confirmEnd("stop",item,send,look,loadLeft),{data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
+            button("중지",() => void confirmEnd("stop",named(item.path,item.profile),item,send,look,loadLeft),
+                {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
     }
     async function loadLeft() {
         try {
@@ -275,8 +277,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** Shows what ends and carries it out. If something changed meanwhile, the user sees that and decides again.
      *  After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function confirmEnd(purpose: Ending, shown: Review, send: (consent: Consent) => Promise<unknown>, look: () => Promise<Review | undefined>,
-        after: () => Promise<void>) {
+    async function confirmEnd(purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
+        look: () => Promise<Review | undefined>, after: () => Promise<void>) {
         const box = h("div",{class:"env-review"});
         const label = () => (shown.sessions.length ? "세션을 끝내고 " : "") + containerActions[purpose];
         let main: (state: {label: string}) => void = () => undefined;
@@ -284,7 +286,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         show();
         asking++;
         try {
-            await form({title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",action:label(),danger:true,body:[box],
+            await form({title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",action:label(),danger:true,
+                body:[h("p",{},h("strong",{},name)),box],
                 opened(set) { main = set; },
                 failed(error) { const about = explain(error); return about && notice(about); },
                 async submit() {
@@ -299,13 +302,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } finally { asking--; }
         if (!disposed && visible) await after();
     }
-    async function ask(purpose: Ending): Promise<void> {
-        const at = target(), look = () => app.request<Review>("environmentReview",{...at,purpose});
+    async function ask(purpose: Ending, at = target()): Promise<void> {
+        const look = () => app.request<Review>("environmentReview",{...at,purpose});
+        // Docker can take a moment. The question must not open over another container or another page.
+        const away = () => disposed || !visible || JSON.stringify(at) !== JSON.stringify(target());
         let shown: Review;
         try { shown = await look(); }
-        catch (error) { return app.failed(error,{again:() => ask(purpose),check:load}); }
+        catch (error) { return away() ? undefined : app.failed(error,{again:() => ask(purpose,at),check:load}); }
+        if (away()) return;
+        const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
+        const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
+        const send = (consent: Consent) => app.request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent});
         // Not awaited: the button that opened the question is not busy while the user reads.
-        void confirmEnd(purpose,shown,consent => app.request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent}),look,load);
+        void confirmEnd(purpose,named(place,at.profile),shown,send,look,load);
     }
     async function start() {
         try { await app.request("environmentPrepare",{...target(),requestId:crypto.randomUUID()}); }
