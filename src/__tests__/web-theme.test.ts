@@ -132,7 +132,7 @@ it.each(themes)("text has a contrast of 4.5 and controls of 3 in the %s theme", 
 });
 
 /** Panels that stay dark, with everything they are made of. */
-const staying = [...(/staysDark[^[]*\[([^\]]*)\]/.exec(files.get("app/theme.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(([,id]) => id);
+const staying = [...(/staysDark[^[]*\[([^\]]*)\]/.exec(files.get("app/panels.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(([,id]) => id);
 const paints = new RegExp("^(?:-webkit-)?(?:(?:background|border|outline|text-decoration|column-rule)(?:-[a-z]+)*|color|fill|stroke"
     + "|(?:box|text)-shadow|(?:accent|caret|stop|flood)-color|--dv-[a-z-]*color)$");
 const measures = /^border-spacing$|-(?:radius|width|style|offset)$|^background-(?:size|position|repeat)$/;
@@ -366,7 +366,7 @@ it("a panel with colors of its own stays dark, and no other one does", () => {
     // The check is worth nothing if it does not find the panels.
     for (const id of ["git","inbox","editor","terminal"]) expect(entries.map(e => e[1])).toContain(id);
     expect(staying.filter(id => !own.includes(id)),
-        "has only tokens now: take it off `staysDark` in web/app/theme.ts and look at it in the light theme").toEqual([]);
+        "has only tokens now: take it off `staysDark` in web/app/panels.ts and look at it in the light theme").toEqual([]);
     expect(own.filter(id => !staying.includes(id)),"has colors of its own, which the light theme does not change: use tokens").toEqual([]);
 });
 
@@ -381,7 +381,9 @@ function browser(saved: string | null, bright: boolean) {
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 async function start(made: ReturnType<typeof browser>) {
     for (const [name,value] of Object.entries(made.globals)) vi.stubGlobal(name,value);
-    return import("../../web/app/theme.js");
+    const page = await import("../../web/app/theme.js");
+    page.startTheme();
+    return page;
 }
 
 it.each([[null,true,"light"],[null,false,"dark"],["dark",true,"dark"],["light",false,"light"],["odd",true,"light"]])(

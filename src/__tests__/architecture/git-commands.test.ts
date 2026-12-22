@@ -32,6 +32,12 @@ function contract(cwd: string, place: Place, trusted: Trusted) {
     void text(unchecked,["log","-1"]);
     // @ts-expect-error A filter would run to compare the files.
     void maybe(unchecked,["ls-files","--modified"]);
+    // @ts-expect-error The same, behind the option that makes the command safe.
+    void read(unchecked,["ls-files","--stage","--modified"]);
+    // @ts-expect-error The program for signatures would run to put them in order.
+    void read(unchecked,["for-each-ref","--sort=signature"]);
+    // @ts-expect-error The program for signatures would run.
+    void maybe(unchecked,["for-each-ref","--format=%(*signature)"]);
     // @ts-expect-error A filter would run.
     void read(unchecked,["cat-file","--filters","HEAD:a"]);
     // @ts-expect-error This writes a setting.
@@ -92,9 +98,14 @@ it("removes working copies and branches in one place each", () => {
 it("refuses at run time what the types refuse, so that a cast does not help", async () => {
     const rule = (...args: string[]) => ruleOf(args as unknown as Parameters<typeof ruleOf>[0]);
     expect([rule("remote").kind,rule("worktree","list","-z").kind,rule("worktree","add","/x").kind,rule("log").kind]).toEqual(["safe","safe","change","question"]);
-    for (const args of [["remote","update"],["worktree","prune"],["config","a.b","c"],["symbolic-ref","--quiet","HEAD","refs/heads/x"],["bisect"]])
-        expect(() => rule(...args)).toThrow("Not a known Git command");
-    await expect(ask(["for-each-ref","--format=%(signature)"],{cwd:"/"})).rejects.toThrow("Not a safe question");
+    for (const args of [["worktree","prune"],["config","a.b","c"],["bisect"]]) expect(() => rule(...args)).toThrow("Not a known Git command");
+    const strange = [["remote","update"],
+        ["symbolic-ref","--quiet","HEAD","refs/heads/x"],["symbolic-ref","--quiet","--delete"],["ls-files","--stage","--modified"],
+        ["for-each-ref","--sort=signature"],["for-each-ref","--format=%(*signature)"],["for-each-ref","--format=%(signature)"],["for-each-ref","--shell"],
+        ["ls-tree","--unknown","HEAD"],["rev-parse","--parseopt"],["config","--get","--edit"]];
+    for (const args of strange) expect(() => rule(...args),args.join(" ")).toThrow("Not a known use of git " + args[0]);
+    expect(["--sort=-committerdate","--contains=1234","refs/heads/x"].map(arg => rule("for-each-ref",arg).kind)).toEqual(["safe","safe","safe"]);
+    await expect(ask(["for-each-ref","--sort=signature"] as unknown as Parameters<typeof ask>[0],{cwd:"/"})).rejects.toThrow("Not a known use");
 });
 
 it("lets no other file start Git", async () => {

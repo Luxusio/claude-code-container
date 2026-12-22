@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
@@ -42,8 +42,11 @@ export async function openRepository(folder: string): Promise<Repository> {
     const cwd = await realpath(folder);
     const marker = await lstat(join(cwd,".git")).catch(() => { throw none(); });
     if (!marker.isFile() && !marker.isDirectory()) throw none();
-    const [paths,settings] = await Promise.all([maybe({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"]),settingsOf(cwd)]);
-    const [directory,commonDir] = paths?.split("\n") ?? [];
+    const [paths,settings] = await Promise.all([
+        read({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]}),
+        settingsOf(cwd),
+    ]);
+    const [directory,commonDir] = paths.out.toString("utf8").trimEnd().split("\n");
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
     const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
     const refused = notAllowed(common,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
@@ -80,7 +83,8 @@ export async function series(repo: Repository) {
 export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;
 /** Options of the series that applying one of its commits again has to repeat. Undefined: some that are not repeated here. */
 export async function repeated(repo: Repository) {
-    const raw = await maybe(repo,["config","--list","-z","--file",join(repo.gitDir,"sequencer","opts")]) ?? "", options: string[] = [];
+    const file = join(repo.gitDir,"sequencer","opts"), options: string[] = [];
+    const raw = existsSync(file) ? await text(repo,["config","--list","-z","--file",file]) : "";
     for (const entry of raw.split("\0").filter(Boolean)) {
         const [key,value = ""] = entry.split("\n");
         // Git also stores this one, without a key, if the user signs every commit.
@@ -90,8 +94,11 @@ export async function repeated(repo: Repository) {
     }
     return options;
 }
-/** What the panel adds to the record of HEAD when it commits what a cherry-pick or revert stopped at. */
-export const mark = (id: string, sha?: string) => " [ccc " + id + (sha ? " " + sha : "") + "]";
+const ownRecord = (repo: Repository) => join(repo.gitDir,"sequencer","ccc-settled");
+/** Notes that this commit of the panel settled the conflict of `sha`. Git deletes the note together with its list of the series. */
+export async function noteSettled(repo: Repository, commit: string, sha: string) {
+    if (existsSync(join(repo.gitDir,"sequencer"))) await appendFile(ownRecord(repo),commit + " " + sha + "\n");
+}
 /** Changes of single commits as Git compares them, without line numbers. A merge counts against its first parent, as with `-m 1`. */
 async function patchIds(repo: Repository, shas: string[]) {
     const {out,truncated} = await read(repo,["diff-tree","--stdin","--patch","--diff-merges=first-parent","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
@@ -103,13 +110,18 @@ async function patchIds(repo: Repository, shas: string[]) {
  * that, or committed something else. So this looks for its traces in the new commits, and says if they do not settle it.
  */
 async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: string): Promise<"yes" | "no" | "unknown"> {
+    // A branch without a commit has nothing of the series.
+    if (!await maybe(repo,["rev-parse","--verify","--quiet","HEAD"])) return "no";
+    if (moved && safe && !await commitOf(repo,safe)) return "unknown";
     const from = moved && safe || began;
-    const [raw,moves] = await Promise.all([maybe(repo,["log","-z","--no-show-signature","--max-count=500","--format=%H%n%an%n%ae%n%at%n%s%n%B","HEAD",...(from ? ["--not",from] : []),"--"],{limit:32 * 1024 * 1024}),
-        maybe(repo,["log","-g","--no-show-signature","--max-count=500","--format=%H %gs","HEAD","--"])]);
-    if (raw === undefined) return "unknown";
+    const format = "--format=%H%n%an%n%ae%n%at%n%s%n%B", range = ["HEAD",...(from ? ["--not",from] : []),"--"];
+    const [raw,settled] = await Promise.all([
+        text(repo,["log","-z","--no-show-signature","--max-count=500",format,...range],{limit:32 * 1024 * 1024}),
+        line(ownRecord(repo)),
+    ]);
     const made = raw.split("\0").filter(Boolean).map(entry => { const [id,name,email,at,subject,...body] = entry.split("\n"); return {id,author:[name,email,at].join("\n"),subject,body:body.join("\n")}; });
     // Commits of the panel, with the commit whose conflict they settled.
-    const marked = new Map(moves?.split("\n").flatMap(entry => { const found = /^(\w+) .* \[ccc \w+ (\w+)\]/.exec(entry); return found ? [[found[1],found[2]] as const] : []; }));
+    const marked = new Map(settled?.split("\n").map(entry => entry.split(" ") as [string,string]));
     const named = kind === "revert" ? "This reverts commit " + sha : "(cherry picked from commit " + sha + ")";
     if (made.some(commit => marked.get(commit.id) === sha || commit.body.includes(named))) return "yes";
     // A cherry-pick keeps the author and the time, also if its conflict was committed by hand.
@@ -134,8 +146,8 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
     const at = (name: string) => join(repo.gitDir,name);
     const commit = async (sha?: string) => {
         if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return undefined;
-        const subject = await maybe(repo,["log","-1","--no-show-signature","--format=%s",sha,"--"]);
-        return subject === undefined ? undefined : {sha,subject};
+        if (!await commitOf(repo,sha)) return undefined;
+        return {sha,subject:(await text(repo,["log","-1","--no-show-signature","--format=%s",sha,"--"])).trimEnd()};
     };
     const short = (ref?: string) => ref?.replace(/^refs\/heads\//,"");
     if (existsSync(at("rebase-merge"))) {
@@ -222,4 +234,4 @@ export const isAncestor = async (repo: Repository, older: string, newer: string)
     (await read(repo,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
 /** Known to be on a remote, as of the last fetch or push. */
 export const published = async (repo: Repository, sha: string) =>
-    (await text(repo,["for-each-ref","--count=1","--format=x","--contains",sha,"refs/remotes"])).trim() !== "";
+    (await text(repo,["for-each-ref","--count=1","--format=x",`--contains=${sha}`,"refs/remotes"])).trim() !== "";
