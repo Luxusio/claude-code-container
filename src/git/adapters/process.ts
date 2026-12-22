@@ -1,4 +1,4 @@
-import { spawn, type StdioOptions } from "node:child_process";
+import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
@@ -154,17 +154,19 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
         const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",cancel); };
-        child.stdin.on("error",() => { /* Git may finish before it has read everything */ });
-        child.stdin.end(input);
-        child.stdout.on("data",(chunk: Buffer) => {
+        child.once("error",error => { done(); fail(error); });
+        // Without a free file descriptor there are no streams, only the "error" event.
+        const {stdin,stdout,stderr} = child as ChildProcess;
+        stdin?.on("error",() => { /* Git may finish before it has read everything */ });
+        stdin?.end(input);
+        stdout?.on("data",(chunk: Buffer) => {
             if (stopped) return;
             const part = chunk.length > limit - size ? chunk.subarray(0,limit - size) : chunk;
             size += part.length;
             if (onData) onData(part); else chunks.push(part);
             if (part.length < chunk.length) stop("size");
         });
-        child.stderr.setEncoding("utf8").on("data",(chunk: string) => { err = (err + chunk).slice(-8192); });
-        child.once("error",error => { done(); fail(error); });
+        stderr?.setEncoding("utf8").on("data",(chunk: string) => { err = (err + chunk).slice(-8192); });
         child.once("close",code => { done(); ok({code,out:Buffer.concat(chunks),err:redact(err),...(stopped ? {stopped} : {})}); });
     });
 }
@@ -221,9 +223,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
         const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
-        child.stdin!.on("error",() => { /* a hook may refuse before the input was read */ });
-        child.stdin!.end(input);
         child.once("error",error => { done(); release(); fail(error); });
+        // As above.
+        child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
+        child.stdin?.end(input);
         child.once("exit",code => {
             done();
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
