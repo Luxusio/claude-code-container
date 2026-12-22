@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sessionWords } from "../../agent/domain/index.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -7,8 +8,8 @@ import { endKey } from "./agents.js";
 
 type Listed = Awaited<ReturnType<FeatureContext["sessions"]["list"]>>["sessions"][number];
 type Hosted = Extract<Listed,{source: "ccc"}>;
-/** Ctrl+C is the user's own way to end a CLI. */
-const interrupted = 130;
+/** A session that still counts as running although its end was reported is one that CCC lost sight of. */
+const wordsOf = ({state,exitCode,refs:{runtime},completed}: Hosted) => sessionWords({state:state === "running" ? "unknown" : state,exitCode,runtime,completed});
 
 /** Tells about sessions that broke down or got lost, also while no server ran. Sessions the user ended are no news.
  *  `active` is false once this server ends: its successor compares again. */
@@ -28,11 +29,12 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
         const key = endKey(id);
         if (!inbox.list().some(n => n.key === key)) inbox.raise({key,kind,...(project ? {project} : {}),session:id,title,source:{feature:"session",id}});
     }
-    const lost = (project: string | undefined, id: string) => tell("unknown",project,id,"세션의 종료 상태를 확인하지 못했습니다");
-    /** A shell passes on the result of its last command, and a job has its own notice. */
+    const lost = (project: string | undefined, id: string, s?: Hosted) =>
+        tell("unknown",project,id,(s?.title ?? "세션") + " · " + (s ? wordsOf(s) : sessionWords({state:"unknown"})).label);
+    /** A job has its own notice. */
     function broken(project: string, s: Hosted) {
-        const {exitCode,refs,mode,completed,title} = s;
-        if (exitCode && exitCode !== interrupted && refs.runtime !== "shell" && mode !== "pipe" && !completed) tell("failed",project,s.id,title + " 세션이 오류로 끝났습니다 (종료 코드 " + exitCode + ")");
+        const {mark,label} = wordsOf(s);
+        if (mark === "failed" && s.mode !== "pipe") tell("failed",project,s.id,s.title + " · " + label);
     }
     /** The session stays in the saved list until its notice is stored or not needed. If this server ends before, the next one compares it. */
     async function ended(project: string | undefined, id: string, known: boolean, failed: boolean) {
@@ -43,7 +45,7 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
         // A session the user ended is no longer listed.
         const s = list?.find(item => item.id === id);
         if (known) { if (s && project) broken(project,s); }
-        else if (!list || s && s.mode !== "pipe") lost(project,id);
+        else if (!list || s && s.mode !== "pipe") lost(project,id,s);
         forget(id);
     }
     return {
@@ -71,7 +73,7 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
                     for (const {id} of own) {
                         const s = list.find(item => item.id === id);
                         if (s?.state === "exited") broken(project,s);
-                        else if (s && s.state !== "running" && s.mode !== "pipe") lost(project,id);
+                        else if (s && s.state !== "running" && s.mode !== "pipe") lost(project,id,s);
                     }
                     now.push(...list.filter(s => s.state === "running").map(s => ({project,id:s.id})));
                 } catch (error) { now.push(...own); report(error); } // compared by the next server

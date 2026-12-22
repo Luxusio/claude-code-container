@@ -1,19 +1,23 @@
 import type { ZodType } from "zod";
-import { action, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
+import { action, reading, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
 import { checkMapping, decide, issueId, type Issue } from "../domain/index.js";
 import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
 
-/** A page request must not hang while a repository is cloned. Progress arrives as an event. */
-const answerMs = 10000;
+export interface IntegrationFeatureOptions extends IntegrationOptions {
+    /** A page request must not hang while a repository is cloned. Progress arrives as an event. */
+    answerMs?: number;
+}
 
-export function createIntegrationFeature(context: FeatureContext, options?: IntegrationOptions): Feature {
+export function createIntegrationFeature(context: FeatureContext, {answerMs = 10000,...options}: IntegrationFeatureOptions = {}): Feature {
     const integration = createIntegration(context,options);
     const {starter} = integration;
     const unregister = register(context.services.extensions ?? localRegistry(),integration);
     const guarded = <T>(schema: ZodType<T>, run: (value: T) => unknown) => action(schema,(value: T) => translated(() => run(value)));
+    /** For what changes nothing, neither here nor at a service. */
+    const asked = <T>(schema: ZodType<T>, run: (value: T) => unknown) => reading(schema,(value: T) => translated(() => run(value)));
     async function find(connection: string, query: string, mapping = integration.config().mapping) {
         const c = integration.connection(connection);
         const page = await integration.open(c).search(query,integration.wanted(c.id,mapping),200);
@@ -21,23 +25,23 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
     }
     return {
         actions:{
-            integrationState:guarded(input.none,() => integration.state()),
+            integrationState:asked(input.none,() => integration.state()),
             integrationConnectionSave:guarded(input.connectionSave,value => integration.saveConnection(value)),
             integrationConnectionRemove:guarded(input.byId,({id}) => integration.removeConnection(id)),
-            integrationConnectionTest:guarded(input.byId,async ({id}) => ({account:await integration.test(id)})),
+            integrationConnectionTest:asked(input.byId,async ({id}) => ({account:await integration.test(id)})),
             integrationTokenSet:guarded(input.tokenSet,({id,token,secrets,baseUrl,place}) => integration.setToken(id,secrets ?? token,baseUrl,place)),
             integrationWatchSave:guarded(input.watchSave,value => integration.saveWatch(value)),
             integrationWatchRemove:guarded(input.byId,({id}) => integration.removeWatch(id)),
             integrationMappingSave:guarded(input.mappingSave,({mapping,revision}) => integration.saveMapping(mapping,revision)),
             integrationLimitSave:guarded(input.limitSave,({limit}) => integration.saveLimit(limit)),
-            integrationRepositories:guarded(input.repositories,({project}) => integration.repositories(project)),
+            integrationRepositories:asked(input.repositories,({project}) => integration.repositories(project)),
             /** Starts nothing. Uses the same decision as every start. */
-            integrationPreview:guarded(input.preview,async ({mapping,samples = [],issues}) => {
+            integrationPreview:asked(input.preview,async ({mapping,samples = [],issues}) => {
                 checkMapping(mapping);
                 const rows = samples.map(({solution,cycle}) => ({solution,cycle,decision:decide(mapping,{key:"SAMPLE-1",url:"",fields:{[mapping.cycleField]:cycle,[mapping.solutionField]:solution}})}));
                 return {samples:rows,...(issues ? await find(issues.connection,issues.query,mapping) : {issues:[],complete:true})};
             }),
-            integrationIssues:guarded(input.search,({connection,query}) => find(connection,query)),
+            integrationIssues:asked(input.search,({connection,query}) => find(connection,query)),
             /** The issue record makes a repetition return the same session, so no request ID is needed. */
             integrationIssueStart:guarded(input.start,async ({connection,key,copy}) => {
                 const task = starter.start(connection,key,"manual",copy);
@@ -47,7 +51,7 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
                 return record ? integration.view(record) : {state:"starting"};
             }),
             integrationIssueCancel:guarded(input.byRecord,async ({id}) => integration.view(await starter.dismiss(id))),
-            integrationMergeRequests:guarded(input.byRecord,async ({id}) => ({repositories:await integration.links(id)})),
+            integrationMergeRequests:asked(input.byRecord,async ({id}) => ({repositories:await integration.links(id)})),
             integrationMergeCreate:guarded(input.mergeCreate,value => integration.createMerge(value)),
         },
         start:() => integration.start(),

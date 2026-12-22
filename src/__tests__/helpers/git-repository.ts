@@ -8,6 +8,9 @@ import { nativeProjects } from "../../project/composition/native.js";
 import { nativeOperations } from "../../server/composition/operations.js";
 import { createEvents, type ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
+import { commandLimit, startsManyProcesses } from "./limits.js";
+
+startsManyProcesses();
 
 /** The real feature with real Git and state files in a temporary HOME. Only the session list is a stand-in. */
 export function gitSandbox(name = "app") {
@@ -17,7 +20,7 @@ export function gitSandbox(name = "app") {
     writeFileSync(join(home,"gitconfig"),"[user]\n\tname = 김 테스트\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");
     const root = join(home,name);
     mkdirSync(root);
-    const git = (...args: string[]) => execFileSync("git",args,{cwd:root,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+    const git = (...args: string[]) => execFileSync("git",args,{cwd:root,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     const put = (name: string, content: string | Buffer) => { mkdirSync(dirname(join(root,name)),{recursive:true}); writeFileSync(join(root,name),content); };
     const get = (name: string) => readFileSync(join(root,name),"utf8");
     git("init","-q");

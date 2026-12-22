@@ -18,6 +18,16 @@ import type { InboxService } from "../server/presentation/services.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+/** The last look at the folders for conflicts. It ends when Git has answered, however long that takes. */
+let looked: Promise<void> | undefined;
+vi.mock("../inbox/adapters/conflicts.js",async original => {
+    const real = await original<typeof import("../inbox/adapters/conflicts.js")>();
+    return {...real,conflictNotices:(...given: Parameters<typeof real.conflictNotices>) => {
+        const check = real.conflictNotices(...given);
+        return () => looked = check();
+    }};
+});
+
 let home: string;
 const open: {feature: Feature; coordinator?: Coordinator}[] = [];
 const file = () => readFileSync(join(home,".ccc/server/inbox/notices.json"),"utf8");
@@ -157,8 +167,30 @@ it("agent question: answered before a restart, picked up once after it", async (
     expect(rows).toHaveLength(2);
     await second.reply(rows.find(r => r.kind === "conflict")!,{text:"mine"});
     two.close(agent.id); // ends without reading it
-    await vi.waitFor(async () => expect((await second.list()).map(r => r.state).sort()).toEqual(["delivered","undelivered"]),{timeout:3000});
+    await vi.waitFor(async () => expect((await second.list()).map(r => r.state).sort()).toEqual(["delivered","undelivered"]));
     expect(file()).not.toMatch(/SECRET|keep it|mine/);
+});
+
+it("keeps the question of a running session whose coordinator lost its records, until that session ended", async () => {
+    const one = coordinator(() => () => {}), agent = one.open("claude");
+    one.registry.attention(agent.id,"input","Which branch?");
+    const first = await server(undefined,one);
+    expect(await first.list()).toHaveLength(1);
+    await first.feature.stop!(); one.detach();
+    let state = "running", answers = false;
+    const sessions = {list:async () => { if (!answers) throw new Error("no answer"); return {sessions:[{id:agent.id,source:"ccc",state,refs:{}}]}; }};
+    vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
+    try {
+        const second = await server(undefined,coordinator(() => () => {}),{sessions});
+        const row = async () => { await vi.advanceTimersByTimeAsync(20000); await new Promise(next => setTimeout(next,20)); return (await second.list())[0]; };
+        expect(await row()).toMatchObject({state:"open",text:"Which branch?"});
+        answers = true;
+        expect(await row()).toMatchObject({state:"open"});
+        // The same server sees the end, which can be any time later.
+        expect(await row()).toMatchObject({state:"open"});
+        state = "exited";
+        expect(await row()).toMatchObject({state:"closed"});
+    } finally { vi.useRealTimers(); }
 });
 
 it("finished jobs and lost sessions become one notice each, and a helper is shown only when its CLI reports it", async () => {
@@ -168,7 +200,7 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     const job = await host.registry.adopt(undefined,{provider:"codex",task:"task"});
     done!(false,"SECRET result");
     s.events.publish({type:"session.ended",project,session:job,data:{known:false}});
-    await vi.waitFor(async () => expect(await s.list()).toHaveLength(1),{timeout:3000});
+    await vi.waitFor(async () => expect(await s.list()).toHaveLength(1));
     const other = randomUUID();
     s.events.publish({type:"session.ended",project,session:other,data:{known:false}});
     s.events.publish({type:"session.ended",project,session:randomUUID(),data:{known:true,exitCode:1}});
@@ -189,7 +221,7 @@ it("a job whose end nobody saw is not told as a failure", async () => {
     const host = coordinator((_k,_p,_t,finish) => { done = finish; return () => {}; }), s = await server(undefined,host);
     await host.registry.adopt(undefined,{provider:"claude",task:"task"});
     done!(undefined,"CCC lost track of this job.");
-    expect(await s.list()).toMatchObject([{kind:"unknown",title:"Claude 작업의 결과를 확인하지 못했습니다",attention:true}]);
+    expect(await s.list()).toMatchObject([{kind:"unknown",title:"Claude 작업 · 상태 미확인",attention:true}]);
     expect(await s.call("inboxResult",{id:(await s.list())[0].id})).toEqual({result:"CCC lost track of this job."});
     await s.feature.stop!();
     expect(await (await server()).list()).toMatchObject([{kind:"unknown"}]);
@@ -335,11 +367,11 @@ it("a session that broke down or got lost is told once, also after a restart, an
     const spared = make("Codex 9"); listed.push(spared);
     first.events.publish({type:"environment.ending",project,data:{sessions:[spared.id]}});
     first.events.publish({type:"environment.changed",project,data:{state:"failed"}}); end(spared,4);
-    const more9 = "Codex 9 세션이 오류로 끝났습니다 (종료 코드 4)";
+    const more9 = "Codex 9 · 오류로 종료됨 (코드 4)";
     await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual([more9]));
     end(crashed,3); end(shell,1); end(job,1); end(quit,130);
     const removed = randomUUID(); first.events.publish({type:"session.ended",project,session:removed,data:{known:false}});
-    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual(expect.arrayContaining(["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)",more9])));
+    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual(expect.arrayContaining(["Claude 1 · 오류로 종료됨 (코드 3)",more9])));
     expect(await first.list()).toHaveLength(2);
     const late = make("Claude 7"); listed.push(late);
     first.events.publish({type:"session.started",project,session:late.id});
@@ -347,7 +379,7 @@ it("a session that broke down or got lost is told once, also after a restart, an
     // The computer was restarted: no server saw this.
     Object.assign(left,{state:"lost"}); Object.assign(late,{state:"exited",exitCode:9});
     const second = await server(undefined,undefined,more), titles = async () => (await second.list()).map(r => r.title).sort();
-    const all = ["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)","Claude 7 세션이 오류로 끝났습니다 (종료 코드 9)",more9,"세션의 종료 상태를 확인하지 못했습니다"];
+    const all = ["Claude 1 · 오류로 종료됨 (코드 3)","Claude 7 · 오류로 종료됨 (코드 9)","Codex 5 · 연결 유실",more9];
     expect(await titles()).toEqual(all);
     await second.feature.stop!();
     const third = await server(undefined,undefined,more);
@@ -359,7 +391,7 @@ it("a crash is told by this server or the next one if the list of sessions could
     let read = async () => ({sessions:[structuredClone(crashed)]});
     const list = read, more = {projects:{list:() => [{id:project,checkouts:[]}]},sessions:{list:() => read()}}, saved = () => readFileSync(join(home,".ccc/server/inbox/sessions.json"),"utf8");
     const crash = (s: {events: ReturnType<typeof createEvents>}) => { Object.assign(crashed,{state:"exited",exitCode:3}); s.events.publish({type:"session.ended",project,session:crashed.id as string,data:{known:true,exitCode:3}}); };
-    const told = [{kind:"failed",title:"Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)"}];
+    const told = [{kind:"failed",title:"Claude 1 · 오류로 종료됨 (코드 3)"}];
     vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
     try {
         const first = await server(undefined,undefined,more);
@@ -387,17 +419,17 @@ it("the next conflict of the same rebase is told again, also if nobody saw the s
     try {
         const f = box.feature(), commit = (text: string) => { box.put("f",text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
         commit("base\n"); box.git("switch","-qc","side"); commit("side 1\n"); commit("side 2\n"); box.git("switch","-q","main"); commit("main\n"); box.git("switch","-q","side");
-        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}}), look = () => s.events.publish({type:"git.changed"});
+        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}}), look = () => { s.events.publish({type:"git.changed"}); return looked; };
         const conflicts = async () => (await s.list()).map(n => [n.state,n.attention]), next = (text: string) => { box.put("f",text); box.git("add","f"); expect(() => box.git("-c","core.editor=true","rebase","--continue")).toThrow(); };
-        expect(() => box.git("rebase","main")).toThrow(); look();
-        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true]]),{timeout:5000});
+        expect(() => box.git("rebase","main")).toThrow(); await look();
+        expect(await conflicts()).toEqual([["open",true]]);
         await s.call("inboxRead",{ids:[(await s.list())[0].id]});
-        look(); await new Promise(done => setTimeout(done,300)); expect(await conflicts()).toEqual([["open",false]]);
-        next("both\n"); look();
-        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true],["closed",false]]),{timeout:5000});
+        await look(); expect(await conflicts()).toEqual([["open",false]]);
+        next("both\n"); await look();
+        expect(await conflicts()).toEqual([["open",true],["closed",false]]);
         // Resolved and not continued yet: there is nothing left to do about this conflict.
-        box.put("f","done\n"); box.git("add","f"); look();
-        await vi.waitFor(async () => expect(await conflicts()).toEqual([["closed",false],["closed",false]]),{timeout:5000});
+        box.put("f","done\n"); box.git("add","f"); await look();
+        expect(await conflicts()).toEqual([["closed",false],["closed",false]]);
         await s.feature.stop!();
     } finally { box.close(); }
 });
@@ -408,17 +440,17 @@ it("the next conflict is told also when the resolved commit became empty and HEA
         const f = box.feature(), commit = (file: string, text: string) => { box.put(file,text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
         commit("f","base\n"); commit("g","base g\n"); box.git("switch","-qc","side"); commit("f","side f\n"); commit("g","side g\n");
         box.git("switch","-q","main"); commit("f","main f\n"); commit("g","main g\n"); box.git("switch","-q","side");
-        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}}), look = () => s.events.publish({type:"git.changed"});
+        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}}), look = () => { s.events.publish({type:"git.changed"}); return looked; };
         const conflicts = async () => (await s.list()).map(n => [n.state,n.attention]);
-        expect(() => box.git("rebase","main")).toThrow(); look();
-        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true]]),{timeout:5000});
+        expect(() => box.git("rebase","main")).toThrow(); await look();
+        expect(await conflicts()).toEqual([["open",true]]);
         await s.call("inboxRead",{ids:[(await s.list())[0].id]});
-        look(); await new Promise(done => setTimeout(done,300)); expect(await conflicts()).toEqual([["open",false]]);
+        await look(); expect(await conflicts()).toEqual([["open",false]]);
         const head = box.git("rev-parse","HEAD");
         box.put("f","main f\n"); box.git("add","f"); expect(() => box.git("-c","core.editor=true","rebase","--continue")).toThrow();
         expect([box.git("rev-parse","HEAD"),box.git("diff","--name-only","--diff-filter=U")]).toEqual([head,"g"]);
-        look();
-        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true],["closed",false]]),{timeout:5000});
+        await look();
+        expect(await conflicts()).toEqual([["open",true],["closed",false]]);
         await s.feature.stop!();
     } finally { box.close(); }
 });
@@ -429,15 +461,15 @@ it("a merge that stops at a conflict is one notice until the merge is over, whoe
         const f = box.feature(), commit = (text: string) => { box.put("f",text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
         commit("base\n"); box.git("switch","-qc","side"); commit("side\n"); box.git("switch","-q","main"); commit("main\n");
         const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}});
-        const inbox = f.services.inbox!, list = s.list, look = () => s.events.publish({type:"git.changed"});
+        const inbox = f.services.inbox!, list = s.list, look = () => { s.events.publish({type:"git.changed"}); return looked; };
         expect(inbox).toBeDefined();
-        await new Promise(next => setTimeout(next,100)); expect(await list()).toEqual([]);
+        await looked; expect(await list()).toEqual([]);
         expect(() => box.git("merge","side")).toThrow(); // another program
-        look();
-        await vi.waitFor(async () => expect(await list()).toMatchObject([{kind:"conflict",state:"open",title:"app: 병합 중 충돌이 생겼습니다",checkout:f.base.checkout,attention:true,answerable:false}]),{timeout:5000});
-        look(); await new Promise(next => setTimeout(next,300)); expect(await list()).toHaveLength(1);
-        box.git("merge","--abort"); look();
-        await vi.waitFor(async () => expect((await list())[0].state).toBe("closed"),{timeout:5000});
+        await look();
+        expect(await list()).toMatchObject([{kind:"conflict",state:"open",title:"app: 병합 중 충돌이 생겼습니다",checkout:f.base.checkout,attention:true,answerable:false}]);
+        await look(); expect(await list()).toHaveLength(1);
+        box.git("merge","--abort"); await look();
+        expect((await list())[0].state).toBe("closed");
         await s.feature.stop!();
     } finally { box.close(); }
 });

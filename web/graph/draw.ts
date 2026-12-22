@@ -1,6 +1,7 @@
+import "../app/work-tokens.css";
 import "./draw.css";
-import { activities, phases, runtimes, unknownResult } from "../sessions/parts/state";
-import type { Tone } from "../ui";
+import { helpersText, sessionWords } from "../../src/agent/domain/index.js";
+import { runtimes } from "../sessions/parts/state";
 import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
 export { runtimes };
@@ -23,24 +24,9 @@ function short(value: string, length: number) {
     return value;
 }
 type Session = Graph["sessions"][number];
-const activityTones: Record<keyof typeof activities,Tone> = {working:"good",waiting:"wait",ready:"new",idle:"off"};
-/** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
-export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity">): {tone: Tone; label: string} {
-    if (v.state === "lost") return {tone:"bad",label:"연결 유실"};
-    if (v.state === "exited" && v.phase === "unknown") return {tone:"off",label:unknownResult};
-    if (v.state === "unknown" || v.phase === "unknown") return {tone:"wait",label:"상태 미확인"};
-    const outcome = v.job && v.state !== "running" && v.phase && v.phase !== "open" && v.phase !== "running" ? phases[v.phase] : undefined;
-    if (v.phase === "cancelling" || outcome) return {tone:v.phase === "failed" ? "bad" : "off",label:outcome ?? phases.cancelling};
-    if (v.state === "running") return v.activity ? {tone:activityTones[v.activity.state],label:activities[v.activity.state]} : {tone:"good",label:"실행 중"};
-    if (v.completed) return {tone:"off",label:"완료로 표시함"};
-    // A shell passes on the result of its last command, and Ctrl+C ends a CLI on purpose.
-    const broken = v.exitCode && v.exitCode !== 130 && v.runtime !== "shell";
-    return broken ? {tone:"bad",label:"오류로 종료됨"} : {tone:"off",label:"종료됨"};
-}
-export const helpersOf = (v: Session) => {
-    const running = v.subagents?.filter(a => a.state === "running").length ?? 0;
-    return v.subagents?.length ? "보조 " + (running ? running + "개 실행 중" : v.subagents.length + "개 종료") : "";
-};
+/** The rows of the dashboard have the same fields. */
+export const stateOf = ({activity,external,...facts}: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity"> & {external?: boolean}) =>
+    sessionWords({...facts,activity:activity?.state,outside:external});
 
 function edge({kind,from,to,silent}: Drawing["edges"][number]) {
     const w = node.width, y1 = from.y + node.height / 2, y2 = to.y + node.height / 2;
@@ -61,7 +47,7 @@ function box(item: Placed) {
     const tool = session && runtimes[session.runtime];
     const title = session ? session.title : checkout!.name;
     const named = tool && !session!.title.includes(tool) ? tool : session?.id.slice(0,7);
-    const helpers = session ? helpersOf(session) : "";
+    const helpers = session ? helpersText(session.subagents ?? []) : "";
     const detail = session ? state!.label + " · " + (helpers || named)
         : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
     const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail},

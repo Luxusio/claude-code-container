@@ -24,9 +24,9 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
     const sessions = projects.flatMap(p => store.rows(p.id).active.flatMap(({session:s}) => {
         if (!s) return [];
         const name = s.source === "external" ? (runtimes[s.refs.runtime] ?? s.refs.runtime) + " · 외부 터미널" : s.title;
-        const {tone,label} = sessionState(s);
+        const {life,label} = sessionState(s);
         const logo = Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension";
-        return [{label:name,hint:p.name + (tone === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
+        return [{label:name,hint:p.name + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
     return [...sessions,...projects.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...projects.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
