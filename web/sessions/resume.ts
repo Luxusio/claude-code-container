@@ -1,6 +1,7 @@
 import { blockedBy } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import type { App } from "../app/contract";
+import { explain } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
@@ -33,12 +34,14 @@ export function samePlace({project,refs}: Session): StartChoice {
     const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
-/** Why the conversation of a session could not be opened. */
-export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
-    const {code = "",message,details} = error as {code?: string; message: string; details?: unknown}, blocked = blockedBy(code,details);
+/** Why the conversation of this session could not be opened. Nothing for a failure that is not about the conversation. */
+function reasonOf({refs:{runtime,environment = "local"}}: Session, error: unknown): string | undefined {
+    const {code = "",details} = error as {code?: string; details?: unknown}, blocked = blockedBy(code,details);
     if (blocked) return accountProblem(blocked,"이 대화를 시작한 계정").text;
-    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message;
+    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code];
 }
+/** The same for every failure. */
+export const whyNot = (session: Session, error: unknown) => reasonOf(session,error) ?? (error as Error).message;
 
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
@@ -46,9 +49,13 @@ export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
     try {
-        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
-        app.select({project,session:id});
+        const start = startSession({...samePlace(session),resumeOf:session.id});
+        const {value:{project,id},told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
+            of:{project:session.project,session:session.id},done:() => "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            why:error => reasonOf(session,error),run:start});
+        // Who went on to something else stays there.
+        if (!told) app.select({project,session:id});
     } catch (error) {
-        app.say(whyNot(session,error),"error");
+        if (explain(error)) app.say(whyNot(session,error),"error");
     } finally { busy = false; }
 }

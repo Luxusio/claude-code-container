@@ -25,7 +25,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    let own=null,standard={environment:"docker"};
    const saved=(choice,before)=>{if(!choice)return null;const {profile,...rest}={...before,...choice};return profile==null?rest:{...rest,profile};};
    const usual=own=>{const {environment}=own??standard;return{environment,profile:own?.profile??standard.profile??"default"};};
-   w.app={onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
+   w.app={async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
+    onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      // Carried out, but the answer does not arrive, and for a moment nothing else does either.
      if(w.lost===action){

@@ -47,6 +47,7 @@ const app={async request(action,input={},signal){calls.push(action);if(window.sl
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
  window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
+ async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
  onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(...where){window.opened=where;panel.setVisible(true)},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})});window.offered=next},confirm:async question=>{window.asked=question;return true}};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;

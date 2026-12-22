@@ -165,7 +165,9 @@ export function createReading(app: App) {
             try { return await run(); }
             finally {
                 held.splice(held.indexOf(about),1);
-                await refresh();
+                const effect = refresh();
+                // The end of this write does not wait for what the panel turned to meanwhile.
+                if (keyNow() === about) await effect;
             }
         }
         readers.push({sync,refresh,

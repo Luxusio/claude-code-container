@@ -152,13 +152,16 @@ function general(root: HTMLElement, app: App): Panel {
     const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
         onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
         number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+    root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
         h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,
         first,problem,controls,h("div",{class:"saved"},message,undo),trouble,
         h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
         button("설정 파일",() => page().store.show({page:"settings-file"}))));
     return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
 }
+
+/** Still brings its own frame and heading. Take it off when it uses `web/ui`. Never add one. */
+const frameless = new Set(["integrations"]);
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
 export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
@@ -175,9 +178,10 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
         for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
         if (!hosts.has(chosen)) {
-            const element = h("div",{class:"section-panel"});
+            const entry = sections.find(s => s.id === chosen)!, bare = frameless.has(chosen), place = h("div",{});
+            const element = h("div",{class:"section-panel" + (bare ? " bare" : "")},!bare && h("h2",{},entry.title),place);
             stage.append(element);
-            hosts.set(chosen,{root:element,host:createHost(sections.find(s => s.id === chosen)!,element,app,scope),told:scope});
+            hosts.set(chosen,{root:element,host:createHost(entry,place,app,scope),told:scope});
         }
         for (const [id,part] of hosts) {
             part.root.hidden = id !== chosen;

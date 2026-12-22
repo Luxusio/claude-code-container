@@ -78,10 +78,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function apply(change: Change, preview: Preview) {
+    async function apply(change: Change, preview: Preview, about: string) {
         try {
-            await accounts.during(() => app.request("accountApply",{change,stamp:preview.stamp,requestId:crypto.randomUUID()}));
-            app.say("적용했습니다.");
+            const requestId = crypto.randomUUID();
+            const {told} = await app.change({about,done:() => "적용했습니다.",
+                run:send => accounts.during(() => send("accountApply",{change,stamp:preview.stamp,requestId}))});
+            if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
             app.failed(error,{check:here(reload)});
@@ -100,7 +102,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         show();
         // Not awaited: the button that opened it is not busy while the user reads.
         void ask({signal,title,action,danger,body:[shown],failed:shownIn(),async submit() {
-            try { await apply(change,preview); }
+            try { await apply(change,preview,title); }
             catch (error) {
                 if (error instanceof RequestError && error.code === "changed") { preview = await look(change); show(); }
                 throw error;
@@ -124,7 +126,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             opened(set) { main = set; update(); },async submit() {
             const change = {kind:"rename",account:account.id,alias:alias.value.trim()};
             // It has no effects to agree to.
-            await apply(change,await look(change));
+            await apply(change,await look(change),account.alias + " 이름 변경");
         }});
     }
     /** Logins that a profile does not use yet. One that only its own container can renew cannot serve another profile. */
@@ -159,9 +161,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
                 + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + otherwise;
             if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text,signal})) return;
-            const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,
-                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
-            app.select({project:project.id,session:id});
+            const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,
+                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
+            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+                done:() => "프로젝트 " + project.name + "에 로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",
+                run:send => send<{id: string}>("sessionStart",params)});
+            // Who went on to something else stays there.
+            if (!told) app.select({project:project.id,session:id});
         } catch (error) { app.failed(error); }
     }
 

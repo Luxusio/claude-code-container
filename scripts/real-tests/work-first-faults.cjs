@@ -340,7 +340,7 @@ sandbox(async t => {
         assert.equal(await back.isVisible(),true);
         await l(".general").getByText(before + "초 → 20초").waitFor();
         // A number that is being typed is not taken away, so leave the field.
-        await l(".general h2").click();
+        await l(".section-panel:not([hidden]) h2").click();
         // Someone else set it meanwhile. Going back would undo that instead.
         const now = await server.api("pageSettings");
         await server.api("pageSettingsApply",{expected:now,candidate:{...now,inbox:{...now.inbox,refreshSeconds:25}}});
