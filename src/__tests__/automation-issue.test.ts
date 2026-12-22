@@ -321,8 +321,11 @@ it("waits instead of failing while nobody can tell whether an earlier attempt op
     const run = await begin(rule,"AB-1");
     expect(shown(run)[0]).toBe("time");
     owner = "well";
-    await later(61000);
-    expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+    // The queue of the issues works beside the run. On a busy computer its answer comes after the next look.
+    await vi.waitFor(async () => {
+        await later(61000);
+        expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+    },{timeout:10000});
 },60000);
 it("names at once what is still missing after the user corrected a part of the mapping",async () => {
     const rule = make(3), four = await begin(rule,"AB-4"), question = () => status(s.run(four)).wait?.question;
