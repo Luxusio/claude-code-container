@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, isDoubtfulPath, isLatest, needsReview, settingValues, versionOf,
     type Installed, type SettingDefinition, type Source, type SourceFile, type State, type Version } from "../domain/index.js";
 import type { Host, Stored } from "../ports/host.js";
@@ -8,11 +9,23 @@ import type { Registry } from "./registry.js";
 export interface Content { source: Source; files: SourceFile[]; omitted: string[] }
 interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; detach?: () => void }
 export interface Fact { type: string; project?: string; session?: string; data?: object }
-const messageOf = (error: unknown) => {
-    if (error instanceof ExtensionError && error.code) return error;
-    const {code,message} = (error ?? {}) as {code?: unknown; message?: unknown};
-    return new ExtensionError(typeof code === "string" && code ? code : "failed",String(message ?? error));
-};
+const disk = new Set(["ENOSPC","EDQUOT","EROFS","EIO"]);
+const codeOf = (error: unknown) => { const {code} = (error ?? {}) as {code?: unknown}; return typeof code === "string" ? code : ""; };
+/** What the request ends with. The files of a source can be missing or closed. A full disk, a held lock and an error in CCC
+ *  are no failure of the extension: they pass unchanged, so that `failed` names their cause or gives them a number. */
+function failureOf(error: unknown): unknown {
+    if (error instanceof CccError) return error.code ? error : new ExtensionError("failed",error.message);
+    const code = codeOf(error);
+    return /^E[A-Z0-9]+$/.test(code) && !disk.has(code) ? new ExtensionError(code,(error as Error).message) : error;
+}
+/** The same as the extension card keeps and shows it. */
+function problemOf(error: unknown): {code: string; message: string} {
+    const failure = failureOf(error);
+    if (failure instanceof CccError) return failure;
+    if (disk.has(codeOf(failure))) return {code:"disk",message:"CCC가 디스크에 쓰지 못했습니다. 남은 공간과 권한을 확인한 뒤 다시 시도하세요."};
+    if (codeOf(failure) === "shared-mutation-lock-timeout") return {code:"busy",message:"다른 CCC 프로세스가 아직 상태를 바꾸고 있습니다. 잠시 뒤 다시 시도하세요."};
+    return {code:"internal",message:"CCC 내부 오류로 끝내지 못했습니다. Extension의 잘못이 아닙니다."};
+}
 /** Leaves room for the rest of a message to the process, which is limited to 1 MB. */
 const settingsLimit = 250000;
 
@@ -55,7 +68,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     /** Also called from process events, where an exception would end the server. */
     const safely = (work: () => void) => { try { work(); } catch (error) { ports.report(error); } };
     const problem = (id: string, error: unknown, revision?: string) => safely(() => {
-        const {code,message} = messageOf(error);
+        const {code,message} = problemOf(error);
         change(id,e => { e.problem = {code,message,at:ports.now(),...(revision ? {revision} : {})}; });
     });
     const reserved = (id: string) => new ExtensionError("duplicate","기본 기능이 사용하는 ID입니다: " + id);
@@ -177,9 +190,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 failures.set(id,{revision,output:host.output()});
             }
             problem(id,error,revision);
-            const known = messageOf(error);
-            if (previous !== revision) safely(() => change(id,e => { if (known.code === "restart-needed") e.wanted = revision; else if (e.wanted === revision) delete e.wanted; }));
-            throw known;
+            if (previous !== revision) safely(() => change(id,e => {
+                if (codeOf(error) === "restart-needed") e.wanted = revision;
+                else if (e.wanted === revision) delete e.wanted;
+            }));
+            throw failureOf(error);
         }
         if (previous && previous !== revision) hosts.get(id)?.get(previous)?.resident(false);
         await retire(id);
@@ -285,8 +300,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                     } catch (error) {
                         // Loading problems are already recorded with their version.
                         const now = find(id);
-                        if (now?.problem?.message !== messageOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
-                        throw messageOf(error);
+                        if (now?.problem?.message !== problemOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
+                        const failure = failureOf(error);
+                        // Nobody waits for the answer, so nobody else would tell.
+                        if (automatic && !(failure instanceof CccError)) ports.report(error);
+                        throw failure;
                     }
                 });
             } finally { if (reads.get(id) === reading) reads.delete(id); }
@@ -335,7 +353,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             cancelRead(id);
             const stay = () => { change(id,e => { e.follow = false; }); follow(id); };
             // The next server carries out a return that has to wait for it. The folder must not undo it.
-            await load(id,revision).catch(error => { if (messageOf(error).code === "restart-needed") stay(); throw error; });
+            await load(id,revision).catch(error => { if (codeOf(error) === "restart-needed") stay(); throw error; });
             stay();
         }),
         remove:(id: string) => serial(id,async () => {
@@ -400,7 +418,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             }
             await Promise.all(enabled.filter(e => e.active || e.wanted).map(e => serial(e.id,async () => {
                 if (find(e.id)?.enabled) await resume(e.id);
-            }).catch(() => undefined /* recorded as its problem */)));
+            }).catch(error => { if (!(error instanceof CccError)) ports.report(error); /* else recorded as its problem */ })));
         },
         /** Asks no store, which may be unreadable: nothing may keep the server or an extension running. */
         async stop() {
