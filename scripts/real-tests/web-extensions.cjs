@@ -2,7 +2,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-extensions.cjs
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
+const { writeFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -41,6 +41,7 @@ sandbox(async t => {
     await select("environment").selectOption("docker");
     assert.equal(await l("dialog fieldset").isVisible(),false);
     await select("environment").selectOption("local");
+    await l("dialog .further summary").click();
     await page.getByRole("checkbox",{name:more}).check();
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"codex ready");
@@ -49,11 +50,11 @@ sandbox(async t => {
     await l(center + " .bar").getByText("외 1개 폴더").waitFor();
 
     // Installed while the page is open: its panel, tool and environment appear without a reload.
-    assert.equal(await page.getByLabel("Extension 화면",{exact:true}).first().isVisible(),false);
+    assert.equal(await l("#more [data-extension]").count(),0);
     await server.api("extensionConnect",{path:kit});
     await approve();
-    await page.getByRole("button",{name:"Extension 화면"}).click();
-    await l('#extra [data-extension="test.kit/board"]').click();
+    await l("#more [data-extension]").first().waitFor({state:"attached"});
+    await t.tool(page,"test.kit/board");
     const frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
     await frame.getByText("project " + project.id).waitFor();
     await open();
@@ -71,11 +72,14 @@ sandbox(async t => {
     await l(".tree .session").last().click();
     await l(center + " .badge").getByText("test.kit/wrap").waitFor();
     assert.equal(await l("#usage").isVisible(),false);
+    // The program is there while the dialog opens, and gone when it is started.
+    t.program("claude","");
     await open();
     await select("runtime").selectOption("claude");
     await select("environment").selectOption("local");
     assert.equal(await offered("test.kit/wrap"),true);
     // Refusals of the core are shown in Korean.
+    rmSync(join(t.home,"bin/claude"));
     await dialog.getByRole("button",{name:"시작"}).click();
     await dialog.getByText(/이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
     await page.keyboard.press("Escape");
@@ -94,7 +98,7 @@ sandbox(async t => {
     // A panel opened for one folder gets that folder, stays in the session, and follows a later choice.
     const [session] = await agents();
     await l(`.tree [data-key="s:${session.id}"]`).click();
-    await l('[data-tool="repositories"]').click();
+    await t.tool(page,"repositories");
     await l('[data-panel="repositories"]').getByText("more",{exact:false}).first().waitFor();
     const asked = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === second);
     await l('[data-panel="repositories"]').getByRole("button",{name:"Git"}).last().click();

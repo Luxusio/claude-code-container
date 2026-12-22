@@ -1,8 +1,10 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
-import { initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission } from "../domain/permission.js";
-import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
+import {
+    common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
+} from "../domain/permission.js";
+import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
 export interface ChildRequest {
@@ -17,6 +19,9 @@ export interface ChildRequest {
     /** Set for work of CCC itself, which has no parent to work beside. Its text reaches the CLI unchanged. */
     work?: WorkPlace;
 }
+const keptNotices = 300;
+/** `caller` is the session that asks. Nothing in the request itself says who it is from. */
+const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? "agent" as const : work ? "automation" as const : "user" as const;
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
@@ -53,10 +58,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         else if (working(s)) host.fact?.({kind:"session",id:s.id});
     }
 
+    const isOpen = ({kind,status}: Notice) => status === "new" && asks(kind);
+    /** Answered questions and ends of jobs are only history. The oldest ones go. */
+    function forgetHandled() {
+        let surplus = notices.filter(n => !isOpen(n)).length - keptNotices;
+        for (let i = notices.length - 1; surplus > 0; i--) if (!isOpen(notices[i])) {
+            notices.splice(i,1);
+            surplus--;
+        }
+    }
     function record(s: Session, kind: Notice["kind"], text: string) {
         const item: Notice = { id: host.id(), session: s.id, provider: s.provider,
             kind, text, at: host.now(), status: "new" };
         notices.unshift(item);
+        forgetHandled();
         try { told?.({...item}); }
         catch (error) {
             // Whoever asks must hear that the question was not kept. The end of a job is found again in `notifications`.
@@ -71,10 +86,15 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
         return target;
     }
-    const changed = (id: string) => { host.changed?.(); host.fact?.({kind:"session",id}); };
+    /** False: it is not stored yet. */
+    function changed(id: string) {
+        const stored = host.changed?.() !== false;
+        host.fact?.({kind:"session",id});
+        return stored;
+    }
     const permission = (s: Session) => s.create ?? initialPermission(s.environment);
 
-    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string) {
+    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string, beginning: Beginning = {}) {
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
         if (sessions.length >= 256) {
             // Forget the oldest finished session that nothing active still belongs to.
@@ -91,7 +111,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const own = initialPermission(environment), above = find(parent);
         // A shell is not registered here, but it is a generation of its own.
         const session: Session = {id: host.id(), provider, parent, phase, retrieved: 0, peers: [],
-            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {})};
+            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {}),...beginning};
         sessions.push(session);
         return session;
     }
@@ -193,7 +213,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const earlier = started(parent,request);
         if (earlier) return earlier;
         room(caller,parent,request,place);
-        const child = create(provider,"running",parent,place);
+        const origin = originOf(caller,request), child = create(provider,"running",parent,place,{origin});
         child.job = true;
         if (request.request) child.request = {id:request.request,meaning:meant(request)};
         // Known before it starts: a crash from here on leaves an uncertain child, not an unknown process.
@@ -203,7 +223,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         }
         const finish = finisher(child);
         try {
-            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work});
+            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work,origin});
             if (child.phase === "running") jobs.push({id: child.id, cancel});
         } catch { finish(false, "Launch failed"); }
         host.fact?.({kind:"session",id:child.id});
@@ -219,7 +239,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (earlier) return earlier;
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
         room(caller,parent,request,place);
-        const details: TerminalRequest = {provider,task,requestId,...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
+        const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
         const meaning = meant(request);
         const opened = Promise.resolve().then(() => host.terminal!(details)).finally(() => opening.delete(requestId));
         opening.set(requestId,{...(parent ? {parent} : {}),meaning,task:opened});
@@ -269,7 +289,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
             if (previous) return previous.id;
-            if (pending.length >= 8 || notices.length >= 2048) throw new AgentError("limit","The user has not answered your earlier questions yet.");
+            if (pending.length >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             const id = record(s, kind, text);
             tell(s);
             return id;
@@ -317,8 +337,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return { status: notice.status };
         },
         /** `parent` records who created the terminal. It grants nothing to sessions outside this project. */
-        open(provider: string, parent?: string, environment?: string, request?: string, place?: Place) {
-            const session = create(provider, "open", parent, environment), pending = request && opening.get(request);
+        open(provider: string, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
+            const session = create(provider, "open", parent, environment, beginning), pending = request && opening.get(request);
             if (place) session.place = place;
             if (pending) {
                 pending.session = session.id;
@@ -349,12 +369,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
             if (a === b) throw new AgentError("invalid","Select two different sessions.");
             if (enabled && ![a,b].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
             if (enabled && ![a,b].every(working)) throw new AgentError("ended","Select two open sessions.");
             const child = a.parent === b.id ? a : b.parent === a.id ? b : undefined;
+            const before = [a,b].map(s => ({session:s,peers:s.peers,unlinked:s.unlinked}));
             if (child) { if (enabled) delete child.unlinked; else child.unlinked = true; }
             else for (const [source, target] of [[a,b],[b,a]]) {
                 source.peers = source.peers.filter(peer => peer !== target.id);
@@ -362,20 +384,32 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             }
             // What has not been read yet falls under the withdrawn permission as well.
             if (!enabled) messages.give("unlinked",m => (m.from === id && m.to === other) || (m.from === other && m.to === id));
-            changed(id);
+            if (changed(id)) return;
+            if (!enabled) throw new AgentError("not-saved","The link is removed, but CCC could not store that yet. "
+                + "A crash before it can would bring the link back.");
+            for (const {session,peers,unlinked} of before) {
+                session.peers = peers;
+                if (unlinked) session.unlinked = true;
+            }
+            throw new AgentError("unavailable","CCC could not store this link, so it was not made.");
         },
         /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
-         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason. */
+         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
+         *  If it cannot be stored, only what it takes back applies. */
         permit(id: string, create: CreatePermission) {
-            const session = lookup(undefined, id), above = find(session.parent);
+            const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
             const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
             const allowed = above ? within(wanted,permission(above)) : wanted;
-            session.create = allowed;
-            const reduced = (Object.keys(allowed) as (keyof CreatePermission)[]).some(name => String(allowed[name]) !== String(wanted[name]));
             const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
+            session.create = allowed;
             narrow(session);
-            changed(id);
-            return reduced;
+            if (changed(id)) return !covered(wanted,allowed);
+            session.create = common(before,allowed);
+            narrow(session);
+            const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
+            if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
+            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
+                + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
         },
         list(caller?: string) {
             messages.expire();
@@ -387,6 +421,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 messages: caller && caller !== s.id ? linked(find(caller)!,s) : undefined,
                 ...(s.environment ? {environment: s.environment} : {}),
                 ...(s.unlinked ? {unlinked: true} : {}),
+                ...(!caller && s.origin ? {origin: s.origin} : {}),
+                ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
                 ...(!caller && activityOf(s) ? {activity: activityOf(s)} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
@@ -444,10 +480,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** How far the answer to a question got. Undefined if it is not known here. */
         delivery: (question: string) => messages.find(answerOf(question))?.state,
         expire: messages.expire,
+        /** `reading`: it ended before this server began, and its text is still on its way. */
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);
             if (caller && caller !== s.parent && caller !== id) throw new AgentError("not-owner","Only the parent can retrieve results.");
-            return {id, phase: s.phase, result: s.result};
+            return {id, phase: s.phase, result: s.result, ...(reading.has(id) ? {reading: true as const} : {})};
         },
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);

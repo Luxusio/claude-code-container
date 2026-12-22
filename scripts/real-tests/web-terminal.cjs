@@ -28,7 +28,7 @@ sandbox(async t => {
     await t.start(page,"one");
     await t.start(page,"one");
     for (const again of [false,true]) {
-        if (again) { await click('[aria-label="배치 초기화"]'); await page.reload(); await page.locator(".dot.running").first().waitFor(); }
+        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator(".dot.running").first().waitFor(); }
         await session(0).click();
         await page.locator(center + " .stage[data-owner=true]").waitFor();
         await focus();
@@ -75,7 +75,7 @@ sandbox(async t => {
         "another session":["글",async () => { await session(1).click(); await back(); }],
         "another page without a click":["글",async () => { await click('[data-key="v:inbox"]'); await back(); }],
         "a new panel without a click":["글",async () => { await click('[data-tool="files"]'); await t.delay(500); }],
-        "another arrangement":["글",async () => { await click('[aria-label="배치 초기화"]'); await t.delay(500); }],
+        "another arrangement":["글",async () => { await click('#more [data-action="layout"]'); await t.delay(500); }],
         "a narrow window":["글",async () => { await page.setViewportSize({width:700,height:700}); await t.delay(500); }],
         "a wide window":["글",async () => { await page.setViewportSize({width:1360,height:860}); await t.delay(500); }],
         "a hidden page":["글씨",async () => { await t.hidden(page,true); await t.delay(200); await t.hidden(page,false); await ins("글"); await set("씨"); await ins("씨"); }],

@@ -39,6 +39,11 @@ if the login is there but could not be renewed now, for example without a networ
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
 
+In the panel each account has one visible action at most, the one that helps now. The others
+are in its menu. Every change opens a dialog with its effects before it is applied. If the
+state changed meanwhile, the dialog stays open and shows the new effects. After a lost
+answer nothing is sent again; the page offers to read the present state.
+
 ## Settings and login are apart
 
 The profile stays mounted. The session gets its own folder and links to the settings,

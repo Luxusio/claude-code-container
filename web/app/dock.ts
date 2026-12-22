@@ -92,6 +92,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 settlePlaces();
             } finally { aside.hidden = true; }
         });
+        // Dockview leaves a new panel without a place while an earlier one with its ID still waits for a frame to be placed.
+        requestAnimationFrame(() => {
+            if (active) dock.layout(root.clientWidth,root.clientHeight,true);
+        });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. A frame moves with the focus inside it, and leaving it would

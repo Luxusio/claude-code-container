@@ -26,7 +26,7 @@ export function browseFolders(projects: ReturnType<Projects["list"]>, wanted = h
     try {
         // A link is neither shown nor followed: it could lead anywhere without saying so.
         names = readdirSync(path,{withFileTypes:true}).filter(e => e.isDirectory() && !e.name.startsWith(".")).map(e => e.name);
-    } catch { throw new ProjectError("folder-invalid","This folder cannot be read."); }
+    } catch { throw new ProjectError("folder-unreadable","This folder cannot be read."); }
     names.sort((a,b) => a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"}));
     const connected = new Map(projects.flatMap(p => p.checkouts.map(c => [c.path,p.id] as const)));
     const parent = dirname(path);

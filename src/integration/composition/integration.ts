@@ -189,7 +189,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
+            profile:plan.profile,origin:"automation",client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,

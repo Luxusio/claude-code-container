@@ -20,13 +20,18 @@ export const startWindow = 60000;
 export const initialPermission = (environment?: string): CreatePermission =>
     ({enabled:true,depth:maximumDepth,children:3,runtimes:["claude","codex","antigravity"],environments:environment ? [environment] : []});
 
-/** A child never gets more than its parent has. */
-export function within(own: CreatePermission, parent: CreatePermission): CreatePermission {
+/** What both of them allow. */
+export function common(a: CreatePermission, b: CreatePermission): CreatePermission {
     return {
-        enabled:own.enabled && parent.enabled,
-        depth:Math.min(own.depth,Math.max(0,parent.depth - 1)),
-        children:Math.min(own.children,parent.children),
-        runtimes:own.runtimes.filter(r => parent.runtimes.includes(r)),
-        environments:own.environments.filter(e => parent.environments.includes(e)),
+        enabled:a.enabled && b.enabled,
+        depth:Math.min(a.depth,b.depth),
+        children:Math.min(a.children,b.children),
+        runtimes:a.runtimes.filter(r => b.runtimes.includes(r)),
+        environments:a.environments.filter(e => b.environments.includes(e)),
     };
 }
+/** Whether `a` allows nothing that `b` does not allow. */
+export const covered = (a: CreatePermission, b: CreatePermission) => JSON.stringify(common(a,b)) === JSON.stringify(common(a,a));
+
+/** A child never gets more than its parent has. */
+export const within = (own: CreatePermission, parent: CreatePermission) => common(own,{...parent,depth:Math.max(0,parent.depth - 1)});

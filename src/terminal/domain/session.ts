@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Origin } from "./origin.js";
 
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
@@ -13,7 +14,13 @@ export interface SessionReferences {
     profile: string;
     runtime: string;
     parent?: string;
+    /** Missing in sessions of an earlier version. Nobody knows who asked for those. */
+    origin?: Origin;
+    /** The session whose conversation the user copied into this one. */
+    forkOf?: string;
 }
+/** The same without what owners of earlier versions refuse. */
+export function earlierReferences({origin: _origin,forkOf: _forkOf,...refs}: SessionReferences): SessionReferences { return refs; }
 
 /** Everything the owner persists. No environment, argv, input or output. */
 export interface SessionRecord {
@@ -52,7 +59,7 @@ export class TerminalError extends CccError {
 
 /** Whether a request that failed like this may have taken effect all the same: its answer was lost, or this server closed while it was on its way.
  *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
-export const mayHaveHappened = (error: unknown) => error instanceof TerminalError && (error.code === "unconfirmed" || error.code === "closing");
+export const mayHaveHappened = (error: unknown) => error instanceof CccError && error.kind === "unsure";
 
 /** State of a journaled session once the owner that wrote it is gone. */
 export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {

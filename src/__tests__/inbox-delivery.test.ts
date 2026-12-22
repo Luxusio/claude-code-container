@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import { nativeArguments } from "../agent/adapters/native.js";
+import { agentNotices } from "../inbox/adapters/agents.js";
+import { conflictNotices, maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { createInbox, type InboxPorts } from "../inbox/application/index.js";
 import { coreOperations } from "../extension/adapters/core-operations.js";
 import { prune, type Notice } from "../inbox/domain/index.js";
@@ -452,4 +454,54 @@ it("reports of helpers are bounded, and only messages of agents count as an exch
     registry.send(agent,other,"hello"); registry.send(other,agent,"hi");
     const [from,to] = [agent,other].sort();
     expect(registry.exchanges()).toEqual([{from,to}]);
+});
+
+it("reads the stored notices only when a coordinator has something new to say", async () => {
+    const {inbox} = memory(), list = vi.spyOn(inbox,"list");
+    const hosts = ["one","two","three"].map(project => ({project,registry:coordinator(() => () => {}).registry}));
+    const asking = hosts[0].registry.open("claude"), notices = agentNotices(inbox,() => hosts);
+    notices.poll();
+    const id = hosts[0].registry.attention(asking,"input","Which?");
+    notices.poll();
+    expect(inbox.list().map(n => n.state)).toEqual(["open"]);
+    list.mockClear();
+    for (let i = 0; i < 5; i++) notices.poll();
+    expect(list).not.toHaveBeenCalled();
+    // Answered through another view.
+    hosts[0].registry.respond(id,"main");
+    notices.poll();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(inbox.list().map(n => n.state)).toEqual(["closed"]);
+    list.mockClear();
+    notices.poll();
+    expect(list).not.toHaveBeenCalled();
+    notices.stop();
+});
+
+it("starts Git for a folder only while something in it may be unfinished", async () => {
+    const box = gitSandbox();
+    try {
+        const f = box.feature(), commit = (text: string) => { box.put("f",text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
+        commit("base\n"); box.git("switch","-qc","side"); commit("side\n"); box.git("switch","-q","main"); commit("main\n");
+        const {inbox} = memory(), asked = vi.fn(f.services.git!.unfinished!);
+        const context = {projects:f.projects,services:{git:{...f.services.git!,unfinished:asked}}} as unknown as FeatureContext;
+        const check = conflictNotices(inbox,context,() => true);
+        await check();
+        expect(asked).not.toHaveBeenCalled();
+        expect(() => box.git("merge","side")).toThrow();
+        await check();
+        expect([asked.mock.calls.length,inbox.list().map(n => n.state)]).toEqual([1,["open"]]);
+        box.git("merge","--abort");
+        await check();
+        expect([asked.mock.calls.length,inbox.list().map(n => n.state)]).toEqual([1,["closed"]]);
+        // A further worktree has a file instead of the Git folder, and its own state.
+        const root = f.projects.resolve(f.base.project).checkout.path, tree = join(home,"tree");
+        box.git("worktree","add","-q",tree,"side");
+        mkdirSync(join(tree,"sub"));
+        expect([tree,join(tree,"sub"),root,home].map(maybeUnfinished)).toEqual([false,false,false,undefined]);
+        expect(() => box.git("-C",tree,"cherry-pick","main")).toThrow();
+        expect([join(tree,"sub"),root].map(maybeUnfinished)).toEqual([true,false]);
+        writeFileSync(join(tree,".git"),"unclear");
+        expect(maybeUnfinished(tree)).toBe(true);
+    } finally { box.close(); }
 });

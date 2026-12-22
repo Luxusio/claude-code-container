@@ -1,0 +1,69 @@
+import type { Operations } from "@ccc/extension-sdk";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { checkRequest } from "../adapters/core-operations.js";
+import { readFolder } from "../adapters/copies.js";
+import { extensionHost } from "../adapters/host.js";
+import { defaultLimits, type Launcher } from "../adapters/process.js";
+import { admit, isDoubtfulPath, pagesOf } from "../domain/index.js";
+import { pageLimit, parse } from "./extensions.js";
+
+const project = "00000000-0000-4000-8000-000000000001", checkout = "00000000-0000-4000-8000-000000000002";
+const session = "00000000-0000-4000-8000-000000000003", other = "00000000-0000-4000-8000-000000000004";
+/** Stand in for the answers of CCC, so that code which waits for one can go on. Nothing is carried out. */
+const examples: {[K in keyof Operations]: Operations[K]["output"]} = {
+    "projects.list":[{id:project,name:"example",checkouts:[{id:checkout,state:"ready"}]}],
+    "sessions.list":[{id:session,title:"Shell",state:"running",runtime:"shell"}],
+    "git.summary":{head:"0".repeat(40),branch:"main",dirty:false},
+    "sessions.start":{id:session},
+    "notices.raise":{id:other},
+    "automations.start":{run:other},
+};
+
+/** For authors: the same reading, manifest check, process and registration as in CCC, in a temporary folder.
+ *  Resolves to whether the extension can be used. */
+export async function checkExtension(folder: string, print: (line: string) => void, launcher?: Launcher): Promise<boolean> {
+    const temporary = mkdtempSync(join(tmpdir(),"ccc-check-")), directory = join(temporary,"copy"), data = join(temporary,"data");
+    const problems: string[] = [], answered = new Set<string>();
+    let output = () => "";
+    try {
+        const {files,omitted} = await readFolder(resolve(folder)), manifest = parse(files);
+        print(manifest.id + " " + manifest.version);
+        print("사본에 들어가는 파일 " + files.length + "개: " + files.map(f => f.path).join(", "));
+        if (omitted.length) print("개인 파일이라 제외: " + omitted.join(", "));
+        const doubtful = files.map(f => f.path).filter(isDoubtfulPath);
+        if (doubtful.length) print("비밀 값이 없는지 확인하세요: " + doubtful.join(", "));
+        mkdirSync(data);
+        for (const {path,bytes} of files) {
+            const file = join(directory,...path.split("/"));
+            mkdirSync(dirname(file),{recursive:true});
+            writeFileSync(file,bytes,{mode:0o400});
+        }
+        const problem = (_code: string, message: string) => { problems.push(message); };
+        const host = extensionHost({id:manifest.id,version:manifest.version,directory,data,main:manifest.main,launcher,
+            settings:{values:{},secrets:{}},limits:defaultLimits,
+            secrets:() => [],prepare:async () => undefined,
+            admit:items => admit(manifest,files.map(f => f.path),items),
+            async call(operation,input) {
+                const {name} = checkRequest(manifest,operation,input);
+                if (!answered.has(name)) print("요청: " + name + " (실행하지 않고 예시 값으로 답합니다)");
+                answered.add(name);
+                return examples[name];
+            },
+            events:{contributions:() => undefined,problem,gaveUp:problem,idle:() => undefined}});
+        output = host.output;
+        try {
+            const items = await host.start();
+            for (const {kind,id,data} of items) print("등록: " + kind + " " + id + (typeof data.title === "string" ? " (" + data.title + ")" : ""));
+            for (const page of new Set(pagesOf(items)))
+                if (files.find(f => f.path === page)!.bytes.length > pageLimit) problems.push("화면 파일은 1MB까지 표시할 수 있습니다: " + page);
+        } finally { await host.stop(); }
+    } catch (error) { problems.push((error as Error).message); }
+    finally { rmSync(temporary,{recursive:true,force:true}); }
+    if (output()) print("출력:\n" + output().trimEnd());
+    for (const problem of problems) print("문제: " + problem);
+    if (problems.length && answered.size) print("CCC 대신 예시 값으로 답했습니다. 그 값 때문에 생긴 문제인지도 확인하세요.");
+    print(problems.length ? "사용할 수 없습니다." : "사용할 수 있습니다.");
+    return problems.length === 0;
+}

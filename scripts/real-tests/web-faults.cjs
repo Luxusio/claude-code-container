@@ -150,7 +150,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await t.line(page,"echo child-shell");
     await t.sees(page,"child-shell",below);
     await l(center + " .term-screen:not([hidden]) .xterm-screen").click();
-    await show(child);
+    // An extra shell has no row on the left. Its link opens it in the middle.
+    await page.evaluate(hash => { location.hash = hash; },"#p/" + id("one") + "/" + child.id);
     // Sooner than the next look at the list, which would draw it by chance.
     await t.until(async () => (await t.screen(page)).includes("child-shell"),"the shell moved to the middle",2500);
     console.log("PASS covered, removed and shared terminal views");
@@ -213,17 +214,25 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const choice = l("dialog select[name=account]");
     assert.equal(await choice.isVisible(),false);
     await l("dialog select[name=environment]").selectOption("docker");
+    await l("dialog .further summary").click();
     await l("dialog select[name=profile]").selectOption("work");
     await choice.waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)"]);
     await choice.selectOption(accounts[1].id);
     let asked;
+    // A container that was there when the dialog looked.
+    answers.environmentReady = route => json(route,{environment:"docker",profile:"work",ready:true});
+    await l("dialog select[name=profile]").selectOption("default");
+    await l("dialog select[name=profile]").selectOption("work");
+    await choice.selectOption(accounts[1].id);
+    await l("dialog button[type=submit]:enabled").waitFor();
     answers.sessionStart = route => { asked = route.request().postDataJSON(); return json(route,{code:"account-limit",message:"limit",details:{retryAt:new Date(2027,0,2,15,30).getTime()}},409); };
     await l("dialog button[type=submit]").click();
     await l("dialog .problem").getByText(/1월 2일/).waitFor();
     assert.deepEqual([asked.account,asked.profile,asked.environment],[accounts[1].id,"work","docker"]);
     // Really asked: there is no container, so nothing is started for an agent either.
     delete answers.sessionStart;
+    delete answers.environmentReady;
     const before = (await sessions("two")).length;
     await l("dialog button[type=submit]").click();
     await l("dialog .problem").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
@@ -290,6 +299,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await server.end("SIGTERM");
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
+    // A notice has a heading and a sentence.
     await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
@@ -319,7 +329,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
     // Panels that could not be read come back without a click.
-    await l('[data-panel="git"] .empty').getByText(/연결되어 있지 않습니다/).waitFor({state:"detached"});
+    await l('[data-panel="git"]').getByText(/연결되어 있지 않습니다/).first().waitFor({state:"detached"});
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path]').first().waitFor();
     assert.equal(page.url().split("#")[0],server.url);

@@ -191,3 +191,17 @@ describe("device-lab state crash recovery", () => {
         }
     });
 });
+
+it("lists the folder for files of crashed writers unless its owner removes them itself", () => {
+    const root = mkdtempSync(join(tmpdir(), "ccc-leftovers-"));
+    try {
+        const file = join(root, "state.json"), leftover = `${file}.999999999.${"a".repeat(16)}.tmp`;
+        writeFileSync(leftover, "{");
+        utimesSync(leftover, new Date(0), new Date(0));
+        writeJsonFileAtomically(file, { a: 1 }, { keepLeftovers: true });
+        expect(existsSync(leftover)).toBe(true);
+        writeJsonFileAtomically(file, { a: 2 });
+        expect(existsSync(leftover)).toBe(false);
+        expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ a: 2 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+});

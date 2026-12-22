@@ -178,6 +178,18 @@ export function readCccConfig(): Record<string, unknown> {
     return cccConfig.read();
 }
 
+/** `readCccConfig` takes a file that it cannot read for an empty one. Whoever shows settings has to say so. */
+export function cccConfigIsUnreadable(): boolean {
+    const file = configFile();
+    if (!existsSync(file)) return false;
+    try {
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf-8"));
+        return !parsed || typeof parsed !== "object" || Array.isArray(parsed);
+    } catch {
+        return true;
+    }
+}
+
 /**
  * Read-modify-write config.json atomically. An unparseable file is never
  * overwritten: the update throws and the file stays as it is.

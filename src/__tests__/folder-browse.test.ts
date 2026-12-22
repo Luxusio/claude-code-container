@@ -32,7 +32,7 @@ it("refuses what is no readable folder", () => {
     expect(() => browseFolders([],join(home,"none"))).toThrow(expect.objectContaining({code:"folder-missing"}));
     if (process.platform === "win32" || process.getuid?.() === 0) return;
     chmodSync(join(home,"closed"),0);
-    try { expect(() => browseFolders([],join(home,"closed"))).toThrow(expect.objectContaining({code:"folder-invalid"})); }
+    try { expect(() => browseFolders([],join(home,"closed"))).toThrow(expect.objectContaining({code:"folder-unreadable"})); }
     finally { chmodSync(join(home,"closed"),0o700); }
 });
 

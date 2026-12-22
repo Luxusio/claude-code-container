@@ -7,7 +7,7 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 /** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
 export const codes = {
     input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
-        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside",
+        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
             "folder-taken",
         "id-changed","image-large","image-type","incompatible","input","invalid","invalid-name","manifest-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large",
@@ -16,10 +16,9 @@ export const codes = {
     state:["aborted","account-unidentified","agents-unavailable","archived","branch-in-use","busy","cancelled","changed","changing","confirm",
         "conflict","conflicts",
         "container","container-unverified","conversation-account","conversation-open","conversation-unknown","dirty","disabled","diverged","ended",
-        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-stopped","fetch-first","file-missing",
-            "file-readonly","file-shared","file-unreadable",
-        "files-changed","filter-local","folder-in-way","folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden",
-            "history-full","in-use","inbox-full","input-order",
+        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-replaced","extension-stopped",
+        "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-way",
+        "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
         "integrity","last-folder","limit","links-broken","locked","login-renewing","lost-commits","main","merge-commit","missing","nested","no-amend",
             "no-author",
         "no-branch","no-channel","no-commit","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
@@ -36,11 +35,11 @@ export const codes = {
             "git-missing",
         "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","login","login-required","not-readable",
             "not-recreated","not-saved",
-        "not-responding","offline","owner-not-started","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
+        "not-responding","offline","owner-not-started","owner-unresponsive","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
         "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused",
             "time-limit","timeout",
         "undelivered","unknown-operation","unreachable","unstage-failed","worktree-failed"],
-    unsure:["closing","interrupted","owner-unresponsive","raced","uncertain","unconfirmed","unknown-state"],
+    unsure:["closing","interrupted","raced","uncertain","unconfirmed","unknown-state"],
     defect:["bad-request","internal"],
 } as const satisfies Record<Kind, readonly string[]>;
 export type Code = typeof codes[Kind][number];

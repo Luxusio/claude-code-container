@@ -22,7 +22,9 @@ const explained: Record<AgentError["code"],string> = {
     limit:"동시에 실행할 수 있는 자식 세션이 가득 찼습니다. 하나가 끝난 뒤 다시 시도하세요.",
     "not-owner":"실행 중인 작업이 아닙니다.",
     unsupported:"Antigravity는 대화형 자식으로 작업을 받을 수 없습니다. ‘한 번 실행’을 선택하세요.",
-    unavailable:"저장하지 못해 보내거나 시작하지 않았습니다. 디스크 공간을 확인하세요.",
+    unavailable:"저장하지 못해 실행하지 않았습니다. 디스크 공간을 확인하세요.",
+    "not-saved":"해제한 연결과 줄인 권한은 지금부터 적용되지만 아직 저장하지 못했습니다. 늘린 권한은 적용하지 않았습니다. "
+        + "CCC가 계속 다시 저장합니다. 그 전에 CCC가 강제로 종료되면 이전 설정이 돌아올 수 있습니다. 디스크 공간을 확인하세요.",
     uncertain:"지난 요청으로 자식 세션이 열렸는지 확인할 수 없습니다. 목록과 바뀐 파일을 확인하세요. 다시 만들면 새 자식이 시작됩니다.",
     "place-unknown":"이 세션이 일한 폴더를 알 수 없어 자식을 만들지 않았습니다. 다른 세션에서 만드세요.",
 };
@@ -74,7 +76,10 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
                 if (!(await sessions.list(project)).sessions.some(s => s.id === parent)) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
                 return {id:await agents.adopt(parent,{provider:runtime as Provider,task,mode,environment,request:requestId})};
             })),
-        delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => { const {phase,result} = registry(project).result(undefined,id); return {phase,...(result === undefined ? {} : {result})}; })),
+        delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => {
+            const {phase,result,reading} = registry(project).result(undefined,id);
+            return {phase,...(result === undefined ? {} : {result}),...(reading ? {reading} : {})};
+        })),
         delegateCancel:action(z.strictObject(session),({project,session:id}) => plain(() => { registry(project).cancel(undefined,id); })),
     }};
 };

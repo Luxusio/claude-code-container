@@ -53,14 +53,16 @@ sandbox(async t => {
 
     // The diff on the screen counts, also if the list is older. The user's own staging is no news about the file.
     const head = panel.locator(".git-diff .git-head"), note = panel.locator(".git-diff .git-head .note"), own = readFileSync(join(root,"src/login.ts"),"utf8").trimEnd().split("\n"), long = i => own.map((line,k) => k === 2 || k === 33 ? line.replace("= ","= 1" + i) : line).join("\n") + "\n";
+    // The list of before the commit still has a row of this file, which disappears a moment later.
+    await panel.locator(".git-group",{hasText:"스테이징됨"}).waitFor({state:"detached"});
     put("src/login.ts",long(0)); await row("login.ts").first().click(); await panel.locator(".git-code .plus",{hasText:"= 1033"}).waitFor();
     for (const i of [1,2,3]) { put("src/login.ts",long(i)); await row("login.ts").first().click(); await panel.locator(".git-code .plus",{hasText:"= 1" + i + "33"}).waitFor(); await row("login.ts").first().getByRole("button",{name:"스테이징",exact:true}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor({timeout:8000}); assert.equal(git("show",":src/login.ts") + "\n",long(i)); git("reset","-q"); await panel.locator(".git-group",{hasText:"작업 중 1"}).waitFor(); }
     await row("login.ts").first().click(); await panel.locator(".git-code .plus",{hasText:"= 1333"}).waitFor(); await t.delay(300); const tall = (await box(head)).height;
     await panel.locator(".git-code .hunk").first().getByRole("button",{name:"이 부분 스테이징"}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); await panel.locator(".git-code .plus",{hasText:"= 132"}).waitFor({state:"detached"}); await t.delay(4000);
     assert.deepEqual([await note.textContent(),(await box(head)).height],["작업 중",tall],"own staging is no news"); await shot("side-own-staging");
     // Lines of a commit are named as such, and do not stay below the working changes.
-    await panel.getByRole("tab",{name:"기록"}).click(); await panel.locator(".git-graph .subject",{hasText:"값 바꿈"}).click(); await panel.locator(".git-detail").waitFor(); await row("login.ts").click(); await panel.locator(".git-code .plus",{hasText:"mine"}).waitFor();
-    assert.equal(await note.textContent(),"커밋 " + git("rev-parse","HEAD").slice(0,8)); await shot("side-commit-diff"); await button("작업 변경 보기").click(); await panel.locator(".git-group",{hasText:"작업 중 1"}).waitFor(); assert(!await panel.locator(".git-diff").isVisible(),"the diff of the commit is closed");
+    await panel.getByRole("tab",{name:"기록"}).click(); await panel.locator(".git-graph .subject",{hasText:"값 바꿈"}).click(); await panel.locator(".git-detail").waitFor(); await panel.locator(".git-chosen .git-row",{hasText:"login.ts"}).click(); await panel.locator(".git-code .plus",{hasText:"mine"}).waitFor();
+    assert.equal(await note.textContent(),"커밋 " + git("rev-parse","HEAD").slice(0,8)); await shot("side-commit-diff"); assert.equal(await panel.getByRole("tab",{name:"기록"}).getAttribute("aria-selected"),"true"); await panel.getByLabel("커밋 상세 닫기").click(); await panel.getByRole("tab",{name:"변경",exact:true}).click(); await panel.locator(".git-group",{hasText:"작업 중 1"}).waitFor(); assert(!await panel.locator(".git-diff").isVisible(),"the diff of the commit is closed");
     // The commit is made, but its answer is lost.
     const lose = async (action,run) => { await page.route("**/api",async route => { if (route.request().postDataJSON()?.action !== action) return route.continue(); await route.fetch(); await route.abort("connectionreset"); }); await run(); await page.unroute("**/api"); };
     await panel.locator(".git-commit textarea").fill("답을 잃은 커밋\n\n본문"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor();

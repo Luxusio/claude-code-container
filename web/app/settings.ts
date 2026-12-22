@@ -1,75 +1,101 @@
 import type { App, Panel, Scope } from "./contract";
 import { choices } from "./dialogs";
-import { h } from "./dom";
+import { h, setText } from "./dom";
 import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
+import { changeSetting, fields, tools, type Field, type Name, type Settings, type Value } from "./setting";
 import "./settings.css";
 
-interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
-const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
 /** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
 const opencode = h("option",{value:"opencode"},"OpenCode (터미널 전용, 웹에서는 Shell)");
 
+/** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
-    let saved: Settings | undefined, preview: {current: Settings; incoming: Settings} | undefined;
-    const tool = choices(tools), showRead = h("input",{type:"checkbox"});
-    const seconds = h("input",{type:"number",min:"3",max:"300",required:true}), warning = h("input",{type:"number",min:"0",max:"100",required:true});
-    const message = h("p",{class:"hint"}), diff = h("div",{class:"diff"});
+    const inputs = {tool:choices(tools),showRead:h("input",{type:"checkbox"}),
+        seconds:h("input",{type:"number",min:"3",max:"300",required:true}),warning:h("input",{type:"number",min:"0",max:"100",required:true})};
+    const message = h("span",{}), undo = h("button",{type:"button",class:"plain",hidden:true},"되돌리기");
     message.setAttribute("role","status");
-    const row = (label: string, input: HTMLElement) => h("label",{class:"setting"},label,input);
-    const button = (label: string, run: () => void | Promise<void>, primary = false) => h("button",{type:"button",class:primary ? "primary" : "plain",onclick:() => void run()},label);
-    const changes = h("section",{hidden:true},h("h2",{},"변경 내용"),diff,h("div",{class:"line"},button("적용",apply,true),button("취소",() => { if (saved) fill(saved); reset(); })));
-    const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("프로젝트·세션 목록 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
-        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(); },true)),changes);
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다."),controls,message,
-        h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),h("div",{class:"line"},button("설정 파일",() => page().store.show({page:"settings-file"})))));
+    /** The last change. Several steps of one field, for example with its arrows, are one change. */
+    let last: {name: Name; before: Value; now: Value} | undefined;
+    let work: Promise<void> = Promise.resolve();
 
-    const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
-    /** With `was`, a field that no longer shows that value was changed by the user and is left alone. */
-    function fill(s: Settings, was?: Settings) {
-        const now = entered(), known = [s,saved].some(v => v?.defaultTool === "opencode");
-        if (known !== tool.contains(opencode)) { if (known) tool.append(opencode); else opencode.remove(); }
-        if (!was || now.defaultTool === was.defaultTool) tool.value = s.defaultTool;
-        if (!was || now.inbox.showRead === was.inbox.showRead) showRead.checked = s.inbox.showRead;
-        if (!was || now.inbox.refreshSeconds === was.inbox.refreshSeconds) seconds.value = String(s.inbox.refreshSeconds);
-        if (!was || now.usage.warningPercent === was.usage.warningPercent) warning.value = String(s.usage.warningPercent);
+    const entered = (name: Name): Value => name === "tool" ? inputs.tool.value : name === "showRead" ? inputs.showRead.checked : inputs[name].valueAsNumber;
+    /** `keep`: a number that is being typed is not taken away. */
+    function fill(s: Settings, keep = true) {
+        const known = s.defaultTool === "opencode";
+        if (known !== inputs.tool.contains(opencode)) { if (known) inputs.tool.append(opencode); else opencode.remove(); }
+        inputs.tool.value = s.defaultTool;
+        inputs.showRead.checked = s.inbox.showRead;
+        if (!keep || document.activeElement !== inputs.seconds) inputs.seconds.value = String(s.inbox.refreshSeconds);
+        if (!keep || document.activeElement !== inputs.warning) inputs.warning.value = String(s.usage.warningPercent);
     }
-    function reset(text = "") { preview = undefined; changes.hidden = true; message.textContent = text; }
-    controls.oninput = () => reset();
-    /** Another window or an imported file may have changed the settings. Only what the user entered here stays. */
-    async function load() {
+    function say(text: string, back = false) {
+        setText(message,text);
+        undo.hidden = !back;
+    }
+    const changed = ({name,before,now}: NonNullable<typeof last>) => {
+        const field: Field = fields[name];
+        return "저장했습니다. " + field.label + ": " + field.say(before) + " → " + field.say(now);
+    };
+    async function save(name: Name, value: Value, back = false) {
+        const field: Field = fields[name];
         try {
-            const next = await app.request<Settings>("pageSettings");
-            if (preview && JSON.stringify(next) === JSON.stringify(saved)) return true;
-            const outdated = Boolean(preview);
-            const before = saved; saved = next; fill(next,before); controls.disabled = false;
-            reset(outdated ? "그 사이 설정이 바뀌었습니다. 변경을 다시 검토하세요." : "");
-            return true;
+            const {before,saved} = await changeSetting(app,name,value);
+            const first = !back && last?.name === name ? last.before : before;
+            last = back || first === value ? undefined : {name,before:first,now:value};
+            if (back || !waiting) fill(saved,!back);
+            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + field.label + ": " + field.say(value);
+            say(last ? changed(last) : same,!!last);
+            void page().store.loadOptions().catch(() => undefined);
+        } catch (error) {
+            say("저장하지 못했습니다. " + (error as Error).message);
+            await load(false);
         }
-        catch (error) { reset("설정을 읽지 못했습니다. " + (error as Error).message); return false; }
     }
-    async function review() {
-        reset();
-        if (!await load()) return;
+    /** One write at a time, in the order of the user. */
+    let waiting = 0;
+    function queue(run: () => Promise<void>) {
+        waiting++;
+        work = work.then(() => { waiting--; return run(); });
+    }
+    /** `shown`: the page came into view again. The last change can be taken back as long as it is still the stored value. */
+    async function load(shown = true) {
         try {
-            preview = await app.request<{current: Settings; incoming: Settings}>("pageSettingsPreview",{candidate:entered()});
-            const {current:a,incoming:b} = preview, shown = (v: boolean) => v ? "표시" : "숨김";
-            saved = a;
-            fill(b);
-            const lines: [string,string,string][] = [["기본 도구",a.defaultTool,b.defaultTool],["확인한 알림",shown(a.inbox.showRead),shown(b.inbox.showRead)],
-                ["목록 갱신 주기",a.inbox.refreshSeconds + "초",b.inbox.refreshSeconds + "초"],["잔여량 경고",a.usage.warningPercent + "%",b.usage.warningPercent + "%"]];
-            diff.replaceChildren(...lines.filter(([,x,y]) => x !== y).map(([label,x,y]) => h("div",{class:"setting"},h("span",{},label),h("b",{},x + " → " + y))));
-            if (diff.childElementCount) changes.hidden = false; else reset("저장된 설정과 같습니다.");
-        } catch { reset("설정 값이 올바르지 않습니다."); }
+            const stored = await app.request<Settings>("pageSettings");
+            fill(stored,shown);
+            // The file cannot be written either until the user repairs it.
+            controls.disabled = stored.problem !== undefined;
+            if (stored.problem) {
+                last = undefined;
+                return say(stored.problem);
+            }
+            if (!shown) return;
+            if (last && fields[last.name].get(stored) !== last.now) last = undefined;
+            say(last ? changed(last) : "",!!last);
+        } catch (error) { say("설정을 읽지 못했습니다. " + (error as Error).message); }
     }
-    async function apply() {
-        if (!preview) return;
-        const {incoming,current} = preview;
-        try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); void page().store.loadOptions().catch(() => undefined); }
-        catch (error) { reset((error as {code?: string}).code === "changed" ? "그 사이 설정이 바뀌었습니다. 변경 검토로 최신 값과 비교하세요." : (error as Error).message); }
-    }
-    return {setVisible(visible) { if (visible) void load(); },dispose() {}};
+    undo.onclick = () => {
+        const change = last;
+        if (!change) return;
+        inputs[change.name].focus();
+        queue(() => save(change.name,change.before,true));
+    };
+    const row = (label: string, name: Name) => {
+        const input = inputs[name];
+        input.addEventListener("change",() => {
+            if (!input.reportValidity()) return;
+            const value = entered(name);
+            queue(() => save(name,value));
+        });
+        return h("label",{class:"setting"},label,input);
+    };
+    const controls = h("fieldset",{disabled:true},row("기본 도구","tool"),row("Inbox에서 확인한 알림도 표시","showRead"),
+        row("프로젝트·세션 목록 갱신 주기 (초)","seconds"),row("잔여 사용량 경고 기준 (%)","warning"));
+    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+        controls,h("div",{class:"line saved"},message,undo),h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
+        h("div",{class:"line"},h("button",{type:"button",class:"plain",onclick:() => page().store.show({page:"settings-file"})},"설정 파일"))));
+    return {setVisible(visible) { if (visible) queue(load); },dispose() {}};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */

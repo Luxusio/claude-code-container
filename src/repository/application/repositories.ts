@@ -1,12 +1,14 @@
 import { assign, chooseBase, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type FolderIdentity, type GitLink, type Repository } from "../domain/index.js";
-import type { Ports, ProjectView } from "../ports/index.js";
-import type { WorkingCopies } from "./working-copies.js";
+import type { Git, Ports, ProjectView } from "../ports/index.js";
+import type { Agreed, WorkingCopies } from "./working-copies.js";
 
 export interface Wanted { repository: string; mode: "shared" | "fork"; base?: string; branch?: string }
 export interface Prepared { repository: string; checkout: string; path: string; branch: string; base: string }
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
-export function createRepositories(ports: Ports, folders: WorkingCopies) {
+/** What makes or deletes a folder or branch is left out: `folders` does that, and deletes only after a look. */
+type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder"> & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
+export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
@@ -17,6 +19,14 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         if (!project) throw new RepositoryError("unknown-project","Select a registered project.");
         return project;
     }
+    /** What the record of a copy says once its connection leads to another folder: the user moved the copy, or connected something else. */
+    function followed(copy: Copy, folder: string, link: GitLink): Partial<Copy> {
+        const same = (a?: FolderIdentity, b?: FolderIdentity) => !!a && JSON.stringify(a) === JSON.stringify(b);
+        const identity = places.identity(folder);
+        const isOurs = same(copy.identity,identity) || (link.kind === "worktree" && same(copy.registration,places.identity(link.directory)));
+        // A folder that the user made stays theirs. The record of the lost copy can be removed on its own.
+        return isOurs ? {path:folder,identity} : {checkout:undefined};
+    }
     /** Connected folders with their repository. The files decide, saved records only keep the IDs. */
     function observe(project: string): Member[] {
         const {checkouts} = projectOf(project);
@@ -25,10 +35,14 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         return store.update(records => {
             for (const id of Object.keys(records.members)) if (!known.has(id)) delete records.members[id];
             return checkouts.map((checkout,i) => {
-                const copy = records.copies.find(c => c.checkout === checkout.id)
+                let copy = records.copies.find(c => c.checkout === checkout.id)
                     ?? records.copies.find(c => c.path === checkout.path && !known.has(c.checkout ?? ""));
                 // The user connected a copy again that was disconnected earlier.
                 if (copy && copy.checkout !== checkout.id) Object.assign(copy,{checkout:checkout.id,project});
+                if (copy && checkout.state === "ready" && copy.path !== checkout.path) {
+                    Object.assign(copy,followed(copy,checkout.path,links[i]));
+                    if (!copy.checkout) copy = undefined;
+                }
                 if (copy && !records.members[checkout.id]) records.members[checkout.id] = {repository:copy.repository};
                 const repository = assign(records,checkout.id,links[i],clock.id);
                 return {checkout,link:links[i],repository:repository && {...repository},copy:copy && {...copy}};
@@ -105,24 +119,25 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
     }
 
     const named = (files: string[]) => files.slice(0,5).join(", ") + (files.length > 5 ? " and " + (files.length - 5) + " more" : "");
-    interface Work { copy: Copy; repository: Repository; fresh: boolean; did: {branch?: boolean; worktree?: boolean; filled?: boolean; checkout?: string} }
+    /** What this very call did. */
+    interface Did { maker: ReturnType<WorkingCopies["maker"]>; filled?: boolean; checkout?: string }
+    interface Work { copy: Copy; repository: Repository; fresh: boolean; did: Did }
     const isReady = (copy: Copy) => {
         const current = copyOf(copy.id);
         if (!current) throw new RepositoryError("unknown-copy","This working copy was removed.");
         return current.state === "ready" && !!current.checkout;
     };
-    /** Makes the plan real, from wherever an earlier attempt stopped. `did` names what this very call created. */
+    /** Makes the plan real, from wherever an earlier attempt stopped. */
     async function build({copy,repository,did}: Pick<Work,"copy" | "repository" | "did">) {
         const {common} = repository;
         if (isReady(copy)) return;
         if (!places.exists(copy.path)) {
             const {local} = await branchState(common,copy.branch);
             if (local === undefined && !copy.newBranch) throw new RepositoryError("base-missing","The branch " + copy.branch + " was deleted meanwhile.");
-            if (local === undefined) { await git.createBranch(common,copy.branch,copy.start); did.branch = true; }
+            if (local === undefined) await did.maker.addBranch(copy.branch,copy.start);
             else if (local !== copy.start) throw new RepositoryError("branch-exists","The branch " + copy.branch + " changed meanwhile. Try again.",{branch:copy.branch});
             await refuseUsedBranch(common,copy.branch);
-            await git.addWorktree(common,copy.path,copy.branch);
-            did.worktree = true;
+            await did.maker.addFolder(copy.path,copy.branch);
         }
         const link = git.link(copy.path);
         if (link.kind !== "worktree" || link.common !== common) throw new RepositoryError("folder-in-way","A folder is already at " + copy.path + ". Move it or choose another branch name.",{path:copy.path});
@@ -132,7 +147,7 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         if (copy.newBranch && copy.upstream) await git.follow(common,copy.branch,copy.upstream);
         if (!await git.complete(link.directory)) {
             // The folder of an earlier attempt was on disk for a while, and Git would overwrite what somebody did there.
-            const changed = did.worktree ? [] : (await git.foreign(copy.path,copy.start)).changed;
+            const changed = did.maker.madeFolder() ? [] : (await git.foreign(copy.path,copy.start)).changed;
             if (changed.length) throw new RepositoryError("files-changed","These files in " + copy.path + " are not as in the start commit: " + named(changed) + ". Move or delete them, then continue.",{files:changed.slice(0,20)});
             await git.fill(copy.path,copy.branch);
         }
@@ -156,17 +171,17 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         return seen.head === copy.start && !seen.ignored.length && seen.objections.every(o => o.code === "unpushed");
     }
     /** Takes back only what this very call created and nobody has used. */
-    async function undo(item: Work) {
-        const {copy,repository:{common},fresh,did} = item;
-        if (did.worktree) {
+    const undo = (item: Work) => item.did.maker.madeFolder() ? folders.vacate(item.copy.path,() => takeBack(item)) : takeBack(item);
+    async function takeBack(item: Work) {
+        const {copy,fresh,did} = item, folder = did.maker.madeFolder();
+        if (folder) {
             if (did.checkout) await ports.beforeDisconnect?.(copy.project,did.checkout);
             if (!await untouched(item)) throw new RepositoryError("dirty","This folder is in use.");
             if (did.checkout) projects.disconnect(copy.project,did.checkout);
-            // Git calls the rest of an unfinished checkout a change.
-            await git.removeWorktree(common,copy.path,!did.filled);
         }
-        if (did.branch) await git.deleteBranch(common,copy.branch,copy.start);
-        if (fresh || did.worktree) store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+        // Git calls the rest of an unfinished checkout a change.
+        await did.maker.takeBack(!did.filled);
+        if (fresh || folder) store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
     }
     /** Copies that this server is working on right now. Between two steps nothing in Git shows that. */
     const making = new Set<string>();
@@ -199,7 +214,7 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
             if (!earlier && records.copies.some(c => c.path === copy.path))
                 throw new RepositoryError("folder-in-way","Another working copy is being made at " + copy.path + ". Choose another branch name.",{path:copy.path});
             if (!earlier) records.copies.push(copy);
-            return {copy:{...(earlier ?? copy)},repository,fresh:!earlier,did:{}};
+            return {copy:{...(earlier ?? copy)},repository,fresh:!earlier,did:{maker:folders.maker(repository.common)}};
         }));
     }
     const fetched = (repository: Repository) => guarded(repository,async () => {
@@ -325,8 +340,7 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         return member;
     }
 
-    /** What the user should see before a copy is removed. */
-    async function inspect(copy: Copy) {
+    async function examine(copy: Copy) {
         const planned = copy.state === "planned";
         const missing = !places.exists(copy.path);
         const link: GitLink = missing ? {kind:"none"} : git.link(copy.path);
@@ -339,7 +353,7 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         // Only a branch that goes with the copy can take commits along.
         const seen = await folders.look(copy.path,{links:readable ? link : undefined,...(copy.newBranch ? {branch:copy.branch} : {}),
             ...(copy.checkout ? {checkout:{project:copy.project,id:copy.checkout}} : {})});
-        const {status,newBranch} = seen;
+        const {status} = seen;
         // Git calls everything in an unfinished checkout a change, so its files are compared one by one.
         const foreign = planned && readable ? await git.foreign(copy.path,status?.head ?? copy.start) : undefined;
         const files = foreign && [...foreign.changed,...foreign.added];
@@ -349,10 +363,16 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
             changes:(files ? files.length : (copy.state === "removing" ? status?.edits : status?.changes) ?? 0) + seen.hidden.length,
             // The first commit of a copy that was never complete is not work of it.
             unpushed:planned && status?.head === copy.start ? 0 : seen.facts.unpushed};
+        return {...seen,facts,files};
+    }
+    /** What the user should see before a copy is removed. */
+    const inspect = async (copy: Copy) => report(copy,await examine(copy));
+    function report(copy: Copy, seen: Awaited<ReturnType<typeof examine>>) {
+        const {status,facts,files,newBranch} = seen;
         return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
-            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,contents:seen.contents,
-            submodules:seen.submodules,objections:objections(facts)};
+            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,contents:seen.contents,
+            submodules:seen.submodules,release:seen.release,objections:objections(facts)};
     }
     function ownCopy(project: string, id: string) {
         observe(project);
@@ -360,35 +380,35 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
-    async function clean(copy: Copy, head: string | undefined, contents: string | undefined) {
+    async function clean(copy: Copy, agreed: Agreed) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
         await guarded(repository,async () => {
+            // Waiting for the lock takes a while, and the user may have moved the folder meanwhile.
+            observe(copy.project);
             const current = copyOf(copy.id);
             if (!current) return;
-            const connected = current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout)) ? current.checkout : undefined;
-            // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
-            if (connected) await ports.beforeDisconnect?.(copy.project,connected);
-            const seen = await inspect(current);
-            if (seen.objections.length) throw new RepositoryError(seen.objections[0].code,seen.objections[0].message,seen);
-            const moved = !seen.missing && current.state !== "removing" && seen.head !== head;
-            // Ignored files are deleted with the folder, so the user must have seen the names of all of them.
-            const unseen = seen.ignoredCount > 0 && seen.contents !== contents;
-            if (moved || unseen) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
-            if (!seen.missing) {
+            const {path} = current;
+            const isConnected = projectOf(copy.project).checkouts.some(c => c.id === current.checkout);
+            const connected = isConnected ? current.checkout : undefined;
+            await folders.vacate(path,async () => {
+                // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
+                if (connected) await ports.beforeDisconnect?.(copy.project,connected);
+                const seen = await examine(current), {state,last} = current;
+                const {removal,refused} = folders.clear(repository.common,seen,agreed,
+                    {unfinished:state === "planned",...(state === "removing" ? {begun:{last}} : {})});
+                if (refused) throw new RepositoryError(refused.code,refused.message,report(current,seen));
                 // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
-                const {state} = current;
-                if (state !== "planned") patch(copy.id,{state:"removing",last:seen.newBranch ? seen.head : undefined});
-                // Git itself refuses changed and untracked files here. Submodules were checked one by one above.
-                try { await folders.remove(repository.common,copy.path,seen.submodules || state !== "ready"); }
-                catch (error) { if (places.exists(copy.path)) patch(copy.id,{state,last:undefined}); throw error; }
-            }
-            // Only if the check above did not count the branch as a place that keeps the commits.
-            const last = seen.head ?? current.last;
-            if (seen.newBranch && last) await git.deleteBranch(repository.common,copy.branch,last);
-            if (connected) projects.disconnect(copy.project,connected);
-            store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+                if (removal.folder && state !== "planned") patch(copy.id,{state:"removing",last:removal.branch?.at});
+                try { await folders.remove(removal); }
+                catch (error) {
+                    if (places.exists(path)) patch(copy.id,{state,last});
+                    throw error;
+                }
+                if (connected) projects.disconnect(copy.project,connected);
+                store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+            });
         });
         ports.changed(copy.project);
         return {removed:copy.path};
@@ -439,13 +459,13 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
         async resume(project: string, id: string) {
             const copy = ownCopy(project,id);
             const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-            await marked([id],() => guarded(repository,async () => { const work = {copy,repository,did:{}}; await build(work); await connect(work); }));
+            await marked([id],() => guarded(repository,async () => { const work = {copy,repository,did:{maker:folders.maker(repository.common)}}; await build(work); await connect(work); }));
             ports.changed(project);
             return {checkout:copyOf(id)!.checkout!};
         },
         clean({requestId,project,copy,head,contents}: {requestId: string; project: string; copy: string; head?: string; contents?: string}) {
             return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents]),
-                async () => clean(ownCopy(project,copy),head,contents),
+                async () => clean(ownCopy(project,copy),{head,contents}),
                 // The copy is recorded until its removal is complete.
                 async () => copyOf(copy) ? "not-done" : {result:{removed:""}});
         },
@@ -458,11 +478,8 @@ export function createRepositories(ports: Ports, folders: WorkingCopies) {
             const head = store.read().members[checkout]?.head;
             if (member.repository && (link.kind === "none" || (head && !await git.contains(folder,head)) || (member.copy && link.common !== member.repository.common)))
                 throw new RepositoryError("different-repository","This folder does not belong to the same repository. Disconnect the old one and connect this one instead.");
-            const same = (a?: FolderIdentity, b?: FolderIdentity) => !!a && JSON.stringify(a) === JSON.stringify(b);
-            const ours = member.copy && link.kind === "worktree" && (same(member.copy.identity,places.identity(folder)) || same(member.copy.registration,places.identity(link.directory)));
             projects.relink(project,checkout,folder);
-            // A folder that the user made stays theirs. The record of the lost copy can be removed on its own.
-            if (member.copy) patch(member.copy.id,ours ? {path:folder,identity:places.identity(folder)} : {checkout:undefined});
+            if (member.copy) patch(member.copy.id,followed(member.copy,folder,link));
             ports.changed(project);
             return {checkout};
         },

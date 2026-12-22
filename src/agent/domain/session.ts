@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Origin } from "../../terminal/domain/index.js";
 import type { Activity } from "./activity.js";
 import type { CreatePermission } from "./permission.js";
 
@@ -18,7 +19,9 @@ export interface Notice {
 }
 /** A helper that the CLI started inside its own process and announced itself. Never derived from output. */
 export interface Subagent { id: string; type: string; state: "running" | "ended" }
-export interface Session {
+/** How a session came about. `origin` is missing for those of an earlier version. */
+export interface Beginning { origin?: Origin; /** The session whose conversation was copied. */ forkOf?: string }
+export interface Session extends Beginning {
     id: string;
     /** Who created it. Kept after the parent ended. May be a shell, which this registry does not know. */
     parent?: string;
@@ -53,9 +56,10 @@ export interface Session {
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 
-/** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
+/** Reasons a request of an agent or the page was refused. The message tells an agent what to do.
+ *  `not-saved` is the exception: what the request takes back applies already. */
 export type AgentErrorCode = "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
-    | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown";
+    | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "not-saved" | "uncertain" | "place-unknown";
 export class AgentError extends CccError {
     declare readonly code: AgentErrorCode;
     constructor(code: AgentErrorCode, message: string) {

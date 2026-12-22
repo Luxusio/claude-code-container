@@ -40,7 +40,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - Output is kept up to 256 Ki characters per session. A reader that is behind gets `gap` and the exact `missing` range.
 - Every request names a project. A session of another project answers `not-found`.
 - Limits: 8 running and 16 listed sessions per project and kind, 64 running in total.
-- Stored: IDs, folders, sizes, PIDs, relations and hashes of agent keys. Not stored: environment, commands, input, output, messages, tasks, results, usable agent keys. Messages still queued when the server ends are lost and counted as `lost`.
+- Stored: IDs, folders, sizes, PIDs, relations and hashes of agent keys. Not stored: environment, commands, input, output, tasks, results, usable agent keys. The text of a message is stored until it is received, see [delegation](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk).
 - Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds, also if only the socket is gone. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.
 - An earlier CCC version that still serves a folder keeps its agents. Shells work there, agent sessions answer `older-server`.

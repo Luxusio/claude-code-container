@@ -16,7 +16,7 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 ~/.ccc/
 ├── config.json            # settings, including remote configs under "remote"
 ├── profiles/
-│   ├── default/           # the account used without --profile
+│   ├── default/           # the account used without CCC_PROFILE
 │   │   ├── claude/        # mounted at /home/ccc/.claude
 │   │   ├── claude.json    # mounted at /home/ccc/.claude.json
 │   │   └── codex/         # mounted at /home/ccc/.codex
@@ -25,6 +25,9 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 ├── run/                   # disposable: locks/, clipboard.port, clipboard.starting.v2,
 │                          # clipboard.<12hex>.port, clipboard.<12hex>.starting,
 │                          # clipboard-files/, bin/
+├── server/                # CCC Web, see doc/terminal/REQ__session-server.md
+├── repositories/          # repositories that CCC Web cloned
+├── remote-runtime/        # only on a host used by `ccc remote`: locks
 ├── devices/               # device lab state (unchanged)
 └── device-broker-private/ # host-only broker state (unchanged)
 ```
@@ -33,9 +36,9 @@ Paths inside the container do not change.
 
 ## Observable behaviors
 
-1. The account used without `--profile` is the profile `default`.
+1. The account used without `CCC_PROFILE` is the profile `default`.
    - `ccc profile list` shows it.
-   - `--profile default` is the same as passing no profile, so the container
+   - `CCC_PROFILE=default` is the same as passing no profile, so the container
      name and `claude --continue` history stay the same.
    - `ccc profile add default` and `ccc profile rm default` are refused.
 2. Every profile has its own `codex/`. A named profile that existed before this

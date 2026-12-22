@@ -20,9 +20,18 @@ await sandbox(async ({serve,root,runs}) => {
         await page.goto(server.url);
         const select = id => page.locator(`.tree [data-key="s:${id}"]`).click();
         const panel = page.locator(".msgs"), shows = what => until(async () => (await panel.innerText().catch(() => "")).includes(what),"panel shows " + what);
+        const open = async name => {
+            const button = page.locator(`[data-tool="${name}"]`);
+            if (!await button.isVisible()) await page.locator(".tools > button").last().click();
+            await button.click();
+        };
+        // Children, links and permissions are closed until somebody needs them.
+        const unfold = () => page.evaluate(() => { for (const part of document.querySelectorAll(".msgs details")) part.open = true; });
         await select(claude.id);
-        await page.locator('[data-tool="messages"]').click();
+        await open("messages");
         await shows("주고받은 메시지가 없습니다.");
+        assert.deepEqual([await panel.locator("details").count(),await panel.locator("details[open]").count()],[3,0]);
+        await unfold();
 
         await panel.getByLabel("연결할 세션").selectOption(codex.id);
         await panel.getByRole("button",{name:"연결",exact:true}).click();
@@ -34,6 +43,14 @@ await sandbox(async ({serve,root,runs}) => {
         await shows("도구가 받음");
         await claude.tool("send_agent_message",{id:codex.id,message:"검토를 부탁합니다.\n" + "긴_이름의_파일".repeat(20)});
         await shows("대기 중");
+        // The other session has news. Its tool and the button in front of it say so until the messages are seen.
+        const news = () => page.locator(".tools > .news").count();
+        await open("files");
+        await select(codex.id);
+        await until(async () => await news() === 1,"a mark for the new message");
+        await open("messages");
+        await until(async () => await news() === 0,"no mark for messages in view");
+        await select(claude.id);
         await panel.getByLabel("자식 세션이 할 일").fill("문서를 검토하세요");
         await panel.getByLabel("도구",{exact:true}).selectOption("codex");
         await panel.getByRole("button",{name:"자식 만들기"}).click();
@@ -71,11 +88,11 @@ await sandbox(async ({serve,root,runs}) => {
         await shot("messages-page");
         // Every other panel, so that all styles are loaded.
         const tools = await page.locator("[data-tool]").evaluateAll(list => list.map(b => b.dataset.tool));
-        for (const tool of tools.filter(t => t !== "messages")) if (await page.locator(`[data-tool="${tool}"]`).isVisible()) { await page.locator(`[data-tool="${tool}"]`).click(); await page.waitForTimeout(400); }
+        for (const tool of tools.filter(t => t !== "messages")) { await open(tool); await page.waitForTimeout(400); }
         await page.locator("#settings").click();
         await page.waitForTimeout(500);
         await select(claude.id);
-        if (!await panel.isVisible()) await page.locator('[data-tool="messages"]').click();
+        if (!await panel.isVisible()) await open("messages");
         await shows("완료");
         await page.mouse.move(700,500);
         const together = await measure();

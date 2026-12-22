@@ -22,7 +22,7 @@ sandbox(async t => {
     const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
     page.setDefaultTimeout(70000);
     await t.start(page,"app");
-    await page.locator('[data-tool="git"]').click();
+    await t.tool(page,"git");
     await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
 
     const inner = trap("inner"), gpg = trap("gpg");
@@ -64,15 +64,16 @@ sandbox(async t => {
     console.log("PASS a working copy with another one inside is not removed");
 
     at(made.path)("worktree","remove","--force",nested);
-    await page.locator('[data-tool="repositories"]').click();
-    const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await dialog.locator("button[type=submit]").waitFor(); return dialog.locator("p").first().textContent(); };
+    await t.tool(page,"repositories");
+    const agree = dialog.getByRole("button",{name:"정리",exact:true});
+    const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await agree.waitFor(); return dialog.textContent(); };
     assert.doesNotMatch(await clean(),/\.env/);
     put(join(made.path,".env"),"KEY");
-    await dialog.locator("button[type=submit]").click();
+    await agree.click();
     await repos.locator(".repos-status",{hasText:"확인한 뒤 내용이 바뀌었습니다"}).waitFor();
     assert.equal(readFileSync(join(made.path,".env"),"utf8"),"KEY");
     assert.match(await clean(),/무시하는 파일 \d+개 항목.*\.env/); await shot("ignored");
-    await dialog.locator("button[type=submit]").click();
+    await agree.click();
     await repos.locator(".repos-status",{hasText:"작업 사본을 정리했습니다"}).waitFor();
     assert(!existsSync(made.path));
     console.log("PASS an ignored file that appeared late is named before it is deleted");
@@ -83,18 +84,21 @@ sandbox(async t => {
     const start = sub("rev-parse","HEAD");
     sub("switch","-q","--detach"); sub("commit","-q","--allow-empty","-m","only here"); sub("tag","keep"); sub("checkout","-q",start);
     await repos.locator(".repos-folder",{hasText:"app--tagged"}).getByRole("button",{name:"정리"}).click();
-    await repos.locator(".repos-status",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag-repositories");
-    await page.locator('[data-tool="git"]').click();
+    await dialog.getByText(/태그나 서브모듈 기록에만 남은 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
+    await dialog.press("Escape"); await dialog.waitFor({state:"detached"});
+    assert(existsSync(second.path));
+    await t.tool(page,"git");
     await menu("app--tagged","제거");
-    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag");
+    await sheet.getByText(/^lib: keep \(/).waitFor(); await shot("tag");
     assert(await sheet.getByRole("button",{name:"제거",exact:true}).isDisabled());
     await sheet.getByRole("button",{name:"닫기"}).click();
     renameSync(second.path,second.path + "-moved");
     await menu("app--tagged",/제거|정리/);
-    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("missing");
+    await sheet.getByText(/^lib: keep \(/).waitFor(); await shot("missing");
+    assert(await sheet.getByRole("button",{name:/제거|정리/}).isDisabled());
     await sheet.getByRole("button",{name:"닫기"}).click();
     assert(existsSync(join(root,".git/worktrees/app--tagged/modules/lib")));
-    console.log("PASS a commit that only a tag in a submodule holds is kept in both panels, also when the folder is gone");
+    console.log("PASS a commit that only a tag in a submodule holds is named in both panels before it is lost, also when the folder is gone");
 
     const late = trap("late");
     put(join(root,".gitattributes"),"*.md filter=late\n"); git("add",".gitattributes"); git("commit","-qm","attributes");

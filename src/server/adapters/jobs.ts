@@ -1,7 +1,7 @@
 import { finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
-import { callAboutListed, listSessions, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, listSessions, startTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
@@ -84,7 +84,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
             /** Gets the process, or nothing but the reason if none was started. Called later if that is unknown at first. */
             opened?: (pid?: number, error?: Error) => void) {
-            const started = prepare().then(request => owner.call("start",{...request,project,client,id},true)).then(({pid}) => pid,async error => {
+            const started = prepare().then(request => startTerminal(owner,{...request,project,client,id})).then(({pid}) => pid,async error => {
                 if (!mayHaveHappened(error)) throw error;
                 // The process may exist all the same. Then it is followed and can be stopped like any other.
                 let found: number | undefined;

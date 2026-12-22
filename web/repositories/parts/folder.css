@@ -1,0 +1,3 @@
+.folder-place{min-width:0}
+.folder-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-width:0}.folder-head strong{min-width:0;font-weight:600;overflow-wrap:anywhere}
+.folder-path{color:var(--muted);font:var(--size-small)/1.5 var(--mono);overflow-wrap:anywhere}
