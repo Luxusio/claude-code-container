@@ -113,6 +113,7 @@ function arranged() {
     const item = {id:"default",revision:1,doc:{schemaVersion:1 as const,id:"default",root:layout(.5)}}, asked: string[] = [], said: string[] = [];
     let screen = toDock(item.doc.root,titles,1000,800)!, listing = 0, down = false, refusal: RequestError | undefined, notify: (events: object[], gap: boolean) => void = () => {};
     const app = {
+        async change({run}: any) { return {value:await run((action: string, p: any) => this.request(action,p)),told:false}; },
         async request(action: string, p: any) {
             if (action === "dashboardList") { if (listing) await new Promise(next => setTimeout(next,listing)); if (down) throw new RequestError("offline","x",undefined,{kind:"outside"}); return {items:[structuredClone(item)],selected:"default"}; }
             if (refusal) throw refusal;
