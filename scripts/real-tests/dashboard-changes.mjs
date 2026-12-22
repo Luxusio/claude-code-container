@@ -92,6 +92,21 @@ await sandbox(async t => {
         await t.until(async () => (await at(page)).join() === "0,0","the start of the other drawing");
     });
 
+    await check("the relations go on with all projects when theirs is gone",async ({page,l,fakes,open}) => {
+        const own = projects.find(p => p.name === "app").id, session = (id, project) => ({id,project,title:id,runtime:"claude",state:"running",completed:false,external:false});
+        const all = [session("s-own",own),session("s-other",other)];
+        fakes.set("dashboardQuery",({query,project}) => query === "graph" ? {checkouts:[],edges:[],sessions:all.filter(s => !project || s.project === project)} : undefined);
+        const shows = async () => [await l(".graph-bar select").inputValue(),await l(".graph-bar [role=status]").textContent(),await l(".graph-canvas .node").count()];
+        await open("graph");
+        await l(".graph-bar select").selectOption(other);
+        await t.until(async () => (await shows()).join() === [other,"세션 1개",1].join(),"the drawing of one project");
+        await server.api("projectArchive",{project:other,archived:true});
+        try {
+            await t.until(async () => (await shows())[0] === "","the choice of all projects");
+            assert.deepEqual(await shows(),["","세션 2개",2]);
+        } finally { await server.api("projectArchive",{project:other,archived:false}); }
+    });
+
     await check("the relations in a widget stay where the user scrolled",async ({page,l,fakes,open}) => {
         fakes.set("dashboardQuery",drawn);
         await open("dashboard");
@@ -110,44 +125,49 @@ await sandbox(async t => {
         await open("graph");
         await l(".graph-canvas .node").first().waitFor();
         fakes.set("dashboardQuery",failing(() => outside));
-        const toast = l(".ui-toast");
-        await toast.waitFor({timeout:9000});
+        const told = l(".graph .ui-notice");
+        await told.waitFor({timeout:9000});
         assert(await l(".graph-canvas .node").count() > 0,"a failed refresh keeps the drawing");
-        await toast.getByRole("button",{name:"메시지 닫기"}).click();
         await again("dashboardQuery");
-        assert.equal(await toast.count(),0,"a failure that lasts is told once");
+        assert.equal(await told.count(),1,"a failure that lasts is told once");
+        assert.equal(await l(".ui-toast").count(),0);
+        // It goes by itself with the next reading that works.
+        fakes.set("dashboardQuery",drawn);
+        await told.waitFor({state:"detached",timeout:9000});
+        fakes.set("dashboardQuery",failing(() => outside));
         await l(".graph-bar select").selectOption(other);
-        await l(".graph-canvas .ui-notice").waitFor();
+        await told.waitFor();
         assert.equal(await l(".graph-canvas .node").count(),0);
         fakes.set("dashboardQuery",drawn);
-        await l(".graph-canvas").getByRole("button",{name:"다시 시도"}).click();
+        await l(".graph").getByRole("button",{name:"다시 시도"}).click();
         await l(".graph-canvas .node").first().waitFor();
+        assert.equal(await told.count(),0);
     });
 
-    await check("trying again tells a second failure",async ({l,fakes,open}) => {
+    await check("trying again reads at once, and a second failure stays",async ({l,fakes,open,again}) => {
         fakes.set("dashboardQuery",drawn);
         await open("graph");
         await l(".graph-canvas .node").first().waitFor();
         fakes.set("dashboardQuery",failing(() => outside));
-        const retry = l(".ui-toast").getByRole("button",{name:"다시 시도"});
+        const retry = l(".graph").getByRole("button",{name:"다시 시도"});
         await retry.waitFor({timeout:9000});
-        const first = await retry.elementHandle();
+        const next = again("dashboardQuery");
         await retry.click();
-        await t.until(async () => !await first.evaluate(e => e.isConnected),"the first message closes");
-        await retry.waitFor({timeout:3000});
+        await next;
+        assert.equal(await retry.count(),1);
     });
 
     await check("a filter does not turn a failed reading into no sessions",async ({page,l,fakes,open}) => {
         fakes.set("dashboardQuery",failing(() => outside));
         await open("graph");
-        await l(".graph-canvas .ui-notice").waitFor();
+        await l(".graph .ui-notice").waitFor();
         await l(".graph-bar").getByRole("button",{name:"통신"}).click();
         await l(".graph-bar input[type=search]").fill("x");
         assert.equal(await page.getByText("아직 세션이 없습니다").count(),0);
-        assert.equal(await l(".graph-canvas .ui-notice").count(),1);
+        assert.equal(await l(".graph .ui-notice").count(),1);
     });
 
-    for (const [name,id,scope] of [["relations","graph",".graph-canvas"],["widget","dashboard",'.dash-widget[data-id="relations"]']]) {
+    for (const [name,id,scope] of [["relations","graph",".graph"],["widget","dashboard",'.dash-widget[data-id="relations"]']]) {
         await check("a lasting failure keeps the focus in the " + name,async ({page,l,fakes,open,again}) => {
             fakes.set("dashboardQuery",failing(() => outside));
             await open(id);

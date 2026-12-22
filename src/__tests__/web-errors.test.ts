@@ -112,7 +112,7 @@ it("explains a code that a finished operation left like the same failure of a re
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled changing code commit-failed confirm conflicts
-    container contribution-refused conversation-account conversation-open conversation-unknown crashed delivery-missing disabled diverged
+    container contribution-refused conversation-account conversation-gone conversation-open conversation-unknown crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
     held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
     manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository

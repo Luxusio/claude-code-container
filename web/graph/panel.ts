@@ -2,25 +2,25 @@ import "./panel.css";
 import type { EdgeKind, Graph } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
-import { showReadingFailure } from "../dashboard/failure";
+import { createReading } from "../app/reading";
 import { withoutTerminal } from "../sessions/parts/state";
-import { button, dot, empty, h, iconButton, input, loading, row, select, setButton, setOptions, toggle, type Child } from "../ui";
+import { button, dot, empty, h, iconButton, input, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 
 const relations: [EdgeKind, string][] = [["created","생성"],["talks","통신"],["uses","작업 사본"]];
 const everyProject = {value:"",label:"모든 프로젝트"};
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false, timer = 0, abort: AbortController | undefined, last = "", selected = "", zoom = 1, showEnded = false, told = false;
-    /** The project whose relations were read last, "" for all. Undefined while there is nothing to draw. */
-    let shownFor: string | undefined;
+    let selected = "", zoom = 1, showEnded = false;
+    /** The chosen project, "" for all. The first list decides whether the one the user comes from is there. */
+    let chosen = first.project ?? "", asked = first.project;
     let graph: Graph = {sessions:[],checkouts:[],edges:[]};
     let projects: Map<string,string> | undefined, drawn: ReturnType<typeof drawGraph> | undefined;
     const kinds = new Set<EdgeKind>(["created","talks"]);
-    const canvas = h("div",{class:"graph-canvas"},loading());
+    const canvas = h("div",{class:"graph-canvas"}), problem = h("div");
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
     const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => draw()});
-    const project = select([everyProject],{label:"프로젝트",onchange:() => void read(true)});
+    const project = select([everyProject],{label:"프로젝트",onchange:turnTo});
     const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; draw(); }});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const filters = relations.map(([kind,label]) => {
@@ -36,7 +36,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const zooms = h("div",{class:"graph-zoom"},iconButton("minus","축소",() => scale(zoom / 1.25)),iconButton("plus","확대",() => scale(zoom * 1.25)),
         iconButton("fit","너비에 맞추기",fit));
     root.replaceChildren(h("div",{class:"graph"},
-        h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),
+        h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),problem,
         h("div",{class:"graph-body"},canvas,side)));
 
     function size({svg,drawing}: ReturnType<typeof drawGraph>) {
@@ -70,8 +70,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return empty("실행 중인 세션이 없습니다.",{action:{label:"끝난 세션 표시",run() { ended.querySelector("input")!.click(); }}});
     }
     function draw() {
-        // Until something was read, the loading state or the failure stays.
-        if (shownFor === undefined) return;
+        if (!relationsOf.value()) return;
         const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
         const {scrollLeft,scrollTop} = canvas;
         drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map()});
@@ -164,64 +163,43 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         scale(zoom * Math.exp(-event.deltaY / 200),event.clientX - r.left,event.clientY - r.top);
     },{passive:false});
 
-    /** Nothing on the screen may belong to another project than the chosen one. */
-    function clear() {
-        shownFor = drawn = undefined;
-        last = selected = count.textContent = "";
-        side.hidden = true;
-    }
-    /** `asked` by the user, who then hears about a failure again. */
-    async function read(asked = false) {
-        clearTimeout(timer);
-        abort?.abort();
-        if (!visible) return;
-        if (asked) told = false;
-        const mine = abort = new AbortController();
-        try {
-            const {projects:list} = await app.request<{projects: {id: string; name: string}[]}>("projectList",{},mine.signal);
-            const names = new Map(list.map(p => [p.id,p.name]));
-            if (!projects || JSON.stringify([...names]) !== JSON.stringify([...projects])) {
-                // The first list decides about the project the user comes from.
-                const wanted = projects ? project.value : scope.project;
-                projects = names;
-                setOptions(project,[everyProject,...list.map(p => ({value:p.id,label:p.name}))],wanted);
-                last = "";
-            }
-            const next = await app.request<Graph>("dashboardQuery",{query:"graph",...(project.value ? {project:project.value} : {})},mine.signal);
-            if (mine.signal.aborted) return;
-            told = false;
-            const now = JSON.stringify(next);
-            if (shownFor !== project.value) {
-                shownFor = project.value;
-                last = "";
-                canvas.scrollTo(0,0);
-            }
-            if (now !== last) { last = now; graph = next; draw(); }
-        } catch (error) {
-            if (mine.signal.aborted) return;
-            const again = () => read(true);
-            if (shownFor !== project.value) {
-                clear();
-                showReadingFailure(canvas,app,error,again);
-            } else if (!told) {
-                // It is read again all the time. Told once is enough.
-                told = true;
-                app.failed(error,{again});
-            }
-        }
+    const reading = createReading(app), relationsOf = reading.reader({of:() => chosen,place:problem,events:["session.*","project.*","agent.*"],
         // Links between agents and their helpers change without an event.
-        if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),5000);
-    }
-    const unwatch = app.onEvents(["session.*","project.*","agent.*"],() => { if (visible) void read(); });
-    return {
-        setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else { abort?.abort(); clearTimeout(timer); } },
-        setScope(next) {
-            const moved = next.project && next.project !== scope.project && projects?.has(next.project);
-            scope = next;
-            if (!moved) return;
-            project.value = next.project!;
-            if (visible) void read(true);
+        every:5000,
+        async read(wanted,signal) {
+            const {projects} = await app.request<{projects: {id: string; name: string}[]}>("projectList",{},signal);
+            const from = projects.some(p => p.id === wanted) ? wanted : "";
+            return {projects,from,graph:await app.request<Graph>("dashboardQuery",{query:"graph",...(from ? {project:from} : {})},signal)};
         },
-        dispose() { visible = false; abort?.abort(); clearTimeout(timer); unwatch(); root.replaceChildren(); },
-    };
+        draw(now) {
+            if (!now) {
+                // Another project is another drawing. It starts at its beginning.
+                drawn = undefined;
+                selected = count.textContent = "";
+                side.hidden = true;
+                canvas.replaceChildren();
+                return;
+            }
+            const names = new Map(now.projects.map(p => [p.id,p.name]));
+            if (!projects || JSON.stringify([...names]) !== JSON.stringify([...projects]) || now.from !== project.value)
+                setOptions(project,[everyProject,...now.projects.map(p => ({value:p.id,label:p.name}))],now.from);
+            projects = names;
+            chosen = now.from;
+            graph = now.graph;
+            draw();
+        }});
+    function turnTo(next: string) {
+        chosen = next;
+        reading.moved();
+    }
+    return reading.panel({
+        setScope({project:next}) {
+            if (!next || next === asked) return;
+            asked = next;
+            if (projects && !projects.has(next)) return;
+            project.value = next;
+            turnTo(next);
+        },
+        dispose() { root.replaceChildren(); },
+    });
 };
