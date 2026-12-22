@@ -84,6 +84,11 @@ try {
         {id:randomUUID(),name:"BOTH",match:["BOTH"],project:project.id,repositories:[{repository:known.app,mode:"fork",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]},{repository:known.lib,mode:"fork",bases:[{branch:"release/1"}]}]}]};
     await server.api("integrationMappingSave",{mapping,revision:0});
     const records = async () => Object.fromEntries((await server.api("integrationState")).records.map(r => [r.key,r]));
+    /** The page gets an answer after a while also if the start goes on. Asking again returns the record of the same start. */
+    const start = key => until(async () => {
+        const answer = await server.api("integrationIssueStart",{connection,key});
+        return answer.id && answer;
+    },"record of " + key,90000);
     const claudes = async () => (await server.api("sessionList",{project:project.id})).sessions.filter(s => s.refs.runtime === "claude" && s.state !== "exited");
 
     // CCC opened these sessions. The page takes the input right before it controls one.
@@ -91,7 +96,7 @@ try {
 
     tracker.issues = [1,2,3,4,5].map(n => issue(n));
     await server.api("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
-    const manual = await server.api("integrationIssueStart",{connection,key:"AB-1"});
+    const manual = await start("AB-1");
     const seen = await until(async () => { const r = await records(); return r["AB-5"] && [1,2,3].every(n => r["AB-" + n]?.state === "started") && r; },"first round");
     assert.deepEqual([1,2,3,4,5].map(n => seen["AB-" + n].state),["started","started","started","waiting","waiting"]);
     assert.equal(seen["AB-4"].reason,"limit");
@@ -115,7 +120,7 @@ try {
     tracker.issues.push(issue(6,{versions:["Unknown 1"]}),issue(7,{versions:[]}),issue(8,{cycle:null}));
     await server.api("integrationIssueCancel",{id:next["AB-5"].id});
     for (const n of [6,7,8]) {
-        const waiting = await server.api("integrationIssueStart",{connection,key:"AB-" + n});
+        const waiting = await start("AB-" + n);
         assert.deepEqual([waiting.state,waiting.reason],["waiting","mapping"]);
         await server.api("integrationIssueCancel",{id:waiting.id});
     }
@@ -133,7 +138,7 @@ try {
         assert(!left || ["starting","started"].includes(left.state),signal + " after " + pause + " ms left " + JSON.stringify(left));
         await serve();
         await until(async () => (await records())["AB-" + n]?.state !== "starting","recovery of AB-" + n);
-        const {session} = await server.api("integrationIssueStart",{connection,key:"AB-" + n});
+        const {session} = await start("AB-" + n);
         const r = (await records())["AB-" + n];
         assert.deepEqual([r.state,r.session],["started",session]);
         const open = await claudes(), known = new Set(Object.values(await records()).map(x => x.session));
@@ -143,7 +148,7 @@ try {
     pass("a start that the server's death or a normal stop interrupted continues without a second session");
 
     tracker.issues.push(issue(31,{versions:["BOTH"]}));
-    const both = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    const both = await start("AB-31");
     const copies = async () => (await server.api("repositoryList",{project:project.id})).folders.filter(f => both.checkouts.some(c => c.checkout === f.checkout));
     assert.deepEqual((await copies()).map(f => [f.path.slice(home.length),f.branch,f.sessions]).sort(),[["/app--feature-AB-31","feature/AB-31",1],["/lib--feature-AB-31","feature/AB-31",1]]);
     assert.deepEqual([git(join(home,"app--feature-AB-31"),"log","-1","--format=%s"),git(join(home,"lib--feature-AB-31"),"log","-1","--format=%s")],["develop","release/1"]);
@@ -152,19 +157,19 @@ try {
     await close(both.session);
     await until(async () => (await records())["AB-31"].main === "ended","end of AB-31");
     for (const f of await copies()) await server.api("repositoryClean",{project:project.id,copy:f.copy,head:f.head,requestId:randomUUID()});
-    const again = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    const again = await start("AB-31");
     assert.equal(again.state,"started",again.text);
     await close(again.session);
     tracker.issues.find(i => i.key === "AB-31").cycle = "비정기";
     await until(async () => (await records())["AB-31"].main === "ended","second end of AB-31");
-    const asked = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    const asked = await start("AB-31");
     assert.deepEqual([asked.state,asked.reason],["waiting","copy"]);
     await server.api("integrationIssueCancel",{id:asked.id});
     pass("one session works in both repositories, starts again after its copies were removed, and asks when the base changed");
 
     // Jira accepts connections but never answers. The page must not wait for it.
     await server.api("integrationLimitSave",{limit:1});
-    for (const n of [41,42,43,44]) { tracker.issues.push(issue(n)); await server.api("integrationIssueStart",{connection,key:"AB-" + n}); }
+    for (const n of [41,42,43,44]) { tracker.issues.push(issue(n)); await start("AB-" + n); }
     const queued = Object.values(await records()).filter(r => r.main === "running");
     for (const r of queued) await close(r.session);
     await server.end("SIGTERM");
@@ -432,12 +437,13 @@ async function page({connection,project,close}) {
         await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하세요.").waitFor();
         await item("AB-61").getByText("준비 대기").waitFor();
         await shot("history-full");
-        assert.equal((await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length,1);
+        const full = async () => (await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length;
+        assert.equal(await full(),1);
         await close((await list())[0].id);
         await item("AB-61").getByRole("button",{name:"다시 확인"}).click();
         await session();
         assert.equal((await server.api("integrationState")).records.find(r => r.key === "AB-61").state,"started");
-        assert.equal((await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length,0);
+        assert.equal(await full(),0);
 
         // The repository panel names the entry that uses the connection.
         await item("AB-61").getByRole("button",{name:"세션 열기"}).click();

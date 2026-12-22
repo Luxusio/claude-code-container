@@ -7,7 +7,7 @@
 //   stand-in  the Codex CLI in the containers, its logins, the CLI that renews them, the sign-in service and the usage service
 // The user's side is done in the page. The API is asked only where a clause says so. Docker, the log of the stand-in CLI and the
 // sign-in service are read directly, only to compare. The clipboard programs are stand-ins too, so the user's clipboard stays out.
-// A running session looks at its login only once a minute, and eight containers and sessions start, so this takes three and a half minutes.
+// A running session looks at its login only once a minute, and eight containers and sessions start, so this takes four to five minutes.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -164,7 +164,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         async function start(profile, alias) {
             const before = await keys();
             await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
-            for (const [name,value] of [["runtime","codex"],["environment","docker"],["profile",profile]]) await dialog.locator(`select[name=${name}]`).selectOption(value);
+            for (const [name,value] of [["runtime","codex"],["environment","docker"]]) await dialog.locator(`select[name=${name}]`).selectOption(value);
+            await t.advanced(page);
+            await dialog.locator("select[name=profile]").selectOption(profile);
             await dialog.locator("select[name=account] option",{hasText:alias}).waitFor({state:"attached"});
             await dialog.locator("select[name=account]").selectOption({label:alias});
             await dialog.getByText("컨테이너가 실행 중입니다.").waitFor();
@@ -221,8 +223,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         let one, two, three, first = {};
         const accounts = () => l(".acct"), card = name => accounts().locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
         const running = await clause("Three sessions run at the same time: two in one profile with different accounts, one in another profile","stand-in",async () => {
-            // This login runs out soon after the sessions started. CCC renews four minutes before the end.
-            logins.codex("personal","private",Date.now() + 240_000 + 55_000);
+            // This login runs out after the sessions started. CCC renews four minutes before the end. On a busy computer the three
+            // accounts and sessions below need more than a minute, and nothing may be renewed before they run.
+            logins.codex("personal","private",Date.now() + 240_000 + 130_000);
             await settings("accounts");
             async function connect(profile, source, alias) {
                 await card(profile).getByRole("button",{name:"계정 연결"}).click();
@@ -283,10 +286,14 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         // Two Claude accounts: known to be missing ----------------------------------------------------------------------
         await clause("Two Claude accounts that are both stored in CCC profiles can be used in one profile","stand-in",async () => {
             await settings("accounts");
-            const options = await card("work").getByLabel("work에 연결할 로그인").locator("option").evaluateAll(all => all.map(o => o.value));
-            assert(options.includes("claude:work"),"the login of the profile itself is offered");
-            const reason = await card("work").locator("small",{hasText:"여기에 연결할 수 없음"}).textContent().catch(() => "no reason is shown");
+            await card("work").getByRole("button",{name:"계정 연결"}).click();
+            const all = await dialog.getByLabel("연결할 로그인").locator("option")
+                .evaluateAll(list => list.map(o => ({value:o.value,text:o.textContent,disabled:o.disabled})));
             await picture("two-claude-accounts");
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            const options = all.filter(o => !o.disabled).map(o => o.value), reason = all.find(o => o.value === "claude:personal")?.text ?? "it is not listed";
+            assert(options.includes("claude:work"),"the login of the profile itself is offered: " + JSON.stringify(all));
             // The page has no button for it, so the refusal of the server is asked through the API.
             const answer = await post("accountPreview",{change:{kind:"connect",profile:"work",runtime:"claude",source:"personal",alias:"Claude 개인"}});
             assert(options.includes("claude:personal") && answer.stamp,"known unmet part. The page says: \"" + reason + "\" The server refuses with " + answer.code);
@@ -295,9 +302,15 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
 
         // Messages under the hands of the user --------------------------------------------------------------------------
         const messages = () => l(".msgs");
-        async function open(id) { await show(id); if (!await messages().isVisible()) await l('[data-tool="messages"]').click(); await messages().locator("h3").first().waitFor(); }
+        async function open(id) {
+            await show(id);
+            if (!await messages().isVisible()) await t.tool(page,"messages");
+            await messages().getByLabel("보낼 메시지").waitFor();
+        }
         async function link(id, other) {
             await open(id);
+            const part = messages().locator("details").filter({has:page.getByLabel("연결할 세션")});
+            if (!await part.evaluate(e => e.open)) await part.locator("summary").click();
             await messages().getByLabel("연결할 세션").locator(`option[value="${other}"]`).waitFor({state:"attached"});
             await messages().getByLabel("연결할 세션").selectOption(other);
             await messages().getByRole("button",{name:"연결",exact:true}).click();
@@ -330,7 +343,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
                 assert.equal(raw(id),typed.get(id));
             }
             assert(contextOf(one).includes("먼저 테스트를 고치세요") && ![two,three].some(id => contextOf(id).includes("먼저 테스트를 고치세요")));
-            await open(three); await messages().locator(".msgs-received").first().waitFor(); await picture("received-messages");
+            await open(three); await messages().locator(".msgs-item .ui-badge").getByText(/^(도구가 받음|처리함)$/).first().waitFor(); await picture("received-messages");
             return "32 messages of the sessions and one of the user, each once, in order. Every terminal got exactly the keys of the user, also with an open Korean syllable";
         },running);
 
@@ -338,7 +351,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const renewed = await clause("A login that runs out under two sessions is renewed exactly once, and both get it while they run, with the same account","stand-in",async () => {
             const old = first[two].token; assert.equal(first[three].token,old);
             const current = container => inside(container,"sh","-c","cat /dev/shm/ccc-login-*/credential").replaceAll("}{","}\n{").split("\n").filter(Boolean).map(claimsOf).filter(c => c.account === "private").map(c => c.token);
-            await until(() => ["work","personal"].every(p => { const tokens = current(containers[p]); return tokens.length === 1 && tokens[0] !== old; }),"both sessions get the new login",100000);
+            await until(() => ["work","personal"].every(p => { const tokens = current(containers[p]); return tokens.length === 1 && tokens[0] !== old; }),"both sessions get the new login",200000);
             const calls = renewals("private"); assert.deepEqual(calls.map(c => c.accepted),[true]);
             const [a,b,c] = [await say(two,"아직 되나"),await say(three,"아직 되나"),await say(one,"아직 되나")];
             assert.deepEqual([a.account,b.account,c.account],["private","private","company"]); assert.equal(a.token,b.token); assert.notEqual(a.token,old); assert.equal(c.token,first[one].token);
@@ -397,7 +410,13 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             const hello = "hello-" + helper; await ready(helper); await until(() => log(helper).some(e => e.kind === "hello"),"first message of the child",20000);
             assert.equal(raw(again),typed.get(again)); const n = done(again); await letters(again,"쓴 글"); await enter(again);
             const line = await finished(again,n); assert.equal(line.text,"이건 내가 쓴 글"); assert(line.context.includes(hello) && line.context.includes("시작했습니다"));
-            const levels = await Promise.all([again,helper].map(id => l(`.tree [data-key="s:${id}"]`).getAttribute("aria-level"))); assert.equal(Number(levels[1]),Number(levels[0]) + 1,"the tree shows it below its parent");
+            // The page lists it in its parent. From there the user puts it on the left, where the next steps open it.
+            const work = l(center + " .work-toggle"), task = l(center + ` .work-card[data-session="${helper}"]`);
+            await work.waitFor();
+            if (await work.getAttribute("aria-expanded") !== "true") await work.click();
+            await task.waitFor();
+            await task.getByText("왼쪽에 표시",{exact:true}).click();
+            await l(`.tree [data-key="s:${helper}"]`).waitFor();
             assert.equal(log(helper).find(e => e.kind === "prompt").text,"Delegated task:\n재고 테스트를 고치고 통과하면 보고하세요");
             await usage(helper,"Codex · 회사"); await show(again); await picture("child");
             return "the child runs in the same container and profile, with the account " + log(helper).find(e => e.kind === "start").account;
@@ -424,9 +443,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             await until(() => log(three).filter(e => e.kind === "sent").length === 2,"messages of the other session",15000);
             assert.equal(raw(helper),typed.get(helper)); await last();
             await l('[data-key="v:inbox"]').click();
-            const question = l(".dash-card").filter({hasText:"테스트가 통과했습니다. 부모 세션은 끝났습니다. 병합할까요?"}); await question.waitFor(); assert.equal(await question.count(),1); await picture("inbox-question");
+            const question = l(".inbox-card").filter({hasText:"테스트가 통과했습니다. 부모 세션은 끝났습니다. 병합할까요?"}); await question.waitFor(); assert.equal(await question.count(),1); await picture("inbox-question");
             // Once it is answered the card no longer shows the question.
-            const asked = l(`.dash-card[data-id="${await question.getAttribute("data-id")}"]`);
+            const asked = l(`.inbox-card[data-id="${await question.getAttribute("data-id")}"]`);
             await l("select[aria-label='표시할 알림']").selectOption("all"); await question.locator("textarea").fill("네, 병합하세요"); await question.getByRole("button",{name:"답변 보내기"}).click();
             await asked.getByText("답변을 전달하는 중입니다.").waitFor();
             await show(helper); const n = done(helper); await letters(helper,"과도 보여줘"); await enter(helper);
@@ -443,7 +462,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             const wrong = [], tree = await l(".tree").innerText();
             if (tree.includes("외부 터미널")) wrong.push("the parent, a session of this page that the user ended with 종료, is now listed as \"Codex · 외부 터미널\"");
             await l('[data-key="v:inbox"]').click(); await l("select[aria-label='표시할 알림']").selectOption("all");
-            const alarms = await l(".dash-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 종료됨"));
+            const alarms = await l(".inbox-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 종료됨"));
             await picture("inbox-all");
             if (errors.length) wrong.push("the sessions that the user agreed to end with the container are reported as failures: " + errors.join(", "));
             assert(!wrong.length,wrong.join("; "));

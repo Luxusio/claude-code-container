@@ -240,7 +240,7 @@ it("lets an event fill in arguments only after the whole name of a command", () 
 
 it("knows what every refusal of a start means", () => {
     const starts: TerminalErrorCode[] = ["limit","history-full","busy","closing",
-        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","undelivered"];
+        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","terminals-exhausted","undelivered"];
     expect(starts.filter(code => !refusal(code))).toEqual([]);
     expect(["busy","owner-not-started","undelivered","older-server","unsupported","limit"].map(code => refusal(code)!.means))
         .toEqual(["again","again","again","user","final","event"]);

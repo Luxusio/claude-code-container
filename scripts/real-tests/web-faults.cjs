@@ -16,8 +16,10 @@ async function stranger(origin) {
             : req.method === "GET" ? ["text/html","<title>STRANGER</title>"] : ["application/json",'{"sealed":"' + "A".repeat(200) + '"}'];
         res.writeHead(200,{"Content-Type":type,"Cache-Control":"no-store"}).end(body);
     });
-    server.on("connection",s => { sockets.add(s); s.on("close",() => sockets.delete(s)); });
+    server.on("connection",s => { s.unref(); sockets.add(s); s.on("close",() => sockets.delete(s)); });
     await new Promise((done,failed) => { server.once("error",failed); server.listen(new URL(origin).port,"127.0.0.1",done); });
+    // A failed check must end although nobody calls `end`.
+    server.unref();
     return {seen,end:() => new Promise(done => { server.close(done); for (const s of sockets) s.destroy(); })};
 }
 

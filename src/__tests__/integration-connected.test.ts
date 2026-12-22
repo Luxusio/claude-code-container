@@ -159,6 +159,11 @@ async function map(w: World, more: object = {}, revision = 0, base = "develop") 
     await w.call("integrationMappingSave",{revision,mapping:{solutionField:"product",cycleField:"cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}} {{issue.url}}",...more,
         solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project:w.project,repositories:[{repository:id,mode:"fork",bases:[{cycle:"정기",branch:base}]}]}]}});
 }
+/** The page gets an answer after a while also if the start goes on. Asking again returns the record of the same start. */
+const startIssue = (w: World, input: {connection: string; key: string}) => until(async () => {
+    const answer = await w.call("integrationIssueStart",input);
+    return answer.id && answer;
+},"record of the started issue");
 const record = async (w: World, n: number) => (await w.call("integrationState")).records.find((r: any) => r.key === "team/app#" + n);
 
 it("connects a service of an extension like a built-in one, with its own settings", async () => {
@@ -184,7 +189,7 @@ it("connects a service of an extension like a built-in one, with its own setting
     const found = await w.call("integrationIssues",{connection,query:""});
     // An unusable key is left out. It could be read as an option.
     expect(found.issues.map((i: any) => [i.key,i.url,i.decision.state])).toEqual([["team/app#1","https://forge.example/i/1%20x","ready"],["team/app#2","https://forge.example/i/2%20x","ready"],["team/app#3","https://forge.example/i/3%20x","waiting"]]);
-    const started = await w.call("integrationIssueStart",{connection,key:"team/app#1"});
+    const started = await startIssue(w,{connection,key:"team/app#1"});
     expect(started).toMatchObject({state:"started",checkouts:[{branch:"feature/team/app-1",base:"develop"}]});
     expect(w.starts[0].prompt).toEqual({text:"/talos:develop team/app#1 https://forge.example/i/1%20x",mode:"terminal"});
     await expect(w.call("integrationIssueStart",{connection,key:"--help"})).rejects.toMatchObject({code:"invalid"});
@@ -565,7 +570,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     await install(w);
     const connection = await connect(w);
     await map(w,{},0,"nosuch");
-    expect(await w.call("integrationIssueStart",{connection,key:"team/app#1"})).toMatchObject({state:"waiting",reason:"mapping"});
+    expect(await startIssue(w,{connection,key:"team/app#1"})).toMatchObject({state:"waiting",reason:"mapping"});
     const notices = async (state = "open") => (await w.call("inboxList")).notices.filter((n: any) => n.feature === "integration" && n.state === state);
     const [notice] = await notices();
     expect(notice).toMatchObject({kind:"question",title:"team/app#1 시작 대기",text:expect.stringContaining("nosuch")});
@@ -578,7 +583,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     w.refusal.code = "runtime-missing";
     await map(w,{},1);
     await until(async () => (await record(w,1)).reason === "environment","new mapping");
-    expect(await w.call("integrationIssueStart",{connection,key:"team/app#2"})).toMatchObject({reason:"environment"});
+    expect(await startIssue(w,{connection,key:"team/app#2"})).toMatchObject({reason:"environment"});
     expect(await notices()).toHaveLength(1);
     delete w.refusal.code;
     await w.call("integrationLimitSave",{limit:4});
@@ -592,7 +597,7 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
     change(s => { s.issues.push(issue(5)); });
     await map(w,{environment:"docker",runtime:"codex",profile:"company"},2);
-    const asked = await w.call("integrationIssueStart",{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
+    const asked = await startIssue(w,{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
     expect(room.available).toBe(false);
     expect(asked).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
 });
@@ -796,7 +801,7 @@ it("starts an issue again from its record after the connection was replaced, and
     w.end(kept.session);
     const {connection:now,key} = (await w.call("integrationState")).records.find((r: any) => r.id === kept.id);
     expect(now).toBe(again);
-    expect(await w.call("integrationIssueStart",{connection:now,key})).toMatchObject({state:"started"});
+    expect(await startIssue(w,{connection:now,key})).toMatchObject({state:"started"});
     expect(w.starts).toHaveLength(2);
 });
 /** A second folder whose remote belongs to no connection. */
@@ -899,7 +904,7 @@ it("offers a connected extension only with its connection, names its issues in t
     expect(await offered()).not.toContain(kind);
     expect(await offered()).toContain(kind + ":" + connection);
     await map(w);
-    await w.call("integrationIssueStart",{connection,key:"team/app#1"});
+    await startIssue(w,{connection,key:"team/app#1"});
     expect(w.starts[0].title).toBe("team/app#1 <b>1");
     const {operations,triggers} = await w.call("automationCatalog"), without: string[] = [];
     const walk = (schema: any, path: string) => { for (const [name,child] of Object.entries<any>(schema?.properties ?? {})) { if (!/[가-힣]/.test(child.title ?? "")) without.push(path + "." + name); walk(child,path + "." + name); } if (schema?.items) walk(schema.items,path + "[]"); };
@@ -954,7 +959,7 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     await install(w);
     const connection = await connect(w);
     await map(w);
-    const {id} = await w.call("integrationIssueStart",{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
+    const {id} = await startIssue(w,{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     const create = (requestId: string) => w.call("integrationMergeCreate",{id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId}), first = randomUUID(), other = randomUUID();
     faults({denied:true});
     for (let i = 0; i < 2; i++) await expect(create(other)).rejects.toMatchObject({code:"refused",message:"Forge: no commits"});
@@ -1002,7 +1007,7 @@ it("keeps the page's creation open while the service is away, and sends it again
     await install(w);
     const connection = await connect(w);
     await map(w);
-    const {id} = await w.call("integrationIssueStart",{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
+    const {id} = await startIssue(w,{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     const create = (requestId: string) => w.call("integrationMergeCreate",{id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId}), first = randomUUID();
     faults({down:true});
     // Nothing was sent, so this is a clear answer.

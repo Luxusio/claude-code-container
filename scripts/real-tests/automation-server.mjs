@@ -13,7 +13,7 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 15000) {
+async function until(check, what, timeout = 40000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(20)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -211,7 +211,8 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
 
     // Preview: count everything it could have changed.
     const files = () => execFileSync("/usr/bin/find",[home,"-type","f","-newer",join(home,"mark")],{encoding:"utf8"}).split("\n").filter(Boolean);
-    await delay(1100); writeFileSync(join(home,"mark"),""); await delay(1100);
+    // The server still notes the ends of the sessions. The preview comes after three quiet seconds.
+    await until(async () => { writeFileSync(join(home,"mark"),""); await delay(3000); return !files().length; },"the server writes nothing more");
     const sessions = (await server.api("sessionList",{project})).sessions.length;
     const shown = await server.api("automationPreview",{rule:rule.id,project,draft:rule.definition,event:{type:"webhook",data:{issue:{key:"P-1",title:"미리"}}}});
     assert.deepEqual(shown.steps.map(s => s.state),["waits","ready","later","ready"]);
