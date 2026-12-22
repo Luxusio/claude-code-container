@@ -6,10 +6,11 @@ import { workShown } from "../../web/app/tree.js";
 import { stateOf } from "../../web/graph/draw.js";
 import { forkBlocked } from "../../web/sessions/fork.js";
 import { sessionRow, subtaskCard } from "../../web/sessions/parts/session.js";
-import { sessionState, withoutTerminal } from "../../web/sessions/parts/state.js";
 import { createWork } from "../../web/sessions/work.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
+// The terminals read the colors of a real document as soon as they are loaded. No test here opens one.
+vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
 beforeEach(() => {
     standInPage();
     vi.stubGlobal("window",new EventTarget());
@@ -89,19 +90,30 @@ it("shows the result of a task whoever asked for it, also when the terminal owne
     expect(strip(session("open",{...ended,origin:"agent",source:"external",mode:undefined,agent:{...ended.agent,job:false}})).asked).toHaveLength(0);
 });
 
-it("calls a session ended only if that is known, everywhere in the same words", () => {
-    const outside = (state: Session["state"], phase: string) =>
-        session("a",{state,source:"external",mode:undefined,title:"Codex",label:"Codex",agent:{phase,job:false,queued:0,lost:0}});
+it("shows the same words for the same facts in tree, card and graph", () => {
     const nothing = () => undefined, options = {depth:0,work:{running:0,waiting:0},project:"p",open:nothing,rename:nothing,openWork:nothing};
-    const beside = (s: Session) => inPage(sessionRow(s,options)[0]).all.find(e => e.tag === "small")?.textContent;
-    const inGraph = ({state,agent}: Session) => stateOf({state,phase:agent?.phase,completed:false,runtime:"codex"}).label;
-    const words = (s: Session) => [beside(s),sessionState(s).label,inGraph(s),withoutTerminal(s.state)];
-    const unknown = words(outside("unknown","unknown"));
-    expect(unknown).toEqual(["상태 미확인","상태 미확인","상태 미확인",expect.stringContaining("끝났는지 모릅니다")]);
-    // Its process is gone, but nobody knows what it did.
-    const over = words(outside("exited","unknown"));
-    expect(over).toEqual(["끝난 세션","종료됨 · 결과 미확인","종료됨 · 결과 미확인",expect.stringMatching(/^끝난 세션입니다/)]);
-    expect(beside(outside("running","open"))).toBe("외부 터미널");
+    const agent = (phase: string, job: boolean) => ({agent:{phase,job,queued:0,lost:0}});
+    const outside = {source:"external" as const,mode:undefined};
+    const cases: [Partial<Session>,string][] = [
+        [{...outside,state:"unknown",...agent("unknown",false)},"상태 미확인"],
+        [{state:"lost",...agent("unknown",false)},"연결 유실"],
+        // The user ended what CCC had lost sight of. A terminal has no result that could be missing.
+        [{state:"exited",...agent("unknown",false)},"종료됨"],
+        [{...outside,state:"exited",...agent("unknown",false)},"종료됨"],
+        [{mode:"pipe",state:"exited",...agent("unknown",true)},"종료됨 · 결과 미확인"],
+        [{...outside,state:"exited",...agent("unknown",true)},"종료됨 · 결과 미확인"],
+        [{...outside,state:"exited",...agent("failed",true)},"실패"],
+        [{state:"exited",exitCode:3},"오류로 종료됨 (코드 3)"],
+    ];
+    for (const [more,label] of cases) {
+        const s = session("a",{title:"Codex 1",label:"Codex 1",refs:{runtime:"codex"},...more}), {state,exitCode} = s;
+        const small = inPage(sessionRow(s,options)[0]).all.find(e => e.tag === "small")?.textContent;
+        const card = inPage(subtaskCard(s,{work:options.work,open:nothing})).querySelector(".work-state")?.textContent;
+        const graph = stateOf({state,exitCode,phase:s.agent?.phase,job:s.agent?.job,completed:false,runtime:"codex"}).label;
+        expect([small,card,graph],JSON.stringify(more)).toEqual([label,label,label]);
+    }
+    const open = session("a",{...outside,title:"Codex",label:"Codex",...agent("open",false)});
+    expect(inPage(sessionRow(open,options)[0]).all.find(e => e.tag === "small")?.textContent).toBe("외부 터미널");
 });
 
 it("asks for a first message before a copy only while the session runs", () => {

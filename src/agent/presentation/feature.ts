@@ -3,6 +3,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
+import type { SessionFacts } from "../domain/index.js";
 import type { Registry } from "../application/registry.js";
 
 const project = {project:z.uuid()};
@@ -48,7 +49,9 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
             const agent = new Map(agents.list().map(a => [a.id,a])), self = agent.get(id);
             const describe = (s: typeof all[number]) => {
                 const known = agent.get(s.id);
-                return {id:s.id,title:s.title,runtime:s.refs.runtime,state:s.state,...(known ? {phase:known.phase,mode:known.mode} : {}),receives:!!known && known.receives && working(known)};
+                const facts: SessionFacts = {state:s.state,runtime:s.refs.runtime,outside:s.source === "external",...(known ? {phase:known.phase,job:known.mode === "job"} : {}),
+                    ...("exitCode" in s ? {exitCode:s.exitCode} : {}),...("completed" in s ? {completed:s.completed} : {}),...(s.activity ? {activity:s.activity.state} : {})};
+                return {id:s.id,title:s.title,...facts,receives:!!known && known.receives && working(known)};
             };
             const others = all.filter(s => s.id !== id).map(s => ({...describe(s),linked:agents.connected(id,s.id),
                 ...(own.parent === s.id ? {relation:"parent"} : s.parent === id ? {relation:"child"} : {})}));

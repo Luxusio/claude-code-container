@@ -3,16 +3,17 @@ import { setText } from "../app/dom";
 import { failure } from "../app/failure";
 import { badge, button, checkbox, empty, h, input, loading, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone } from "../ui";
-import { phases, runtimes, toolName as nameOf } from "../sessions/parts/state";
+import { helperWords, sessionWords, type SessionFacts } from "../../src/agent/domain/index.js";
+import { runtimes, toolName as nameOf } from "../sessions/parts/state";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
 interface Create { enabled: boolean; depth: number; children: number; runtimes: string[]; environments: string[] }
-interface Known { id: string; title: string; runtime: string; state: string; phase?: string; mode?: "job" | "terminal"; receives: boolean }
+interface Known extends SessionFacts { id: string; title: string; runtime: string; receives: boolean }
 interface Other extends Known { linked: boolean; relation?: "parent" | "child" }
 interface Message { id: string; from: string; to: string; state: State; reason?: string; at: number; text?: string }
 interface View {
-    session: Known & {queued: number; delegates: boolean; create?: Create; environment?: string; parentMissing: boolean; subagents?: {id: string; type: string; state: string}[]};
+    session: Known & {queued: number; delegates: boolean; create?: Create; environment?: string; parentMissing: boolean; subagents?: {id: string; type: string; state: "running" | "ended"}[]};
     others: Other[];
     messages: Message[];
 }
@@ -28,8 +29,7 @@ const tones: Partial<Record<State,Tone>> = {queued:"wait",unconfirmed:"wait",pro
 const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = id; return target; };
 /** Written by CCC for the agent. IDs of other messages cannot start like this. */
 const ended = (m: Message) => m.id.startsWith("ended:");
-const phaseOf = (s: Known) => s.mode === "terminal" && s.phase === "completed" ? "종료됨" : s.phase ? phases[s.phase]
-    : s.state === "running" ? phases.open : s.state === "exited" ? "종료됨" : phases.unknown;
+const stateBadge = (s: Known) => { const {label,tone} = sessionWords(s); return badge(label,tone); };
 const quiet = (text: string) => h("p",{class:"ui-quiet"},text);
 const options = (names: Record<string,string>) => Object.entries(names).map(([value,label]) => ({value,label}));
 
@@ -110,10 +110,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!view) return;
         const {session:s,others} = view;
         if (!content.isConnected) root.replaceChildren(content);
-        const live = s.phase === "open" || s.phase === "running";
         setText(channel,!["claude","codex"].includes(s.runtime) ? nameOf(s.runtime) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
-            : s.phase === "unknown" ? "CCC는 이 세션의 상태를 확인할 수 없습니다. 메시지를 받을 수 없습니다."
-            : !live ? "끝난 세션입니다. 메시지를 받을 수 없습니다."
+            : !s.receives ? sessionWords(s).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
         const name = (id: string) => id === "operator" ? "나" : id === s.id ? "이 세션" : others.find(o => o.id === id)?.title ?? "제거된 세션";
@@ -127,20 +125,20 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             m.reason && h("p",{class:"ui-problem"},why(m)),
             m.text === undefined ? quiet("본문은 남아 있지 않습니다.") : h("div",{class:"msgs-body"},body(m)))) : [quiet("주고받은 메시지가 없습니다.")]);
 
-        const own = others.filter(o => o.relation === "child"), job = (c: Other, running: boolean) => c.mode === "job"
+        const own = others.filter(o => o.relation === "child"), job = (c: Other, running: boolean) => c.job
             && (running ? c.phase === "running" : c.phase !== "running" && c.phase !== "cancelling");
         fill(children,[own,[...results]],() => own.length ? own.map(c => h("div",{class:"msgs-item"},
             h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.title + " · " + nameOf(c.runtime)),
-                badge(phaseOf(c),c.phase === "failed" ? "bad" : undefined),
+                stateBadge(c),
                 keyed(button("열기",() => app.select({project:scope.project,session:c.id})),c.id),
                 job(c,false) && keyed(button("결과",() => result(c.id)),c.id),
                 job(c,true) && keyed(button("취소",() => { void cancel(c); }),c.id)),
             results.has(c.id) && h("div",{class:"msgs-body"},results.get(c.id)!))) : [quiet("만든 세션이 없습니다.")]);
-        const busyChildren = own.filter(o => o.phase === "running").length;
-        setText(childNote,[own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 작업 중" : ""].filter(Boolean).join(" · "));
+        const runs = sessionWords({state:"running"}).label, busyChildren = own.filter(o => sessionWords(o).life === "running").length;
+        setText(childNote,[own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 " + runs : ""].filter(Boolean).join(" · "));
         fill(helpers,s.subagents ?? [],() => s.subagents?.length ? [quiet("도구가 알린 내부 에이전트"),
             ...s.subagents.map(a => h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},a.type || "이름 없음"),
-                h("span",{class:"ui-quiet"},a.state === "running" ? "실행 중" : "종료됨")))] : []);
+                h("span",{class:"ui-quiet"},helperWords(a).label)))] : []);
 
         const connected = others.filter(o => o.linked), family = {parent:"부모",child:"자식"};
         setText(linkNote,connected.length ? connected.length + "개" : "");
@@ -252,7 +250,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         edited = false;
         void read();
     }
-    const unwatch = app.onEvents(["message.changed","delegate.changed","session.started","session.ended"],(events,gap) => {
+    const unwatch = app.onEvents(["message.changed","delegate.changed","session.started","session.ended","agent.activity"],(events,gap) => {
         if (gap || events.some(e => e.project === scope.project)) void read();
     });
     enable();

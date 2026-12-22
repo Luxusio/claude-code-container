@@ -94,7 +94,8 @@ Parts of domains worth having. Each exists several times today.
 
 | Part | Owner | Drawn today in | Differences |
 | --- | --- | --- | --- |
-| session state and row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | the same phase is "실행 중", "열려 있음" or "상태 미확인", "결과 미확인"; four sets of tones |
+| session state | agent: `sessionWords` in `src/agent/domain/shown.ts` | everywhere, checked by `src/__tests__/session-words.test.ts` | none: one function gives words, tone and sentence |
+| session row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | each draws its own row |
 | tool name and mark | sessions | `runtimes` in `app/labels.ts`, `graph/draw.ts`, `messages`, `automation`, `integrations/mapping.ts`, `accounts`, `tools` in `environments` | Shell or 셸; `agy` known only in two places; the mark only in the sidebar |
 | remaining usage | accounts: `web/accounts/parts/usage.ts` | `app/usage.ts`, `dashboard/widgets.ts` | the limit for the warning is a setting, fixed at 20, or missing; three sets of words for "조회 실패" |
 | notice | inbox | `inbox/panel.ts` (uses `web/inbox/parts/notice.ts`), `dashboard/widgets.ts` | the widget prints only a dot by the raw name of the kind |

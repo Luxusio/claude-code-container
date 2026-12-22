@@ -1,4 +1,5 @@
 import "./panel.css";
+import { sessionWords } from "../../src/agent/domain/index.js";
 import { RequestError, type PanelModule } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
@@ -60,7 +61,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             for (const {id,project,projectName,title} of sessions) {
                 const text = JSON.stringify([projectName,title]), old = entries.get(id);
                 if (old?.text === text) continue;
-                const made = row({title,detail:projectName,tone:"good",state:"실행 중",open:() => app.select({project,session:id})});
+                const made = row({title,detail:projectName,tone:"good",state:sessionWords({state:"running"}).label,open:() => app.select({project,session:id})});
                 if (old) old.row.replaceWith(made);
                 else root.append(made);
                 entries.set(id,{text,row:made});

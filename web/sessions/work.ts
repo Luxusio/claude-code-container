@@ -4,12 +4,10 @@ import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h } from "../ui";
 import { helperCard, subtaskCard, workToggle } from "./parts/session";
-import { nameOf } from "./parts/state";
+import { isJob, nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
 
 const live = (s: Session) => s.state === "running" || s.state === "unknown";
-/** A finished job is still listed after the terminal owner dropped it, but then without a mode. */
-const isJob = (s: Session) => s.mode === "pipe" || s.agent?.job === true;
 
 /** What a session has given to others: one line, or one card for each. */
 export function createWork(app: App) {
