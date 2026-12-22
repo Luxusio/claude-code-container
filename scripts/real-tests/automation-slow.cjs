@@ -28,6 +28,8 @@ sandbox(async t => {
     // Has a field for JSON in the form.
     const schema = await make("형식",[step("code","code",{},{code:"export default async function () { return {}; }",grants:[]})]);
 
+    await make("검토",[step("code","code",{},{code:"export default async function () { return {n:1}; }",grants:[]})]);
+
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1280,height:860}});
     const page = await t.page(context,server.url);
@@ -336,6 +338,125 @@ sandbox(async t => {
             await t.delay(500);
             assert.equal(await chosen(),"실행 기록");
         },
+        "a click on the rule that is being applied shows it as it is afterwards": async () => {
+            await rule("둘째");
+            const {active = 0} = await read(second);
+            await limit.fill("10");
+            await press("저장");
+            await t.until(async () => (await read(second)).definition.limit === 10,"the save");
+            await main.getByText("적용 전 변경 있음",{exact:false}).waitFor();
+            await next("automationActivate",late(1500));
+            await press("적용하고 켜기");
+            await t.delay(400);
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await main.getByText("적용한 버전 " + (active + 1),{exact:true}).waitFor();
+            await page.locator(".auto-main:not([inert])").waitFor();
+            assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
+            await limit.fill("11");
+            await press("저장");
+            await t.until(async () => (await read(second)).definition.limit === 11,"a save afterwards");
+        },
+        "a click on the rule that is being saved shows what was saved": async () => {
+            await rule("둘째");
+            await limit.fill("12");
+            await next("automationSave",late(1200));
+            await press("저장");
+            await t.delay(300);
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await t.until(async () => (await read(second)).definition.limit === 12,"the save");
+            await page.locator(".auto-main:not([inert])").waitFor();
+            await t.until(async () => await limit.inputValue() === "12","the saved number");
+            await limit.fill("13");
+            await press("저장");
+            await t.until(async () => (await read(second)).definition.limit === 13,"a save afterwards");
+        },
+        "an incomplete output format does not disappear in the whole document": async () => {
+            await rule("형식");
+            await main.locator("summary",{hasText:"출력 형식"}).click();
+            const output = page.getByLabel("출력 형식",{exact:true}), text = '{"type":"object","properties":{';
+            await output.fill(text);
+            await tab("전체 코드");
+            await dialog.getByText("출력 형식",{exact:false}).waitFor();
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            assert.deepEqual([await chosen(),await output.inputValue()],["화면 편집",text]);
+            await tab("실행 기록");
+            await tab("전체 코드");
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await append(" ");
+            await tab("화면 편집");
+            await limit.waitFor();
+            assert.notEqual(await output.inputValue(),text);
+        },
+        "the answer of a save leaves the example alone that is being typed": async () => {
+            await rule("첫째");
+            await limit.fill("14");
+            await next("automationSave",late(1000));
+            await press("저장");
+            await tab("미리보기");
+            const sample = page.getByLabel("예시 이벤트 내용"), text = "abcdefghijklmnopqrstuvwxyz0123456789";
+            await sample.fill("");
+            await sample.pressSequentially(text,{delay:60});
+            await t.until(async () => (await read(first)).definition.limit === 14,"the save");
+            assert.equal(await sample.inputValue(),text);
+        },
+        "the answer of a save leaves the field alone where the user is": async () => {
+            await rule("첫째");
+            await limit.fill("15");
+            await next("automationSave",late(600));
+            await press("저장");
+            await name.click();
+            await limit.click();
+            const {revision} = await read(first);
+            await t.until(async () => (await read(first)).revision > revision,"the save");
+            await t.delay(500);
+            await page.keyboard.press("End");
+            await page.keyboard.type("0");
+            assert.equal(await limit.inputValue(),"150");
+        },
+        "a new webhook gets its address without a new form": async () => {
+            await press("새 자동화");
+            await page.getByLabel("시작 조건").selectOption("webhook");
+            await name.fill("주소");
+            await limit.click();
+            await press("저장");
+            await main.getByRole("button",{name:"비밀 값 만들기"}).click();
+            const secret = main.locator("pre",{hasText:"Bearer"});
+            await secret.waitFor();
+            await limit.fill("4");
+            await press("저장");
+            await t.until(async () => (await server.api("automationList")).rules.length > 5,"the new rule");
+            await t.delay(500);
+            assert.equal(await secret.isVisible(),true,"the secret is shown only once, so a save does not take it away");
+        },
+        "a question about a rule never opens over another one": async () => {
+            await rule("형식");
+            const {active = 0} = await read(schema);
+            await next("automationRead",late(1500));
+            await press("적용하고 켜기");
+            await t.delay(300);
+            await page.locator(".auto-rule",{hasText:"첫째"}).click();
+            await t.until(async () => await name.inputValue() === "첫째","the other rule");
+            await page.getByText("‘형식’",{exact:false}).first().waitFor();
+            assert.equal(await dialog.count(),0);
+            assert.equal((await read(schema)).active ?? 0,active);
+            await rule("형식");
+            await press("적용하고 켜기");
+            await dialog.getByText("‘형식’",{exact:false}).waitFor();
+            await dialog.getByRole("button",{name:"검토함"}).click();
+            await t.until(async () => (await read(schema)).active === active + 1,"the reviewed rule");
+        },
+        "a question about a rule never opens over another page": async () => {
+            await rule("검토");
+            await next("automationRead",late(1200));
+            await press("적용하고 켜기");
+            await t.delay(300);
+            await page.locator('[data-key="v:dashboard"]').click();
+            await page.getByText("‘검토’",{exact:false}).first().waitFor();
+            assert.equal(await dialog.count(),0);
+        },
         "the number of permissions follows the boxes": async () => {
             await press("새 자동화");
             await page.getByLabel("단계 추가").selectOption("code");
@@ -349,7 +470,8 @@ sandbox(async t => {
         },
     };
     const failed = [];
-    for (const [name,part] of Object.entries(parts)) {
+    // Env ONLY: a part of the names, to repeat some of them.
+    for (const [name,part] of Object.entries(parts).filter(([name]) => name.includes(process.env.ONLY ?? ""))) {
         // A new page, so that what one part left behind does not decide about the next one.
         await page.unrouteAll({behavior:"ignoreErrors"});
         await page.goto("about:blank");

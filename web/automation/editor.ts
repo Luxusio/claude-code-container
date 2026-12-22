@@ -3,8 +3,9 @@ import type { StepDefinition } from "../../src/automation/domain/rule.js";
 import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
+import { schedule } from "./schedule";
+import { group, offered, written } from "./values";
 
-const days = ["일","월","화","수","목","금","토"];
 const notJson = "JSON을 확인하세요. 아직 반영하지 않았습니다.";
 /** Fixed values of CCC's own steps, by the name of the field. */
 const words: Record<string,Record<string,string>> = {
@@ -18,13 +19,9 @@ function objectFrom(source: string) {
         return isObject(value) ? value : undefined;
     } catch { return undefined; }
 }
-const written = (value: Json | undefined) => value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);
 const optionsOf = (list: {id: string; label: string}[]): Option[] => list.map(({id,label}) => ({value:id,label}));
-/** A value that is no longer offered stays visible instead of silently becoming another one. */
-const offered = (options: Option[], value: string) => options.some(o => o.value === value) ? options : [{value,label:value || "선택"},...options];
-
 /** What is wrong, at the place where it is wrong. A warning does not stop the rule. */
-export function problemNotices(problems: Problem[]) {
+function problemNotices(problems: Problem[]) {
     const texts = (warning: boolean) => problems.filter(p => !!p.warning === warning).map(p => p.text).join("\n");
     const wrong = texts(false), doubtful = texts(true);
     return [wrong && notice({kind:"input",text:wrong}),doubtful && notice({kind:"state",text:doubtful})];
@@ -43,9 +40,22 @@ export interface EditorPorts {
 export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPorts) {
     const {catalog,changed} = ports;
     const open: {dispose(): void}[] = [];
-    let ended = false, lists: HTMLElement[] = [];
+    let ended = false, lists: HTMLElement[] = [], told: {host: HTMLElement; step?: string}[] = [];
     /** Typing keeps the focus. Only a different structure draws the form again. */
     const redraw = () => { changed(); draw(); };
+
+    /** Room for what is wrong with a step, or with the whole rule. It is filled without touching the fields around it. */
+    function room(step?: string) {
+        const host = h("div",{class:"auto-problems"});
+        told.push({host,step});
+        return host;
+    }
+    function tell() {
+        for (const {host,step} of told) {
+            const own = ports.problems.filter(p => step === undefined ? !p.step : p.step === step);
+            host.replaceChildren(...problemNotices(own).filter((n): n is HTMLDivElement => !!n));
+        }
+    }
 
     /** Offers the values of the event and of earlier steps beside the name of a field. */
     function connector(label: string, fitting: Source[], connect: (path: string) => void) {
@@ -53,10 +63,6 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         made.classList.add("auto-connect");
         return made;
     }
-    /** Several fields under one name. */
-    const group = (label: string, content: Child[], hint?: string) => h("div",{class:"auto-group",attrs:{role:"group","aria-label":label}},
-        h("span",{class:"auto-name"},label),hint && h("small",{class:"ui-quiet"},hint),...content);
-
     /** One value: written by hand, or connected to a value of the same type. */
     function valueField(name: string, schema: Schema, value: Json | undefined, from: Source[], store: (value: Json | undefined) => void, required = false) {
         // Typing does not draw again, so the latest text is kept here.
@@ -154,37 +160,6 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         },{icon:"plus",kind:"quiet"})];
     }
 
-    function schedule(settings: JsonObject) {
-        const every = settings.every !== undefined;
-        const text = (key: string) => (v: string) => { settings[key] = v; changed(); };
-        function change(v: string) {
-            if (v === "every") {
-                delete settings.time;
-                delete settings.days;
-                settings.every = 60;
-            } else {
-                delete settings.every;
-                settings.time = "09:00";
-                settings.days = [1,2,3,4,5];
-            }
-            redraw();
-        }
-        // A document that somebody wrote may lack them. The server says so.
-        const chosen = () => Array.isArray(settings.days) ? settings.days as number[] : [];
-        const day = (name: string, n: number) => checkbox(name,{checked:chosen().includes(n),onchange(on) {
-            settings.days = days.map((_,i) => i).filter(i => i === n ? on : chosen().includes(i));
-            changed();
-        }});
-        const missed = [{value:"once",label:"켜졌을 때 마지막 한 번만 실행"},{value:"skip",label:"건너뛰기"}];
-        return [
-            field("주기",select([{value:"time",label:"정한 요일과 시각"},{value:"every",label:"일정한 간격"}],{value:every ? "every" : "time",onchange:change})).root,
-            every ? field("간격(분)",input({type:"number",value:written(settings.every),oninput(v) { settings.every = Number(v); changed(); }})).root
-                : field("시각",input({type:"time",value:written(settings.time),oninput:text("time")})).root,
-            !every && h("div",{class:"wide"},group("요일",[h("div",{class:"auto-days"},...days.map(day))])),
-            field("시간대",input({value:written(settings.zone),oninput:text("zone")})).root,
-            field("놓친 실행",select(offered(missed,written(settings.missed)),{value:written(settings.missed),onchange:text("missed")})).root,
-        ];
-    }
     function trigger() {
         const {settings,type:current} = d.trigger, event = written(settings.event), known = catalog.events.find(e => e.type === event);
         function start(type: string) {
@@ -199,7 +174,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             field("시작 조건",select(offered(types,current),{value:current,onchange:start})).root,
             current === "event" && field("이벤트",select(offered(events,event),{value:event,onchange(v) { settings.event = v; redraw(); }}),
                 {hint:known?.note}).root,
-            ...(current === "schedule" ? schedule(settings) : []),
+            ...(current === "schedule" ? schedule(settings,changed,redraw) : []),
             ...own.map(s => valueField(s.key,{title:s.title,type:s.type === "number" || s.type === "boolean" ? s.type : "string",
                 ...(s.choices ? {enum:s.choices} : {})},settings[s.key],[],v => { if (v === undefined) delete settings[s.key]; else settings[s.key] = v; })));
     }
@@ -250,7 +225,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const inputs = step.type === "code" ? code(step,from)
             : info?.input.properties ? [object(info.input,step.input,from,v => { step.input = v; })] : named(step.input,from);
         const made = section(`${i + 1}. ${step.type === "code" ? "TypeScript 코드" : info?.title ?? step.type}`,[
-            ...problemNotices(ports.problems.filter(p => p.step === step.id)),
+            room(step.id),
             ...inputs,
             ...(step.type === "condition" ? tests(step,from) : [details("이 단계를 실행할 조건",tests(step,from),!!step.when)]),
         ],{hint:step.type === "condition" ? "모두 맞으면 계속하고, 아니면 여기서 끝냅니다." : info?.input.description,actions:[
@@ -287,23 +262,27 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const scroller = root.parentElement, scroll = scroller?.scrollTop ?? 0;
         const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute("aria-label") : null;
         lists = [];
+        told = [];
         const start = section("시작",[trigger(),details("이벤트 조건",tests(d,sources(d,0,catalog)),!!d.when)]);
         const steps = [{value:"",label:"단계 추가…"},...catalog.operations.map(o => ({value:o.id,label:o.title})),{value:"code",label:"TypeScript 코드"}];
         root.replaceChildren(...[
-            ...problemNotices(ports.problems.filter(p => !p.step)),
+            room(),
             start,
             ...d.steps.map(card),
             h("div",{class:"auto-add"},select(steps,{label:"단계 추가",onchange:add})),
             running(),
             ...lists,
-        ].filter((n): n is HTMLElement => !!n));
+        ]);
+        tell();
         if (scroller) scroller.scrollTop = scroll;
         // The keyboard stays where it was, for example to move a step twice.
         if (focused) root.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
     draw();
     return {
-        show(problems: Problem[]) { ports.problems = problems; draw(); },
+        show(problems: Problem[]) { ports.problems = problems; tell(); },
+        /** For new values to choose from. */
+        renew:draw,
         dispose() {
             ended = true;
             for (const item of open.splice(0)) item.dispose();

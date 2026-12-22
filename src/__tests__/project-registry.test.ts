@@ -83,6 +83,8 @@ it("connects several folders to one project, each to one project only", () => {
     expect(projects.connect(a.id,join(home,"lib")).checkouts).toHaveLength(2);
     expect(() => projects.connect(b.id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-taken"}));
     expect(() => projects.relink(b.id,b.checkouts[0].id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-taken"}));
+    // The other folder belongs to the same project, so nobody is sent to another one.
+    expect(() => projects.relink(a.id,checkouts[0].id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-connected"}));
     expect(() => projects.resolve(b.id,checkouts[1].id)).toThrow(expect.objectContaining({code:"unknown-checkout"}));
     expect(() => projects.disconnect(b.id,b.checkouts[0].id)).toThrow(expect.objectContaining({code:"in-use"}));
     for (const path of ["relative","/nonexistent-folder-of-ccc"]) expect(() => projects.connect(a.id,path)).toThrow();
@@ -132,7 +134,7 @@ it("refuses newer, damaged or exposed state without changing it", () => {
     const saved = readFileSync(file,"utf8");
     for (const [content,code] of [['{"version":2,"projects":[]}',"state-newer"],["{\"version\":1,","state-unreadable"],['{"version":1,"projects":[{}]}',"state-unreadable"]]) {
         writeFileSync(file,content);
-        expect(() => projects.open(folder("other"))).toThrow(expect.objectContaining({code}));
+        expect(() => projects.open(folder("other"))).toThrow(expect.objectContaining({code,...(code === "state-unreadable" ? {details:{file}} : {})}));
         expect(readFileSync(file,"utf8")).toBe(content);
     }
     writeFileSync(file,saved);
