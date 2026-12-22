@@ -1,4 +1,5 @@
 import { h } from "../element";
+import "./tabs.css";
 
 export interface Tab { id: string; label: string; count?: number }
 /** Chooses one of several views. `panel` is the element whose content they change.

@@ -1,13 +1,12 @@
-import { kindOf, type Kind } from "../../src/failure/domain/index.js";
+import type { Kind } from "../../src/failure/domain/index.js";
 import type { NoticeContent } from "../ui/molecules/notice";
 import { RequestError, type Scope } from "./contract";
-import { known, limitEnd } from "./messages";
 
 /** Where the user can do something about it. */
 export interface Next { label: string; panel: string; scope?: Scope }
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
-type Words = string | ((details: Record<string,unknown>) => string);
+export type Words = string | ((details: Record<string,unknown>) => string);
 interface Entry { text: Words; next?: Next }
 
 const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"외부 문제로 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
@@ -19,16 +18,16 @@ const general: Record<Kind,string> = {
     unsure:"이미 처리됐을 수 있습니다. 다시 하기 전에 현재 상태를 확인하세요.",
     defect:"사용자의 잘못이 아닙니다. 이 번호로 서버 기록에서 원인을 찾을 수 있습니다.",
 };
+/** Texts for codes that mean the same everywhere. These are needed when nothing can be loaded. `messages.ts` adds the others,
+ *  also to the titles and steps below, and the connection loads that with the first refusal, because the first screen works without. */
+export const common: Record<string,Words> = {
+    offline:"CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.",
+    unconfirmed:"처리되었는지 확인하지 못했습니다. 현재 상태를 확인하세요.",
+    "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
+};
 /** Who failed, by the start of the code. */
-const others: [start: string, title: string][] = [["engine-","Docker를 사용할 수 없습니다"],["account-","계정 로그인을 사용할 수 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
-    ["remote-","원격 저장소에 연결하지 못했습니다"],
-    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","원격 저장소에 연결하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크 문제로 끝내지 못했습니다"],
-    ["offline","CCC 서버에 연결되어 있지 않습니다"],["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["extension-","확장이 요청을 끝내지 못했습니다"]];
-
-const accounts: Next = {label:"프로필과 계정 열기",panel:"accounts"}, environments: Next = {label:"실행 환경 열기",panel:"environments"};
-const steps: Record<string,Next> = {"account-login":accounts,"account-limit":accounts,"account-renewal":accounts,"environment-not-ready":environments,
-    "replace-needed":environments,"restart-needed":{label:"서버 설정 열기",panel:"system"}};
-
+export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
+export const steps: Record<string,Next> = {};
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */
 export function register<T extends Record<string,Words | Entry>>(prefix: string, texts: T): T {
@@ -88,16 +87,18 @@ function describe(error: unknown): Explained | undefined {
             + (uncertain ? " 변경이 일부 적용됐을 수 있으니 현재 상태를 확인하세요." : ""),
         copy:lines(["번호",incident],["요청",action],["코드",code],["시각",new Date().toISOString()],["빌드",build])};
     const own = registered(action,code), next = own?.next ?? steps[code];
-    const title = kind === "outside" ? others.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
+    const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
     return {kind,title,text:textOf(own?.text,code,kind,original,details),...(next ? {next} : {})};
 }
-function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown>) {
+/** One sentence about a refusal. `own`: what its feature says about the code. */
+export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {
+    const say = (words: Words) => typeof words === "string" ? words : words(details);
     // First, because an English message can hold a Korean name of a branch, a folder or a project.
-    if (own !== undefined) return typeof own === "string" ? own : own(details);
+    if (own !== undefined) return say(own);
     // Without a text of the feature, a Korean message names the very thing it is about.
-    if (/[가-힣]/.test(original)) return original;
-    return Object.hasOwn(known,code) ? known[code] + limitEnd(code,details) : general[kind] + " (" + code + ")";
+    // One that names a file is English, and the path in it can be Korean.
+    if (typeof details.file !== "string" && /[가-힣]/.test(original)) return original;
+    return say(Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
 }
-/** Codes of CCC that only have the general sentence of their kind. */
-export const hasText = (code: string) => Object.hasOwn(known,code) || kindOf(code) === "defect"
-    || [...features.values()].some(texts => Object.hasOwn(texts,code));
+/** Whether a code has more than the general sentence of its kind. */
+export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code));

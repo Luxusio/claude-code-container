@@ -19,7 +19,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",actions.newProject)),tree,
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",() => actions.newProject())),tree,
         h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
     const open = new Set<string>();
     let drawn = "";
@@ -43,7 +43,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const open = () => go({project,session:s.id});
         return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
-    function section(key: string, title: string, rows: HTMLElement[], count = rows.length) {
+    function folded(key: string, title: string, rows: HTMLElement[], count = rows.length) {
         if (!rows.length) return [];
         const shown = open.has(key);
         const toggle = h("button",{type:"button",class:"archive",data:{key:"a:" + key},onclick:() => { if (shown) open.delete(key); else open.add(key); draw(); }},(shown ? "▾ " : "▸ ") + title + " " + count);
@@ -71,7 +71,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
-            ...rows.flatMap(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
+            ...rows.flatMap(row => sessionRow(p.id,row)),...folded(p.id,"보관한 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is. */
     let pressed = false, letGo = 0;
@@ -103,7 +103,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects(), hidden = projects.filter(p => p.archived);
         const list = projects.filter(p => !p.archived).flatMap(p => projectRows(p,query));
-        tree.replaceChildren(...list,...section("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
+        tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
         for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");

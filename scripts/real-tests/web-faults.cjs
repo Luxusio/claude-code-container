@@ -225,17 +225,17 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog select[name=profile]").selectOption("default");
     await l("dialog select[name=profile]").selectOption("work");
     await choice.selectOption(accounts[1].id);
-    await l("dialog button[type=submit]:enabled").waitFor();
+    await l("dialog button[type=submit]:not([aria-disabled=true])").waitFor();
     answers.sessionStart = route => { asked = route.request().postDataJSON(); return json(route,{code:"account-limit",message:"limit",details:{retryAt:new Date(2027,0,2,15,30).getTime()}},409); };
     await l("dialog button[type=submit]").click();
-    await l("dialog .problem").getByText(/1월 2일/).waitFor();
+    await l("dialog .ui-notice").getByText(/1월 2일/).waitFor();
     assert.deepEqual([asked.account,asked.profile,asked.environment],[accounts[1].id,"work","docker"]);
     // Really asked: there is no container, so nothing is started for an agent either.
     delete answers.sessionStart;
     delete answers.environmentReady;
     const before = (await sessions("two")).length;
     await l("dialog button[type=submit]").click();
-    await l("dialog .problem").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
+    await l("dialog .ui-notice").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
     assert.equal((await sessions("two")).length,before);
     assert.match(t.content("docker.log"),/inspect/);
     assert.doesNotMatch(t.content("docker.log"),/\b(pull|run|create|start|rm|stop|build)\b/);
@@ -250,7 +250,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
         if (requests.length === 1) await json(route,{code:"not-protected",message:"The session runs.",details:{session:id}},409); else await route.fulfill({response});
     };
     await l("dialog button[type=submit]").click();
-    await l("dialog .problem").getByText(/이미 실행 중입니다/).waitFor();
+    await l("dialog .ui-notice").getByText(/이미 실행 중입니다/).waitFor();
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     assert.deepEqual([requests.length,new Set(requests).size,(await sessions("two")).length],[2,1,before + 1]);

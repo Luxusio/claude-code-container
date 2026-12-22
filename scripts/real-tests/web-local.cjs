@@ -27,7 +27,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     // A second project by full path, then one shell per project and one more.
     await page.getByLabel("프로젝트 추가").click();
     await page.locator("dialog input[name=path]").fill("relative/path");
-    await page.locator("dialog .blocked").getByText(/전체 경로/).waitFor();
+    await page.locator("dialog .ui-problem").getByText(/전체 경로/).waitFor();
     assert.equal(await page.locator("dialog button[type=submit]").isDisabled(),true);
     await page.locator("dialog input[name=path]").fill(two);
     await page.locator("dialog button[type=submit]").click();

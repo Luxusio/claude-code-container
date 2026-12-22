@@ -177,7 +177,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general fieldset :is(select,input)")].map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
@@ -213,5 +213,16 @@ await sandbox(async t => {
     assert.deepEqual([await offered(),(await settings()).defaultTool],[usual,"codex"]);
     await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
     assert.deepEqual([await offered(),(await form())[0]],[[...usual,"opencode"],"opencode"]);
-    console.log("PASS one place for settings files");
+    // Names after the first prompt: on without a word in the file, and off with one click.
+    const names = l(".general").getByLabel("첫 입력으로 세션 이름 붙이기");
+    assert.deepEqual([await names.isChecked(),(await settings()).sessions],[true,undefined]);
+    await names.click(); await says("자동 세션 이름: 켬 → 끔");
+    assert.deepEqual((await settings()).sessions,{nameFromPrompt:false});
+    await page.reload();
+    await t.until(async () => await names.isVisible() && !await names.isChecked(),"the switch after a reload");
+    await shot("general-names");
+    // What does not fit is said at the field, and nothing is stored.
+    await l(".general").getByLabel(/갱신 주기/).fill("1"); await page.keyboard.press("Enter"); await says("3부터 300까지의 정수를 입력하세요.");
+    await shot("general-number");
+    console.log("PASS one place for settings files, and a switch for the names of sessions");
 });

@@ -15,6 +15,8 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     saved: string; message: string;
     /** The texts of all saves since the page and the disk last agreed. The disk may have any of them, also of a save that seemed to fail. */
     sent: Set<string>;
+    /** What the user saves now. It is not on the disk yet, so the page takes over nothing from others meanwhile. */
+    saving?: string;
     /** Goes up when a save starts or ends and when the page and the disk agree. An answer of the disk from before is out of date. */
     turn: number;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
@@ -153,20 +155,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             app.failed(error,{again:() => open(target)});
         }
     }
-    /** `over`: what the user decided to replace, also with text that was saved before. Null creates the file again. */
+    /** Writes what the editor has at this moment, whatever is typed or opened until the disk was asked.
+     *  `over`: what the user decided to replace, also with text that was saved before. Null creates the file again. */
     async function store(over?: string | null) {
         const d = current(), decided = over !== undefined;
         if (!d || busy || (!decided && !dirty(d))) return;
+        const snapshot = d.editor.text();
         busy = true;
+        d.saving = snapshot;
         setButton(save,{busy});
         d.turn++;
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
                 await check(d);
-                if (d.outside !== undefined || !dirty(d)) return;
+                if (d.outside !== undefined || snapshot === d.saved) return;
             }
-            const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
+            const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
             const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
             // Believe the disk, not the answer.
@@ -179,6 +184,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             d.refused = seen ? undefined : explain(error);
             if (seen) await check(d,decided);
         } finally {
+            d.saving = undefined;
             d.turn++;
             busy = false;
             setButton(save,{busy});
@@ -204,7 +210,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             else if (content.text === encode(d,d.editor.text())) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
             // The answer to the save was lost, and the user typed on.
             else if (found !== undefined) stored(d,content.revision,found);
-            else if (decided || dirty(d)) differs(d,content.revision);
+            else if (decided || d.saving !== undefined || dirty(d)) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
         } catch (error) {
             const {code} = error as RequestError;

@@ -1,8 +1,10 @@
-import { kindOf, type Kind } from "../../src/failure/domain/index.js";
+import type { Kind } from "../../src/failure/domain/index.js";
 import { RequestError } from "./contract";
-import { explain } from "./messages";
+import { textOf } from "./errors";
 
-const refused = (code: string, action?: string) => new RequestError(code,explain(code,""),undefined,{kind:kindOf(code),action});
+const refused = (code: string, kind: Kind, action?: string) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action});
+/** Without them, a refusal is told by the sentence of its kind. */
+const loadTexts = () => import("./messages").catch(() => undefined);
 const unconfirmed = (action: string) => {
     const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
     return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
@@ -10,7 +12,8 @@ const unconfirmed = (action: string) => {
 interface Refusal { code?: string; message?: string; details?: unknown; kind?: Kind; incident?: string; uncertain?: boolean }
 function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal) {
     // What panels show that do not know kinds yet.
-    const text = kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "") : explain(code,message,details);
+    const text = kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "")
+        : textOf(undefined,code,kind ?? "state",message,(details ?? {}) as Record<string,unknown>);
     return new RequestError(code,text,details,{kind,incident,uncertain,action,original:message});
 }
 const text = new TextEncoder();
@@ -88,13 +91,15 @@ export function createConnection({key,build}: {key: string; build: string}) {
     async function reachable() {
         if (await check()) return;
         lost();
-        throw refused("offline");
+        throw refused("offline","outside");
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
         if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
         else if (online && !open && performance.now() - answered > 1000) await reachable();
-        if (!online) throw refused("offline",action);
+        // A hidden page does not look for the server by itself. The one that listens for all others has to find it again.
+        else if (!online && document.hidden) await reachable();
+        if (!online) throw refused("offline","outside",action);
         let response: Response, value: unknown;
         open++;
         try {
@@ -107,7 +112,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
         } finally { open--; }
         if (response.ok) { answered = performance.now(); return value as T; }
         // Only a server that does not know this path answers so. It has not processed anything.
-        if (response.status === 404 && !value) { lost(); throw refused("offline",action); }
+        if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action); }
+        await loadTexts();
         throw refusal(action,(value ?? {}) as Refusal);
     }
     return {
@@ -117,7 +123,10 @@ export function createConnection({key,build}: {key: string; build: string}) {
         request: <T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
             JSON.stringify({...params,action}),signal),
         async image(project: string, session: string, image: Blob) {
-            if (image.size > maxImageBytes) throw refused("image-large","image");
+            if (image.size > maxImageBytes) {
+                await loadTexts();
+                throw refused("image-large","input","image");
+            }
             return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
         },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

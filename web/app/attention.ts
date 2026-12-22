@@ -18,9 +18,9 @@ const everySession = (store: Store) => store.projects().filter(p => !p.archived)
 
 /** Turns the notices of this browser on and off. It appears with the first agent that says what it does. */
 export function noticeSwitch(app: App, store: Store) {
-    const button = iconButton("bell","",() => void toggle().catch(error => app.say((error as Error).message,"error")));
+    const button = iconButton("bell","",() => void turn().catch(app.failed));
     button.dataset.action = "notices";
-    async function toggle() {
+    async function turn() {
         if (noticesOn()) localStorage.setItem(wish,"off");
         // Browsers ask only after a click of the user, and only once.
         else if (await Notification.requestPermission() === "granted") {

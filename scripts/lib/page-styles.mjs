@@ -8,3 +8,12 @@ export const pageStyles = {name:"styles",setup(b) {
         return {loader:"js",contents:`const s=document.createElement("style");s.textContent=${JSON.stringify(code)};document.head.append(s);`};
     });
 }};
+/** For esbuild. A part of `web/ui` that nobody uses brings nothing along, also not its styles.
+ *  The lists of all parts carry the styles that every part shares, so they always count. */
+export const unusedParts = {name:"parts",setup(b) {
+    b.onResolve({filter:/^\.\.?\//},async ({path,importer,resolveDir,kind,pluginData}) => {
+        if (pluginData === "resolved" || path.endsWith(".css")) return undefined;
+        const found = await b.resolve(path,{importer,resolveDir,kind,pluginData:"resolved"});
+        return /[\\/]web[\\/]ui[\\/](?!.*index\.ts$)/.test(found.path) ? {...found,sideEffects:false} : found;
+    });
+}};

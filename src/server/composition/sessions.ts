@@ -83,6 +83,9 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
     return about ? about + " · " + runtime : otherwise;
 }
 
+/** What a title of `named` says before the runtime and its number. */
+const aboutOf = (title = "") => title.includes(" · ") ? title.slice(0,title.lastIndexOf(" · ")) : undefined;
+
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
@@ -195,10 +198,10 @@ export function createSessions(ports: SessionPorts) {
         const {runtime,environment,cwdRef,folder} = earlier.refs;
         if (runtime !== request.runtime || environment !== request.environment || earlier.refs.profile !== profile || cwdRef !== checkout || folder !== request.folder)
             throw new ServerError("unsupported","A conversation continues only with the CLI, profile, environment and folder it had.");
-        const known = conversationsOf(all), id = known.get(earlier.id);
+        const known = conversationsOf(all), id = known.get(earlier.id), about = aboutOf(earlier.title);
         if ((forkOf || reports(runtime)) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
         // Nobody writes to the original, so it may be open.
-        if (forkOf) return id;
+        if (forkOf) return {id:id!,about};
         if ((id !== undefined && [...opening.values()].includes(id)) || all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
             throw new ServerError("conversation-open","This conversation is still open in a running session.");
         if (id === undefined) {
@@ -208,7 +211,7 @@ export function createSessions(ports: SessionPorts) {
                 && (own === undefined || [own,undefined].includes(accountOf(other))))) throw new ServerError("conversation-open","Another running session could have the last conversation open.");
             opening.set(request.requestId,last);
         } else opening.set(request.requestId,id);
-        return id ?? "";
+        return {id:id ?? "",about};
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -234,7 +237,8 @@ export function createSessions(ports: SessionPorts) {
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
             environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
-        const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
+        let resumed: {id: string; about?: string} | undefined;
+        const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
         const start = (id: string, command: Command, title?: string) => startTerminal(owner,{project:project.id,client:request.client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},() => ports.names?.began(project.id,id,{origin,forkOf}));
 
@@ -268,15 +272,16 @@ export function createSessions(ports: SessionPorts) {
         const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
-        const earlier = forkOf ?? resumeOf, resume = earlier === undefined ? undefined : await conversation(request,checkout.id,profile);
+        const earlier = forkOf ?? resumeOf;
+        resumed = earlier === undefined ? undefined : await conversation(request,checkout.id,profile);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(forkOf ? {forkOf} : {})});
         // A rule or an issue has named it already.
         if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
-        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier);
+        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier,resumed?.about !== undefined);
         let agent: StartingAgent | undefined;
         try {
-            agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
+            agent = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn});
             const session = await start(id,agent.command);
             agent.started(session.pid);
             host.watch(id);

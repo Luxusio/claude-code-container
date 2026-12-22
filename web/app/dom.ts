@@ -1,9 +1,8 @@
 import { h } from "../ui/element";
 import { icon } from "../ui/atoms/icon";
 
+export { iconButton } from "../ui/atoms/button";
 export { h, icon };
-export const iconButton = (name: string, label: string, onclick?: () => void) =>
-    h("button",{type:"button",class:"icon",title:label,ariaLabel:label,onclick:onclick ?? null},icon(name));
 /** Avoids redrawing equal content, so focus, selection and an open composition are left alone. */
 export function setText(element: Element, text: string) { if (element.textContent !== text) element.textContent = text; }
 /** Puts an element, or takes it to another place of the document. Taken out and put in again, a frame inside would load

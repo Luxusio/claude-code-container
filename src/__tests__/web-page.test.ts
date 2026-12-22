@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import type { Projects } from "../project/application/projects.js";
@@ -20,7 +20,11 @@ const png = Buffer.from("89504e470d0a1a0a00000000","hex");
 function assets() {
     const directory = join(home,"assets");
     mkdirSync(directory,{recursive:true});
-    for (const name of ["app.js","app.css","panel-ABC.js","secret.js"]) { writeFileSync(join(directory,name),"/*" + name + "*/"); writeFileSync(join(directory,name + ".gz"),gzipSync("/*" + name + "*/")); }
+    for (const name of ["app.js","app.css","panel-ABC.js","secret.js"]) {
+        writeFileSync(join(directory,name),"/*" + name + "*/");
+        writeFileSync(join(directory,name + ".gz"),gzipSync("/*" + name + "*/"));
+        writeFileSync(join(directory,name + ".br"),brotliCompressSync("/*" + name + "*/"));
+    }
     writeFileSync(join(directory,"manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css","panel-ABC.js"]}));
     return builtAssets(directory);
 }
@@ -86,11 +90,23 @@ it("serves one private address: known files, own origin, strict policy", async (
     } finally { page.server.close(); page.server.closeAllConnections(); }
 });
 
+it("packs the page and its files as the browser asks for it", async () => {
+    const page = await startPage({assets:assets()});
+    try {
+        for (const [asked,used] of [["gzip, deflate, br, zstd","br"],["gzip, deflate","gzip"],["identity",null]] as const)
+            for (const address of [page.url,page.origin + "/assets/app.js"]) {
+                const answer = await fetch(address,{headers:{"Accept-Encoding":asked}});
+                expect(answer.headers.get("content-encoding")).toBe(used);
+                expect(await answer.text()).toMatch(/^<!doctype html>|^\/\*app\.js\*\/$/);
+            }
+    } finally { page.server.close(); page.server.closeAllConnections(); }
+});
+
 it("keeps serving its own page after an update replaced the files", async () => {
     const page = await startPage({assets:assets()});
     try {
         rmSync(join(home,"assets"),{recursive:true});
-        for (const encoding of ["gzip","identity"]) for (const name of ["app.js","app.css","panel-ABC.js"])
+        for (const encoding of ["br","gzip","identity"]) for (const name of ["app.js","app.css","panel-ABC.js"])
             expect(await (await fetch(page.origin + "/assets/" + name,{headers:{"Accept-Encoding":encoding}})).text()).toBe("/*" + name + "*/");
     } finally { page.server.close(); page.server.closeAllConnections(); }
     expect(() => builtAssets(join(home,"assets"))).toThrow();

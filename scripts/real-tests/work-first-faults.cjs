@@ -1,5 +1,5 @@
 // The work-first page while answers are slow, fail or come late: folders, the dialog of a new session, tools that are
-// not installed, the command list, Git and the settings. Every part tells its own result.
+// not installed, the command list, questions while the server is away, Git and the settings. Every part tells its own result.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/work-first-faults.cjs
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -14,7 +14,8 @@ sandbox(async t => {
     const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8",env});
     git("init","-qb","main");
     for (const n of [1,2,3]) { writeFileSync(join(root,"order.ts"),"value " + n + "\n"); git("add","."); git("commit","-qm","commit " + n); }
-    const server = await t.serve(t.home), {browser} = await t.browser();
+    let server = await t.serve(t.home);
+    const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1440,height:900}});
     const failed = [], extra = new Set();
     /** Goes on after a failure, so that one run shows everything that is wrong. */
@@ -75,7 +76,7 @@ sandbox(async t => {
         const page = await opened(), path = page.locator(".folders input");
         await row(page,"work").waitFor();
         await path.fill("work/shop-api");
-        await page.locator(".start .blocked").getByText(/전체 경로/).waitFor();
+        await page.locator(".folders .ui-problem").getByText(/전체 경로/).waitFor();
         assert.equal(await page.locator(submit).isDisabled(),true);
         await path.fill("~/work");
         await answered(page,"work에서 시작");
@@ -105,6 +106,8 @@ sandbox(async t => {
     const l = (s, how) => page.locator(s,how), press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
     const connected = async () => (await server.api("projectList")).projects;
     const dialogs = () => l("dialog").count();
+    /** The browser reports a closed dialog a moment later. Only then it leaves the page. */
+    const escaped = async () => { await press("Escape"); await l("dialog").waitFor({state:"detached"}); };
     const unslow = await meddle(page,"environmentList",slow(3000));
     await check("a click on a folder counts at once",async () => {
         await row(page,"work").click();
@@ -123,7 +126,7 @@ sandbox(async t => {
         await l("dialog").waitFor({timeout:1200});
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true,"nothing to start yet");
         await l("dialog select[name=runtime]").waitFor();
-        await press("Escape");
+        await escaped();
     });
     await check("one dialog, however often it is asked for",async () => {
         await create.waitFor();
@@ -133,17 +136,16 @@ sandbox(async t => {
         await create.evaluate(button => button.click());
         await t.delay(3500);
         assert.equal(await dialogs(),1);
-        await press("Escape");
-        assert.equal(await dialogs(),0);
+        await escaped();
         // Closed before its choices came. They must not open anything later.
         await create.click();
         await l("dialog").waitFor();
-        await press("Escape");
+        await escaped();
         await t.delay(3300);
         assert.equal(await dialogs(),0);
     });
     await unslow();
-    const clear = async () => { for (let i = await dialogs(); i > 0; i--) await press("Escape"); };
+    const clear = async () => { if (await dialogs()) await escaped(); };
     await clear();
 
     const tool = l("dialog select[name=runtime]"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
@@ -156,7 +158,7 @@ sandbox(async t => {
         assert.match(await tool.locator("option[value=claude]").textContent(),/설치되지 않음/);
         await tool.selectOption("claude");
         assert.equal(await accept.isDisabled(),true);
-        await l("dialog .blocked").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
+        await l("dialog .ui-problem").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
         // The reason takes a second line in a narrow window, not the buttons.
         await page.setViewportSize({width:390,height:800});
         assert((await accept.boundingBox()).height < 40);
@@ -164,13 +166,13 @@ sandbox(async t => {
         // A container brings its own tools.
         await place.selectOption("docker");
         assert.equal(await tool.locator("option[value=claude]").textContent(),"Claude");
-        await press("Escape");
+        await escaped();
         t.program("codex","setInterval(() => {},1000);");
         await create.click();
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
         assert.equal(await tool.inputValue(),"codex");
         if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"tool-instead.png")});
-        await press("Escape");
+        await escaped();
     });
     await clear();
     await t.start(page,"shop-api");
@@ -190,6 +192,85 @@ sandbox(async t => {
             assert.equal(await typing(),true,name);
         }
     });
+    const defect = route => route.fulfill({status:500,json:{code:"internal",kind:"defect",message:"stand-in",incident:"1234-5678"}});
+    await check("an internal error of the container has its number, whoever chose Docker",async () => {
+        const stop = await meddle(page,"environmentReady",defect);
+        const told = async where => {
+            const shown = l("dialog " + where + " .ui-notice.defect");
+            await shown.getByText("CCC 내부 오류").waitFor();
+            await shown.getByText("1234-5678").waitFor();
+            await shown.getByRole("button",{name:"오류 정보 복사"}).waitFor();
+        };
+        await create.click();
+        await told(".why");
+        assert.equal(await place.inputValue(),"local");
+        await place.selectOption("docker");
+        await told(".container-state");
+        assert.equal(await l("dialog .why").isVisible(),false);
+        if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"container-defect.png")});
+        for (const name of ["다시 확인","이 컴퓨터에서 실행"]) await l("dialog .container-state").getByRole("button",{name}).waitFor();
+        await stop();
+        await l('dialog .container-state [data-action="check"]').click();
+        await l("dialog .container-state .ui-notice").waitFor({state:"detached"});
+        await escaped();
+    });
+    await clear();
+
+    const end = page => page.locator(center + " [data-action=stop]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
+    /** Another page of the same session. `file` answers for the part with the questions. */
+    const another = async file => {
+        const other = await context.newPage();
+        other.setDefaultTimeout(6000);
+        extra.add(other);
+        if (file) await other.route("**/assets/questions-*.js",file);
+        await other.goto(page.url());
+        await end(other).waitFor();
+        return other;
+    };
+    await check("a double click asks one question, also while its part is on the way",async () => {
+        for (const file of [undefined,slow(2500)]) for (const [name,button] of [["end",end],["pencil",pencil]]) {
+            const other = await another(file);
+            // As soon as the button is there. The part is loaded at the same time.
+            await button(other).dblclick({force:true});
+            await other.locator("dialog").first().waitFor();
+            await t.delay(500);
+            assert.equal(await other.locator("dialog").count(),1,name + (file ? ", slow" : ""));
+            await other.keyboard.press("Escape");
+            await other.locator("dialog").waitFor({state:"detached"});
+            await t.delay(200);
+            assert.equal(await other.locator("dialog").count(),0,name);
+            await other.close();
+        }
+    });
+    await check("questions open while the server is away, and one that cannot be shown says so and blocks nothing",async () => {
+        const other = await another(), late = await another(route => route.abort()), off = page => page.locator(".sys-panel").getByRole("button",{name:"서버 끄기"});
+        const cancelled = async () => { await other.keyboard.press("Escape"); await other.locator("dialog").waitFor({state:"detached"}); };
+        await late.goto(server.url + "#v/system");
+        await off(late).waitFor();
+        await server.end("SIGTERM");
+        for (const button of [end,pencil]) {
+            await button(other).click();
+            await other.locator("dialog").waitFor({timeout:1000});
+            await cancelled();
+        }
+        const told = text => late.locator(".ui-toast .ui-notice").getByText(text).waitFor();
+        await off(late).click();
+        await told(/서버에 연결되어 있지 않습니다/);
+        server = await t.serve(t.home);
+        await late.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+        // The browser does not ask again for a file that was missing. The button still answers.
+        await off(late).click();
+        await told(/화면을 불러오지 못했습니다/);
+        assert.equal(await late.locator("dialog").count(),0);
+        await other.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+        await other.locator("#settings").click();
+        await other.locator("[data-section=system]").click();
+        await off(other).click();
+        await other.locator("dialog").getByText("서버를 끌까요?").waitFor();
+    });
+    await l("footer .line").getByText("연결됨").waitFor({timeout:20000});
+    await l(center + " .stage[data-owner=true]").waitFor();
+
     await check("the command list opens while a syllable is being composed, and keeps the syllable",async () => {
         await terminal();
         await t.compose(Object.assign(page,{cdp:await context.newCDPSession(page)}),["ㅎ","하","한"]);

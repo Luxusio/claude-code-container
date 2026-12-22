@@ -1,32 +1,33 @@
-import type { App } from "../app/contract";
-import { h } from "../app/dom";
+import { RequestError, type App } from "../app/contract";
+import { failure } from "../app/failure";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
+import { button, h } from "../ui";
 import { undecided } from "./start";
 
 interface Preparation { action: string; state: string; phase: string; code?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
-/** The state below the choice says it already. */
-const said = () => new Error("");
+/** Why a start does not go on, if the state below the choice says it already. */
+export const said = new Error("The state of the container says why.");
 
 /** Tells whether a session could start in Docker now, and prepares the container on the way to a start.
  *  `local` chooses the way that needs nothing. The start itself checks again. */
 export function createContainer(app: App, target: () => {project: string; checkout: string; profile: string},
     tell: {changed(state: Container): void; local(): void}) {
-    const text = h("span",{}), actions = h("div",{class:"line"}), root = h("div",{class:"container-state",hidden:true},text,actions);
-    text.setAttribute("role","status");
-    text.tabIndex = -1;
+    const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
+    const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
     let place = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
-    const button = (label: string, action: string, run: () => void) => h("button",{type:"button",class:"plain",data:{action},onclick:run},label);
-    const instead = () => button("이 컴퓨터에서 실행","local",tell.local);
+    const offer = (label: string, action: string, run: () => void) => button(label,run,{data:{action}});
+    const instead = () => offer("이 컴퓨터에서 실행","local",tell.local);
     const settings = () => { root.closest("dialog")?.close(); app.open("environments",target()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
         if (text.textContent !== next.text) text.textContent = next.text;
+        trouble.replaceChildren(next.trouble ?? "");
         // While the progress is read again, a button stays the same one under the pointer.
         const labels = offers.map(o => o.textContent).join(), held = actions.contains(document.activeElement);
         if (labels !== offered) {
@@ -42,15 +43,20 @@ export function createContainer(app: App, target: () => {project: string; checko
     }
     /** Without Docker itself there is nothing to do in the execution environments. */
     function refuse(next: Container, engine = false) {
-        const environments = engine ? [] : [button("실행 환경 열기","environments",settings)];
-        show(next,button("다시 확인","check",look),...environments,instead());
+        const environments = engine ? [] : [offer("실행 환경 열기","environments",settings)];
+        show(next,offer("다시 확인","check",look),...environments,instead());
     }
     /** Forgets answers that are on their way, and the start that waits for them. */
     function leave() {
         clearTimeout(timer);
         turn++;
-        waiting?.failed(said());
+        waiting?.failed(said);
         waiting = undefined;
+    }
+    function refusal(error: unknown): Container {
+        const {code = "",kind} = error as {code?: string; kind?: string};
+        const known = kind !== "defect" && Object.hasOwn(problems,code);
+        return known ? unusable(problems[code]) : {...unusable(""),trouble:failure(app,error,{scope:target()})};
     }
     /** Calls `run` with the answer unless the user chose another container meanwhile. */
     async function ask<T>(action: string, params: object, run: (answer: T) => void) {
@@ -60,7 +66,7 @@ export function createContainer(app: App, target: () => {project: string; checko
             if (mine === turn) run(answer);
         } catch (error) {
             if (!undecided(error)) request = undefined;
-            if (mine === turn) refuse(unusable(problems[(error as {code?: string}).code ?? ""] ?? (error as Error).message));
+            if (mine === turn) refuse(refusal(error));
         }
     }
     function look() {
@@ -115,8 +121,9 @@ export function createContainer(app: App, target: () => {project: string; checko
             for (let prepared = false; ; prepared = true) {
                 await settled();
                 if (state.state === "ready") return;
-                if (state.state === "blocked") throw said();
-                if (prepared) throw new Error("컨테이너를 준비했지만 사용할 수 없습니다. 실행 환경에서 상태를 확인하세요.");
+                if (state.state === "blocked") throw said;
+                if (prepared) throw new RequestError("environment-not-ready","The container was prepared but cannot be used.",undefined,
+                    {original:"컨테이너를 준비했지만 사용할 수 없습니다. 실행 환경에서 상태를 확인하세요."});
                 prepare();
             }
         },

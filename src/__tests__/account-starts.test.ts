@@ -14,6 +14,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { sessionNames } from "../server/adapters/names.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
@@ -29,7 +30,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
     if (method !== "start") throw new Error("Unexpected " + method);
-    const session = {id:params.id,project:params.project,pid:process.ppid,state:"running",requestId:params.requestId,refs:params.refs,args:params.command.args,env:params.command.env};
+    const session = {id:params.id,project:params.project,pid:process.ppid,state:"running",requestId:params.requestId,refs:params.refs,title:params.label + " " + (open.length + 1),args:params.command.args,env:params.command.env};
     if (confirm !== "never") open.push(session);
     if (confirm !== "yes") throw new TerminalError("unconfirmed","The terminal did not confirm this request.");
     return session;
@@ -50,6 +51,7 @@ beforeEach(async () => {
     agents = coordinator(() => () => {},20000);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,claim:async () => undefined,
+        names:sessionNames({enabled:() => true,report:error => { throw error; }}),
         // Docker agents join a container that the user prepared before.
         container:(_root,cwd) => ({invocation,containerId:"a".repeat(64),cwd})});
 });
@@ -105,6 +107,29 @@ it("counts sessions of an earlier server again and forgets them at their end", a
     expect(accountsInUse("codex")).toHaveLength(1);
     context.events.publish({type:"session.ended",project,session:id,data:{runtime:"codex",known:true}});
     expect(accountsInUse("codex")).toEqual([]);
+});
+
+it("keeps the name that an issue or the user gave when the conversation goes on", async () => {
+    await connect();
+    const names = sessionNames({enabled:() => true,report:error => { throw error; }}), naming = names.of(project,() => undefined);
+    const title = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)!.title;
+    let last = await start({title:"PAY-12 결제 · 환불 오류"});
+    for (const n of [2,3]) {
+        says(last.id,randomUUID()); end(last.id);
+        last = await start({resumeOf:last.id});
+        expect(await title(last.id)).toBe("PAY-12 결제 · 환불 오류 · Codex " + n);
+        // Its next prompt gives no name.
+        expect(naming.wanted(last.id)).toBe(false);
+    }
+    names.rename(project,last.id,"내 이름");
+    says(last.id,randomUUID()); end(last.id);
+    last = await start({resumeOf:last.id});
+    expect(await title(last.id)).toBe("내 이름");
+    // Without any name the next prompt still gives it.
+    const plain = await start();
+    says(plain.id,randomUUID()); end(plain.id);
+    last = await start({resumeOf:plain.id});
+    expect([await title(last.id),naming.wanted(last.id)]).toEqual(["Codex 6",true]);
 });
 
 /** What the prompt hook of a CLI reports, and the end of its process. */
