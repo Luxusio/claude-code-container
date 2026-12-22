@@ -1,3 +1,4 @@
+import { createAttention } from "./attention";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import type { App, PanelEntry, Scope } from "./contract";
@@ -61,8 +62,8 @@ const failed = (error: unknown) => app.say(error instanceof Error ? error.messag
 const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
 
-const sidebar = createSidebar(store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
-const usage = createUsage(app);
+const sidebar = createSidebar(app,store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
+const attend = createAttention(app,store), usage = createUsage(app);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 const buttons = new Map(tools.map(t => [t.id,iconButton(t.id,t.title,() => openTool(t.id))]));
@@ -115,10 +116,10 @@ function draw() {
     // All settings sections are one page.
     const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
-    const heading = page !== undefined ? entry?.title ?? "" : session ? session.source === "external" ? runtimes[session.refs.runtime] : session.title : project?.name ?? "";
+    const heading = page !== undefined ? entry?.title ?? "" : session ? session.title : project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    document.title = "CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : "");
+    attend("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";

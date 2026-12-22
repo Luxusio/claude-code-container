@@ -1,0 +1,17 @@
+.dot.working,.dash-dot.working{background:var(--green,#7acda2);animation:working 1.4s ease-in-out infinite}
+.dot.waiting,.dash-dot.waiting{background:var(--yellow,#e6be61);box-shadow:0 0 0 3px #e6be6140}
+.dot.ready,.dash-dot.ready{background:var(--blue,#7db3ff)}
+.dot.idle,.dash-dot.idle{background:var(--off,#77777c)}
+@keyframes working{50%{transform:scale(.65);opacity:.7}}
+@media(prefers-reduced-motion:reduce){.dot.working,.dash-dot.working{animation:none;box-shadow:0 0 0 2px #7acda240}}
+.session-row{display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
+.tree .session small{font-size:12px;flex:none}.tree .session small.waiting{color:var(--yellow,#e6be61)}.tree .session small.ready{color:var(--blue,#7db3ff)}
+/* The name takes the room it needs. A second part that does not fit goes to a second line, which is not shown. */
+.names{flex:1;min-width:0;display:flex;flex-wrap:wrap;column-gap:7px;height:18px;line-height:18px;overflow:hidden}.names>.clip{max-width:100%}
+.names:has(>:is(.waiting,.ready)){flex-wrap:nowrap}
+.session-row>.icon{display:none}.session-row>.session[aria-current]+.icon,.session-row:hover>.icon,.session-row>.icon:focus-visible{display:flex}
+/* While the side bar is out of sight, its button says that a session waits. */
+body.waiting main>header>.icon{position:relative}
+body.waiting:not(.menu) main>header>[title="사이드바"]:after,body.waiting.compact main>header>[title="사이드바 접기"]:after{content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:var(--yellow,#e6be61)}
+.account-nav{display:flex;align-items:center;gap:2px}.account-nav>#settings{flex:1}
+.account-nav>.icon[aria-pressed=true]{color:var(--blue,#7db3ff)}

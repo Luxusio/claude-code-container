@@ -9,7 +9,12 @@ export interface Session {
     id: string;
     project: string;
     source: "ccc" | "external";
+    /** The user's name, else the one from the first prompt, else what the session was started with. */
     title: string;
+    /** Tool and number, for example `Claude 2`. */
+    label?: string;
+    /** What the agent said it does. Missing: it said nothing. */
+    activity?: {state: "working" | "waiting" | "ready" | "idle"; since: number};
     mode?: "pty" | "pipe";
     state: "running" | "exited" | "lost" | "unknown";
     exitCode?: number;
@@ -86,7 +91,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         loaded = true;
         changed();
     });
-    events.on(["session.*","project.*","message.*","delegate.*"],(list,gap) => {
+    events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
     });
