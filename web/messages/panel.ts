@@ -75,7 +75,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) =>
         h("details",{class:"ui-details"},h("summary",{},name,note),h("section",{},...inside));
     const childNote = h("small",{class:"ui-quiet"}), linkNote = h("small",{class:"ui-quiet"}), createNote = h("small",{class:"ui-quiet"});
-    const content = h("div",{class:"msgs"},
+    /** Why the last reading failed, above what was known. It goes with the next one that works. */
+    const unread = h("div",{hidden:true});
+    const content = h("div",{class:"msgs"},unread,
         h("section",{},channel,compose,messages,quiet("본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
         part("자식 세션",childNote,children,helpers,task,h("div",{class:"msgs-row"},runtime,mode,place,start),startNote),
         part("메시지 연결",linkNote,links,linkForm),
@@ -176,10 +178,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const found = await app.request<View>("messageList",{project,session},mine.signal);
             if (mine.signal.aborted) return;
             view = found;
+            unread.hidden = true;
             draw();
         } catch (error) {
             if (mine.signal.aborted) return;
-            if (view) return app.failed(error,{again:read});
+            if (view) {
+                unread.replaceChildren(failure(app,error,{again:read,check:read}) ?? "");
+                unread.hidden = false;
+                return;
+            }
             root.replaceChildren(h("div",{class:"msgs"},failure(app,error),h("div",{class:"ui-actions"},button("다시 읽기",read))));
         }
     }
@@ -260,6 +267,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (next.project === scope.project && next.session === scope.session) return;
             scope = next;
             view = undefined;
+            unread.hidden = true;
             edited = false;
             results.clear();
             const d = drafts.get(key());

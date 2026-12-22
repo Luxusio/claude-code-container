@@ -85,9 +85,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         listed = true;
         if (!disposed) drawList();
     }
+    /** Why the last reading failed, above what was known. It goes with the next one that works. */
+    let unread: HTMLElement | undefined;
     function drawList() {
         head.drawTrouble();
-        side.replaceChildren(...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
+        side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
             create:() => leave(() => openWork({name:"새 자동화",project,draft:blank()})),
             importing:() => leave(openImport),
             everyRun:() => leave(() => { close(); show("main"); void draw(); }),
@@ -255,15 +257,21 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             projects = given.projects;
             catalog = known;
             await loadChoices();
+            unread = undefined;
             drawList();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
             if (first) head.draw();
             if (!work || view === "runs" || first && view === "edit") await draw();
         } catch (error) {
             stale = true;
-            const shown = !disposed && !listed && explain(error);
-            if (!shown) return failed(error,{again:refresh});
-            side.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+            const shown = !disposed && explain(error);
+            if (!shown) return;
+            const told = notice(shown,{again:refresh,check:refresh});
+            if (listed) {
+                unread = told;
+                return drawList();
+            }
+            side.replaceChildren(told);
             body.replaceChildren();
         }
     }

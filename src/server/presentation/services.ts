@@ -56,7 +56,8 @@ export interface DelegationService {
 export interface EnvironmentChoice { environment: string; profile: string }
 /** src/environment */
 export interface EnvironmentService {
-    /** Where new sessions of this project run if nobody chooses otherwise. Never a guess: the user's choice for the project, or for all projects. */
+    /** Where new sessions of this project run if nobody chooses otherwise. Never a guess: the user's choice for the project, or for all projects.
+     *  `profile` is the one for Docker, also while the environment is another one. Local takes none. */
     standard(project: string): EnvironmentChoice;
     /** Whether a session can start there now. Takes about a second for Docker, prepares and starts nothing. Without `environment` and `profile` it answers for `standard`.
      *  `busy`: the user is preparing, stopping or replacing the container. `environment.changed` reports the end.
