@@ -39,7 +39,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         }),
         ended:processes.ended,
         sessions:async at => (await sessions.list(at.project)).sessions.flatMap(s => s.source === "ccc" && s.state === "running" && s.refs.environment === "docker"
-            && s.refs.cwdRef === at.checkout && s.refs.profile === at.profile ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid}] : []),
+            && s.refs.cwdRef === at.checkout && s.refs.profile === at.profile ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid,
+                account:context.services.accounts?.accountOf(s.id) !== undefined}] : []),
         // Checked before anything is recorded. Reading asks for it in the worker.
         once:(id,meaning,write,reconcile) => operations.run(id,meaning,async () => { await requireHelper("environment"); return write(); },reconcile),
         refuse:(code,message,details) => new ServerError(code,message,details),

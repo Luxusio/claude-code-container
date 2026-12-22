@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { runtimeFacts } from "../../agent/domain/index.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
@@ -97,14 +98,17 @@ export function checkAgentFolder(root: string, cwd: string) {
     if (cwd !== root) throw new ServerError("unsupported","Docker 에이전트는 연결한 폴더에서만 시작합니다. 하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
 }
 
-/** Antigravity reports no conversation. It opens the last one of the account. */
-const resumeArguments = (provider: Provider, id: string) => provider === "antigravity" ? ["--continue"] : [provider === "claude" ? "--resume" : "resume",id];
-const reports = (provider: string) => provider === "claude" || provider === "codex";
+/** A CLI that reports no conversation opens the last one of the account. */
+function resumeArguments(provider: Provider, id: string) {
+    if (!reports(provider)) return ["--continue"];
+    return [provider === "claude" ? "--resume" : "resume",id];
+}
+const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
 
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: SessionPorts["container"] = preparedContainer) {
     const {provider,cwd,profile,account} = request, named = profile === "default" ? undefined : profile;
-    if (!account && !named && sessionPool(provider === "antigravity" ? "agy" : provider,[],{...process.env,CCC_PROFILE:undefined})) return "routed";
+    if (!account && !named && sessionPool(runtimeFacts[provider].tool,[],{...process.env,CCC_PROFILE:undefined})) return "routed";
     return find(cwd,cwd,named).containerId;
 }
 function checkPrompt(provider: Provider, {text,mode}: Prompt) {

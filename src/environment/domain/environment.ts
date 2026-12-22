@@ -1,3 +1,5 @@
+import { factsOf } from "../../agent/domain/index.js";
+
 /** Where new sessions run. Only a default: a running session keeps the environment it started with. */
 export interface Choice { environment: string; profile: string }
 export interface Settings { standard: Choice; projects: Record<string,Choice> }
@@ -55,19 +57,35 @@ export interface Observation {
 }
 export interface Files { total: number; groups: {path: string; count: number}[] }
 
-export interface PageSession { id: string; title: string; runtime: string; pid?: number }
+export interface PageSession { id: string; title: string; runtime: string; pid?: number;
+    /** It uses a connected account, so CCC knows where its conversation is. */
+    account?: boolean;
+}
 export interface Affected { key: string; /** What the process that stops or replaces the container compares. */ claims: string[]; session?: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
 
-const conversations = ["claude","codex","agy","antigravity","opencode"];
-/** Conversations of coding CLIs are files of the profile. Everything else ends with its process. */
-const conversation = (tool?: string) => tool === undefined ? "unknown" : conversations.includes(tool) ? "kept" : "lost";
+/** Whether the conversation can be opened again. Stopping keeps every file of the container, replacing does not. */
+function conversation(tool: string | undefined, action: "stop" | "replace", account = false): Affected["conversation"] {
+    if (tool === undefined) return "unknown";
+    // Its folder is mounted. The page does not start this CLI.
+    if (tool === "opencode") return "kept";
+    const facts = factsOf(tool);
+    // Everything else ends with its process.
+    if (!facts) return "lost";
+    if (action === "stop" || facts.survivesContainer) return "kept";
+    // Without a connected account the CLI may work in the mounted folder of the profile.
+    return account ? "lost" : "unknown";
+}
 
 /** One row per session. The claim of a page shell names the session, that of an agent only its `ccc` process. */
-export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
+export function affected(claims: Claim[], sessions: PageSession[], action: "stop" | "replace"): Affected[] {
     const own = sessions.map(s => ({s,held:claims.filter(c => c.session === s.id || (s.pid !== undefined && c.pid === s.pid))}));
     const page = new Set(own.flatMap(({held}) => held));
-    return [...own.map(({s,held}): Affected => ({key:s.id,claims:held.map(c => c.key),session:s.id,title:s.title,tool:s.runtime,from:"page",conversation:conversation(s.runtime)})),
-        ...claims.filter(c => !page.has(c)).map(({key,tool}): Affected => ({key,claims:[key],...(tool ? {tool} : {}),from:"terminal",conversation:conversation(tool)}))];
+    return [
+        ...own.map(({s,held}): Affected => ({key:s.id,claims:held.map(c => c.key),session:s.id,title:s.title,tool:s.runtime,from:"page",
+            conversation:conversation(s.runtime,action,s.account)})),
+        ...claims.filter(c => !page.has(c)).map(({key,tool}): Affected => ({key,claims:[key],...(tool ? {tool} : {}),from:"terminal",
+            conversation:conversation(tool,action)})),
+    ];
 }
 /** Sessions the user has not seen. Ones that ended meanwhile do not matter. */
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));

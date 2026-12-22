@@ -124,7 +124,7 @@ const session = (command, agent) => spawn(process.execPath,["--input-type=module
     import {createNativeContainerExecPorts} from ${JSON.stringify(join(dist,"container/composition/container-exec.js"))};
     import {createContainerExec} from ${JSON.stringify(join(dist,"container/application/container-exec.js"))};
     import {preparedContainerPorts} from ${JSON.stringify(join(dist,"environment/composition/prepared-container.js"))};
-    import {ensureDirs} from ${JSON.stringify(join(dist,"index.js"))};
+    import {ensureDirs} from ${JSON.stringify(join(dist,"container/composition/host-directories.js"))};
     const native={...createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async()=>{},assetDirectory:${JSON.stringify(dist)},trustedCliPath:${JSON.stringify(join(dist,"index.js"))}}),ensureClipboard:async()=>null};
     const [agent,...command]=process.argv.slice(1);
     process.exit(await createContainerExec(agent?preparedContainerPorts(native,agent):native).exec(${JSON.stringify(root)},command,{interactive:false}));`,agent ?? "",...command],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
@@ -231,6 +231,44 @@ try {
     inside("sh","-c","rm -f /tmp/mise-ran*");
     assert.equal(await code(server.post("sessionStart",{project,environment:"docker",runtime:"codex",profile:"none",client,requestId:randomUUID(),cols:80,rows:24})),"environment-not-ready");
     pass("an agent of the page ignores mise.toml until it is trusted, and needs a prepared container");
+
+    // A session with an account of its own, with the tools of the image. The login is a stand-in in the temporary HOME.
+    const issued = Math.floor(Date.now() / 1000);
+    const content = {exp:issued + 7200,iat:issued,"https://api.openai.com/auth":{chatgpt_account_id:"a",chatgpt_user_id:"a"}};
+    const token = "x." + Buffer.from(JSON.stringify(content)).toString("base64url") + ".x";
+    const codex = join(home,".ccc/profiles/default/codex"), codexLogin = join(codex,"auth.json");
+    const left = "/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000000";
+    writeFileSync(codexLogin,JSON.stringify({tokens:{account_id:"a",access_token:token,id_token:token,refresh_token:"stand-in"}}),{mode:0o600});
+    // What a session leaves behind if its container was stopped.
+    inside("sh","-c",`mkdir ${left}; ln -s /home/ccc/.codex/sessions ${left}/sessions; echo stopped > ${left}/stopped.md; echo x > ${left}/state.sqlite`);
+    const staging = spawn(process.execPath,["--input-type=module","-e",`
+        import {stageLogin} from ${JSON.stringify(join(dist,"credentials/adapters/mac-login.js"))};
+        import {loginIdentity} from ${JSON.stringify(join(dist,"credentials/adapters/login.js"))};
+        import {bindNativeRuntimeInvocation,captureNativeRuntimeInvocation} from ${JSON.stringify(join(dist,"container-runtime.js"))};
+        const runner=bindNativeRuntimeInvocation(captureNativeRuntimeInvocation("docker"));
+        const staged=await stageLogin({tool:"codex",identity:loginIdentity("a","a"),sources:["default"],shared:true},process.argv[1],runner);
+        console.log(staged.environment[0][1]);
+        process.stdin.once("data",()=>{staged.dispose();process.exit(0);});`,container],{cwd:root,env,stdio:["pipe","pipe","pipe"]});
+    helpers.add(staging);
+    let staged = "", complaints = "";
+    staging.stdout.on("data",c => { staged += c; });
+    staging.stderr.on("data",c => { complaints += c; });
+    const folder = await until(() => {
+        if (staging.exitCode !== null) throw new Error(complaints);
+        return staged.includes("\n") && staged.trim();
+    },"session folder");
+    assert.equal(inside("sh","-c",`ls -d ${left} 2>/dev/null || true`),"");
+    inside("sh","-c",`cd ${folder} && mkdir -p new-work/deep && echo work > new-work/deep/x.md && echo turn > sessions/1.jsonl
+        echo x > new-token.json; echo two > both.md; echo one > /home/ccc/.codex/both.md`);
+    staging.stdin.write("end\n");
+    await until(() => staging.exitCode !== null,"end of the session folder");
+    const moved = ["stopped.md","new-work/deep/x.md","sessions/1.jsonl","both.md"].map(name => readFileSync(join(codex,name),"utf8").trim());
+    assert.deepEqual(moved,["stopped","work","turn","one"]);
+    const remains = "/home/ccc/.ccc-session-* /home/ccc/.codex/new-token.json /home/ccc/.codex/state.sqlite /home/ccc/.codex/.ccc-keep*";
+    assert.equal(inside("sh","-c",`ls -A /dev/shm; ls -d ${remains} 2>/dev/null || true`),"");
+    assert.match(complaints,/already has its own both\.md\./);
+    rmSync(codexLogin);
+    pass("new work of a session with its own login moves to the profile at its end, also after its container was stopped; its login does not");
 
     // The connection of the waiting client breaks and Docker does not answer for a while.
     writeFileSync(join(home,"silent"),"");
