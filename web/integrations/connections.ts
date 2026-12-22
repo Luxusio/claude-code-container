@@ -31,6 +31,7 @@ export function connectionsView(host: Host): View {
     const fields = new Map<string,Field>();
     function named(name: string, made: Field) {
         fields.set(name,made);
+        made.root.addEventListener("input",() => made.error());
         return made.root;
     }
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);

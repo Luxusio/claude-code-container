@@ -357,6 +357,8 @@ async function page({connection,project,close}) {
         await press("저장");
         await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/로그인 정보를 넣지 마세요/).waitFor();
         await panel.getByLabel(/^주소/).fill("https://forge.example");
+        // What is being corrected is no mistake any more.
+        assert.equal(await panel.getByText(/로그인 정보를 넣지 마세요/).count(),0);
         await panel.getByLabel(/^토큰/).fill(token);
         await panel.getByLabel(/^보드/).selectOption("B");
         await shot("extension-connection");

@@ -72,7 +72,7 @@ export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
         if (value === undefined || setting.type === "secret") continue;
         const refused = (message: string) => new IntegrationError("invalid",message,undefined,"settings." + setting.key);
         if (!fits(setting,value)) throw refused(setting.title + " 값을 확인하세요.");
-        if (hasLogin(setting,value)) throw refused(setting.title + ": 주소에 로그인 정보를 넣지 마세요.");
+        if (hasLogin(setting,value)) throw refused("주소에 로그인 정보를 넣지 마세요.");
         kept[setting.key] = value;
     }
     return kept;
