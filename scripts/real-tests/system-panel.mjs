@@ -88,7 +88,9 @@ try {
         await page.locator("aside .session").first().click();
         for (const tool of await page.locator("[data-tool]").evaluateAll(all => all.map(b => b.dataset.tool))) {
             const button = page.locator(`[data-tool="${tool}"]`);
-            if (!await button.isVisible()) await page.locator(".tools > button").last().click();
+            // This folder has no repository, so the changes go away as soon as the page knows it.
+            if (tool === "git") { await button.waitFor({state:"hidden"}); continue; }
+            if (!await button.isVisible()) await page.locator(".tools > [data-action=more]").click();
             await button.click();
             await loaded();
         }
