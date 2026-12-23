@@ -5,9 +5,9 @@
   "type": "module",
   "main": "server.mjs",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "appium": "^3.5.2",
     "appium-uiautomator2-driver": "^8.1.0",
-    "appium-xcuitest-driver": "^11.17.6"
+    "appium-xcuitest-driver": "^12.22.8"
   }
 }
