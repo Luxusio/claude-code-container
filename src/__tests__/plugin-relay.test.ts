@@ -11,7 +11,7 @@ import { createServers, type Servers } from "../plugin/composition/servers.js";
 import type { Plugin } from "../plugin/domain/index.js";
 
 const root = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
-const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],settings:[],provides:[],domains:[],server:"notes",views:[],state:[],
+const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],settings:[],provides:[],domains:[],automations:[],needs:[],server:"notes",views:[],state:[],
     servers:{notes:{type:"stdio",command:process.execPath,args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}};
 const spaces: Record<string,string> = {home:"personal",blog:"personal",office:"acme"};
 let data: string, plugins: Servers, open: Coordinator[], clients: Client[];

@@ -10,17 +10,17 @@ import type { SessionWork } from "../board/domain/index.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real conversation, files and rules. Stand-ins: the CLI, the sessions and their tasks. */
-let home: string, now: number, opened: (Place | undefined)[], alive: Set<string>, continues: boolean, begun: boolean, work: Map<string,SessionWork>;
+let home: string, now: number, opened: (Place | undefined)[], alive: Set<string>, continues: boolean, begun: boolean, work: Map<string,SessionWork>, made: {rule: string; name: string}[];
 const report = vi.fn(), asked = vi.fn(), closed = vi.fn(), refuses = vi.fn();
 beforeEach(() => {
     home = temporaryHome(); vi.stubEnv("HOME",home);
-    now = 1000000; opened = []; alive = new Set(); continues = true; begun = true; work = new Map();
+    now = 1000000; opened = []; alive = new Set(); continues = true; begun = true; work = new Map(); made = [];
     refuses.mockReset(); asked.mockReset(); closed.mockReset(); report.mockReset();
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-const start = () => createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),now:() => ++now,id:randomUUID,changed() {},report,codeOf:e => (e as {code: string}).code,
-    ask:asked,answered:closed,work:async places => places.map(p => ({begun:begun,...(work.get(p.session) ?? {...p,runs:true,asks:false,tasks:[]})})),later() {},
+const start = () => createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),now:() => ++now,dayOf:at => String(Math.floor(at / 86400000)),id:randomUUID,changed() {},report,codeOf:e => (e as {code: string}).code,
+    ask:asked,answered:closed,made:() => made,work:async places => places.map(p => ({begun:begun,...(work.get(p.session) ?? {...p,runs:true,asks:false,tasks:[]})})),later() {},
     engine:{
         async open(earlier) {
             refuses(); opened.push(earlier);
@@ -195,4 +195,72 @@ it("says when the CLI ends in the middle of a turn, and asks again only when the
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
     expect(await turn(a,"다시 답합니다")).toMatchObject({ids:order.ids,asUser:true});
     a.resume(); expect(await ask(a)).toEqual({op:"none"});
+});
+
+const dayMs = 86400000;
+/** The user asks, and the agent gives it to a session in the same turn, naming the earlier ones. */
+async function askedFor(a: Running, text: string, session: string, same: string[] = [], own: Parameters<Running["repeated"]>[2] = []) {
+    a.say(randomUUID(),text);
+    const order = await handed(a);
+    a.cli.entered(order.ids);
+    a.noted({project:"p1",session},"started","일","work:" + session);
+    const due = a.repeated("work:" + session,same,own);
+    return {due,end:() => a.cli.ended("맡겼습니다","answer")};
+}
+async function thrice(a: Running, prefix = "s", text = "의존성 점검해 줘") {
+    for (const i of [1,2]) { const {due,end} = await askedFor(a,text + " " + i,prefix + i,i > 1 ? [prefix + (i - 1)] : []); expect(due).toBeUndefined(); end(); now += dayMs; }
+    return askedFor(a,text + " 3",prefix + "3",[prefix + "2"]);
+}
+
+it("offers an automation the third time, and gives an accepted wish to the main agent as the user's", async () => {
+    const a = await begin(); await turn(a,"네");
+    const {due,end} = await thrice(a);
+    a.offer(due!.id,"매주 월요일에 의존성을 점검해 줘"); end();
+    const offer = talk(a).find(e => e.kind === "offer")!;
+    expect(offer).toMatchObject({project:"p1",before:[{text:"의존성 점검해 줘 1"},{text:"의존성 점검해 줘 2"},{text:"의존성 점검해 줘 3"}]});
+    expect(asked).not.toHaveBeenCalled(); expect(await ask(a)).toEqual({op:"none"});
+    expect(() => a.offer(due!.id,"또")).toThrow(expect.objectContaining({code:"invalid"}));
+    expect(a.decide(offer.id,true,"매주 금요일에 의존성을 점검해 줘")).toBe(true); expect(a.decide(offer.id,true,undefined)).toBe(true); expect(a.decide(offer.id,false,undefined)).toBe(false);
+    const order = await handed(a);
+    expect(order).toMatchObject({asUser:true,ids:[offer.id]}); expect(order.text).toContain("매주 금요일"); expect(order.text).not.toContain("월요일");
+    made = [{rule:"r1",name:"의존성 점검"}];
+    a.cli.entered(order.ids); a.cli.ended("켰습니다","answer");
+    expect(talk(a).slice(-2)).toMatchObject([{kind:"automation",rule:"r1"},{kind:"answer"}]);
+});
+
+it("never offers the same work again after a no, and waits before it offers something else", async () => {
+    const a = await begin(); await turn(a,"네");
+    const {due,end} = await thrice(a); a.offer(due!.id,"매주"); end();
+    a.decide(talk(a).find(e => e.kind === "offer")!.id,false,undefined);
+    expect(await ask(a)).toEqual({op:"none"}); expect(a.offers()).toEqual([{text:"매주",answer:"no"}]);
+    now += dayMs; const other = await thrice(a,"x","변경 요약해 줘"); expect(other.due).toBeUndefined(); other.end();
+    now += 30 * dayMs;
+    // A new server knows it as well.
+    const next = await askedFor(a,"의존성 점검해 줘 4","s4",["s1"]); expect(next.due).toBeUndefined(); next.end();
+    const again = await askedFor(a,"변경 요약해 줘 4","x4",["x3"]); expect(again.due?.work).toHaveLength(4); again.end();
+});
+
+it("counts requests of the user on different days, not sessions, attempts or work of its own", async () => {
+    const a = await begin(); await turn(a,"네");
+    // One request with three sessions, and three attempts on one day.
+    a.say(randomUUID(),"세 곳에서 해 줘"); let order = await handed(a); a.cli.entered(order.ids);
+    for (const s of ["a1","a2","a3"]) { a.noted({project:"p1",session:s},"started","일","work:" + s); expect(a.repeated("work:" + s,["a1","a2"].filter(x => x !== s),[])).toBeUndefined(); }
+    a.cli.ended("네","answer");
+    for (const s of ["a4","a5"]) { const {due,end} = await askedFor(a,"다시 해 줘",s,["a1"]); expect(due).toBeUndefined(); end(); }
+    // A turn that a report began.
+    now += dayMs; work.set("a1",done({project:"p1",session:"a1"})); a.follow(); order = await handed(a); a.cli.entered(order.ids);
+    a.noted({project:"p1",session:"a6"},"started","일","work:a6"); expect(a.repeated("work:a6",["a1"],[])).toBeUndefined(); a.cli.ended("네","answer");
+    // Another project, and a session nobody knows.
+    expect(a.repeated("work:a5",["nobody"],[])).toBeUndefined();
+    const last = await askedFor(a,"또 해 줘","a7",["a5"]); expect(last.due).toBeDefined(); last.end();
+});
+
+it("counts sessions that the user started themselves, and the answer to a question as the request before it", async () => {
+    const a = await begin(); await turn(a,"네");
+    const own = [1,2].map(i => ({id:"u" + i,session:"u" + i,request:"u" + i,text:"릴리스 노트 " + i,at:now - i * dayMs}));
+    a.say(randomUUID(),"릴리스 노트 써 줘"); let order = await handed(a); a.cli.entered(order.ids);
+    const question = a.ask("어느 버전?",[]); a.cli.ended("","answer");
+    a.answer(question,"2.0"); order = await handed(a); a.cli.entered(order.ids);
+    a.noted({project:"p1",session:"r1"},"started","일","work:r1");
+    expect(a.repeated("work:r1",["u1","u2"],own)?.work.map(w => w.text)).toEqual(["릴리스 노트 2","릴리스 노트 1","릴리스 노트 써 줘"]);
 });

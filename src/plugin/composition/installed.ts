@@ -50,7 +50,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         ({kind,id:plugin + "/" + id,value:{...value,id:plugin + "/" + id,plugin:{id:plugin,version:manifest.version,revision}}});
     /** Rules and connections ask what the settings mean, so the declared ones are listed next to what the plugin registered. */
     const bind: LifecyclePorts["bind"] = (plugin,version,items,host) => [...version.manifest.settings.map(s => listed(plugin,version,"settings",s.key,s)),...items.map(({kind,id,data,methods}) => {
-        const functions = Object.fromEntries(methods.map(method => [method,kind === "triggers"
+        const functions = Object.fromEntries(methods.map(method => [method,method === "watch"
             ? (settings: unknown, emit: (event: {id: string; data: unknown; at?: number}) => void, signal: AbortSignal) => lifecycle.watch(plugin,id,settings,emit,signal)
             : (...args: unknown[]) => {
                 const last = args.at(-1) as AbortSignal | StepContext | undefined;

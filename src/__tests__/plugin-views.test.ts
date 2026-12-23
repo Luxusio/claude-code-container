@@ -8,7 +8,7 @@ import { isViewDomain, type Plugin } from "../plugin/domain/index.js";
 import { startViews } from "../web/presentation/views.js";
 
 const root = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
-const notes: Plugin = {name:"notes",title:"메모",version:"0.2.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:[],settings:[],provides:[],domains:[],server:"notes",
+const notes: Plugin = {name:"notes",title:"메모",version:"0.2.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:[],settings:[],provides:[],domains:[],automations:[],needs:[],server:"notes",
     views:[{id:"board",title:"메모",tool:"notes_open",place:["panel"]}],state:["notes://all"],
     servers:{notes:{type:"stdio",command:process.execPath,args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}};
 let data: string, plugins: Servers, changes: string[];

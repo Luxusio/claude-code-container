@@ -24,7 +24,7 @@ it("reads the example", () => {
     expect(parsePlugin(files,"linux")).toEqual({name:"notes",title:"메모",version:"1.0.0",description:expect.any(String),author:"CCC",permissions:["session.read","session.events"],sessionState:"notes_sessions",skills:["notes"],
         server:"notes",views:[{id:"board",title:"메모",tool:"notes_open",place:["panel","widget"]}],state:["notes://all"],domains:[],main:"main.mjs",provides:["steps","sessionListeners"],
         settings:[expect.objectContaining({key:"prefix",default:"기록"}),expect.objectContaining({key:"limit",env:"NOTES_LIMIT"}),expect.objectContaining({key:"ends"})],
-        servers:{notes:{type:"stdio",command:"node",args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}});
+        servers:{notes:{type:"stdio",command:"node",args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}},automations:[],needs:[]});
 });
 it("reads a package that knows nothing of CCC", () => {
     const plugin = parsePlugin(changed("plugin.json",v => { delete v.extensions; }),"linux");
@@ -51,7 +51,7 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
     ["two views with one name","plugin.json",v => { v.extensions[ccc].views.push(v.extensions[ccc].views[0]); }],
     ["a view of an unknown server","plugin.json",v => { v.extensions[ccc].server = "other"; }],
     ["a view without a named server among several","mcp.json",v => { v.mcpServers.second = v.mcpServers.notes; }],
-    ["a later API","plugin.json",v => { v.extensions[ccc].api = "0.2"; }],
+    ["a later API","plugin.json",v => { v.extensions[ccc].api = "0.3"; }],
     ["an unknown permission","plugin.json",v => { v.extensions[ccc].permissions.push("all"); }],
     ["session facts without the permission","plugin.json",v => { v.extensions[ccc].permissions = []; }],
     ["a command that leaves the package","mcp.json",v => { v.mcpServers.notes.command = "./../run"; }],

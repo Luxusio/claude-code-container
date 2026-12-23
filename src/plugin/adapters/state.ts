@@ -9,6 +9,10 @@ const manifest = z.object({name:text,title:text,version:z.string(),description:z
     settings:z.array(z.object({key:text,title:text,type:z.enum(settingTypes),choices:z.array(z.string()).optional(),default:value.optional(),description:text.optional(),address:z.boolean().optional(),env:text.optional()})),
     main:text.optional(),provides:z.array(z.enum(provided)),sessionState:text.optional(),server:text.optional(),
     views:z.array(z.object({id:text,title:text,tool:text,place:z.array(z.enum(viewPlaces))})),state:z.array(text),domains:z.array(text),skills:z.array(text),
+    // Versions that were stored before plugins could carry any have none.
+    automations:z.array(z.object({id:text,title:text,description:text.optional(),definition:z.record(z.string(),z.unknown()),
+        blanks:z.array(z.object({id:text,title:text,type:text,description:text.optional(),optional:z.literal(true).optional()}))})).default([]),
+    needs:z.array(z.object({plugin:text,from:text.optional()})).default([]),
     servers:z.record(z.string(),z.discriminatedUnion("type",[z.object({type:z.literal("stdio"),command:text,args:z.array(z.string()),env:texts,cwd:text}),z.object({type:z.literal("streamable-http"),url:text,headers:texts})]))});
 const source = z.discriminatedUnion("type",[z.object({type:z.literal("folder"),path:text}),z.object({type:z.literal("git"),url:text,ref:text.optional(),commit:text}),z.object({type:z.literal("file"),name:text})]);
 export const stateStore = () => jsonStore<State>({file:"plugins/state.json",version:1,initial:() => ({plugins:[],holds:[],settings:{}}),schema:z.object({

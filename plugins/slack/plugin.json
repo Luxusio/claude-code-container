@@ -1,12 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "slack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "자동화가 Slack에 알림과 답글을 보내고 새 글을 보고 시작합니다. 에이전트는 봇이 초대된 채널을 읽습니다.",
   "author": {"name": "CCC"},
   "extensions": {
     "io.github.luxusio.ccc": {
-      "api": "0.1",
+      "api": "0.2",
       "title": "Slack",
       "permissions": ["notice.write"],
       "settings": [
@@ -14,7 +14,7 @@
         {"key": "url", "title": "Slack 주소", "type": "text", "default": "https://slack.com", "address": true, "env": "SLACK_URL", "description": "보통은 그대로 둡니다"}
       ],
       "main": "main.mjs",
-      "provides": ["steps", "triggers"]
+      "provides": ["steps", "triggers", "choices"]
     }
   }
 }

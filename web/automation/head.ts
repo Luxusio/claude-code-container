@@ -18,6 +18,7 @@ export interface HeadPorts {
     apply(w: Work): Promise<unknown>;
     enable(w: Work, rule: RuleDetail): Promise<unknown>;
     start(w: Work, rule: RuleDetail): Promise<unknown>;
+    share(w: Work): unknown;
     remove(w: Work, rule: RuleDetail): void;
 }
 
@@ -71,7 +72,7 @@ export function workHead(ports: HeadPorts) {
             root.replaceChildren(back(),names,controls);
         }
         const more = rule && iconButton("more","자동화 메뉴");
-        if (more) menu(more,() => [{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
+        if (more) menu(more,() => [{label:"공유하기",run:() => ports.share(w)},{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
         const onOff = () => toggle("켜짐",{checked:!!rule?.enabled,onchange:() => ports.enable(w,rule!)});
         if (view === "blocks") {
             state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),bar,more].filter(n => !!n));

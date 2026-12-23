@@ -4,7 +4,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { all, ask, authors, escape, linkTo, problem, readable } from "./client.mjs";
 
 const mark = "ccc_message", hour = 3600;
-const channelId = { type: "string", pattern: "^[CGD][A-Z0-9]{5,20}$", title: "채널 ID" };
+const channelId = { type: "string", pattern: "^[CGD][A-Z0-9]{5,20}$", title: "채널", "x-ccc-choices": "slack/channel" };
 const time = { type: "string", pattern: "^\\d{9,12}\\.\\d{6}$" };
 const text = { type: "string", title: "내용", minLength: 1, maxLength: 20000 };
 const sent = { type: "object", properties: { channel: { type: "string" }, ts: { type: "string" }, link: { type: "string" }, skipped: { type: "boolean" } }, required: ["channel", "ts", "link"] };
@@ -59,7 +59,7 @@ export function activate(context) {
     context.register("steps", {
         id: "send", title: "Slack에 보내기", effect: "write",
         input: { type: "object", additionalProperties: false, required: ["to", "text"], properties: {
-            to: { type: "string", pattern: "^[CGDUW][A-Z0-9]{5,20}$", title: "받는 곳", description: "채널 ID(C…) 또는 사용자 ID(U…). 사용자 ID면 봇이 DM으로 보냅니다" }, text } },
+            to: { type: "string", pattern: "^[CGDUW][A-Z0-9]{5,20}$", title: "받는 곳", "x-ccc-choices": "slack/place", description: "사람을 고르면 봇이 DM으로 보냅니다" }, text } },
         output: sent,
         async preview({ to, text: body }) { return { to, text: body }; },
         execute: ({ to, text: body }, step) => post({ channel: to, text: body }, step),
@@ -93,6 +93,28 @@ export function activate(context) {
         },
     });
 
+    /** Names change and IDs do not, so rules keep the ID and the page asks here for the name. */
+    const channels = async signal => (await all(context.settings, "users.conversations", { types: "public_channel,private_channel", exclude_archived: true }, "channels", { signal, pages: 25 })).found
+        .map(c => ({ value: c.id, label: (c.is_private ? "🔒 " : "#") + c.name })).sort((a, b) => a.label.localeCompare(b.label));
+    const nameOf = u => u.profile?.display_name || u.real_name || u.name;
+    const people = async signal => (await all(context.settings, "users.list", {}, "members", { signal, pages: 25 })).found.filter(u => !u.deleted && nameOf(u));
+    context.register("choices", { id: "channel", title: "Slack 채널", list: (_given, signal) => channels(signal) });
+    context.register("choices", { id: "place", title: "Slack 채널과 사람", async list(_given, signal) {
+        const [places, persons] = await Promise.all([channels(signal), people(signal)]);
+        return [...places, ...persons.filter(u => !u.is_bot && u.id !== "USLACKBOT").map(u => ({ value: u.id, label: nameOf(u) + " (DM)" }))];
+    } });
+    context.register("choices", { id: "author", title: "Slack 채널의 글쓴이", uses: ["channel"], async list({ channel }, signal) {
+        const everybody = { value: "*", label: "채널의 모두" };
+        if (typeof channel !== "string" || !/^[CG][A-Z0-9]{5,20}$/.test(channel)) return [everybody];
+        const [{ found }, persons] = await Promise.all([all(context.settings, "conversations.history", { channel }, "messages", { signal, pages: 2 }), people(signal)]), seen = new Map();
+        for (const m of found) {
+            // The app stays the same when its bot is installed again.
+            const app = m.app_id ?? m.bot_profile?.app_id ?? m.bot_id, id = app ?? m.user, person = persons.find(u => u.id === m.user);
+            if (id && !seen.has(id)) seen.set(id, app ? (m.username || m.bot_profile?.name || (person && nameOf(person)) || id) + " (앱)" : person ? nameOf(person) : id);
+        }
+        return [everybody, ...[...seen].map(([value, label]) => ({ value, label }))];
+    } });
+
     /** How far each start has read. The process may end at any time, so it is a file. */
     const owner = randomUUID(), watched = new Map();
     const place = settings => "read-" + createHash("sha256").update(JSON.stringify([settings.channel, settings.from, settings.contains, settings.without])).digest("hex").slice(0, 24) + ".json";
@@ -103,25 +125,41 @@ export function activate(context) {
     }
     const words = value => String(value ?? "").split(",").map(w => w.trim()).filter(Boolean);
 
+    /** Which messages of which channel a start means. */
+    function wanted(settings) {
+        const channel = String(settings.channel ?? "").trim(), from = words(settings.from), contains = words(settings.contains), without = words(settings.without);
+        if (!/^[CG][A-Z0-9]{5,20}$/.test(channel)) throw problem("invalid", "Slack 채널을 고르세요.");
+        // Whoever can write there can start work on this computer.
+        if (!from.length) throw problem("invalid", "누구의 글로 시작할지 고르세요.");
+        const has = (list, value) => list.some(w => value.toLowerCase().includes(w.toLowerCase()));
+        /** The event for a message, or nothing if it is not meant. */
+        return { channel, fits(bot, m) {
+            const isMessage = !m.subtype || ["bot_message", "file_share", "thread_broadcast"].includes(m.subtype);
+            if (!isMessage || isOwn(bot, m) || !from.includes("*") && !authors(m).some(id => from.includes(id))) return undefined;
+            const { text: body, fields } = readable(m);
+            if (contains.length && !has(contains, body) || has(without, body)) return undefined;
+            return { id: channel + ":" + m.ts, data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } };
+        } };
+    }
+
     context.register("triggers", {
         id: "message", title: "Slack 채널에 새 글이 올라오면",
         settings: [
-            { key: "channel", title: "채널 ID", type: "text", address: false, description: "C로 시작하는 값. 봇이 초대된 채널이어야 합니다" },
-            { key: "from", title: "글쓴이", type: "text", address: false, description: "앱, 봇, 사용자의 ID를 쉼표로 나눠 적습니다. 채널의 모두면 *" },
+            { key: "channel", title: "채널", type: "text", address: false, choicesFrom: "slack/channel", description: "봇이 초대된 채널" },
+            { key: "from", title: "글쓴이", type: "text", address: false, choicesFrom: "slack/author", description: "이 앱이나 사람의 글에서만 시작합니다" },
             { key: "contains", title: "들어 있어야 할 말", type: "text", address: false, description: "쉼표로 나눈 것 가운데 하나. 비우면 모든 글" },
             { key: "without", title: "있으면 시작하지 않을 말", type: "text", address: false, description: "예: 해결됨, Resolved" },
         ],
         output: { type: "object", required: ["channel", "ts", "author", "text", "link", "fields"], properties: {
-            channel: { type: "string", title: "채널 ID" }, ts: { type: "string", title: "스레드 (답글을 달 곳)" }, author: { type: "string", title: "글쓴이 ID" },
+            channel: { type: "string", title: "채널" }, ts: { type: "string", title: "스레드 (답글을 달 곳)" }, author: { type: "string", title: "글쓴이" },
             text: { type: "string", title: "글" }, link: { type: "string", title: "Slack 링크" }, fields: { type: "object", title: "Alert의 칸" } } },
+        async past(settings, limit, signal) {
+            const { channel, fits } = wanted(settings), bot = await whoami(signal), { found } = await all(context.settings, "conversations.history", { channel }, "messages", { signal });
+            return found.flatMap(m => { const event = fits(bot, m); return event ? [{ ...event, at: Math.round(Number(m.ts) * 1000) }] : []; }).slice(0, limit);
+        },
         watch(settings, emit, signal) {
-            const channel = String(settings.channel ?? "").trim(), from = words(settings.from), contains = words(settings.contains), without = words(settings.without);
-            if (!/^[CG][A-Z0-9]{5,20}$/.test(channel)) throw problem("invalid", "Slack 채널 ID를 입력하세요. C로 시작합니다.");
-            // Whoever can write there can start work on this computer.
-            if (!from.length) throw problem("invalid", "누구의 글로 시작할지 정하세요. 채널의 모두면 *를 적습니다.");
-            const file = place(settings), me = {};
+            const { channel, fits } = wanted(settings), file = place(settings), me = {};
             watched.set(file, me);
-            const has = (list, value) => list.some(w => value.toLowerCase().includes(w.toLowerCase()));
             async function follow() {
                 // The first time only what comes from now on counts.
                 let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0;
@@ -135,14 +173,9 @@ export function activate(context) {
                         let late = 0;
                         for (const m of found.filter(m => m.ts > at).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
                             if (signal.aborted) return;
-                            const isMessage = !m.subtype || ["bot_message", "file_share", "thread_broadcast"].includes(m.subtype);
-                            if (isMessage && !isOwn(bot, m) && (from.includes("*") || authors(m).some(id => from.includes(id)))) {
-                                const { text: body, fields } = readable(m);
-                                if ((!contains.length || has(contains, body)) && !has(without, body)) {
-                                    if (m.ts < old) late++;
-                                    else emit({ id: channel + ":" + m.ts, data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } });
-                                }
-                            }
+                            const event = fits(bot, m);
+                            if (event && m.ts < old) late++;
+                            else if (event) emit(event);
                             at = m.ts;
                         }
                         save(file, at);

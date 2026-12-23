@@ -35,3 +35,5 @@
 .assistant:not([data-talk]) h2{font-size:var(--size-head)}.assistant:not([data-talk])>.talk-now{display:none}
 .assistant:not([data-talk]) .talk-write{min-height:52px;text-align:left}
 .talk-write .talk-open{position:relative}.talk-open[data-new]:after{content:"";position:absolute;inset:6px 6px auto auto;width:7px;height:7px;border-radius:50%;background:var(--blue)}
+.talk-wish{margin:0;font-size:var(--size-body,inherit)}.talk-ask textarea{justify-self:stretch}.talk-before time{color:var(--muted)}
+.talk-ask .ui-details{margin-left:0;justify-self:stretch}

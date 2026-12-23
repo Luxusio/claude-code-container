@@ -36,7 +36,7 @@ function daysText(days: unknown) {
 }
 const lasting = (minutes: number) => minutes % 60 ? minutes + "분" : minutes / 60 + "시간";
 /** When it starts, in the words of the user, and what else is worth knowing about that. */
-export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers">): [string,string] {
+export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers" | "names">): [string,string] {
     if (type === "schedule") return settings.every !== undefined ? [lasting(Number(settings.every)) + "마다","CCC가 켜져 있는 동안 실행합니다"]
         : [daysText(settings.days) + " " + String(settings.time ?? ""),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
     if (type === "issue.assigned") {
@@ -45,7 +45,7 @@ export function whenText({trigger:{type,settings}}: Definition, title: (id: stri
     }
     if (type === "manual") return ["직접 시작할 때","스스로 시작하지 않습니다"];
     if (type === "webhook") return ["외부 서비스가 알려 오면","Webhook"];
-    const own = catalog?.triggers.find(t => t.id === type)?.settings?.flatMap(s => settings[s.key] === undefined || settings[s.key] === "" ? [] : [s.title + ": " + (settings[s.key] === "*" ? "모두" : String(settings[s.key]))]);
+    const own = catalog?.triggers.find(t => t.id === type)?.settings?.flatMap(s => settings[s.key] === undefined || settings[s.key] === "" ? [] : [s.title + ": " + (settings[s.key] === "*" ? "모두" : s.choicesFrom && catalog.names ? catalog.names.of(s.choicesFrom,settings,String(settings[s.key])) : String(settings[s.key]))]);
     if (own?.length) return [title(type),own.join(" · ")];
     return [title(type === "event" ? String(settings.event) : type),type === "event" ? "CCC 이벤트" : "확장이 알려 줍니다"];
 }

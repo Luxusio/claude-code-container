@@ -50,10 +50,10 @@ To install it, enter the full path of `plugin` at **플러그인 추가 → 폴�
 
 | Field | Meaning |
 | --- | --- |
-| `api` | Lowest version of this contract needed, now `0.1`. Required. It is experimental: a later version may change it |
+| `api` | Lowest version of this contract needed, now `0.2`. `choices`, `choicesFrom`, `past`, `automations` and `needs` came with it. Required. It is experimental: a later version may change it |
 | `title` | Name for the user |
 | `permissions` | What it asks CCC for, see below |
-| `settings` | What the user fills in: `key`, `title`, `type` (`text`, `number`, `boolean`, `choice` with `choices`, `secret`), and optionally `default`, `description`, `address`, `env` |
+| `settings` | What the user fills in: `key`, `title`, `type` (`text`, `number`, `boolean`, `choice` with `choices`, `secret`), and optionally `default`, `description`, `address`, `env`. The settings of a trigger may also have `choicesFrom`, see [Names instead of IDs](#names-instead-of-ids) |
 | `views` | Screens: `id`, `title`, `tool`, and `place` with `panel`, `widget` or both. Default: `panel` |
 | `state` | Resources whose changes the views hear about. `{project}` is replaced by the ID of the project |
 | `domains` | Addresses of other computers that the views use, such as `https://api.example.com` |
@@ -61,6 +61,8 @@ To install it, enter the full path of `plugin` at **플러그인 추가 → 폴�
 | `sessionState` | A tool that CCC alone may call. Reserved for reports about sessions, which this version does not send yet. Needs `session.read` |
 | `main` | The `.js` or `.mjs` file with code for CCC itself |
 | `provides` | The kinds `main` registers |
+| `automations` | Files with finished automations, see [Automations](#automations) |
+| `needs` | Other plugins that these automations use: `plugin`, and `from` with the address of its Git repository |
 | `platforms` | `darwin`, `linux`, `win32`. Default: all |
 
 An unknown field is refused, so that nothing is left out silently.
@@ -84,9 +86,32 @@ A view follows [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) (202
 - `io.github.luxusio.ccc/notifications/state-changed` with `{uri}` says that a resource in `state` changed. Read it again. The server announces it with the usual `notifications/resources/updated`. The field `io.github.luxusio.ccc/online` of the host context is false while the page has no connection.
 - Keep state in the server, not in the page: several devices may show the same view. Before another version takes its place, the page gets `ui/resource-teardown` and has 1.5 seconds to save a draft.
 
+## Automations
+
+A plugin can carry finished automations. It needs no code for that. Installing it starts nothing: the user picks one under **자동화 → 새 자동화**, fills in the blanks and gets a copy that is off. The copy belongs to the user. It remembers plugin, automation and version, and an update of the plugin never changes it; the page only says that there is another version.
+
+```json
+{
+  "id": "alert-cause", "title": "장애 알림 원인 찾기",
+  "blanks": [{"id": "channel", "title": "알림 채널", "type": "slack/channel"}],
+  "definition": {"trigger": {"type": "slack/message", "settings": {"channel": "{{blank.channel}}", "from": "*"}}, "steps": ["…"], "limit": 1}
+}
+```
+
+- `definition` is the document that **고급 → 전체 코드** shows. `{{blank.<id>}}` stands for a value of the user. Each blank must be used, and each one that is used must be declared.
+- `type` of a blank: `text`, `connection`, `checkouts`, `repositories`, `profiles`, `accounts`, or a list of a plugin such as `slack/channel`. With `optional: true` an empty one leaves its field out. The project is always asked and is no blank.
+- A step, start, skill or list of another plugin needs an entry in `needs`. A skill without `plugin` is refused, because only its author has it.
+- **공유하기** in the menu of an automation writes such a plugin (`src/plugin/domain/share.ts`). What differs from person to person is found by what a field is for, not by what its value looks like: every field with a list, connections, accounts and addresses. Texts are offered. A text with the form of a known token, a skill of the author and a leftover ID stop it; paths and mail addresses are pointed out. Names inside a sentence for an agent cannot be found for sure, so the user sees every file before it is saved.
+
+## Names instead of IDs
+
+A service knows a channel by an ID and the user by its name. A plugin that provides `choices` registers `{id, title, uses?, list(given, signal)}` and returns `{value, label}` for each. A field takes its values from it with `choicesFrom: "<plugin>/<id>"` in the settings of a trigger, or `"x-ccc-choices"` in the schema of a step. The rule keeps only the value, and the page asks for the name when it shows it. `uses` names fields of the same form that the list depends on; they come in `given`.
+
+A trigger may also have `past(settings, limit, signal)`: the latest events it would have reported, the newest first and each with `at`. CCC uses them to try a rule and starts nothing by them.
+
 ## Code inside CCC: `main`
 
-`main` exports `activate(context)`, which has 10 seconds, and optionally `deactivate()`. It runs in a process of its own, once for all of CCC, whatever projects the plugin is on in. `context.register(kind, item)` accepts only the kinds in `provides`: `steps`, `triggers`, `issueTrackers`, `repositoryProviders`, `sessionListeners`, `gitActions`, `runtimes` and `environments`. The last two need the permission `session.provide`. A session listener needs `session.events` for `session.*`, `git.read` for `git.*` and `project.read` for `project.*`. IDs are local. Others see `<plugin>/<id>`. The kinds `settings` and `widgets` exist only for modules of CCC itself: a plugin declares `settings` and `views` in `plugin.json`.
+`main` exports `activate(context)`, which has 10 seconds, and optionally `deactivate()`. It runs in a process of its own, once for all of CCC, whatever projects the plugin is on in. `context.register(kind, item)` accepts only the kinds in `provides`: `steps`, `triggers`, `choices`, `issueTrackers`, `repositoryProviders`, `sessionListeners`, `gitActions`, `runtimes` and `environments`. The last two need the permission `session.provide`. A session listener needs `session.events` for `session.*`, `git.read` for `git.*` and `project.read` for `project.*`. IDs are local. Others see `<plugin>/<id>`. The kinds `settings` and `widgets` exist only for modules of CCC itself: a plugin declares `settings` and `views` in `plugin.json`.
 
 ## Requests to CCC
 
@@ -157,7 +182,7 @@ CCC once read `ccc-extension.json`. It is not read any more. Write `plugin.json`
 | Before | Now |
 | --- | --- |
 | `id`, `name` | `name`, `title` |
-| `sdk`, `capabilities` | `api` (`0.1`), `provides` |
+| `sdk`, `capabilities` | `api` (`0.2`), `provides` |
 | `manifest` | gone |
 | `register("settings", …)` | `settings` in `plugin.json` |
 | `register("panels", …)`, `register("widgets", …)` and their pages | a view: a tool of an MCP server with a `ui://` resource |

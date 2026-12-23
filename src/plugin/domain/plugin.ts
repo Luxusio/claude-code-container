@@ -1,3 +1,4 @@
+import { pluginsOf, readNeeds, readPrepared, skillsOf, type Need, type Prepared } from "./automations.js";
 import { PluginError } from "./errors.js";
 import { compatible, permissions, platforms, provided, type Permission, type Provided } from "./kinds.js";
 import { checkPath, type SourceFile } from "./package.js";
@@ -6,14 +7,14 @@ import { isViewDomain } from "./view-domains.js";
 
 export const pluginFile = "plugin.json", serversFile = "mcp.json";
 /** The version of the CCC part of a plugin that this CCC offers. */
-export const pluginApi = "0.1";
+export const pluginApi = "0.2";
 /** Where a plugin keeps what only CCC reads. Other clients ignore it. */
 export const vendor = "io.github.luxusio.ccc";
 /** Codex reads no later version, see DESIGN__next-stage.md. */
 const schema = (name: "plugin" | "mcp") => "https://agent-plugins.org/schemas/1.0.0/" + name + ".schema.json";
 
 /** What a manifest may say to CCC. A published API keeps every name and its meaning. */
-export const vendorFields = ["api","title","platforms","permissions","settings","main","provides","sessionState","server","views","state","domains"] as const;
+export const vendorFields = ["api","title","platforms","permissions","settings","main","provides","sessionState","server","views","state","domains","automations","needs"] as const;
 /** In the `_meta` of every call: `{session, project}`, `{user: true, project}` for a view, or `{main: true, project}` for the `main` of the same plugin. Set by CCC, never by who calls. */
 export const callerKey = vendor + "/caller";
 /** A view tells CCC that the user typed something into it. CCC adds that to every view. */
@@ -57,6 +58,10 @@ export interface Plugin {
     servers: Record<string,PluginServer>;
     /** Names of the folders under `skills`. */
     skills: string[];
+    /** They start nothing by themselves. The user makes a copy of one and turns that on. */
+    automations: Prepared[];
+    /** Other plugins that the automations use. */
+    needs: Need[];
 }
 
 const refuse = (file: string, reason: string): never => { throw new PluginError("manifest-invalid",file + ": " + reason); };
@@ -200,6 +205,22 @@ function mainServer({server,views,state,sessionState}: Pick<Plugin,"server" | "v
     return chosen;
 }
 
+/** Every automation is read now, so that a mistake is told to its author and not to somebody who wants to use it. */
+function readAutomations(name: string, {automations,needs}: Data, files: ReadonlyMap<string,SourceFile>, skills: readonly string[]): Pick<Plugin,"automations" | "needs"> {
+    const wrong = (reason: string) => refuse(pluginFile,reason), wanted = readNeeds(needs,wrong);
+    if (automations !== undefined && (!isTexts(automations) || automations.length > 50)) return wrong("automations 목록을 확인하세요.");
+    const all = [...new Set(automations ?? [])].map(path => {
+        checkPath(path);
+        const file = files.get(path), read = file ? readPrepared(path,readObject(path,file.bytes)) : wrong("automations의 파일이 없습니다: " + path.slice(0,200));
+        const other = pluginsOf(read).find(plugin => plugin !== name && !wanted.some(n => n.plugin === plugin)), skill = skillsOf(read.definition,name).find(s => !skills.includes(s));
+        if (other !== undefined) wrong("자동화 " + read.id + "가 쓰는 플러그인을 needs에 적으세요: " + other);
+        if (skill !== undefined) wrong("자동화 " + read.id + "가 쓰는 스킬이 이 플러그인에 없습니다: " + skill);
+        return read;
+    });
+    if (new Set(all.map(a => a.id)).size !== all.length) wrong("자동화의 id가 겹칩니다.");
+    return {automations:all,needs:wanted.filter(n => n.plugin !== name)};
+}
+
 type Own = Pick<Plugin,"title" | "permissions" | "settings" | "main" | "provides" | "sessionState" | "server" | "views" | "state" | "domains">;
 function readVendor(name: string, extensions: unknown, files: ReadonlySet<string>, platform: string): Own {
     if (extensions !== undefined && !isObject(extensions)) return refuse(pluginFile,"extensions는 객체여야 합니다.");
@@ -222,6 +243,7 @@ function readVendor(name: string, extensions: unknown, files: ReadonlySet<string
         server:own.server === undefined ? undefined : text(pluginFile,own.server,"server",64),views:readViews(own.views),state:readState(own.state),domains:readDomains(own.domains)};
 }
 
+const vendorPart = (extensions: unknown): Data => { const own = isObject(extensions) ? extensions[vendor] : undefined; return isObject(own) ? own : {}; };
 function readAuthor(value: unknown): string | undefined {
     if (value === undefined) return undefined;
     return isObject(value) ? text(pluginFile,value.name,"author.name",200) : refuse(pluginFile,"author는 객체여야 합니다.");
@@ -248,7 +270,7 @@ export function parsePlugin(files: readonly SourceFile[], platform: string): Plu
         version:value.version === undefined ? "" : text(pluginFile,value.version,"version",60),
         description:value.description === undefined ? "" : text(pluginFile,value.description,"description",1000),
         author:readAuthor(value.author),
-        servers,skills};
+        servers,skills,...readAutomations(name,vendorPart(value.extensions),byPath,skills)};
 }
 
 /** The name a CLI shows for a server. Both CLIs accept only these characters. */

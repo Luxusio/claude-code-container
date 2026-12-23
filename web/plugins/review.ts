@@ -11,10 +11,10 @@ export const doubtful = (names: string[]) => names.length > 0
     && notice({kind:"state",title:"비밀 값이 없는지 확인하세요",text:names.join("\n")});
 
 /** What the user gets, in the order of what matters to them. */
-function gains({skills,servers,views,provides}: Content): string[] {
+function gains({skills,servers,views,provides,automations}: Content): string[] {
     const place = (at: Content["views"][number]["place"]) => at.map(p => p === "panel" ? "세션 옆" : "대시보드").join(", ");
     return [...(skills.length ? ["스킬: " + skills.join(", ")] : []),...(servers.length ? ["에이전트가 쓰는 도구 (" + servers.map(s => s.name).join(", ") + ")"] : []),
-        ...views.map(v => "화면: " + v.title + " (" + place(v.place) + ")"),...provides.map(kindText)];
+        ...views.map(v => "화면: " + v.title + " (" + place(v.place) + ")"),...provides.map(kindText),...(automations.length ? ["준비된 자동화: " + automations.join(", ")] : [])];
 }
 export const gainsText = (content: Content) => gains(content).join(" · ");
 
@@ -37,7 +37,7 @@ function changes(waiting: Waiting, base: Content | undefined, running: boolean):
     return list;
 }
 function abilities(waiting: Waiting, base: Content | undefined): Effect[] {
-    const {permissions,provides,domains,servers,main,skills,added,from} = waiting, isUpdate = from !== undefined;
+    const {permissions,provides,domains,servers,main,skills,added,from,automations,needs} = waiting, isUpdate = from !== undefined;
     const marked = (isNew: boolean, text: string): Effect => isUpdate && isNew ? {text:"새로 추가: " + text,tone:"wait"} : {text};
     const runs = (name: string) => base?.servers.find(s => s.name === name)?.runs;
     const runsCode = servers.length > 0 || main !== undefined;
@@ -52,7 +52,9 @@ function abilities(waiting: Waiting, base: Content | undefined): Effect[] {
     list.push(...(base?.permissions.filter(name => !permissions.includes(name)) ?? []).map((name): Effect => ({text:"더는 하지 않음: " + permissionText(name)})));
     // True for every program. Without it the list above would look like a limit.
     list.push(runsCode ? {text:"이 컴퓨터의 파일을 읽고 바꾸거나 인터넷에 연결하는 등 내 계정으로 할 수 있는 모든 일. CCC가 막지 못하니 만든 사람을 믿을 때만 계속하세요.",tone:"wait"}
-        : {text:"프로그램을 실행하지 않습니다. 에이전트가 스킬의 지시를 읽고 따릅니다."});
+        : {text:"프로그램을 실행하지 않습니다." + (skills.length ? " 에이전트가 스킬의 지시를 읽고 따릅니다." : "")});
+    if (automations.length) list.push({text:"설치만으로는 자동화가 시작되지 않습니다. 빈칸을 채워 만들고 직접 켜야 시작합니다."});
+    if (needs.length) list.push({text:"자동화에 함께 필요한 플러그인: " + needs.map(n => n.plugin).join(", ")});
     if (skills.length || servers.length) list.push({text:"Claude와 Codex 세션에서 쓸 수 있습니다. Antigravity와 셸 세션에는 들어가지 않습니다."});
     return list;
 }

@@ -43,6 +43,8 @@ export async function checkPlugin(folder: string, print: (line: string) => void,
         }
         const problem = (_code: string, message: string) => { problems.push(message); };
         print("스킬: " + (manifest.skills.join(", ") || "없음"));
+        if (manifest.automations.length) print("준비된 자동화: " + manifest.automations.map(a => a.id + " (빈칸: " + (a.blanks.map(b => b.title).join(", ") || "없음") + ")").join(", "));
+        if (manifest.needs.length) print("함께 필요한 플러그인: " + manifest.needs.map(n => n.plugin).join(", "));
         if (Object.keys(manifest.servers).length) await checkServers();
         if (main !== undefined) await checkMain(main);
 

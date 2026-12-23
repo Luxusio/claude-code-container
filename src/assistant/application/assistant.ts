@@ -1,12 +1,12 @@
 import { progressOf, type Progress, type SessionWork } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
-import { automaticTurns, handover, isOfUser, limits, missed, nextPrompt, pageOf, search, type Entry, type Place, type Reach } from "../domain/index.js";
+import { automaticTurns, handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat } from "../domain/index.js";
 
 /** `linked`: CCC can wake its CLI. `at`: when the main agent started it. */
 type Work = Place & {linked?: boolean; at?: number; told?: string};
 /** `begun`: its CLI took the first prompt. */
 type Seen = SessionWork & {begun: boolean};
-interface State { agreed?: number; engine?: Place; turns: number; seen?: string; works: Work[]; stopped?: boolean; fresh?: boolean }
+interface State { agreed?: number; engine?: Place; turns: number; seen?: string; works: Work[]; stopped?: boolean; fresh?: boolean; repeats?: Repeat[] }
 interface Ports {
     log: {entries(): Entry[]; find(id: string): Entry | undefined; put(entry: Entry): void};
     state: {read(): State; update<R>(change: (state: State) => R): R};
@@ -21,7 +21,10 @@ interface Ports {
     /** The user is asked in the inbox too, and an answer in one place closes the other. */
     ask(entry: Entry & {kind: "question"}): void;
     answered(question: string): void;
+    /** The automations that this session made or changed since then. */
+    made(session: string, since: number): {rule: string; name: string}[];
     now(): number;
+    dayOf(at: number): string;
     id(): string;
     changed(): void;
     report(error: unknown): void;
@@ -46,7 +49,7 @@ const forUserOnly = new Set<string | undefined>(["waiting","question","setup"]);
 export function createAssistant(ports: Ports) {
     const {log,state,engine,now,id,changed,report} = ports;
     /** The CLI as this server sees it. A new server learns it again from the next request of the CLI. */
-    let link: {session: string; heard: number; busy: boolean; doing?: Doing} | undefined;
+    let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
     let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
@@ -94,7 +97,7 @@ export function createAssistant(ports: Ports) {
         }
         // Stored before the CLI gets it. Otherwise a crash would hand it over twice without anybody knowing.
         for (const e of prompt.ids) mark(log.find(e)!,"handed");
-        if (link) link.busy = true;
+        if (link) Object.assign(link,{busy:true,since:now(),request:prompt.asUser ? requestOf(log.find(prompt.ids[0])) : undefined});
         changed();
         return {op:"prompt",...prompt};
     }
@@ -133,13 +136,16 @@ export function createAssistant(ports: Ports) {
         },
         ended(answer: string, reason: string) {
             reached(log.entries().filter(e => "reach" in e && e.reach === "handed").map(e => e.id),"read");
-            if (link) { link.busy = false; delete link.doing; }
+            if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) add({kind:"automation",rule,text:name});
+            const offer = link?.offer;
+            if (link) { link.busy = false; delete link.doing; delete link.since; delete link.request; delete link.offer; }
             if (answer.trim()) add({kind:"answer",text:answer.slice(0,limits.answer)});
             if (reason === "error" || reason === "refusal") {
                 // The same failure would come back with every report.
                 state.update(s => { s.stopped = true; });
                 add({kind:"system",what:"failed"});
             }
+            offer?.();
             changed();
             wake();
         },
@@ -186,8 +192,16 @@ export function createAssistant(ports: Ports) {
         const {project,session} = work;
         state.update(s => { if (!s.works.some(w => w.session === session)) s.works.push(work); });
         ports.later(startup + 1000,follow);
-        if (!log.find(own)) add({kind:"work",what,text,project,session},own);
+        if (!log.find(own)) add({kind:"work",what,text,project,session,...(link?.request ? {request:link.request} : {})},own);
     }
+    const said = (text: string) => { const line = text.trim().replace(/\s+/g," "); return line.length > repeatLimits.text ? line.slice(0,repeatLimits.text - 1) + "…" : line; };
+    /** What the agent gave away, as something the user asked for. */
+    function asked(entry: Entry | undefined): Asked | undefined {
+        if (entry?.kind !== "work") return undefined;
+        const request = entry.request === undefined ? undefined : log.find(entry.request);
+        return request?.kind === "user" ? {id:entry.id,session:entry.session,request:request.id,text:said(request.text),at:entry.at} : undefined;
+    }
+    const isTime = () => mayOffer(log.entries().flatMap(e => e.kind === "offer" ? [e] : []).at(-1),now());
 
     return {
         cli,
@@ -222,7 +236,7 @@ export function createAssistant(ports: Ports) {
             const same = open.find(e => e.kind === "question" && e.text === text);
             if (same) return same.id;
             if (open.length >= 8) throw new AssistantError("limit","The user has not answered your earlier questions yet.");
-            const entry = add({kind:"question",text,choices});
+            const entry = add({kind:"question",text,choices,...(link?.request ? {request:link.request} : {})});
             ports.ask(entry as Entry & {kind: "question"});
             return entry.id;
         },
@@ -234,6 +248,50 @@ export function createAssistant(ports: Ports) {
             if (found.answer !== undefined) return found.answer === answer;
             put({...found,answer,reach:"waiting"});
             ports.answered(question);
+            saidByUser();
+            wake();
+            void ensure();
+            return true;
+        },
+        /** Work that the agent gave away, the newest first. */
+        earlier:(project: string) => log.entries().flatMap(e => e.kind === "work" && e.project === project ? asked(e) ?? [] : []).reverse(),
+        /** The agent says that this work was asked for before, in these sessions. `own`: sessions that the user started themselves.
+         *  Answers with the work that came back often enough to offer an automation now. */
+        repeated(entry: string, same: string[], own: Asked[]): Repeat | undefined {
+            const work = asked(log.find(entry));
+            if (!work || !same.length) return undefined;
+            const {project} = log.find(entry) as Place, wanted = new Set(same);
+            const known = [...new Map(log.entries().flatMap(e => e.kind === "work" && e.project === project && e.id !== entry && wanted.has(e.session) ? asked(e) ?? [] : []).reverse().map(a => [a.session,a])).values()];
+            const before = [...known,...own.map(a => ({...a,text:said(a.text)})).filter(a => wanted.has(a.session) && !known.some(k => k.session === a.session))];
+            if (!before.length) return undefined;
+            const found = state.update(s => { const {all,now} = repeat(s.repeats ?? [],project,work,before,id()); s.repeats = all; return now; });
+            return isDue(found,ports.dayOf) && isTime() ? found : undefined;
+        },
+        /** Offers an automation for work that came back. Once, whatever the user says. */
+        offer(repeated: string, text: string) {
+            const found = state.read().repeats?.find(r => r.id === repeated);
+            if (!found || !isDue(found,ports.dayOf) || !isTime()) throw new AssistantError("invalid","An offer is not due now. Do not mention it to the user.");
+            const before = [...new Map(found.work.map(w => [w.request,{at:w.at,text:w.text}])).values()], entry = id();
+            // Stored first: after a crash it is better not to ask than to ask twice.
+            state.update(s => { const own = s.repeats?.find(r => r.id === repeated); if (own) own.offered = entry; });
+            const show = () => { add({kind:"offer",text,project:found.project,before},entry); };
+            if (link) link.offer = show; else show();
+        },
+        /** The project that an offer is about. */
+        offered(offer: string) {
+            const found = log.find(offer);
+            if (found?.kind !== "offer") throw new AssistantError("not-found","There is no such offer.");
+            return found.project;
+        },
+        offers:() => log.entries().flatMap(e => e.kind === "offer" ? [{text:e.text,answer:e.answer}] : []),
+        /** False: it was answered before. */
+        decide(offer: string, accept: boolean, text: string | undefined) {
+            const found = log.find(offer), answer = accept ? "yes" as const : "no" as const;
+            if (found?.kind !== "offer") throw new AssistantError("not-found","There is no such offer.");
+            if (found.answer !== undefined) return found.answer === answer;
+            // A no needs no turn of the agent.
+            put({...found,answer,...(accept ? {text:text ?? found.text,reach:"waiting" as const} : {})});
+            if (!accept) return true;
             saidByUser();
             wake();
             void ensure();

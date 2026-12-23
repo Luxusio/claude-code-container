@@ -171,3 +171,26 @@ it("is offered until it is installed", async () => {
     expect(shipped("linux")).toEqual([expect.objectContaining({id:"slack",title:"Slack",path:expect.stringMatching(/plugins[\\/]slack$/)})]);
     expect((await s.call("pluginList") as unknown as {shipped: unknown[]}).shipped).toEqual([]);
 });
+
+it("offers channels, people and authors by their present names, and says what is missing", async () => {
+    const list = async (from: string, given: object = {}) => (await s.call("pluginChoices",{from:"slack/" + from,given})) as unknown as {code?: string; message?: string; uses: string[]; choices: {value: string; label: string}[]};
+    const labels = async (from: string, given?: object) => Object.fromEntries((await list(from,given)).choices.map(c => [c.value,c.label]));
+    expect(await labels("channel")).toEqual({C00000001:"#alerts",C00000003:"#random",G00000004:"🔒 ops"});
+    service.rename("incidents");
+    expect(await labels("place")).toEqual({C00000001:"#incidents",C00000003:"#random",G00000004:"🔒 ops",U00000001:"민수 (DM)"});
+    expect(await labels("author")).toEqual({"*":"채널의 모두"});
+    service.messages.push({ts:"1700000000.000001",user:"U00000001",text:"a"},{ts:"1700000001.000001",bot_id:"B00000001",app_id:"A00000001",username:"Grafana",text:"b"},{ts:"1700000002.000001",bot_id:"B00000001",app_id:"A00000001",username:"Grafana",text:"c"});
+    expect(await labels("author",{channel})).toEqual({"*":"채널의 모두",U00000001:"민수",A00000001:"Grafana (앱)"});
+    expect((await list("author")).uses).toEqual(["channel"]);
+    service.answer(() => ({body:{ok:false,error:"invalid_auth"}}));
+    expect(await list("channel")).toMatchObject({message:expect.stringContaining("토큰")});
+    expect(await list("nothing")).toMatchObject({code:"not-found"});
+});
+
+it("shows for a trial what it would have reported before, the newest first, and starts nothing", async () => {
+    service.messages.push({ts:"1700000000.000100",app_id:"A00000001",text:"first"},{ts:"1700000001.000100",user:"U00000009",text:"other"},{ts:"1700000002.000100",app_id:"A00000001",text:"second"},{ts:"1700000003.000100",app_id:"A00000001",text:"Resolved"});
+    const trigger = s.service.get("triggers","slack/message")!, settings = {channel,from:"A00000001",without:"resolved"}, {signal} = new AbortController();
+    expect(await trigger.past!(settings,50,signal)).toMatchObject([{id:channel + ":1700000002.000100",at:1700000002000,data:{text:"second"}},{data:{text:"first"}}]);
+    expect(await trigger.past!(settings,1,signal)).toHaveLength(1);
+    expect(service.posted()).toEqual([]);
+});

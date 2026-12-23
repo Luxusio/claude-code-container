@@ -16,8 +16,8 @@ export interface Schema {
     "x-ccc-fixed-start"?: boolean;
     /** The name of a field beside this one. If it is given, that names the command and this text is only its input. */
     "x-ccc-command-in"?: string;
-    /** The editor offers what the project has. */
-    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles" | "accounts";
+    /** The editor offers what the project has, or what a plugin lists as `<plugin>/<id>`. */
+    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles" | "accounts" | `${string}/${string}`;
     [key: string]: unknown;
 }
 const kinds = (s: Schema) => s.type === undefined ? undefined : Array.isArray(s.type) ? s.type : [s.type];

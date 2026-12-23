@@ -1,16 +1,17 @@
 // An automation out of blocks, in the real page of a built server with a temporary HOME: a start from Slack, blocks that are added, moved,
-// set and taken away, a condition that an agent decides, and what follows a failure. Slack itself is never asked.
+// set and taken away, a condition that an agent decides, and what follows a failure. Slack is a stand-in.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures), SCALE.
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { turnOn, writeKit } = require("./plugin-kit.cjs");
+const { connectSlack } = require("./slack-standin.cjs");
 const { reporter, sandbox } = require("./web-support.cjs");
 
 sandbox(async t => {
     t.program("claude",reporter());
     const server = await t.serve(t.folder("shop-api")), {browser} = await t.browser();
-    await turnOn(server.api,join(__dirname,"../../plugins/slack"));
+    const slack = await connectSlack(t,server.api);
     const kit = writeKit(t.folder("kit"),{name:"kit"}), skill = (name, head) => { mkdirSync(join(kit,"skills",name),{recursive:true}); writeFileSync(join(kit,"skills",name,"SKILL.md"),"---\n" + head + "\n---\nDo it."); };
     skill("review","description: 바뀐 코드를 검토하고 고칠 점을 적습니다"); skill("inner","description: 다른 스킬이 쓰는 규칙\nuser-invocable: false");
     await turnOn(server.api,kit);
@@ -32,7 +33,8 @@ sandbox(async t => {
     await page.evaluate(() => { location.hash = "#v/automation"; });
     await page.locator(".auto-list").getByRole("button",{name:"장애 알림 원인 찾기"}).click();
 
-    await block("Slack 채널에 새 글이 올라오면").getByText("채널 ID: C0ALERTS1",{exact:false}).waitFor();
+    await block("Slack 채널에 새 글이 올라오면").getByText("채널: #alerts",{exact:false}).waitFor();
+    assert(!/C0ALERTS1/.test(await main.innerText()),"no ID is shown");
     await main.getByRole("button",{name:"켜기",exact:true}).waitFor();
     // A job knows already what came in, and nobody writes the name of a value.
     await add.click();
@@ -123,7 +125,11 @@ sandbox(async t => {
     await after.click();
     assert.equal(await menu.getByRole("menuitem",{name:"나에게 물어보기"}).count(),0);
     await menu.getByRole("menuitem",{name:"Slack에 보내기",exact:true}).click();
-    await main.getByRole("textbox",{name:"받는 곳"}).fill("U0123456");
+    await main.getByRole("button",{name:/^받는 곳/}).click();
+    await dialog.getByRole("searchbox").fill("민");
+    await shot("names");
+    await dialog.getByRole("button",{name:"민수 (DM)"}).click();
+    await main.getByRole("button",{name:/^받는 곳.*민수/}).waitFor();
     await done();
     await saved(d => d.failed?.[0].input.to === "U0123456" && d.failed[0].input.text.includes("{{failure.message}}"),"the block after a failure");
     await main.getByText("〔실패한 이유〕",{exact:false}).waitFor();
@@ -161,5 +167,6 @@ sandbox(async t => {
     await page.getByRole("tab",{name:"블록",exact:true}).click();
     await block(names[1]).waitFor();
     assert.deepEqual(page.problems ?? [],[]);
+    slack.close();
     console.log("PASS an automation out of blocks");
 });
