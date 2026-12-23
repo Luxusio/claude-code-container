@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readyMade } from "../automation/domain/ready.js";
 import { holds, type Test } from "../automation/domain/template.js";
 import * as blocks from "../../web/automation/blocks.js";
 import { titleOf, type Catalog, type Definition, type StepDefinition } from "../../web/automation/model.js";
@@ -127,5 +128,13 @@ describe("values",() => {
         const d = {...rule(job("a"),job("b")),failed:[job("c")]};
         blocks.setCrew(d,{runtime:"codex"});
         expect([blocks.crew(d),d.failed[0].input.runtime]).toEqual([{runtime:"codex",environment:"local"},"codex"]);
+    });
+    it("shows the ready automations that an agent fills in like those built on the screen",() => {
+        const alert = structuredClone(readyMade.find(r => r.id === "alert-cause")!.definition);
+        expect(shape(alert.steps)).toBe("cause reply [prepare fix push merge tell]");
+        expect(blocks.judgement(alert,alert.steps[2].when!)).toMatchObject({step:{id:"cause"},phrase:"이 프로젝트의 코드를 고치면 해결됨"});
+        const before = structuredClone(alert);
+        blocks.forget(alert);
+        expect(alert).toEqual(before);
     });
 });

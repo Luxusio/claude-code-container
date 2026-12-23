@@ -211,8 +211,8 @@ export function createSessions(ports: SessionPorts) {
     }
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */
     function register({request,refs,hold}: Start, {coordinator,watch}: HostedProject, runtime: Provider) {
-        const {parent,environment,requestId,origin,forkOf} = request, {registry} = coordinator;
-        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(forkOf ? {forkOf} : {})}), {id} = opened;
+        const {parent,environment,requestId,origin,forkOf,prompt} = request, {registry} = coordinator;
+        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(prompt && origin !== "user" ? {given:true} : {}),...(forkOf ? {forkOf} : {})}), {id} = opened;
         hold.take({
             // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
             unclear:() => registry.doubt(id),

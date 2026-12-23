@@ -84,6 +84,7 @@ export function jira(connection: Connection, token: () => string, options?: Http
                     await call({path:path + "/assignee",segments:segments(key),method:"PUT",body:cloud ? {accountId:id} : {name:id},write:true,signal});
                     return id;
                 },
+                async text(key) { return said(((await call({path,segments:segments(key),query:{fields:"description"},signal})).value as RawIssue)?.fields?.description); },
                 async comment(key, body) { await call({path:path + "/comment",segments:segments(key),body:{body:written(body)},write:true,signal}); },
                 async commented(key, body, since) {
                     const {id} = await me(signal), {value} = await call({path:path + "/comment",segments:segments(key),query:{orderBy:"-created",maxResults:"100"},signal});

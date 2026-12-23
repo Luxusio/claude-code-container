@@ -59,6 +59,10 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
+    /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing. */
+    by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string}};
+    /** Why CCC turned it off by itself. */
+    stopped?: string;
     origin?: Origin;
     deleted?: boolean;
 }
@@ -127,7 +131,7 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
     const at = (path: string[]): Schema | undefined => {
         if (path[0] === "event") return path[1] === "data" ? schemaAt(trigger?.output ?? {},path.slice(2)) : schemaAt(eventSchema,path.slice(1));
         if (path[0] === "project") return {type:"string"};
-        if (path[0] === "settings" && d.settings) return schemaAt({type:"object",properties:Object.fromEntries(d.settings.map(s => [s.name,{type:typeof s.value}]))},path.slice(1));
+        if (path[0] === "settings" && d.settings) return schemaAt({type:"object",properties:Object.fromEntries(d.settings.map(s => [s.name,{type:Number.isInteger(s.value) ? "integer" : typeof s.value}]))},path.slice(1));
         if (path[0] === "failure" && after) return schemaAt(failureSchema,path.slice(1));
         if (path[0] !== "steps") return schemaAt(trigger?.output ?? {},path);
         const output = outputs.get(path[1] ?? "");

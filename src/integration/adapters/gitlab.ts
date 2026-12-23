@@ -2,7 +2,7 @@ import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepo
 import { httpClient, maxPages, plain, readable, timeOf, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
-interface RawIssue { id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {username?: unknown}[] }
+interface RawIssue { description?: unknown; id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {username?: unknown}[] }
 interface RawMerge { title?: unknown; author?: {name?: unknown; username?: unknown} | null; references?: {full?: unknown}; changes_count?: unknown; iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
 interface RawProject { id?: unknown; path_with_namespace?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
@@ -68,6 +68,7 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                     await change(key,{assignee_ids:[await personOf(login,signal)]});
                     return login;
                 },
+                async text(key) { const text = ((await call({path,segments:segments(key),signal})).value as RawIssue)?.description; return typeof text === "string" ? text : ""; },
                 async comment(key, body) { await call({path:path + "/notes",segments:segments(key),body:{body},write:true,signal}); },
                 async commented(key, body, since) {
                     const {id} = await me(signal), {value} = await call({path:path + "/notes",segments:segments(key),query:{sort:"desc",order_by:"created_at",per_page:"100"},signal});

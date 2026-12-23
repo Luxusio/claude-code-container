@@ -10,10 +10,12 @@ import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js"
 import { builtin, builtinSteps, continuing, inProject, localRegistry, outsideFolders } from "../adapters/steps.js";
 import { dropSecret, hasSecret, renewSecret, tellOrigin, toldOrigin, verifiedDelivery } from "../adapters/webhook.js";
 import { createEngine } from "../application/engine.js";
-import { preview } from "../application/preview.js";
+import { preview, type PreviewPorts } from "../application/preview.js";
+import { trial } from "../application/trial.js";
 import { createRules, type Incoming } from "../application/rules.js";
 import { controls, isControl } from "../domain/control.js";
-import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
+import { tooOften } from "../domain/frequency.js";
+import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
 import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
 import { opensWork, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
@@ -153,6 +155,17 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         dropped.add(rule.id);
         tellAbout(rule,"full",`기다리는 실행이 ${maxQueued}개라 새 이벤트를 받지 못했습니다: ${event}. 실행 기록에서 기다리는 실행을 확인하세요.`);
     }
+    /** Turns off a rule that suddenly starts far more often than usual, before it spends the usage of the user. True if it did. */
+    function calmed(rule: Rule) {
+        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual").map(r => r.createdAt),now(),rule.on ?? 0);
+        if (!often) return false;
+        const why = `한 시간에 ${often.count}번 시작해 멈췄습니다. ` + (often.usual ? `그전에는 많아도 한 시간에 ${often.usual}번이었습니다. ` : "")
+            + "이미 시작한 실행은 계속하고, 꺼져 있는 동안 온 이벤트로는 시작하지 않습니다. 이만큼 실행하는 것이 맞으면 다시 켜세요.";
+        rules.stop(rule.id,why);
+        services.inbox?.raise({key:"automation:often:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|often"},text:why});
+        publishRules();
+        return true;
+    }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "") => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false) {
@@ -169,9 +182,11 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         });
         for (const rule of full) drop(rule,event.type);
         if (only !== undefined && full.length) throw new AutomationError("busy","기다리는 실행이 너무 많습니다: " + full[0].name);
-        for (const m of matched) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
+        // A clock and the user themselves start as often as the user wants.
+        const started = event.type === "schedule" || event.type === "manual" ? matched : matched.filter(m => runs.read(m.run) || !calmed(m.rule));
+        for (const m of started) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
             event:{id:event.id,type:event.type,at,data:given.data},definition:m.definition,chain:[...chain,m.rule.id],revisions:revisionsOf(m.definition)});
-        return {runs:matched.map(m => m.run)};
+        return {runs:started.map(m => m.run)};
     }
 
     const open = sessionStore();
@@ -493,8 +508,31 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function check() {
         try { round(); failure = ""; } catch (error) { if ((error as Error).message !== failure) { failure = (error as Error).message; report(error); } }
     }
+    const looks = (reviewed: string[]): PreviewPorts => ({operation,settings,invalid,code,aborter,now,reviewed:text => reviewed.includes(hash(text))});
+    const mostPast = 50, noData: Json = {};
+    /** Events that would have reached a rule like this one lately, the newest first: from the service itself, or what CCC has seen for rules with the same start. */
+    async function pastFor({trigger:{type,settings}}: Definition, project: string | undefined) {
+        if (type === "manual" || type === "schedule") return [{id:"preview",type,at:now(),data:type === "schedule" ? {scheduled:now(),late:false} : noData}];
+        const start = canonical({type,settings} as unknown as Json), found = triggerOf(type);
+        const kept = rules.list().filter(r => { const t = rules.definitionOf(r)?.trigger; return t && canonical(t as unknown as Json) === start && (!project || !r.project || r.project === project); })
+            .flatMap(r => pastEvents.read(r.id)).flatMap(({data,...e}) => data === undefined || project && e.project && e.project !== project ? [] : [{...e,data}]);
+        const told = found?.past ? await found.past(valuesFor(found,settings).values,mostPast,AbortSignal.timeout(30000)) : [];
+        const all = [...told.map(({id,data,at}) => ({id,type,at:at ?? now(),data:JSON.parse(JSON.stringify(data ?? null)) as Json})),...kept];
+        return [...new Map(all.map(e => [e.id,e])).values()].sort((a,b) => b.at - a.at).slice(0,mostPast);
+    }
     return {
         rules,engine,runs,catalog,publishRules,begin,
+        /** What a rule would have done lately. `event`: only for this one. Nothing is started, written or stored. */
+        async trial(d: Definition, project: string | undefined, event?: {type: string; data: Json}) {
+            const events = event ? [{id:"preview",at:now(),...event}] : await pastFor(d,project);
+            return {events:events.length,outcomes:await trial(d,events.map(e => ({...e,...(project ? {project} : {})})),looks([]))};
+        },
+        /** Takes back what an agent did last. */
+        undo(id: string, revision: number) {
+            const kept = rules.undo(id,revision);
+            if (kept) publishRules(); else this.remove(id);
+            return kept;
+        },
         /** Why this rule cannot start by itself now. */
         trouble: (rule: string) => troubles.get(rule)?.text,
         /** What the timer does. */
@@ -505,7 +543,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             events:offered().map(({type,title,output,note}) => ({type,title,output,...(note ? {note} : {})})),codeError:code.check("export default 1") ?? null,
         }),
         preview(d: Definition, project: string | undefined, event: {type: string; data: Json}, reviewed: string[]) {
-            return preview(d,{id:"preview",at:now(),...event},project,{operation,settings,invalid,code,aborter,now,reviewed:text => reviewed.includes(hash(text))});
+            return preview(d,{id:"preview",at:now(),...event},project,looks(reviewed));
         },
         nextDue(rule: Rule) {
             const trigger = activeVersion(rule)?.definition.trigger;
@@ -561,7 +599,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         async open() {
             services.inbox?.onAnswer("automation",({id,choice,text}) => {
                 const at = id.indexOf("|"), run = id.slice(0,at), wait = id.slice(at + 1);
-                if (wait === "failed" || wait === "done") return;
+                if (wait === "failed" || wait === "done" || wait === "often") return;
                 try { engine.answer(run,wait,{...(choice === undefined ? {} : {choice}),...(text === undefined ? {} : {text})}); }
                 catch (error) {
                     // An error of the storage tries again later.
@@ -599,3 +637,4 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         run: (id: string): Run => { const run = runs.read(id); if (!run) throw new AutomationError("not-found","실행 기록을 찾을 수 없습니다."); return run; },
     };
 }
+export type Automations = ReturnType<typeof createAutomations>;

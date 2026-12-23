@@ -6,6 +6,7 @@ import { definition, name, origin } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
 import { activeVersion, allSteps, type Rule } from "../domain/rule.js";
+import { registerAutomationTools } from "./tools.js";
 import { lookOf, status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
@@ -21,6 +22,11 @@ const draft = z.unknown().transform((value,context) => {
 });
 const content = {name:typed(name,"자동화 이름은 1자부터 200자까지 쓸 수 있습니다."),project:z.uuid().optional(),draft};
 const json: z.ZodType<Json> = z.json();
+
+/** What the agent gets for a sentence that the user wrote for a new automation. Never the beginning of a command of its CLI. */
+const setUp = (text: string) => "The user wants a new automation in CCC. Set it up and turn it on, with the tools automation_guide, automation_try and automation_save of ccc_agent. "
+    + "Change no files. Find out by yourself whatever you can. Ask with ask_user only what nobody but the user can know, one short question without IDs or technical words. "
+    + "Your result is for the user: in one or two sentences what happens when, and what they still have to do, if anything.\n\nThe user wrote:\n" + text;
 
 export const createAutomationFeature: FeatureFactory = context => {
     const automations = createAutomations(context);
@@ -48,6 +54,7 @@ export const createAutomationFeature: FeatureFactory = context => {
             ...Object.values(r.activities).filter(a => a.path.startsWith(s.id + "/")).map(a => ({id:a.path,type:a.operation,title:undefined,activity:a}))])});
 
     context.services.automations = {
+        tools:(server,caller) => registerAutomationTools(server,automations,context,caller,() => automations.publishRules()),
         receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
         made:(id,requestId) => { const run = rules.runOf(id,"manual:" + requestId); return runs.read(run) ? run : undefined; },
@@ -63,7 +70,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,origin:r.origin,
-                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        trouble:r.stopped ?? automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),
@@ -82,6 +89,22 @@ export const createAutomationFeature: FeatureFactory = context => {
                 guarded(input => changed(detail(rules.activate(input.rule,input.revision,input.enabled ?? true))))),
             automationEnable:action(z.strictObject({...rule,enabled:z.boolean()}),guarded(input => changed(detail(rules.enable(input.rule,input.enabled))))),
             automationDelete:action(z.strictObject(rule),guarded(input => { automations.remove(input.rule); return {}; })),
+            /** One sentence of the user. An agent sets the automation up in an ordinary session. */
+            automationSetup:action(z.strictObject({...request,project:z.uuid(),text:typed(z.string().trim().min(1).max(4000),"1자부터 4,000자까지 쓸 수 있습니다."),runtime:z.enum(["claude","codex"])}),
+                guarded(async ({requestId,project:id,text,runtime}) => {
+                    project(id);
+                    // The agent turns the rule on, and only the user can allow that for a project.
+                    rules.allowed(id);
+                    const {environment,profile} = context.services.environments?.standard(id) ?? {environment:"docker",profile:"default"};
+                    if (!context.services.delegation || environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 AI가 자동화를 만들 수 없습니다. 직접 만들어 주세요.");
+                    return context.services.delegation.start({requestId,project:id,environment,runtime,...(environment === "docker" ? {profile} : {}),prompt:setUp(text),said:true,title:"자동화 만들기"});
+                })),
+            automationSetupState:reading(z.strictObject({project:z.uuid(),session:z.uuid()}),guarded(async ({project:id,session}) => {
+                const outcome = await context.services.delegation?.outcome(id,session), made = rules.list().find(r => r.by?.session === session);
+                return {...outcome,...(made ? {rule:made.id} : {})};
+            })),
+            /** Takes back what an agent did last. Without an earlier version the rule is gone. */
+            automationUndo:action(z.strictObject({...rule,...revision}),guarded(input => automations.undo(input.rule,input.revision) ? detail(rules.read(input.rule)) : {gone:true})),
             automationPreview:reading(z.strictObject({rule:z.uuid().optional(),project:z.uuid().optional(),draft,
                 event:z.strictObject({type:z.string().min(1).max(200),data:json})}),
                 guarded(input => automations.preview(input.draft,input.project,input.event,input.rule ? rules.read(input.rule).reviewed : []))),

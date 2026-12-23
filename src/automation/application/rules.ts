@@ -39,6 +39,11 @@ export function createRules(ports: RulePorts) {
         list,
         read: (id: string) => known(store.read(),id),
         unread,trusted,
+        /** Refused with `trust-needed` until the user lets automations work in this project. */
+        allowed(project: string) {
+            const name = ports.untrusted(project);
+            if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project});
+        },
         check: (d: Definition, project: string | undefined) => check(d,ports.catalog,ports.codeError,project),
         needsProject: (d: Definition) => needsProject(d,ports.catalog).length > 0,
         /** A deleted rule has none. Its open runs keep the limit they were created with. */
@@ -64,6 +69,8 @@ export function createRules(ports: RulePorts) {
                 // A version runs in the project it was activated for.
                 if (rule.project !== value.project) { rule.project = value.project; rule.enabled = false; }
                 rule.draft = value.draft;
+                // The user has taken it over.
+                delete rule.by;
                 rule.revision++;
                 return rule;
             });
@@ -101,11 +108,37 @@ export function createRules(ports: RulePorts) {
                     const start = (of: Definition | undefined) => canonical((of?.trigger ?? null) as unknown as Json);
                     if (!rule.enabled || start(current?.definition) !== start(d)) rule.on = now();
                     rule.enabled = true;
+                    delete rule.stopped;
                     rule.since = now();
                 }
                 rule.revision++;
                 return rule;
             });
+        },
+        /** Notes that an agent set it up like this, right after it did. `before` stays that of the first change for the same session, so that one step takes all of it back. */
+        made(id: string, session: string, words: string, before: NonNullable<Rule["by"]>["before"]) {
+            return store.update(rules => {
+                const rule = known(rules,id);
+                rule.by = {session,words:words.slice(0,1000),at:now(),...(before ? {before} : {})};
+                return rule;
+            });
+        },
+        /** Takes back what an agent did last. False: there was nothing before, so the rule itself has to go. */
+        undo(id: string, revision: number) {
+            return store.update(rules => {
+                const rule = known(rules,id);
+                same(rule,revision);
+                if (!rule.by) throw new AutomationError("changed","되돌릴 변경이 없습니다.");
+                const {before} = rule.by;
+                if (!before) return false;
+                Object.assign(rule,{name:before.name,active:before.active,enabled:before.enabled,draft:undefined,since:now(),on:now(),revision:rule.revision + 1});
+                delete rule.by;
+                return true;
+            });
+        },
+        /** CCC itself turns it off. Whoever turns it on again starts the count anew. */
+        stop(id: string, why: string) {
+            store.update(rules => { const rule = known(rules,id); Object.assign(rule,{enabled:false,since:now(),stopped:why,revision:rule.revision + 1}); });
         },
         /** Open runs keep going. Only new events are affected. */
         enable(id: string, enabled: boolean) {
@@ -117,6 +150,7 @@ export function createRules(ports: RulePorts) {
                 const problems = enabled && !rule.enabled ? check(active!.definition,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning) : [];
                 if (problems.length) throw new AutomationError("invalid",problems[0].text,{problems});
                 if (enabled && !rule.enabled) trusted(rule,active!.definition);
+                if (enabled) delete rule.stopped;
                 if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = rule.on = now(); rule.revision++; }
                 return rule;
             });

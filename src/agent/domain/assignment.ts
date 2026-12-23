@@ -34,10 +34,10 @@ export const maximumAnswer = 32768;
 export const reportServer = "ccc_agent", reportTool = "finish_task", askTool = "ask_user", inputTool = "task_input";
 /** Room for `assigned` behind the longest prompt. */
 export const longestAssigned = 400;
-const instruction = "\n\n(This task comes from an automation of the user in CCC. When it is done, call the tool " + reportTool
+const instruction = (from: string) => "\n\n(This task comes from " + from + " in CCC. When it is done, call the tool " + reportTool
     + " once with your result. Only that ends the task. If you need a decision of the user, call " + askTool + " and end your turn.)";
 /** A command of the CLI takes the text behind it as its arguments, so nothing is added there. The agent is then asked when it stops. */
-export const assigned = (task: string) => task.trimStart().startsWith("/") ? task : task + instruction;
+export const assigned = (task: string, said = false) => task.trimStart().startsWith("/") ? task : task + instruction(said ? "the user" : "an automation of the user");
 /** Words, numbers and names, on one line and with nothing that a shell or Claude reads as more than text. No word is an option, another command or the path of a file to attach. */
 const plainInput = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_.,:/#@+?!-]| (?![-/@#!]))*$/u;
 /** The first message that calls a skill. Claude puts what follows the command into the text of the skill and into shell commands that the skill runs by itself,

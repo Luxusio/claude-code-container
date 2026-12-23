@@ -568,6 +568,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
             });
         },
+        /** The repository of a folder at its service, and the branch that is checked out. */
+        async placeOf(project: string | undefined, checkout: string): Promise<{connection: Connection; repository: string; branch: string}> {
+            if (project === undefined) throw new IntegrationError("refused","프로젝트가 있는 실행에서만 작업 폴더를 쓸 수 있습니다.");
+            const {connection:at,repository,branch,off} = await hosted(project,checkout);
+            if (!at || !repository) throw off ?? new IntegrationError("not-configured",missing);
+            if (!branch) throw new IntegrationError("refused","브랜치에 있지 않습니다.");
+            return {connection:at,repository,branch};
+        },
         /** What a finished issue can propose for merging, folder by folder. `note` says why one is left out, `error` why nobody can tell now.
          *  `off`: a connection that cannot be used now could still be the missing one. */
         async proposals(c: Connection, key: string): Promise<Proposal[]> {

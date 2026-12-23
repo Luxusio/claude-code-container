@@ -279,6 +279,9 @@ it.each([false,true])("changes the status, person and comments of a Jira issue (
     s.people.push({...(cloud ? {accountId:"kim-1"} : {name:"kim"}),displayName:"김하나",emailAddress:"kim@example.com"},{...(cloud ? {accountId:"kim-2"} : {name:"kim2"}),displayName:"김하나둘"});
     const c = connect(cloud ? "jira-cloud" : "jira-server",s.url), at = c.changes!(), [one] = s.issues, writes = () => s.requests.filter(r => /transitions$/.test(r.path) && r.method === "POST").length;
     expect(await c.get("AB-1",fields)).toMatchObject({created:Date.parse("2026-12-01T00:00:00Z"),fields:{reporter:[cloud ? "boss-1" : "boss"]}});
+    expect(await at.text("AB-1")).toBe("");
+    one.text = "첫 줄\n둘째 줄";
+    expect(await at.text("AB-1")).toBe(one.text);
     // The project has its own words for it.
     expect(await at.status("AB-1","progress")).toBe("개발 중");
     expect([await at.status("AB-1","progress"),await at.status("AB-1","개발 중"),writes()]).toEqual(["개발 중","개발 중",1]);
@@ -297,13 +300,14 @@ it.each([false,true])("changes the status, person and comments of a Jira issue (
 it("changes issues of GitHub and GitLab, where any other status is a label", async () => {
     const hub = await github(token), lab = await gitlab(token);
     open.push(hub,lab);
-    hub.issues.push({number:1,title:"t",repository:"team/app",user:{login:"boss"}});
-    lab.issues.push({iid:2,title:"t",state:"opened",references:{full:"a/b#2"}});
+    hub.issues.push({number:1,title:"t",repository:"team/app",user:{login:"boss"},body:"내용"});
+    lab.issues.push({iid:2,title:"t",state:"opened",description:"내용",references:{full:"a/b#2"}});
     lab.people.push({id:9,username:"kim"});
     const since = Date.now() - 1000;
     for (const [s,key,closed,opened] of [[connect("github",hub.url),"team/app#1","closed","open"],[connect("gitlab",lab.url),"a/b#2","closed","opened"]] as const) {
         const at = s.changes!();
         expect([await at.status(key,"done"),(await s.get(key,[])).status,await at.status(key,"progress"),(await s.get(key,[])).status]).toEqual([closed,closed,opened,opened]);
+        expect(await at.text(key)).toBe("내용");
         await at.status(key,"검토 중");
         expect((await s.get(key,[])).fields.labels).toContain("검토 중");
         expect([await at.assign(key),await at.assign(key,"kim")]).toEqual(["me","kim"]);

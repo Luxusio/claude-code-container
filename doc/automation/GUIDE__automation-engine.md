@@ -60,6 +60,10 @@ A step keeps its request ID while it waits. The operations store therefore carri
 - `unknown`, and a job that ended although its answer is gone, ask the user. A failed or cancelled job fails the step with its reason.
 - Both steps wait, and say why, for a container (`cause: "container"`, until the user prepares it), a login, a limit, also of the chosen account, and for room for one more session. In Docker without a profile the saved choice of the user counts.
 
+## Sending a branch
+
+`git.push` sends the commits of the branch that is checked out, with the Git access of this computer, so that a merge request can be made. An agent is told to commit and not to push. The step never sends the default branch, which it asks the remote for, never replaces commits of others and never forces anything. Without a new commit it fails and says so. `dirty` tells that some changes are in no commit. It looks at the remote first, so it may be repeated. It needs a trusted project, like the steps that open sessions.
+
 ## Runs
 
 | Question | Answer |
@@ -119,9 +123,22 @@ This is not a virtual machine:
 
 `POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. For GitLab, `Idempotency-Key` counts before `X-Gitlab-Event-UUID`, because events that one event caused share the latter. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
 
+## Set up by an agent
+
+The user writes one sentence, and an agent makes the automation, tries it and turns it on. The tools are in [tools.ts](../../src/automation/presentation/tools.ts): `automation_guide`, `automation_show`, `automation_try`, `automation_save`. The main agent has them for every project. Any other session has them for its own project, and only if the user speaks there: work of an automation does not get them.
+
+- **Only the words of the user.** `automation_save` works only in a turn that the user began. CCC knows that by itself and does not ask the agent: the prompt hook sends the SHA-256 of a prompt, and the server knows the hashes of what it sent itself (`Session.turn` in `src/agent/domain/session.ts`). A turn that began with a message of an agent, a result or an event is not one. The agent also has to quote the words. They are shown beside the rule and are no proof.
+- The same checks as on the page apply. A document with problems is not stored. What only the user can allow (`trust-needed`, `review-needed`) leaves the rule stored and off, and the agent hears the reason.
+- **The trial** (`trial.ts`) goes through up to 50 past events and groups them by outcome. It starts, sends and stores nothing. What follows an AI block is shown as `later`, because no model is asked. The events come from the trigger itself if it has `past` in the SDK (`issue.assigned`, `issue.created`), otherwise from the record of rules with the same start.
+- **No question before, a way back after.** `Rule.by` keeps the session, the words and what the rule was before. The page shows them with 끄기 and 되돌리기, or 삭제 for a new one (`made.ts`). Several changes of one session go back together. The first change by the user makes the rule theirs and ends this. An agent does not write over a draft that the user has not applied.
+- **It stops itself.** A rule that starts 30 times or more within an hour, and at least three times as often as in its busiest hour before, is turned off with a notice (`frequency.ts`, `Rule.stopped`). Turning it on again tells CCC that this is fine. Starts by hand and schedules do not count, because they cannot run away.
+- `ready.ts` has complete automations with gaps (`<...>`) that the agent fills in: the cause of an alert in Slack, and a new issue of the team up to a merge request. `automation-ready.test.ts` runs both from the event to the merge request.
+- On the page `automationSetup` opens an ordinary session whose opening message contains the sentence. `setup.ts` follows it with `automationSetupState`. Leaving the page ends nothing.
+- Checked with stand-ins for the CLI. No real model has set one up yet.
+
 ## The panel
 
-A new rule begins with one question (`start.ts`). `wish.ts` reads times (`매일 아침`, `매주 월요일 14:00`, `30분마다`) and the clause of a new issue (`이슈가 생기면`) from the sentence; the rest is the task of the agent. It uses no model and sends nothing anywhere. A start that it does not find is shown as missing, never guessed. The rule is saved at once and stays off until the user turns it on.
+A new rule begins with one question (`start.ts`). An agent answers it (see above). Whoever does not want that, or gets no result, chooses "AI 없이 만들기". Then `wish.ts` reads times (`매일 아침`, `매주 월요일 14:00`, `30분마다`) and the clause of a new issue (`이슈가 생기면`) from the sentence; the rest is the task of the agent. It uses no model and sends nothing anywhere. A start that it does not find is shown as missing, never guessed. The rule is saved at once and stays off until the user turns it on.
 
 Every rule opens as blocks (`flow.ts`): 언제, 무엇을 and 실패하면, from top to bottom. A block opens in its place, and closing it saves the draft. `blocks.ts` holds all rules about the list and touches no page: neighbours with one `when` are one condition, a block that is moved past the edge of a condition goes into it or leaves it, and a block never moves above one whose value it uses. `blockview.ts` says how a block looks and which blocks the menu offers; what is needed rarely stands behind `다른 블록…`. Nobody writes the name of a value: a text shows `{{steps.a.answer}}` as `〔원인 찾기의 답변〕`, and a new block is filled from the start and the block before it.
 
@@ -131,4 +148,4 @@ A condition is a sentence (`condition.ts`). With `AI가 판단` the nearest AI b
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-start.cjs` (a rule from one sentence), `scripts/real-tests/automation-blocks.cjs` (a rule built out of blocks), `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-setup.cjs` (an agent makes a rule from one sentence), `scripts/real-tests/automation-start.cjs` (a rule from one sentence), `scripts/real-tests/automation-blocks.cjs` (a rule built out of blocks), `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

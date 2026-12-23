@@ -12,7 +12,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, AssistantService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, AssistantService, AutomationService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -29,6 +29,7 @@ interface DelegationPorts {
     plugins?(): PluginService | undefined;
     tasks?(): TaskService | undefined;
     assistant?(): AssistantService | undefined;
+    automations?(): AutomationService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
@@ -200,6 +201,7 @@ export function delegation(ports: DelegationPorts) {
                 context:() => ports.assistant?.()?.context() ?? "",
                 link:async (path,session,data,signal) => ports.assistant?.()?.link(path,session,data,signal),
             },
+            automations:{tools:(server,session,main) => ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session)})},
             commits,
             stop:session => void jobs.stop(session).catch(report),
             reports:reportFiles,
@@ -245,8 +247,8 @@ export function delegation(ports: DelegationPorts) {
         }
         return {
             registry:project => hosted(project)?.coordinator.registry,
-            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields,skill,continues}) {
-                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields,...(skill ? {skill} : {}),...(continues ? {continues} : {})};
+            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields,skill,continues,said}) {
+                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields,...(skill ? {skill} : {}),...(continues ? {continues} : {}),...(said ? {said} : {})};
                 const session = await plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
                 await beginnings.get(session)?.task;
                 return {session};

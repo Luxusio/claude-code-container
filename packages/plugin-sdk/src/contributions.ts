@@ -62,6 +62,8 @@ export interface AutomationTrigger {
      *  `told` exists only for triggers of CCC itself: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
     watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown; at?: number}) => void, signal: AbortSignal,
         told?: (problem?: {message: string; user?: boolean}) => void): void;
+    /** What it would have reported lately, the newest first, for a trial of an automation. Only reads, and starts nothing. */
+    past?(settings: Readonly<Record<string, unknown>>, limit: number, signal: AbortSignal): Promise<{id: string; data: unknown; at?: number}[]>;
 }
 /** A widget of CCC itself. A plugin shows its `views` as widgets instead. */
 export interface Widget {

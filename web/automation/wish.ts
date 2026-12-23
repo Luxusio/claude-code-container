@@ -89,10 +89,14 @@ export function readWish(said: string, projects: {id: string; name: string}[], z
     return {task,name:(issue ? "새 이슈 " : "") + nameOf(task),...(trigger ? {trigger} : {}),...(tool ? {tool} : {}),...(named ? {project:named.id} : {})};
 }
 
-export interface Example { title: string; needs?: "issues"; wish: Omit<Wish,"tool" | "project"> }
+/** `wish`: complete as it is. `said`: a sentence that the user may change before an agent works it out. */
+export type Example = {title: string; needs?: "issues" | "slack"} & ({wish: Omit<Wish,"tool" | "project">; said?: undefined} | {said: string; wish?: undefined});
 export const examples = (zone: string): Example[] => [
     {title:"새 Jira 이슈가 배정되면 개발 시작",needs:"issues",wish:{name:"새 이슈 개발 시작",trigger:{type:"issue.assigned",settings:{}},
         task:"이슈 내용을 읽고 개발을 시작해 줘. 테스트까지 돌리고 결과를 요약해 줘."}},
+    {title:"팀에 새 이슈가 등록되면 개발해서 병합 요청까지",needs:"issues",said:"우리 팀 프로젝트에 새 이슈가 등록되면 진행 중으로 바꾸고 담당자로 정한 뒤 개발하고 테스트해서 병합 요청을 올려 줘. "
+        + "되돌리기 어려운 설계 결정만 나에게 물어보고, 리뷰를 기다리는 병합 요청이 3개면 멈춰 줘."},
+    {title:"Slack에 장애 알림이 오면 원인 찾기",needs:"slack",said:"Slack 알림 채널에 장애 알림이 올라오면 원인을 찾아서 그 스레드에 답글로 달아 줘. 코드로 고칠 수 있으면 고쳐서 병합 요청까지 올려 줘."},
     {title:"매일 아침 저장소 변경 요약",wish:{name:"저장소 변경 요약",trigger:{type:"schedule",settings:{zone,time:"09:00",days:everyDay,missed:"once"}},
         task:"지난 하루 동안 이 저장소에 생긴 커밋과 아직 커밋하지 않은 변경을 짧게 요약해 줘. 파일은 고치지 마."}},
     {title:"매주 의존성 점검",wish:{name:"의존성 점검",trigger:{type:"schedule",settings:{zone,time:"09:00",days:[1],missed:"once"}},

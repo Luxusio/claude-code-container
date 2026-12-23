@@ -47,7 +47,7 @@ it("still calls a request that the page built wrongly an error of CCC", async ()
 
 it("marks exactly the requests that change nothing", () => {
     const reads = Object.entries(feature.actions!).filter(([,a]) => a.reads).map(([name]) => name.replace("automation","")).sort();
-    expect(reads).toEqual(["Catalog","Check","Choices","Events","List","Preview","Read","Run","Runs"]);
+    expect(reads).toEqual(["Catalog","Check","Choices","Events","List","Preview","Read","Run","Runs","SetupState"]);
 });
 
 it("calls for the user only where a run cannot go on without them", () => {

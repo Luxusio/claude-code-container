@@ -50,6 +50,8 @@ export interface IssueService {
     reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]>;
     /** The `item` of an issue. Asks nobody. */
     item(connection: string, key: string): Promise<string>;
+    /** The services that the user has connected, without addresses and tokens. */
+    connections?(): {id: string; name: string; kind: string; issues: boolean; mergeRequests: boolean}[];
 }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
@@ -102,6 +104,8 @@ export interface Work {
     skill?: SkillCall;
     /** The conversation of this ended session goes on in the new one. Same CLI, place and account. Not for Antigravity. */
     continues?: string;
+    /** The user wrote `prompt` on the page just now. The session counts as theirs. */
+    said?: boolean;
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
     /** Values that the agent has to report besides its answer. Not for Antigravity. */
@@ -208,6 +212,9 @@ export interface GitService {
     /** The unfinished operation of a checkout, whether files still conflict, and the commit it is applying or merging.
      *  Cheap enough to ask regularly. Undefined: nothing is unfinished. */
     unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean; current?: string} | undefined>;
+    /** Sends the branch of a checkout to its remote, for a merge request into `base`. Never the default branch and never over commits of others.
+     *  `dirty`: some changes are in no commit and stay here. Harmless to repeat. */
+    publish?(project: string, checkout: string): Promise<{checkout: string; branch: string; base: string; head: string; dirty: boolean}>;
 }
 
 export interface NewNotice {
@@ -240,6 +247,9 @@ export interface InboxService {
 
 /** src/automation */
 export interface AutomationService {
+    /** The tools with which an agent sets up automations for the user. `asked`: whether the user began the present turn of its session.
+     *  With `project` it can only look at and change those of that project. */
+    tools?(server: McpServer, caller: {session: string; main: boolean; project?: string; asked(): boolean}): void;
     /** Feed an outside event. The same event ID starts at most one run per rule. */
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */

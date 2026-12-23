@@ -17,7 +17,8 @@ export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "
 export interface WorkPlace extends Place { account?: string; /** Only a name for the user. */ title?: string;
     /** What the agent has to report besides its answer. */ fields?: Field[];
     /** The task is the input of this skill. */ skill?: SkillCall;
-    /** The ended session whose conversation goes on. */ continues?: string }
+    /** The ended session whose conversation goes on. */ continues?: string;
+    /** The user wrote the task on the page. */ said?: boolean }
 export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
 
 export interface AgentHost {

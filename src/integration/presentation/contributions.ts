@@ -6,7 +6,7 @@ import type { Service } from "../adapters/service.js";
 import type { Integration } from "../composition/integration.js";
 import { assignmentId, createdQuery, creationId, IntegrationError, isPlugin, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
     type IssueRecord, type MergeRequest, type Repair } from "../domain/index.js";
-import { assignInput, commentInput, createdInput, issueMergeInput, mergeInput, roomInput, statusInput, stepInput, triggerInput } from "./schemas.js";
+import { assignInput, commentInput, createdInput, issueMergeInput, mergeInput, readInput, roomInput, statusInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
 /** After these nobody knows yet what is true, neither at the service nor about open sessions (`in-use`). */
@@ -69,6 +69,11 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     const trigger: AutomationTrigger = {id:"issue.assigned",title:"이슈 할당",
         settings:[connection,{key:"query",title:"조건 (JQL 또는 검색식)",type:"text"},{key:"everySeconds",title:"확인 간격 (초)",type:"number",default:300}],
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
+        async past(settings,limit,signal) {
+            const {connection:name,query} = triggerInput.parse(settings), at = choose(name,tracks);
+            const {issues} = await open(at).search(query,wanted(at.id),limit,signal);
+            return issues.map(issue => ({id:at.id + ":" + issue.key,data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
+        },
         watch(settings,emit,signal,told) {
             const given = triggerInput.safeParse(settings);
             if (!given.success) throw new IntegrationError("invalid","시작 조건의 설정을 확인하세요. 확인 간격은 30초부터 86400초까지입니다.");
@@ -92,6 +97,11 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         settings:[connection,{key:"place",title:"프로젝트 또는 저장소",type:"text",description:"Jira는 프로젝트 키, GitHub와 GitLab은 저장소 이름입니다."},
             {key:"query",title:"추가 조건",type:"text",description:"비워 두면 새 이슈 모두에서 시작합니다. Jira는 JQL 조건만, GitHub는 검색식, GitLab은 labels=bug 같은 필터를 적으세요."},{key:"everySeconds",title:"확인 간격 (초)",type:"number",default:300}],
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
+        async past(settings,limit,signal) {
+            const {connection:name,place,query} = createdInput.parse(settings), at = choose(name,tracks);
+            const {issues} = await open(at).search(createdQuery(at,place,query,integration.now(),ms => new Date(ms).toISOString()),wanted(at.id),limit,signal);
+            return issues.map(issue => ({id:creationId(at,issue),data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
+        },
         watch(settings,emit,signal,told) {
             const given = createdInput.safeParse(settings);
             if (!given.success) throw new IntegrationError("invalid","시작 조건의 설정을 확인하세요. 확인 간격은 30초부터 86400초까지입니다.");
@@ -166,6 +176,14 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         try { return {output:await work()}; }
         catch (error) { return error instanceof IntegrationError && (error.code === "limited" || error.code === "login" || error.code === "not-configured") ? later(error,run,c) : Promise.reject(error); }
     }
+    const longest = 20000;
+    const read: AutomationStep = {id:"issue.read",title:"이슈 내용 읽기",effect:"read",
+        input:{type:"object",additionalProperties:false,required:["issue"],properties:{issue:issueInput,connection:connectionInput}},
+        output:{type:"object",required:["issue","text","shortened","untrusted"],properties:{issue:text("이슈 키"),text:text("이슈 내용 (이슈를 쓴 사람의 글, 확인되지 않음)"),shortened:{type:"boolean",title:"내용의 뒷부분이 잘림"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
+        async execute(input,{run,signal}) {
+            const {c,key,changes} = changing(readInput.parse(input),signal);
+            return patient(run,c,async () => { const all = (await changes.text(key)).trim(); return {issue:key,text:all.slice(0,longest),shortened:all.length > longest,untrusted:true}; });
+        }};
     const setStatus: AutomationStep = {id:"issue.status",title:"이슈 상태 바꾸기",effect:"write",
         input:{type:"object",additionalProperties:false,required:["issue","status"],properties:{issue:issueInput,status:text("상태",{description:"진행 중은 progress, 완료는 done, 열림은 open입니다. 서비스에 있는 상태 이름도 쓸 수 있습니다. GitHub와 GitLab에서 다른 이름은 라벨이 됩니다."}),connection:connectionInput}},
         output:{type:"object",required:["issue","status"],properties:{issue:text("이슈 키"),status:text("바뀐 상태")}},
@@ -211,14 +229,20 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
             return entered ? {output:{open:now}} : {wait:{reason:"time" as const,cause:"places" as const,key:"merge-request.room:" + rule,question:`리뷰를 기다리는 병합 요청이 ${now}개라 다음 작업을 잠시 멈췄습니다.`,until:integration.now() + 300000}};
         }};
     const asker = ({run,step,requestId}: StepContext) => ({by:run + "|" + step,requestId});
+    async function wantedMerge(input: unknown, {project}: StepContext) {
+        const {connection:name,reviewers:people,checkout,repository,source,...rest} = mergeInput.parse(input);
+        if (checkout === undefined) return {c:choose(name,hosts),people,request:{...rest,repository:repository!,source:source!}};
+        const at = await integration.placeOf(project,checkout);
+        return {c:at.connection,people,request:{...rest,repository:repository ?? at.repository,source:source ?? at.branch}};
+    }
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
-        input:{type:"object",required:["repository","source","target","title"],properties:{repository:text("저장소",{description:"예: 그룹/이름"}),...branches,...written,reviewers,connection:connectionInput}},output:mergeSchema,
+        input:{type:"object",required:["target","title"],properties:{checkout:text("작업 폴더",{description:"저장소와 작업 브랜치를 이 폴더에서 찾습니다."}),repository:text("저장소",{description:"작업 폴더가 없을 때 필요합니다. 예: 그룹/이름"}),source:text("작업 브랜치",{description:"작업 폴더가 없을 때 필요합니다."}),target:branches.target,...written,reviewers,connection:connectionInput}},output:mergeSchema,
         async execute(input,context) {
-            const {connection:name,reviewers:people,...request} = mergeInput.parse(input), c = choose(name,hosts);
+            const {c,people,request} = await wantedMerge(input,context);
             return {output:await finished(context,c,request.repository,await integration.mergeRequest(asker(context),c,request),people)};
         },
         async reconcile(input,context) {
-            const {connection:name,reviewers:people,...request} = mergeInput.parse(input), c = choose(name,hosts);
+            const {c,people,request} = await wantedMerge(input,context);
             const found = await creation.find(c,request,asker(context));
             return typeof found === "object" ? {output:await finished(context,c,request.repository,found.result,people)} : found;
         }};
@@ -285,7 +309,7 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     integration.onConnections(offer);
     const removals = [
         registry.registerBuiltin("jira",version,{issueTrackers:[tracker("jira","Jira",["jira-cloud","jira-server"])]}),
-        registry.registerBuiltin("issue-work",version,{triggers:[trigger,created],steps:[start,setStatus,assign,comment,wait,mergeAll,merge]}),
+        registry.registerBuiltin("issue-work",version,{triggers:[trigger,created],steps:[start,read,setStatus,assign,comment,wait,mergeAll,merge]}),
     ];
     return () => { for (const {remove} of offered.values()) remove(); for (const remove of removals) remove(); };
 }
