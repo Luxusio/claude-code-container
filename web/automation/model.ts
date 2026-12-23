@@ -15,7 +15,7 @@ export interface Catalog {
 }
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles" | "accounts",Choice[]>;
-export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number;
+export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; /** When its latest run began. */ last?: number; next?: number; open: number; failed: number;
     /** Why it cannot start by itself now. */
     trouble?: string;
     /** A step needs a project, and only the user can name it at the start. */

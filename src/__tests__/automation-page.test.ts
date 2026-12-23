@@ -63,3 +63,14 @@ it("calls for the user only where a run cannot go on without them", () => {
     expect([runText(lacks("limit")),runTone(lacks("limit"))]).toEqual(["한도 도달","off"]);
     expect([runText(of("toString")),runTone(of("toString"))]).toEqual(["toString","off"]);
 });
+
+it("lets the user try a rule that is off, and does not turn it on by that", async () => {
+    const made = (await create(draft({steps:[{id:"note",type:"transform",input:{text:"a"}}]}))).body as {id: string; revision: number};
+    const start = (more = {}) => call("automationStart",{rule:made.id,requestId:randomUUID(),...more});
+    expect(await start({off:true})).toMatchObject({status:400,body:{message:expect.stringContaining("먼저 내용을 적용")}});
+    const ready = await call("automationActivate",{rule:made.id,revision:made.revision,enabled:false});
+    expect(ready.body).toMatchObject({enabled:false,active:1});
+    expect((await start()).body).toMatchObject({code:"disabled"});
+    expect(await start({off:true})).toMatchObject({status:200,body:{run:expect.any(String)}});
+    expect((await call("automationRead",{rule:made.id})).body).toMatchObject({enabled:false,active:1});
+});

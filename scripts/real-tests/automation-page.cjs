@@ -123,7 +123,7 @@ sandbox(async t => {
     await shot("code"); await fits("code");
 
     // The code to review is readable before it is allowed.
-    await page.getByRole("button",{name:"새 자동화"}).click();
+    await page.getByRole("button",{name:"새 자동화"}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await page.getByLabel("단계 추가").selectOption("code");
     await page.locator(".auto-code .cm-content").click();
     await page.keyboard.press("ControlOrMeta+a");
@@ -136,7 +136,7 @@ sandbox(async t => {
     await main.getByText("적용한 버전 1").waitFor();
 
     // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
-    await page.getByRole("button",{name:"새 자동화",exact:true}).click();
+    await page.getByRole("button",{name:"새 자동화",exact:true}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await main.getByText("적용한 버전",{exact:false}).waitFor({state:"detached"});
     await page.getByLabel("자동화 이름").fill("작업 맡기기");
     await main.getByLabel("프로젝트",{exact:true}).selectOption({index:1});
@@ -184,7 +184,7 @@ sandbox(async t => {
     require("node:fs").rmSync(join(t.home,"go"));
     await server.api("automationStart",{rule:timed.id,requestId:crypto.randomUUID()});
     await rule("시간 제한");
-    await tab("실행 기록");
+    await main.getByRole("button",{name:"실행 기록",exact:true}).click();
     await page.locator(".auto-runs button").first().click();
     await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
     await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});

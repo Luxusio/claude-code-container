@@ -44,7 +44,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         const tab = name => page.getByRole("tab",{name,exact:true}).click();
         const addStep = type => page.getByLabel("단계 추가").selectOption(type);
         await page.goto("http://127.0.0.1:" + web.address().port);
-        await click("새 자동화");
+        await click("새 자동화"); await click("빈 자동화로 직접 만들기");
         await page.getByLabel("자동화 이름").fill("셸 열기");
         await page.getByLabel("시작 조건").selectOption("issue.assigned");
         await addStep("ask");
@@ -105,7 +105,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         await shot("done");
         // A rule for every project asks for one at the start. Its end reaches the Inbox only because the rule says so.
-        await click("새 자동화");
+        await click("새 자동화"); await click("빈 자동화로 직접 만들기");
         await page.waitForFunction(() => document.querySelector("[aria-label='자동화 이름']")?.value === "새 자동화");
         await page.getByLabel("자동화 이름").fill("모든 프로젝트용");
         await page.getByLabel("프로젝트",{exact:true}).selectOption("");

@@ -4,7 +4,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 
 ## Rules
 
-- A draft can change. Applying it adds an immutable version and turns the rule on. A run keeps the definition it started with.
+- A draft can change. Applying it adds an immutable version and turns the rule on. With `enabled: false` it only makes the version ready, so the user can try a rule that is off (`automationStart` with `off: true`). Only the page asks for that; an event, an extension or the CLI never starts a rule that is off. A run keeps the definition it started with.
 - Code runs only after its source and its granted operations were reviewed. Any change to either needs a new review. Imported rules start as drafts without a review.
 - `{{issue.key}}` reads the event data, `{{steps.<id>.<name>}}` an earlier result, `{{event.id}}` the event. Values are inserted once. In a text that starts with `/`, a value must be a single word, and the whole name of the command must be written before the first value.
 - A step that works in a project cannot be used in a rule for every project if its trigger names none (schedule, webhook, issues). A start by hand asks for the project.
@@ -105,8 +105,12 @@ This is not a virtual machine:
 
 ## The panel
 
+A new rule begins with one question (`start.ts`). `wish.ts` reads times (`매일 아침`, `매주 월요일 14:00`, `30분마다`) and the clause of a new issue (`이슈가 생기면`) from the sentence; the rest is the task of the agent. It uses no model and sends nothing anywhere. A start that it does not find is shown as missing, never guessed. The rule is saved at once and stays off until the user turns it on.
+
+A rule with one `session.delegate` or `issue.start` and no condition (`isSimple` in `simple.ts`) is shown as three lines, 언제, 무엇을 and 끝나면 (`card.ts`). `고급` leads to the steps, the document, the preview and the runs of the same draft, and nothing that the lines do not show is lost. `parts/task.ts` is the choice of tool, task and project and knows nothing about rules. With "이슈에 맞는 프로젝트" the settings of the integrations choose the project, the tool and the command, so the rule has no second copy of them.
+
 `web/automation/panel.ts` decides what is open, `actions.ts` changes rules on the server, and the other files draw one part each. What the user edits is a `Work` (`work.ts`): a draft that belongs to one rule and to the version of the server it began from. An answer moves that version on and never the draft or the form. A rule is read only after a running change of it has ended. A question about a rule ends when the user leaves the rule or the page.
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-start.cjs` (a rule from one sentence), `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

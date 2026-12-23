@@ -23,7 +23,7 @@ function objectFrom(source: string) {
 }
 const optionsOf = (list: {id: string; label: string}[]): Option[] => list.map(({id,label}) => ({value:id,label}));
 /** What is wrong, at the place where it is wrong. A warning does not stop the rule. */
-function problemNotices(problems: Problem[]) {
+export function problemNotices(problems: Problem[]) {
     const texts = (warning: boolean) => problems.filter(p => !!p.warning === warning).map(p => p.text).join("\n");
     const wrong = texts(false), doubtful = texts(true);
     return [wrong && notice({kind:"input",text:wrong}),doubtful && notice({kind:"state",text:doubtful})];
@@ -36,6 +36,8 @@ export interface EditorPorts {
     /** Output formats that are not valid now, as they were typed. They survive a new form. */
     formats: Map<StepDefinition,string>;
     changed(): void;
+    /** Only when it starts, for a view that says the rest in its own way. */
+    only?: "trigger";
 }
 
 /** Form for one definition. It changes `d` in place and keeps everything it does not show. */
@@ -265,6 +267,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute("aria-label") : null;
         lists = [];
         told = [];
+        if (ports.only) return root.replaceChildren(trigger());
         const start = section("시작",[trigger(),details("이벤트 조건",tests(d,sources(d,0,catalog)),!!d.when)]);
         const steps = [{value:"",label:"단계 추가…"},...catalog.operations.map(o => ({value:o.id,label:o.title})),{value:"code",label:"TypeScript 코드"}];
         root.replaceChildren(...[

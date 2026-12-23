@@ -104,7 +104,8 @@ export function ruleActions(ports: ActionPorts) {
         await list(send);
         return rule;
     }
-    async function apply(w: Work, send: Send): Promise<End | undefined> {
+    /** `on`: it starts by itself from now on. Otherwise the version is only ready for a start by hand. */
+    async function applied(w: Work, send: Send, on: boolean): Promise<End | {rule: RuleDetail} | undefined> {
         // Ends when the user leaves the rule or the page. A question about it never opens over something else.
         const signal = question.next();
         let rule = content(w) !== w.saved || !w.rule ? await save(w,send) : w.rule;
@@ -126,11 +127,20 @@ export function ruleActions(ports: ActionPorts) {
             if (!agreed) return undefined;
             rule = await send<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
         }
-        const applied = await send<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
+        const next = await send<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision,...(on ? {} : {enabled:false})});
         // Shown last, because the new buttons would have to wait while this one still works.
         await list(send);
-        stored(w,applied,sent);
-        return {there:"적용하고 켰습니다.",here:"적용하고 켰습니다."};
+        stored(w,next,sent);
+        return {rule:next};
+    }
+    async function apply(w: Work, send: Send): Promise<End | undefined> {
+        const end = await applied(w,send,true);
+        return end && "rule" in end ? {there:"적용하고 켰습니다.",here:"적용하고 켰습니다."} : end;
+    }
+    /** Runs what is on screen once. A rule that is off stays off. */
+    async function attempt(w: Work, send: Send): Promise<End | undefined> {
+        const fresh = w.rule?.active && !w.rule.draft && content(w) === w.saved ? {rule:w.rule} : await applied(w,send,!!w.rule?.enabled);
+        return fresh && "rule" in fresh ? start(w,fresh.rule,send) : fresh;
     }
     async function start(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
         const event = example(w);
@@ -142,7 +152,7 @@ export function ruleActions(ports: ActionPorts) {
         const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
-        const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});
+        const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place,...(rule.enabled ? {} : {off:true})});
         if (onScreen(w)) ports.started(run,free(w));
         return {there:"직접 시작했습니다. 전체 기록에서 볼 수 있습니다."};
     }
@@ -199,6 +209,7 @@ export function ruleActions(ports: ActionPorts) {
             return {there:"저장했습니다."};
         }),
         apply:whole(apply),
+        attempt:whole(attempt),
         start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),
         remove:(w: Work, rule: RuleDetail) => once(w,send => remove(w,rule,send)),
         enable:(w: Work, rule: RuleDetail) => once(w,send => enable(w,rule,send)),

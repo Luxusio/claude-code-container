@@ -9,9 +9,13 @@ import { codeView, importView } from "./document";
 import { visualEditor } from "./editor";
 import { workHead } from "./head";
 import { runHistory } from "./history";
+import { simpleView } from "./card";
 import { ruleList } from "./list";
 import type { Catalog, Problem, RuleDetail, RuleSummary } from "./model";
 import { previewView } from "./preview";
+import { isSimple, setTask } from "./simple";
+import { startView } from "./start";
+import { readWish, type Wish } from "./wish";
 import { webhookPart } from "./webhook";
 import { answered, begin, blank, edited, giveUp, leftBehind, type Opened, type View, type Work } from "./work";
 
@@ -23,7 +27,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let work: Work | undefined, view: View = "edit", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
-    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void} | undefined, hook: {show(): void} | undefined;
+    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {show(): void} | undefined;
+    /** The first question, before there is a rule. */
+    let asking: ReturnType<typeof startView> | undefined;
+    /** What a new rule can build on. Nothing for what could not be read: then the rule says itself what it lacks. */
+    let ground: {tool: string; connections?: number; solutions?: number} = {tool:"claude"};
     let project = scope.project;
     /** Grows with everything the user does in `main`. An answer opens another view only if nothing was done since its question. */
     let used = 0;
@@ -31,7 +39,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
-    const head = workHead({panel:body,now,back:() => show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
+    const head = workHead({panel:body,now,back:() => work && view === "simple" ? toList() : show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
         remove:(w,rule) => { void actions.remove(w,rule); }});
     const main = h("div",{class:"auto-main"},head.root,body);
@@ -42,23 +50,24 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    const actions = ruleActions({app,head,question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
+    const drawHead = (answer?: boolean) => { head.draw(answer); editor?.follow?.(); };
+    const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
         renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,list,refresh,failed});
     const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),failed});
 
     function now() {
-        return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
+        return {work,view,run,importing,simple:!!work && isSimple(work.draft),projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
     }
-    const dirty = () => !!work && edited(work);
+    const dirty = () => work ? edited(work) : !!asking?.dirty();
     function onScreen(w: Work | undefined) { return work === w && !opening && !disposed; }
     function failed(error: unknown, actions?: Parameters<App["failed"]>[1]) { if (!disposed) app.failed(error,actions); }
     function showProblems(w: Work, problems: Problem[], free: boolean) {
         w.problems = problems;
         if (!onScreen(w)) return;
         const wrong = problems.some(p => !p.warning);
-        if (view === "edit") editor?.show?.(problems);
+        if (view === "edit" || view === "simple") editor?.show?.(problems);
         else if (wrong && free && w.unread === undefined) choose("edit");
-        if (wrong && view !== "edit") return head.tell("먼저 고칠 문제가 있습니다.",{label:"화면 편집에서 보기",run:() => turnTo("edit")});
+        if (wrong && view !== "edit" && view !== "simple") return head.tell("먼저 고칠 문제가 있습니다.",{label:"화면 편집에서 보기",run:() => turnTo("edit")});
         if (wrong) head.tell("표시된 문제를 먼저 고치세요.");
         if (free) body.querySelector(".ui-notice.input")?.scrollIntoView({block:"nearest"});
     }
@@ -89,6 +98,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let unread: HTMLElement | undefined;
     function drawList() {
         head.drawTrouble();
+        editor?.follow?.();
         side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
             create,
             importing:() => leave(openImport),
@@ -96,7 +106,40 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             open:id => leave(() => { void open(id); }),
         }));
     }
-    const create = () => leave(() => openWork({name:"새 자동화",project,draft:blank()}));
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const create = () => leave(openStart);
+    /** The first screen takes the whole width: nothing beside it helps to answer the question. */
+    function openStart() {
+        close();
+        turn++;
+        main.inert = body.inert = false;
+        asking = startView({zone,...(rules.length ? {back:toList} : {}),
+            has:() => !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
+            connect:() => app.open("integrations"),
+            said:text => { void make(readWish(text,projects,zone),text.trim()); },example:({wish}) => { void make(wish); },
+            empty:() => openWork({name:"새 자동화",project,draft:blank()})});
+        layOut();
+        head.root.replaceChildren();
+        body.replaceChildren(asking.root);
+        show("main");
+        asking.focus();
+    }
+    /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
+    async function make({trigger,task,name,tool,project:named}: Wish, said?: string) {
+        const place = named ?? project ?? (projects.length === 1 ? projects[0].id : undefined), {solutions} = ground, asked = asking;
+        const standard = place && await app.request<{effective: {environment: string}}>("environmentList",{project:place}).catch(() => undefined);
+        if (disposed || asking !== asked) return;
+        const draft = {...blank(),...(trigger ? {trigger:structuredClone(trigger)} : {}),limit:1,notify:true};
+        // The settings of the integrations choose for an issue as soon as they have a rule for that. A named project counts more.
+        const mapped = trigger?.type === "issue.assigned" && !!solutions && !named;
+        setTask(draft,{tool:tool ?? ground.tool,text:task,mapped,environment:standard && standard.effective.environment === "docker" ? "docker" : "local"});
+        openWork({name,project:mapped ? undefined : place,draft,...(said ? {said} : {}),...(trigger ? {} : {unclear:true as const})});
+        await actions.save(work!);
+    }
+    /** Where the list would only distract, it is away. */
+    function layOut() { split.toggleAttribute("data-alone",!!asking || !!work && view === "simple"); }
+    /** From a screen that stands alone, so what was on it ends. */
+    const toList = () => { void leave(() => { close(); show("list"); void draw(); }); };
     async function leave(next: () => void) {
         const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true});
         if (sure) next();
@@ -108,11 +151,13 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor = undefined;
         ended(work);
         work = undefined;
+        asking = undefined;
         opening = undefined;
         importing = false;
         view = "runs";
         run = undefined;
         history.forget();
+        layOut();
         drawList();
         head.draw();
     }
@@ -123,9 +168,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const w = work = begin(value,before);
         opening = undefined;
         importing = false;
-        view = "edit";
+        asking = undefined;
+        view = isSimple(w.draft) ? "simple" : "edit";
         run = undefined;
         turn++;
+        layOut();
         drawList();
         show("main");
         // What is on screen still belongs to the rule before.
@@ -168,7 +215,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const first = !w.rule;
         answered(w,rule,sent);
         if (!onScreen(w)) return;
-        head.draw(true);
+        drawHead(true);
         hook?.show();
         if (view === "edit") editor?.show?.(w.problems);
         // Until now this was the list of all rules.
@@ -188,8 +235,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
 
     function choose(next: View, opened?: string) {
-        view = next;
+        view = next === "simple" && !(work && isSimple(work.draft)) ? "edit" : next;
         run = opened;
+        layOut();
         head.draw();
         void draw();
     }
@@ -222,7 +270,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         source.focus();
     }
     async function draw() {
-        if (disposed || importing) return;
+        if (disposed || importing || asking) return;
         const mine = ++turn, current = () => !disposed && mine === turn;
         editor?.dispose();
         editor = hook = undefined;
@@ -234,6 +282,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "code") return body.replaceChildren(...codeView(w,{current,made(view) { editor = view; },failed}));
         if (view === "preview") return body.replaceChildren(...previewView(w,app,{title,ready:() => !actions.refused(w),failed}));
         const form = h("div"), webhook = hook = webhookPart(w,actions);
+        if (view === "simple" && catalog) {
+            const shown = editor = simpleView(w,{catalog,choices,projects,title:startedBy,
+                lacks:() => w.draft.trigger.type === "issue.assigned" && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
+                ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,settings:() => app.open("integrations"),
+                advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
+                keep:w => actions.save(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w)});
+            return body.replaceChildren(shown.root,webhook.root);
+        }
         body.replaceChildren(webhook.root,catalog ? form : loading());
         if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
         body.scrollTop = scroll;
@@ -249,9 +305,17 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const more = await offers.loadAccounts();
         if (more && !disposed && !main.contains(document.activeElement)) editor?.renew?.();
     }
+    async function loadGround() {
+        const [page,links] = await Promise.all([app.request<{defaultTool: string}>("pageOptions").catch(() => undefined),
+            app.request<{connections: unknown[]; mapping: {solutions: unknown[]}}>("integrationState").catch(() => undefined)]);
+        if (disposed) return;
+        ground = {tool:page?.defaultTool === "codex" ? "codex" : "claude",...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {})};
+        asking?.draw();
+    }
     async function refresh() {
         stale = false;
         void loadAccounts();
+        void loadGround();
         try {
             const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList"),
                 app.request<Catalog>("automationCatalog"),list()]);
@@ -263,8 +327,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             unread = undefined;
             drawList();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
+            if (asking) return asking.draw();
+            // With nothing to list the first question says better what this is for.
+            if (first && !rules.length && !work && !opening && !importing && !run) return openStart();
             if (first) head.draw();
-            if (!work || view === "runs" || first && view === "edit") await draw();
+            if (!work || view === "runs" || first && (view === "edit" || view === "simple")) await draw();
         } catch (error) {
             stale = true;
             const shown = !disposed && explain(error);
