@@ -34,6 +34,16 @@ sandbox(async t => {
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
 
+    // 홈 also brings the lists, but no terminal, editor, arrangement or widgets.
+    const home = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url + "#v/home");
+    await home.waitForLoadState("networkidle").catch(() => undefined);
+    await t.delay(300);
+    const homeSize = await t.transfer(home);
+    console.log("home",kb(homeSize));
+    const parts = await home.evaluate(() => performance.getEntriesByType("resource").map(e => e.name.split("/").pop()));
+    assert.deepEqual(parts.filter(n => /^(screen|dock|view|editor|surface|terminal|messages|attention|live)/.test(n)),[]);
+    await home.context().close();
+
     // The settings entry stays at the bottom while the tree scrolls.
     const fixed = async () => page.evaluate(() => {
         const tree = document.querySelector(".tree"), extra = document.createElement("div"), button = document.getElementById("settings"), side = document.querySelector("aside").getBoundingClientRect();
@@ -262,4 +272,5 @@ sandbox(async t => {
     console.log("PASS every panel keeps its share while the window changes");
     // Last, so that a page that grew does not hide the other results.
     assert(first < 32653,"the first screen is smaller than the inline page before (32653 bytes), now " + first);
+    assert(homeSize < 41000,"the home page grew to " + homeSize);
 });

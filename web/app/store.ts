@@ -46,12 +46,12 @@ export interface Session {
 export type View = {page: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
 
-/** A damaged link opens the Inbox. */
+/** A damaged link opens the first page. */
 export function parse(hash: string): View {
     let parts: string[] = [];
     try { parts = hash.replace(/^#/,"").split("/").map(decodeURIComponent); } catch { /* cut inside a character */ }
     const [kind,a,b] = parts;
-    return kind === "p" && a ? {project:a,...(b ? {session:b} : {})} : {page:kind === "v" && a ? a : "inbox"};
+    return kind === "p" && a ? {project:a,...(b ? {session:b} : {})} : {page:kind === "v" && a ? a : "home"};
 }
 const format = (view: View) => "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
 

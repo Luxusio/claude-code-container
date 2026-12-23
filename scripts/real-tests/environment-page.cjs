@@ -172,8 +172,8 @@ sandbox(async t => {
     for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
     await page.evaluate(() => { location.hash = "#v/graph"; });
     await page.locator(".graph").waitFor();
-    for (const title of ["대시보드","알림","자동화"]) {
-        await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    for (const name of ["home","dashboard","inbox","automation"]) {
+        await page.evaluate(to => { location.hash = to; },"#v/" + name); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section("environments").click();
     await panel.getByText("컨테이너 없음").waitFor();

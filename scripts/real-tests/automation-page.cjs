@@ -71,7 +71,7 @@ sandbox(async t => {
     const account = crypto.randomUUID();
     await page.route("**/api",route => route.request().postDataJSON()?.action !== "accountList" ? route.fallback()
         : route.fulfill({json:{accounts:[{id:account,runtime:"codex",alias:"회사",state:"ready"}],profiles:[{name:"work",accounts:[account]}]}}));
-    await page.locator('[data-key="v:automation"]').click();
+    await page.evaluate(() => { location.hash = "#v/automation"; });
     await page.locator(".auto-rule").first().waitFor();
     await shot("list"); await fits("list");
     await rule("외부 알림");
@@ -94,7 +94,7 @@ sandbox(async t => {
     await once(second,"listening");
     server = await t.serve(root);
     await page.goto(server.url);
-    await page.locator('[data-key="v:automation"]').click();
+    await page.evaluate(() => { location.hash = "#v/automation"; });
     await rule("외부 알림");
     await main.getByText("이전 주소: " + next).waitFor();
     await page.getByRole("button",{name:"비밀 값 다시 만들기"}).click();
@@ -173,7 +173,7 @@ sandbox(async t => {
     await page.waitForTimeout(500);
     await shot("job-session");
     writeFileSync(join(t.home,"go"),"");
-    await page.locator('[data-key="v:automation"]').click();
+    await page.evaluate(() => { location.hash = "#v/automation"; });
     await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
     await main.getByText("CCC가 확인하지 않은 글입니다",{exact:false}).waitFor();
     await main.locator("pre",{hasText:/^답: 정리해 주세요 <img/}).first().waitFor();
@@ -309,12 +309,12 @@ sandbox(async t => {
     assert.equal((await server.api("automationList")).rules.some(r => r.id === asking.id),true);
     await page.setViewportSize({width:1280,height:860});
     // Left alone, the panel asks for nothing, whatever happens in the runs.
-    await page.locator('[data-key="v:inbox"]').click();
+    await page.evaluate(() => { location.hash = "#v/inbox"; });
     const asked = () => page.calls.filter(c => c.startsWith("automation")).length, before = asked();
     await server.api("automationStart",{rule:asking.id,requestId:crypto.randomUUID()});
     await page.waitForTimeout(1500);
     assert.equal(asked(),before);
-    await page.locator('[data-key="v:automation"]').click();
+    await page.evaluate(() => { location.hash = "#v/automation"; });
     await page.waitForTimeout(800);
     assert(asked() > before);
     console.log("PASS automation in the page");

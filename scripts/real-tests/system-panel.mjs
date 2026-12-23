@@ -88,11 +88,13 @@ try {
         await page.locator("aside .session").first().click();
         for (const tool of await page.locator("[data-tool]").evaluateAll(all => all.map(b => b.dataset.tool))) {
             const button = page.locator(`[data-tool="${tool}"]`);
-            if (!await button.isVisible()) await page.locator(".tools > button").last().click();
+            // This folder has no repository, so the changes go away as soon as the page knows it.
+            if (tool === "git") { await button.waitFor({state:"hidden"}); continue; }
+            if (!await button.isVisible()) await page.locator(".tools > [data-action=more]").click();
             await button.click();
             await loaded();
         }
-        for (const button of await page.locator("aside [data-key^=\"v:\"]").all()) { await button.click(); await loaded(); }
+        for (const name of ["home","inbox","dashboard","automation"]) { await page.evaluate(to => { location.hash = to; },"#v/" + name); await loaded(); }
         await page.locator("#settings").click();
         for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await loaded(); }
         await page.locator("[data-section=system]").click();
@@ -138,7 +140,7 @@ try {
     assert.equal(await panel.locator("input[type=checkbox]").isChecked(),true,"the switch shows what is saved");
     await page.unroute("**/api",nobody);
     await page.unroute("**/probe",nobody);
-    await page.getByText("서버 연결 끊김").waitFor({state:"detached"});
+    await page.getByText("서버 연결 끊김").waitFor({state:"hidden"});
     // Nobody presses anything. The same server is back, so the panel reads again.
     await panel.locator(".ui-notice").waitFor({state:"detached"});
     const line = await panel.locator(".sys-status").elementHandle();

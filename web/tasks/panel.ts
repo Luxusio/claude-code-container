@@ -10,9 +10,9 @@ interface Named { id: string; name: string }
 const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
-export const mount: PanelModule["mount"] = (root,app) => {
+export const mount: PanelModule["mount"] = (root,app,scope) => {
     const problem = h("div"), list = h("div"), reading = createReading(app);
-    let opened: string | undefined, history: {id: string; revision: number; log: Entry[]} | undefined, allDone = false;
+    let opened = scope.task, history: {id: string; revision: number; log: Entry[]} | undefined, allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
     root.replaceChildren(h("div",{class:"tasks"},h("header",{},h("h2",{},"작업"),add),problem,list));
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
@@ -119,5 +119,9 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (log && openLog) log.open = true;
         if (focused) list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    return reading.panel({dispose() { root.replaceChildren(); },setScope({task}) {
+        if (!task || task === opened) return;
+        opened = task;
+        draw(found.value());
+    }});
 };

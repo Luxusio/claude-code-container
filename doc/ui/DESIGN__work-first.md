@@ -26,7 +26,7 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 
 ## 3. Start
 
-- Without a project the page shows a start screen instead of an empty 알림: choose a folder, then the first session, in one flow. Later the page opens at the last session, or at the project.
+- Without a project the page shows a start screen instead of an empty 홈: choose a folder, then the first session, in one flow. Later the page opens at the last session, or at the project.
 - `folderBrowse {path?}` lists folders only: `{path, parent?, entries: [{name, repository, project?}]}`, starts in the home folder, leaves out hidden folders, follows no link silently, at most 500 entries and says when it cut. Typing a path stays possible, also below `~/`.
 - A folder that the system does not let CCC read is refused with `folder-unreadable`. `folder-invalid` is only for a path that names no folder.
 - A folder that was clicked is the choice at once, before its list has arrived.

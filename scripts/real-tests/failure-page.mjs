@@ -21,7 +21,7 @@ await sandbox(async t => {
         if (answer) await route.fulfill({status:answer.status,contentType:"application/json",body:JSON.stringify(answer.body)}); else await route.continue();
     });
     await page.reload();
-    await page.locator('[data-key="v:inbox"]').click();
+    await page.evaluate(() => { location.hash = "#v/inbox"; });
     const card = title => page.locator(".inbox-card",{hasText:title}), toasts = page.locator(".ui-toast");
     await card("배포할까요?").waitFor();
 

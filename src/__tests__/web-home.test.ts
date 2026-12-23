@@ -1,0 +1,38 @@
+import { expect, it } from "vitest";
+import type { RuleSummary } from "../../web/automation/model.js";
+import { planned } from "../../web/home/plan.js";
+import { openTasks } from "../../web/home/tasks.js";
+import { shownSessions, type RunningSession } from "../../web/home/work.js";
+
+const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
+    ({id,project:"p",source:"ccc",title:id,state:"running",refs:{runtime:"claude"},createdAt:1,...more});
+
+it("shows the sessions of the user, and only counts what agents started below them", () => {
+    const found = shownSessions([session("old"),session("new",{createdAt:3}),session("asks",{activity:{state:"waiting",since:1}}),
+        session("child",{parent:"old",origin:"agent"}),session("grandchild",{parent:"child",origin:"agent"}),
+        session("fork",{parent:undefined,forkOf:"old",origin:"user",createdAt:2})]);
+    expect(found.map(f => [f.session.id,f.below.running])).toEqual([["asks",0],["new",0],["fork",0],["old",2]]);
+});
+
+it("leaves out what ended, what the user closed or archived, and an extra shell of a session", () => {
+    expect(shownSessions([session("main"),session("closed",{closed:5}),session("done",{completed:true}),session("ended",{state:"exited"}),
+        session("shell",{parent:"main",origin:"user",refs:{runtime:"shell"}}),session("unsure",{state:"unknown"})]).map(f => f.session.id)).toEqual(["main","unsure"]);
+});
+
+it("leads to work that goes on below a session that has ended, and names first whose work waits for the user", () => {
+    expect(shownSessions([session("newer",{createdAt:9}),session("gone",{state:"exited"}),
+        session("work",{parent:"gone",origin:"agent",activity:{state:"waiting",since:1}}),
+        session("quiet",{state:"exited"})]).map(f => [f.session.id,f.below.running])).toEqual([["gone",1],["newer",0]]);
+    // The one that started it is gone from the list.
+    expect(shownSessions([session("work",{parent:"removed",origin:"agent"})]).map(f => f.session.id)).toEqual(["work"]);
+});
+
+it("lists only rules that are on and start by the clock, the next one first", () => {
+    const rule = (id: string, enabled: boolean, next?: number): RuleSummary => ({id,name:id,enabled,changed:false,open:0,failed:0,...(next === undefined ? {} : {next})});
+    expect(planned([rule("late",true,20),rule("off",false,1),rule("event",true),rule("soon",true,10)]).map(r => r.id)).toEqual(["soon","late"]);
+});
+
+it("lists the tasks that are not done, what needs the user first", () => {
+    const task = (id: string, state: string, changed: number) => ({id,changed,shown:{state}}) as unknown as Parameters<typeof openTasks>[0][number];
+    expect(openTasks([task("later","todo",9),task("done","done",8),task("old","doing",1),task("new","doing",2),task("asks","attention",0)]).map(t => t.id)).toEqual(["asks","new","old","later"]);
+});

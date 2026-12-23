@@ -137,7 +137,7 @@ sandbox(async t => {
     // It is still true after the settings were read again, also when their file is damaged, which is said on its own.
     const config = join(t.home,".ccc/config.json"), stored = existsSync(config) ? readFileSync(config) : undefined;
     const reopen = async () => {
-        await second.locator('[data-key="v:inbox"]').click();
+        await second.evaluate(() => { location.hash = "#v/inbox"; });
         const read = second.waitForResponse(r => r.request().postData()?.includes('"pageSettings"'));
         await second.locator("#settings").click();
         await read;

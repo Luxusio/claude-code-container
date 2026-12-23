@@ -33,11 +33,11 @@ await sandbox(async t => {
     await start();
 
     const go = async name => {
-        if (!await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
+        if (["settings-file","git"].includes(name) && !await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
         if (name === "settings-file") { await l("#settings").click(); await l('[data-section="settings-file"]').click(); }
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
-        else if (name === "graph") { await l('[data-key="v:dashboard"]').click(); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
-        else await l('[data-key="v:' + name + '"]').click();
+        else if (name === "graph") { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
+        else await page.evaluate(to => { location.hash = to; },"#v/" + name);
     };
     const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h3"};
     /** What the style sheets decide about every element of the shown panel. */

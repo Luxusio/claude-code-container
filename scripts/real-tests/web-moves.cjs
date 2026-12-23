@@ -94,7 +94,7 @@ sandbox(async t => {
     await t.until(async () => !await panel.isVisible(),"covered");
     await tab("plugin:kit/board").click();
     await kept("another tab");
-    await l('[data-key="v:inbox"]').click();
+    await page.evaluate(() => { location.hash = "#v/inbox"; });
     await l(".tree .session").first().click();
     await tab("plugin:kit/board").click();
     await kept("another page");
@@ -228,7 +228,7 @@ sandbox(async t => {
     await server.api("dashboardSave",{kind:"dashboard",id:"moves",base:0,doc:board(0,3)});
     await server.api("dashboardSelect",{kind:"dashboard",id:"moves"});
     const item = (await server.api("dashboardList",{kind:"dashboard"})).items.find(i => i.doc.id === "moves");
-    await l('[data-key="v:dashboard"]').click();
+    await page.evaluate(() => { location.hash = "#v/dashboard"; });
     const choice = l('[data-page="dashboard"] select').first();
     if (!await l('.dash-widget[data-id="kit"]').count()) await choice.selectOption("moves");
     const widgets = ["kit","list"].map(id => viewIn(page,`.dash-widget[data-id="${id}"]`));

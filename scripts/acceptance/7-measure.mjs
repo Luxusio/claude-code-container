@@ -145,7 +145,7 @@ export const present = {
     /** The same ten changes as `earlier`, as far as both pages have them. */
     targets:([a,b,c]) => {
         const shell = id => ({click:tree(id),shown:`${tree(id)}[aria-current]`}), tool = (name, shown) => ({click:`[data-tool="${name}"]`,shown:`[data-panel="${name}"] ${shown}`});
-        return [shell(a),tool("git",".git-bar"),shell(b),tool("files",".file-list"),{click:'[data-key="v:inbox"]',shown:'[data-page="inbox"]'},
+        return [shell(a),tool("git",".git-bar"),shell(b),tool("files",".file-list"),{click:'[data-key="v:home"]',shown:'[data-page="home"]'},
             shell(c),tool("git",".git-bar"),shell(a),{click:"#settings",shown:'[data-page="settings"]'},{click:'.tree .project [data-key^="p:"]',shown:".overview h1"}];
     },
 };

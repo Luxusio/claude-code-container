@@ -136,7 +136,7 @@ await sandbox(async t => {
     const card = l(".plugin-card").filter({hasText:"메모 플러그인"}), press = name => card.getByRole("button",{name,exact:true}).click();
     const openCard = async () => { await l("#settings").click(); await l('[data-section="plugins"]').click(); await page.getByRole("button",{name:"플러그인 추가"}).waitFor(); };
     const dash = name => l(".dash-root:visible").getByRole("button",{name,exact:true}), code = l(".dash-code>textarea");
-    const openDashboard = async () => { await l('[data-key="v:dashboard"]').click(); await dash("편집").waitFor(); };
+    const openDashboard = async () => { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await dash("편집").waitFor(); };
     const widget = name => l(`.dash-widget[data-id="${name}"]:visible`), tileFrame = viewIn(page,'.dash-widget[data-id="tile"]');
     const boardFrame = viewIn(page,`[data-panel="${board}"]`);
     const tab = name => l(`#docks .dv-default-tab[data-tab="${name}"]`);

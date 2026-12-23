@@ -38,7 +38,7 @@ sandbox(async t => {
             await page.locator(".auto-runs button").first().click();
         };
         const recheck = () => main.getByRole("button",{name:"다시 확인",exact:true}).click();
-        await page.locator('[data-key="v:automation"]').click();
+        await page.evaluate(() => { location.hash = "#v/automation"; });
         await open("옮긴 서버");
         const asked = (await moved()).wait.id;
         await recheck();
@@ -95,7 +95,7 @@ sandbox(async t => {
         await page.locator('input[name="test.forge/address"]').fill("https://forge.example/new");
         await page.getByRole("button",{name:"설정 저장",exact:true}).click();
         await page.getByText("설정을 저장했습니다.").first().waitFor();
-        await page.locator('[data-key="v:automation"]').click();
+        await page.evaluate(() => { location.hash = "#v/automation"; });
         await open("플러그인 하나");
         // The merged one at the corrected address is older than this work.
         assert.equal(await press(third,"다시 확인"),"unconfirmed");

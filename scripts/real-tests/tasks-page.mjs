@@ -37,6 +37,12 @@ await sandbox(async ({serve}) => {
         await assert.rejects(claude.tool("task_update",{id:(await first()).id,revision:2,finished_steps:["s2"]}),/revision 3/);
         assert.equal((await first()).revision,3);
 
+        await page.goto(server.url + "#v/home");
+        const atHome = page.locator(".home-part[data-part=tasks] .ui-row").filter({hasText:"로그인 오류 고치기"});
+        await atHome.getByText("진행 중 · 1/4 단계").waitFor();
+        await shot("tasks-home");
+        await atHome.locator("button").click();
+        await list.getByRole("button",{name:"완료로 표시"}).waitFor();
         // One line above the session leads back to the list.
         await page.locator(`.tree [data-key="s:${claude.id}"]`).click();
         const line = page.locator(".task-line:not([hidden])");

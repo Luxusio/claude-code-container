@@ -2,7 +2,7 @@ import type { DashboardDocument } from "./document.js";
 import type { LayoutDocument } from "./layout.js";
 
 /** Reads of this area. The widgets for notices and issues use the read requests of Inbox and Integration. */
-export const queries = ["recentSessions","graph","usage","changedRepositories","automationRuns"] as const;
+export const queries = ["recentSessions","graph","usage","changedRepositories","automationRuns","running"] as const;
 export type Query = typeof queries[number];
 /** Never a secret: the layout can be exported. */
 type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice"; choices?: string[]; default?: string | number | boolean; description?: string};

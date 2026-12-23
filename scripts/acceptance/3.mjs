@@ -443,7 +443,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             assert.match(said.answer,/^refused .*has ended/); assert.doesNotMatch(said.operator,/^refused/);
             await until(() => log(three).filter(e => e.kind === "sent").length === 2,"messages of the other session",15000);
             assert.equal(raw(helper),typed.get(helper)); await last();
-            await l('[data-key="v:inbox"]').click();
+            await page.evaluate(() => { location.hash = "#v/inbox"; });
             const question = l(".inbox-card").filter({hasText:"테스트가 통과했습니다. 부모 세션은 끝났습니다. 병합할까요?"}); await question.waitFor(); assert.equal(await question.count(),1); await picture("inbox-question");
             // Once it is answered the card no longer shows the question.
             const asked = l(`.inbox-card[data-id="${await question.getAttribute("data-id")}"]`);
@@ -454,7 +454,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             assert(line.context.includes("네, 병합하세요") && line.context.includes('"from":"operator"'));
             const got = given(helper); assert.deepEqual(got.filter(m => m.startsWith("from-")),[0,1,2,3,4,5].map(n => "from-other-0-" + n)); assert.equal(got.length,7,"six messages and the answer: " + got);
             assert.equal(raw(helper),typed.get(helper)); assert.equal((await say(helper,"또")).context,"");
-            await l('[data-key="v:inbox"]').click(); await asked.getByText("답변을 전달했습니다.").waitFor(); await picture("inbox-answered");
+            await page.evaluate(() => { location.hash = "#v/inbox"; }); await asked.getByText("답변을 전달했습니다.").waitFor(); await picture("inbox-answered");
             assert(![second,three].some(id => contextOf(id).includes("병합하세요")),"nobody else heard it");
             return "the parent is reported as ended, so the question went to the inbox once. The answer and six messages came with the next line of the user, whose keys arrived unchanged";
         },survived,linked);
@@ -462,7 +462,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         await clause("What the user ended is shown as ended by the user","real",async () => {
             const wrong = [], tree = await l(".tree").innerText();
             if (tree.includes("외부 터미널")) wrong.push("the parent, a session of this page that the user ended with 종료, is now listed as \"Codex · 외부 터미널\"");
-            await l('[data-key="v:inbox"]').click(); await l("select[aria-label='표시할 알림']").selectOption("all");
+            await page.evaluate(() => { location.hash = "#v/inbox"; }); await l("select[aria-label='표시할 알림']").selectOption("all");
             const alarms = await l(".inbox-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 종료됨"));
             await picture("inbox-all");
             if (errors.length) wrong.push("the sessions that the user agreed to end with the container are reported as failures: " + errors.join(", "));

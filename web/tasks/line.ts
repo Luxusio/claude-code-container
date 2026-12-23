@@ -17,7 +17,7 @@ export function createTaskLine(app: App) {
             root.hidden = !own?.length;
             if (!own?.length) return root.replaceChildren();
             const [t] = own, next = t.steps.find(s => !s.done), {state,why} = t.shown;
-            root.replaceChildren(row({title:t.title,tone:states[state].tone,state:states[state].label,data:{task:t.id},open:() => app.open("tasks"),
+            root.replaceChildren(row({title:t.title,tone:states[state].tone,state:states[state].label,data:{task:t.id},open:() => app.open("tasks",{task:t.id}),
                 detail:[why ? whyText[why] : states[state].label,progress(t),next && "다음: " + next.title,own.length > 1 && "그 밖에 " + (own.length - 1) + "개"].filter(Boolean).join(" · ")}));
         }});
     const panel = reading.panel({});

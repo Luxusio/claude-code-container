@@ -87,8 +87,8 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return automations.webhook.renew(input.rule);
             })),
             automationWebhookMoved:action(z.strictObject(rule),guarded(input => { const found = rules.read(input.rule); automations.webhook.moved(found.id); return detail(found); })),
-            automationRuns:reading(z.strictObject({rule:z.uuid().optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
-                ({runs:recent(r => !input.rule || r.rule === input.rule,input.limit ?? 50).map(brief)}))),
+            automationRuns:reading(z.strictObject({rule:z.uuid().optional(),/** Only those that have not ended. */ open:z.literal(true).optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
+                ({runs:recent(r => (!input.rule || r.rule === input.rule) && !(input.open && r.ended),input.limit ?? 50).map(brief)}))),
             automationRun:reading(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
             automationPause:action(z.strictObject(run),guarded(input => full(engine.pause(input.run)))),
             automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),

@@ -1,17 +1,17 @@
 import "./session.css";
 import { iconButton } from "../../ui/atoms/button";
 import { h, type Child } from "../../ui/element";
-import { sessionWords } from "../../../src/agent/domain/index.js";
-import { nameOf, runtimes, sessionState, type ShownSession, type Work } from "./state";
+import { nameOf, runtimes, sessionState, workTexts, type ShownSession, type Work } from "./state";
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
 export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "plugin"),attrs:{"aria-hidden":"true"}});
 
-const waitingText = (count: number) => sessionWords({state:"running",activity:"waiting"}).label + " " + count;
-const workText = ({running}: Work) => running ? "하위 작업 " + running : "하위 작업";
 /** One quiet line about the work below a session. */
-export const workWords = (work: Work): Child[] => [h("span",{},workText(work)),work.waiting ? h("span",{class:"work-waits"},waitingText(work.waiting)) : undefined];
+export const workWords = (work: Work): Child[] => {
+    const {running,waiting} = workTexts(work);
+    return [h("span",{},running),waiting ? h("span",{class:"work-waits"},waiting) : undefined];
+};
 
 /** The second part of a row: what the user has to know first, else the tool. */
 function besides(s: ShownSession, tool?: string) {

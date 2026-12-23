@@ -476,7 +476,7 @@ sandbox(async t => {
             await next("automationRead",late(1200));
             await press("적용하고 켜기");
             await t.delay(300);
-            await page.locator('[data-key="v:dashboard"]').click();
+            await page.evaluate(() => { location.hash = "#v/dashboard"; });
             await page.getByText("‘검토’",{exact:false}).first().waitFor();
             assert.equal(await dialog.count(),0);
         },
@@ -565,10 +565,10 @@ sandbox(async t => {
             await limit.fill("14");
             await next("automationSave",late(1200));
             await press("저장");
-            await page.locator('[data-key="v:inbox"]').click();
+            await page.evaluate(() => { location.hash = "#v/inbox"; });
             await page.locator("#status").getByText("‘둘째’ 자동화: 저장했습니다.").waitFor();
             assert.equal((await read(second)).definition.limit,14);
-            await page.locator('[data-key="v:automation"]').click();
+            await page.evaluate(() => { location.hash = "#v/automation"; });
             await rule("둘째");
             await limit.fill("15");
             await next("automationSave",async route => {
@@ -576,7 +576,7 @@ sandbox(async t => {
                 await lostAnswer(route);
             });
             await press("저장");
-            await page.locator('[data-key="v:inbox"]').click();
+            await page.evaluate(() => { location.hash = "#v/inbox"; });
             await page.locator(".ui-toast",{hasText:"‘둘째’ 자동화:"}).waitFor();
         },
         "a save does not hold up another rule": async () => {
@@ -716,7 +716,7 @@ sandbox(async t => {
         await page.unrouteAll({behavior:"ignoreErrors"});
         await page.goto("about:blank");
         await page.goto(server.url);
-        await page.locator('[data-key="v:automation"]').click();
+        await page.evaluate(() => { location.hash = "#v/automation"; });
         await page.locator(".auto-rule").first().waitFor();
         try { await part(); console.log("ok   " + name); }
         catch (error) {
