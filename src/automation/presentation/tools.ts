@@ -19,7 +19,7 @@ const format = `An automation is one JSON document:
 - step: {"id":"cause","type":"<step id>","title":"<what it does, in the language of the user>","input":{...},"when":[<test>],"group":{"id":"g1","title":"<the condition as a sentence>"}}. Steps run from top to bottom. A step whose "when" does not hold is skipped.
 - Steps under one condition share the same "when" and "group". "Otherwise" is a further group with {"not":<test>}.
 - test: {"value":"{{steps.cause.fields.severe}}","is":"equals","to":true}, or {"all":[...]}, {"any":[...]}, {"not":<test>}. All tests of a list have to hold.
-- {{event.data.<name>}}, {{steps.<id>.<name>}}, {{settings.<name>}} and in "failed" also {{failure.message}} insert a value. A text that is only one reference keeps the type of the value.
+- {{<name>}} for a value of the event, such as {{issue.key}}, {{steps.<id>.<name>}}, {{settings.<name>}} and in "failed" also {{failure.message}} insert a value. A text that is only one reference keeps the type of the value.
 - settings: numbers and texts that the user may want to change later. profile: the account, only for agents in Docker. limit: runs at the same time. notify: tell the inbox when a run is done.
 - failed: steps that run once if a step fails.
 - An agent works in "session.delegate": "prompt" is its whole task, "fields" are the values that later conditions need, and {{steps.<id>.answer}} is its result. The next one continues the same conversation; "fresh": true starts a new one, as for a review. "skill" calls a skill directly, with "prompt" as its input.
