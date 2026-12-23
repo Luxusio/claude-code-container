@@ -13,6 +13,8 @@ export interface Scope {
     run?: string;
     /** Only for the tasks: the one that is meant. */
     task?: string;
+    /** Only for the automations: starts with a new rule. */
+    create?: true;
 }
 interface Answered {
     /** The server decides it. An older server does not send it. */

@@ -60,7 +60,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,
-                        trouble:automations.trouble(r.id),trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),

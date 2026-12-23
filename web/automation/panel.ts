@@ -90,12 +90,13 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function drawList() {
         head.drawTrouble();
         side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
-            create:() => leave(() => openWork({name:"새 자동화",project,draft:blank()})),
+            create,
             importing:() => leave(openImport),
             everyRun:() => leave(() => { close(); show("main"); void draw(); }),
             open:id => leave(() => { void open(id); }),
         }));
     }
+    const create = () => leave(() => openWork({name:"새 자동화",project,draft:blank()}));
     async function leave(next: () => void) {
         const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true});
         if (sure) next();
@@ -291,9 +292,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "runs" && body.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) timer = setTimeout(update,1000);
         else void refresh();
     }
-    /** Another page leads to one rule or one run. */
-    function asked({automation,run:wanted}: Scope) {
-        if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
+    /** Another page leads to a new rule, one rule or one run. */
+    function asked({automation,run:wanted,create:fresh}: Scope) {
+        if (fresh) void create();
+        else if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
         else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
     }
     drawList();

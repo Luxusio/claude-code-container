@@ -26,6 +26,7 @@ import { Stashes } from "./stash";
 import { agreedTo, isAgreed } from "./agreed";
 import { Undo } from "./undo";
 import { joined, operations, short } from "./words";
+import "./icons";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
 const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};

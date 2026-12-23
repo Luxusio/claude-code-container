@@ -8,6 +8,7 @@ import { remainingUsage, usageProblems, type UsageState } from "../accounts/part
 import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
+import "../git/icons";
 import { folderPlace } from "../repositories/parts/folder";
 import { orphansRow, sessionRow } from "../sessions/parts/session";
 import { helperCard, pathBack, subtaskCard, workToggle } from "../sessions/parts/work";
@@ -25,7 +26,7 @@ const part = (name: string, ...children: Child[]) => h("section",{class:"gallery
 const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["new","확인하세요"],["bad","실패"],["off","종료됨"]];
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
-const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
+const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","home","graph","dashboard","automation","account","folder","git",
     "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","plugin","up","down","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
