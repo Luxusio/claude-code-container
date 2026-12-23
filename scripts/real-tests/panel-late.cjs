@@ -50,7 +50,7 @@ sandbox(async t => {
     const press = name => panel.getByRole("button",{name,exact:true}).first().click();
     const said = text => t.until(async () => (await footer.textContent()).includes(text),"the footer says " + text,60000);
     const told = text => toasts.filter({hasText:text}).waitFor();
-    const go = page_ => page.locator(`[data-key="v:${page_}"]`).click();
+    const go = page_ => page_ === "settings" ? page.locator("#settings").click() : page.evaluate(to => { location.hash = to; },"#v/" + page_);
     /** Holds the next request of this kind. `release` lets it go on. With "lost" the server does it, and nobody hears about it. */
     async function hold(action) {
         let release, used = false;

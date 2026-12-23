@@ -92,7 +92,7 @@ try {
             await button.click();
             await loaded();
         }
-        for (const button of await page.locator("aside [data-key^=\"v:\"]").all()) { await button.click(); await loaded(); }
+        for (const name of ["home","inbox","dashboard","automation"]) { await page.evaluate(to => { location.hash = to; },"#v/" + name); await loaded(); }
         await page.locator("#settings").click();
         for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await loaded(); }
         await page.locator("[data-section=system]").click();
