@@ -315,9 +315,10 @@ it("changes issues of GitHub and GitLab, where any other status is a label", asy
 });
 it("asks for the new issues of one place, and refuses to watch everything", () => {
     const at = Date.parse("2026-12-21T00:00:00Z");
-    expect(createdQuery({kind:"jira-cloud"},"SHOP","labels = x",at)).toBe('project = "SHOP" AND (labels = x) AND created >= -7d ORDER BY created DESC');
-    expect(createdQuery({kind:"github"},"team/app","label:bug",at)).toBe("repo:team/app label:bug created:>=2026-12-14 sort:created-desc");
-    const lab = new URLSearchParams(createdQuery({kind:"gitlab"},"a/b","labels=bug&project=c/d",at));
+    const iso = (ms: number) => new Date(ms).toISOString();
+    expect(createdQuery({kind:"jira-cloud"},"SHOP","labels = x",at,iso)).toBe('project = "SHOP" AND (labels = x) AND created >= -7d ORDER BY created DESC');
+    expect(createdQuery({kind:"github"},"team/app","label:bug",at,iso)).toBe("repo:team/app label:bug created:>=2026-12-14 sort:created-desc");
+    const lab = new URLSearchParams(createdQuery({kind:"gitlab"},"a/b","labels=bug&project=c/d",at,iso));
     expect([lab.getAll("project").at(-1),lab.get("labels"),lab.get("scope")]).toEqual(["a/b","bug","all"]);
-    for (const kind of ["jira-cloud","github","gitlab"] as const) expect(() => createdQuery({kind},"  ","",at)).toThrow(/정하세요/);
+    for (const kind of ["jira-cloud","github","gitlab"] as const) expect(() => createdQuery({kind},"  ","",at,iso)).toThrow(/정하세요/);
 });
