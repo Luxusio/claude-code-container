@@ -25,7 +25,7 @@ sandbox(async t => {
 
     await part("notices").getByText("확인할 알림이 없습니다.").waitFor();
     await part("work").getByText("실행 중인 세션이나 자동화가 없습니다.").waitFor();
-    await part("plan").getByText("예정된 자동화가 없습니다.").waitFor();
+    await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
     assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
     await picture("1-빈 홈");
     console.log("PASS an empty home says what is not there, and the sidebar names one page");
@@ -38,6 +38,7 @@ sandbox(async t => {
     await rule("주간 의존성 점검",{trigger:clock("18:00"),limit:1,steps:[step("note","transform",{text:"x"})]});
     const off = await rule("꺼 둔 자동화",{trigger:clock("07:00"),limit:1,steps:[step("note","transform",{text:"x"})]});
     await server.api("automationEnable",{rule:off,enabled:false});
+    await rule("웹훅 알림",{trigger:{type:"webhook",settings:{}},limit:1,steps:[step("note","transform",{text:"x"})]});
     for (const id of [ask,wait]) await server.api("automationStart",{rule:id,requestId:randomUUID()});
     const start = async (title, more = {}) => {
         const {id} = await server.api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...more});
@@ -50,7 +51,8 @@ sandbox(async t => {
     await t.endNow(server,project.id,ended);
     await part("work").locator(`[data-session="${ended}"]`).waitFor({state:"detached"});
     await part("work").getByText("밤새 회귀 테스트").waitFor();
-    assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["아침 이슈 정리","주간 의존성 점검"]);
+    assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["밤새 회귀 테스트","배포 확인","아침 이슈 정리","웹훅 알림","주간 의존성 점검"]);
+    assert.equal(await part("plan").locator(".ui-row",{hasText:"웹훅 알림"}).getByRole("button",{name:"실행",exact:true}).count(),0,"an event cannot be started by hand");
     const card = part("notices").locator(".inbox-card").filter({hasText:"스테이징에 배포할까요?"});
     await card.waitFor();
     await t.until(async () => await l('[data-key="v:home"] .count').textContent() === "1","the number in the sidebar");
@@ -68,10 +70,18 @@ sandbox(async t => {
     await l(".auto-main input").first().waitFor();
     await t.until(() => l(".auto-main input").evaluateAll(all => all.some(e => e.value === "아침 이슈 정리")),"the editor of the rule");
     assert.equal(await l('[data-key="v:home"]').getAttribute("aria-current"),"page");
-    await picture("3-예정된 일을 연 화면");
+    await picture("3-자동화를 연 화면");
     await home();
     await part("work").getByText("밤새 회귀 테스트").click();
     await l(".auto-main:visible").getByText("시간 대기").first().waitFor();
+    await home();
+    const runs = async () => (await server.api("automationRuns",{rule:morning})).runs.length;
+    await part("plan").locator(".ui-row",{hasText:"아침 이슈 정리"}).getByRole("button",{name:"실행",exact:true}).click();
+    assert.equal(await runs(),0,"nothing starts before the user agrees");
+    await l("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
+    await t.until(async () => await runs() === 1,"one run");
+    await part("plan").getByRole("button",{name:"새 자동화"}).click();
+    await t.until(() => l(".auto-main input").evaluateAll(all => all.some(e => e.value === "새 자동화")),"a new rule");
     await home();
     await part("plan").getByRole("button",{name:"모두 보기"}).click();
     await l(".auto-list:visible").getByText("꺼 둔 자동화").waitFor();

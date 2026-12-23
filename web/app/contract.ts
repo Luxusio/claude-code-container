@@ -11,6 +11,8 @@ export interface Scope {
     /** Only for the automations: the rule or the run that is meant. */
     automation?: string;
     run?: string;
+    /** Only for the automations: starts with a new rule. */
+    create?: true;
 }
 interface Answered {
     /** The server decides it. An older server does not send it. */

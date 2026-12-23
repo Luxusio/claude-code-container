@@ -1,29 +1,53 @@
-import type { PanelModule } from "../app/contract";
+import { RequestError, type PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { RuleSummary } from "../automation/model";
 import { button, h, row, timeText } from "../ui";
 
-const shown = 5;
-/** Rules that start by the clock, the next one first. */
-export const planned = (rules: RuleSummary[]) => rules.filter((r): r is RuleSummary & {next: number} => r.enabled && r.next !== undefined)
-    .sort((a,b) => a.next - b.next);
+const shown = 8;
+/** Every rule that is on: what starts by the clock, the next one first, and then the others by name. */
+export const activeRules = (rules: RuleSummary[]) => rules.filter(r => r.enabled)
+    .sort((a,b) => (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
+/** What starts by an event needs what the event says, so it is not started here. */
+export const startable = (r: RuleSummary) => r.enabled && (r.trigger === "manual" || r.trigger === "schedule");
+export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.next) : r.trigger === "manual" ? "직접 시작" : r.trigger === "schedule" ? "" : "이벤트로 시작";
 
 export const mount: PanelModule["mount"] = (root, app) => {
     const problem = h("div"), list = h("div"), reading = createReading(app);
-    root.replaceChildren(h("header",{},h("h2",{},"예정된 일"),button("모두 보기",() => app.open("automation",{}),{kind:"quiet"})),problem,list);
+    /** Requests without a certain answer. Pressing again then asks for the same run, not for a second one. */
+    const requests = new Map<string,string>();
+    async function start(r: RuleSummary) {
+        // The rule itself asks for the project.
+        if (r.needsProject) return app.open("automation",{automation:r.id});
+        if (!await app.confirm({title:"직접 시작",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
+        const requestId = requests.get(r.id) ?? crypto.randomUUID();
+        requests.set(r.id,requestId);
+        try {
+            await app.change({about:"자동화 ‘" + r.name + "’",done:() => "시작했습니다.",
+                run:send => send("automationStart",{rule:r.id,requestId})});
+            requests.delete(r.id);
+        } catch (error) {
+            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
+            if (!open) requests.delete(r.id);
+            app.failed(error,{check:() => app.open("automation",{automation:r.id})});
+        }
+    }
+    root.replaceChildren(h("header",{},h("h2",{},"자동화"),button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
+        button("모두 보기",() => app.open("automation",{}),{kind:"quiet"})),problem,list);
     reading.reader({of:() => "all",place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
                 app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
-            return {rules:planned(rules),names:projects.map(p => [p.id,p.name] as const)};
+            return {rules:activeRules(rules),off:rules.filter(r => !r.enabled).length,names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {
             if (!now) return list.replaceChildren();
             const names = new Map(now.names), more = now.rules.length - shown;
             const rows = now.rules.slice(0,shown).map(r => row({title:r.name,tone:r.trouble ? "wait" : "off",
-                detail:[timeText(r.next),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
-                data:{rule:r.id},open:() => app.open("automation",{automation:r.id})}));
-            list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},"예정된 자동화가 없습니다.")]),
+                detail:[startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
+                data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
+                actions:startable(r) ? [button("실행",() => start(r),{kind:"quiet"})] : []}));
+            const none = now.off ? `켜진 자동화가 없습니다. 꺼진 자동화 ${now.off}개는 모두 보기에 있습니다.` : "아직 자동화가 없습니다.";
+            list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},none)]),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});

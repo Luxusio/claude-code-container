@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { RuleSummary } from "../../web/automation/model.js";
-import { planned } from "../../web/home/plan.js";
+import { activeRules, startable, startText } from "../../web/home/plan.js";
 import { shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
@@ -26,7 +26,10 @@ it("leads to work that goes on below a session that has ended, and names first w
     expect(shownSessions([session("work",{parent:"removed",origin:"agent"})]).map(f => f.session.id)).toEqual(["work"]);
 });
 
-it("lists only rules that are on and start by the clock, the next one first", () => {
-    const rule = (id: string, enabled: boolean, next?: number): RuleSummary => ({id,name:id,enabled,changed:false,open:0,failed:0,...(next === undefined ? {} : {next})});
-    expect(planned([rule("late",true,20),rule("off",false,1),rule("event",true),rule("soon",true,10)]).map(r => r.id)).toEqual(["soon","late"]);
+it("lists every rule that is on, the next one first, and offers a start only where no event is needed", () => {
+    const rule = (id: string, enabled: boolean, trigger: string, next?: number): RuleSummary =>
+        ({id,name:id,enabled,trigger,changed:false,open:0,failed:0,...(next === undefined ? {} : {next})});
+    const rules = activeRules([rule("webhook",true,"webhook"),rule("late",true,"schedule",20),rule("off",false,"manual"),rule("hand",true,"manual"),rule("soon",true,"schedule",10)]);
+    expect(rules.map(r => [r.id,startable(r)])).toEqual([["soon",true],["late",true],["hand",true],["webhook",false]]);
+    expect(rules.slice(2).map(startText)).toEqual(["직접 시작","이벤트로 시작"]);
 });
