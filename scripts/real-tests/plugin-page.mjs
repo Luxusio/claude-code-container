@@ -16,6 +16,8 @@ const picture = async (page, name) => { if (process.env.CCC_WEB_TEST_ARTIFACTS) 
 
 /** The frame inside of the isolating one. Not every version of Playwright knows the address of its document. */
 const ofPlugin = frame => !!frame.parentFrame() && new URL(frame.parentFrame().url()).pathname === "/view";
+/** A question to a frame that is replaced meanwhile may never get an answer. */
+const titleOf = frame => Promise.race([frame.evaluate(() => document.title).catch(() => ""),new Promise(done => setTimeout(done,1000,""))]);
 await sandbox(async t => {
     const one = t.folder("one"), folder = t.folder("notes");
     execFileSync("/usr/bin/git",["-C",one,"init","-q"],{env:{HOME:t.home}});
@@ -179,7 +181,7 @@ await sandbox(async t => {
     notes_sessions:`]);
     edit("server/board.html",["ask(\"ui/initialize\"",`call("notes_draft").then(d => { if (d.text) form.elements.text.value = d.text; document.title = "v2"; }); ask("ui/initialize"`],
         ["return post({ id: data.id, result: {} });","return void call(\"notes_draft\", { text: form.elements.text.value }).then(() => post({ id: data.id, result: {} }));"]);
-    const titled = title => t.until(async () => { for (const f of b.page.frames()) if (await f.title().catch(() => "") === title && ofPlugin(f)) return f; },"version " + title);
+    const titled = title => t.until(async () => { for (const f of b.page.frames()) if (ofPlugin(f) && await titleOf(f) === title) return f; },"version " + title);
     await titled("v2");
     await b.view.locator("input").fill("새 판에서도 남을 글");
     edit("server/board.html",["document.title = \"v2\"","document.title = \"v3\""]);
