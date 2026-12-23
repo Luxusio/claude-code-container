@@ -204,6 +204,9 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
         ]) if (existsSync(join(projectRoot, from))) cpSync(join(projectRoot, from), join(destination, to), { recursive: true });
         manifests.set(manifest.name, { manifest, destination });
     }
+    // Plugins that CCC offers. They have no dependencies and are installed from this folder like those of anyone else.
+    rmSync(join(dist, "plugins"), { recursive: true, force: true });
+    if (existsSync(join(projectRoot, "plugins"))) cpSync(join(projectRoot, "plugins"), join(dist, "plugins"), { recursive: true });
     writeVersion(projectRoot);
     for (const file of filesUnder(dist)) {
         const path = relative(dist, file).split(sep).join("/");

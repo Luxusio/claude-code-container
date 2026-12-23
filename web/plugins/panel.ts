@@ -99,7 +99,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     }
     async function openAdding() {
         const before = new Set(list?.plugins.map(e => e.id + e.waiting?.revision));
-        const added = await addPlugin(app,{kit:list?.kit,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:refresh});
+        const added = await addPlugin(app,{kit:list?.kit,shipped:list?.shipped,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:refresh});
         if (!added || disposed) return;
         draw();
         const fresh = list?.plugins.find(e => !before.has(e.id + e.waiting?.revision));

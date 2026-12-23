@@ -32,6 +32,8 @@ export interface Plugin {
 }
 export interface List {
     kit?: string;
+    /** Plugins that come with CCC and are not installed. */
+    shipped: {id: string; title: string; description: string; path: string}[];
     builtin: {id: string; version: string; contributions: Contribution[]; settings: Setting[]}[];
     plugins: Plugin[];
     projects: {id: string; name: string}[];
