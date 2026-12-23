@@ -55,8 +55,9 @@ export interface AutomationTrigger {
     settings: Setting[];
     output: object;
     /** Emits facts with a stable event ID, until `signal` ends it. Must not call a model.
+     *  `at`: when it happened, in milliseconds since 1970. An event from before the user turned the automation on starts nothing.
      *  `told` exists only for triggers of CCC itself: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
-    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal,
+    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown; at?: number}) => void, signal: AbortSignal,
         told?: (problem?: {message: string; user?: boolean}) => void): void;
 }
 /** A widget of CCC itself. A plugin shows its `views` as widgets instead. */

@@ -19,7 +19,7 @@ export interface Host {
     invoke(invocation: Invocation): Promise<unknown>;
     /** In order, one at a time, with a bounded queue. */
     deliver(listener: string, event: unknown): void;
-    watch(trigger: string, settings: unknown, emit: (event: {id: string; data: unknown}) => void): () => void;
+    watch(trigger: string, settings: unknown, emit: (event: {id: string; data: unknown; at?: number}) => void): () => void;
     configure(settings: Stored): void;
     /** Restart after a crash without being asked. Only the active version does. */
     resident(value: boolean): void;

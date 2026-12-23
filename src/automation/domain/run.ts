@@ -263,7 +263,7 @@ export function lookOf(run: Run) {
         if (id && project && !sessions.some(s => s.session === id)) sessions.push({project,session:id});
     }
     const text = wait?.question ?? (step ? run.activities[step]?.error?.message : undefined) ?? run.ended?.message;
-    return {status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
+    return {rule:run.rule,status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);

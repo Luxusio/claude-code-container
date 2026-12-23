@@ -264,7 +264,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         let heard = false;
         try {
             trigger.watch(values.values,event => {
-                reported.push(() => { if (current()) offer(rule,{id:type + ":" + event.id,type,data:event.data as Json}); });
+                reported.push(() => {
+                    // What was there before the user turned the rule on is not new.
+                    const from = current() ? rules.list().find(r => r.id === id) : undefined;
+                    if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    offer(rule,{id:type + ":" + event.id,type,data:event.data as Json});
+                });
                 void feed();
             },signal,problem => {
                 if (!current()) return;

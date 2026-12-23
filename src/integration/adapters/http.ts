@@ -23,6 +23,8 @@ export interface Call {
     segments?: string[];
     query?: Record<string,string | undefined>;
     body?: unknown;
+    /** With a body it is POST unless named here. */
+    method?: "PUT" | "PATCH";
     /** A lost answer to a write is `unconfirmed`. */
     write?: boolean;
     /** Path of the same thing at another place. Only such a redirect is followed, once and within the configured address. */
@@ -42,6 +44,12 @@ const maxBytes = 8 * 1024 * 1024;
 /** Untrusted text for display: no control or direction characters, limited length. */
 export const plain = (value: unknown, length = 500) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim().slice(0,length);
+
+/** A time of a service. Nothing if it cannot be read. */
+export function timeOf(value: unknown): {created?: number} {
+    const at = typeof value === "string" ? Date.parse(value) : NaN;
+    return Number.isNaN(at) ? {} : {created:at};
+}
 
 /** Text of a field, whatever its type: version, option, user, cascade, list or plain value. */
 export function values(value: unknown): string[] {
@@ -106,7 +114,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         const timeout = AbortSignal.timeout(timeoutMs);
         let response: Response, content: string;
         try {
-            response = await fetch(url,{method:body === undefined ? "GET" : "POST",redirect:"manual",signal:AbortSignal.any([...signals,timeout]),
+            response = await fetch(url,{method:body === undefined ? "GET" : call.method ?? "POST",redirect:"manual",signal:AbortSignal.any([...signals,timeout]),
                 headers:{Accept:"application/json","User-Agent":"ccc",...(body === undefined ? {} : {"Content-Type":"application/json"}),...authorization},
                 ...(body === undefined ? {} : {body:JSON.stringify(body)})});
             content = await text(response);
@@ -131,6 +139,8 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         // Such an error of one address is no clear answer, but the others may work.
         if (status >= 500 || status === 408) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "failed",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
         if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
+        // Some services answer a change with nothing.
+        if (write && !content.trim()) return {value:undefined,headers:response.headers};
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }
         catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("failed",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }
     }

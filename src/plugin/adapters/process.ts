@@ -62,7 +62,7 @@ export function pluginProcess(options: ProcessOptions) {
     const streams = (child.stdio ?? []) as (Socket | null)[];
     const pipe = streams[3] ?? new Socket().destroy();
     const pending = new Map<number,{resolve(value: unknown): void; reject(error: Error): void; late?: NodeJS.Timeout; given?: boolean}>();
-    const emitters = new Map<number,(event: {id: string; data: unknown}) => void>();
+    const emitters = new Map<number,(event: {id: string; data: unknown; at?: number}) => void>();
     let next = 0, reason: {code: string; message: string} | undefined, stopping = false, closed = false, answering = 0, missed = 0, waiting = false;
     let ready!: (items: Described[]) => void, failed!: (error: Error) => void;
     const started = new Promise<Described[]>((resolve,reject) => { ready = resolve; failed = reject; });
@@ -155,7 +155,7 @@ export function pluginProcess(options: ProcessOptions) {
                 options.call(operation,input).then(value => send({t:"result",n,ok:true,value})).catch(refuse).finally(() => { answering--; });
                 break;
             }
-            case "emit": emitters.get(message.n)?.({id:message.event.id,data:message.event.data});
+            case "emit": emitters.get(message.n)?.({id:message.event.id,data:message.event.data,...(message.event.at === undefined ? {} : {at:message.event.at})});
         }
     },() => kill("protocol","잘못되었거나 너무 큰 메시지를 보내 종료했습니다."));
     pipe.on("data",(chunk: Buffer) => count(chunk.length));
@@ -209,7 +209,7 @@ export function pluginProcess(options: ProcessOptions) {
                 cancelled.addEventListener("abort",cancel,{once:true});
             });
         },
-        watch(id: string, settings: unknown, emit: (event: {id: string; data: unknown}) => void) {
+        watch(id: string, settings: unknown, emit: (event: {id: string; data: unknown; at?: number}) => void) {
             const n = ++next;
             try { send({t:"watch",n,id,settings}); }
             catch (error) { options.problem("시작 조건 " + id + ": " + (error as Error).message); return () => undefined; }

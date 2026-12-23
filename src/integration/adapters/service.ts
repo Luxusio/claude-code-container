@@ -1,5 +1,5 @@
 import type { BuiltinKind, Connection, Issue, RemoteRepository, ReviewRequest } from "../domain/index.js";
-import type { IssuePage, MergeRequests } from "../ports/index.js";
+import type { IssueChanges, IssuePage, MergeRequests } from "../ports/index.js";
 import { github } from "./github.js";
 import { gitlab } from "./gitlab.js";
 import type { HttpOptions } from "./http.js";
@@ -14,6 +14,8 @@ export interface Service {
     get(key: string, fields: string[], signal?: AbortSignal): Promise<Issue>;
     repositories?(query: string, signal?: AbortSignal): Promise<RemoteRepository[]>;
     mergeRequests?(signal?: AbortSignal): MergeRequests;
+    /** What automations may change at an issue. */
+    changes?(signal?: AbortSignal): IssueChanges;
     /** The first of those that wait for the review of the user. */
     reviews?(max: number, signal?: AbortSignal): Promise<ReviewRequest[]>;
 }

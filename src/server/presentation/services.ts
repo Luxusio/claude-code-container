@@ -241,7 +241,7 @@ export interface AutomationService {
     /** The run that this request already led to. */
     made?(rule: string, requestId: string): string | undefined;
     /** How a run goes and the sessions it opened. Undefined if it is not known any more. */
-    look?(run: string): RunState | undefined;
+    look?(run: string): RunState & {/** The automation it belongs to. */ rule?: string} | undefined;
     /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */

@@ -1,5 +1,6 @@
 import { blockedReasons } from "../../account/domain/index.js";
 import { z } from "zod";
+import type { Place } from "../application/index.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { emptyMapping, type Connection, type IssueRecord, type Mapping, type Watch } from "../domain/index.js";
 
@@ -49,6 +50,9 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
         repositories:z.array(z.object({repository:z.string(),mode:z.enum(["shared","fork"]),base:z.string().optional()}))}).optional(),
     checkouts:z.array(z.object({repository:z.string(),checkout:z.string(),branch:z.string().optional(),base:z.string().optional()})).optional(),
 }) satisfies z.ZodType<IssueRecord>;
+const text = z.string().max(500);
+export const roomStore = () => jsonStore<Place[]>({file:"integration/rooms.json",version:1,initial:() => [],crowded:true,
+    schema:z.array(z.strictObject({rule:z.uuid(),run:z.string(),made:z.array(z.strictObject({connection:z.uuid(),repository:text,id:text,source:text,target:text}))}))});
 export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:1,initial:() => [],schema:z.array(record)});
 
 /** Tokens stay in their own private file, so nothing that shows the settings can show them.

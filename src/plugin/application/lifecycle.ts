@@ -7,7 +7,7 @@ import type { Registry } from "./registry.js";
 
 /** What was read from a source: its files, and which private ones were left out. */
 export interface Content { source: Source; files: SourceFile[]; omitted: string[] }
-interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; detach?: () => void }
+interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown; at?: number}): void; detach?: () => void }
 export interface Fact { type: string; project?: string; session?: string; data?: object }
 const codeOf = (error: unknown) => { const {code} = (error ?? {}) as {code?: unknown}; return typeof code === "string" ? code : ""; };
 /** What the request ends with. Whoever reads a source or runs the code of a plugin makes its failures an PluginError there.
