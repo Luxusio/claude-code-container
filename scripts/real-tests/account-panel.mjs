@@ -120,7 +120,7 @@ try {
     assert.deepEqual(await page.evaluate(() => failures),[{code:"unconfirmed",next:["check"]}]);
     await choose(company,"company 프로필 메뉴","설정 분리");
     await button("적용").click();
-    await company.getByText("Plugin, Skill, MCP 설정을 따로 씁니다.").waitFor();
+    await company.getByText("플러그인, Skill, MCP 설정을 따로 씁니다.").waitFor();
     await choose(page,"회사 계정 메뉴","이름 변경");
     await dialog.getByLabel("계정 별칭").fill("큰 회사");
     await button("저장").click();
