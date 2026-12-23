@@ -18,6 +18,7 @@ export interface Services {
     plugins?: PluginService;
     tasks?: TaskService;
     issues?: IssueService;
+    board?: BoardService;
     assistant?: AssistantService;
 }
 
@@ -49,6 +50,13 @@ export interface IssueService {
 }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
+
+/** src/board. What was started for the items of the lists. */
+export interface BoardService {
+    /** An automation wants to start work on this issue by itself. `start` is not called if the user has already pressed its button.
+     *  The run that it returns is then what the lists show for the issue, unless there is one already. */
+    automatic(rule: string, issue: {connection: string; key: string}, start: () => string | undefined): Promise<void>;
+}
 
 /** Connects agents to the servers of the plugins that are on in their project. */
 export interface PluginService {

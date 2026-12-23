@@ -131,3 +131,28 @@ it("remembers the sessions of a run that is forgotten", async () => {
     known = undefined;
     expect((await starts.look(["i","other"])).get("i")).toMatchObject({state:"done",session:{project:"p",session:"s"}});
 });
+
+/** Starts by itself for every assigned issue. Nothing is mapped, so each run waits for the settings. */
+async function byItself() {
+    const {id,revision} = await call("automationCreate",{requestId:randomUUID(),name:"자동",draft:{trigger:{type:"issue.assigned",settings:{connection:"Jira",query:"x"}},limit:3,
+        steps:[{id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]}});
+    await call("automationActivate",{rule:id,revision});
+    return id as string;
+}
+it("shows work that an automation began, and its button starts no second one", async () => {
+    await connect("Jira");
+    await byItself();
+    await vi.waitFor(async () => expect((await rows("Jira")).map(r => r.progress?.state)).toEqual(["doing","doing"]),{timeout:5000});
+    const before = (await rows("Jira"))[0].progress!.run;
+    const {progress} = await call("boardStart",{connection:"Jira",key:"AB-1",automation:await rule()});
+    expect(progress.run).toBe(before);
+    expect(await runs()).toHaveLength(2);
+});
+
+it("lets no automation begin what the user has started", async () => {
+    await connect("Jira");
+    await call("boardStart",{connection:"Jira",key:"AB-1",automation:await rule()});
+    await byItself();
+    await vi.waitFor(async () => expect((await runs()).map(r => r.subject?.key)).toContain("AB-2"),{timeout:5000});
+    expect((await runs()).filter(r => r.subject?.key === "AB-1")).toHaveLength(1);
+});

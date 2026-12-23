@@ -5,7 +5,7 @@ export interface RunState { status: string; ended: boolean; asks: boolean; text?
 export interface SessionWork { session: string; project: string; runs?: boolean; asks: boolean;
     tasks: {id: string; title: string; steps: {done: boolean}[]; result?: string; reason?: string; evidence?: string[]; shown: {state: "todo" | "doing" | "attention" | "done"; why?: string}}[] }
 
-/** The last time that the user started work on an item from a list. One for each item, whichever list it was pressed in. */
+/** The last time that work on an item was started, by its button in a list or by an automation. One for each item, whichever list it was pressed in. */
 export interface Start {
     /** Names the item wherever it is seen: the service and the key of an issue. */
     item: string;
@@ -16,6 +16,8 @@ export interface Start {
     run?: string;
     /** What the run opened. Kept here, because an old run is forgotten earlier than its sessions. */
     sessions: Opened[];
+    /** Nobody pressed a button: an automation began by itself. */
+    auto?: true;
     at: number;
 }
 export interface Opened { project: string; session: string }

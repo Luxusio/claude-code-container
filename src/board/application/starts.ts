@@ -62,6 +62,12 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
     }
     /** Two presses for one item wait for each other. One server serves all pages of a user. */
     const turns = new Map<string,Promise<unknown>>();
+    function inTurn<T>(item: string, run: () => T | Promise<T>): Promise<T> {
+        const next = (turns.get(item) ?? Promise.resolve()).then(run);
+        const settled = next.then(() => undefined,() => undefined).then(() => { if (turns.get(item) === settled) turns.delete(item); });
+        turns.set(item,settled);
+        return next;
+    }
     return {
         /** How far the work on these items is. An item that nobody started is missing. */
         async look(items: string[]) {
@@ -71,12 +77,20 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
             return new Map(looked.map(({start,run}) => [start.item,progressOf(start,run,all.slice(at,at += start.sessions.length))] as const));
         },
         /** Starts the work once. `again`: the run that the user saw as over. Only then is there another one. */
-        begin(item: string, rule: string, input: unknown, again?: string): Promise<Progress> {
-            const next = (turns.get(item) ?? Promise.resolve()).then(() => begun(item,rule,input,again));
-            const settled = next.catch(() => undefined).then(() => { if (turns.get(item) === settled) turns.delete(item); });
-            turns.set(item,settled);
-            return next;
-        },
+        begin:(item: string, rule: string, input: unknown, again?: string): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again)),
+        /** An automation begins by itself. What the user pressed is not started a second time. Several automations for one issue are left alone, and the first counts.
+         *  Resolves to whether the lists show something new. */
+        automatic:(item: string, rule: string, start: () => string | undefined): Promise<boolean> => inTurn(item,() => {
+            const before = store.read().find(s => s.item === item);
+            if (before && !before.auto) return false;
+            const run = start();
+            if (run === undefined || before) return false;
+            store.update(all => {
+                all.push({item,attempt:1,rule,run,sessions:[],auto:true,at:now()});
+                keep(all);
+            });
+            return true;
+        }),
         /** For the event of a run, so that its sessions are noted also while nobody looks. */
         noted(id: string) {
             const found = store.read().find(s => s.run === id);

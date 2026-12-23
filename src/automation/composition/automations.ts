@@ -13,7 +13,7 @@ import { createRules, type Incoming } from "../application/rules.js";
 import { controls, isControl } from "../domain/control.js";
 import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
 import { activeVersion, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
-import { status, subject, type Run, type Target } from "../domain/run.js";
+import { opensWork, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
 import { triggerValues, type Declared } from "../domain/trigger.js";
@@ -275,12 +275,18 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         }
     }
     function offer(rule: Rule, event: Incoming) {
-        try { begin(event,undefined,rule.id); }
-        catch (error) {
-            const {code} = error as {code?: string};
-            if (code === "too-large") tooLarge(rule);
-            else if (code !== "busy") report(error);
-        }
+        const start = () => {
+            try { return begin(event,undefined,rule.id).runs.find(id => runs.read(id)); }
+            catch (error) {
+                const {code} = error as {code?: string};
+                if (code === "too-large") tooLarge(rule);
+                else if (code !== "busy") report(error);
+                return undefined;
+            }
+        };
+        const issue = activeVersion(rule)?.definition.steps.some(s => opensWork.has(s.type)) ? trackedIssue(event.data) : undefined;
+        if (issue && services.board) services.board.automatic(rule.id,issue,start).catch(report);
+        else start();
     }
 
     const handled = new Map<string,string>();

@@ -36,6 +36,14 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
     return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
 }
 
+/** Steps that begin work on the issue of their run. */
+export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
+/** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
+export function trackedIssue(data: Json): {connection: string; key: string} | undefined {
+    const key = subject({data})?.key, connection = isObject(data) ? data.connection : undefined;
+    return key && typeof connection === "string" ? {connection,key} : undefined;
+}
+
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
     | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions: Record<string,string>}
