@@ -10,6 +10,8 @@ interface Ports {
     names?: Pick<SessionNames,"expect" | "pin">;
     client: string;
     enabled(): boolean;
+    /** From now on a lost session is a fault. */
+    finished?(): void;
     /** Whether this server ends. */
     closing(): boolean;
     report(error: unknown): void;
@@ -23,12 +25,12 @@ const canReturn = (s: Listed) => s.state === "lost" && s.mode === "pty" && s.ref
 
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
-export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,now = Date.now}: Ports) {
+export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,finished,now = Date.now}: Ports) {
     const fresh = restored.fresh(), wanted = !fresh && enabled();
     for (const project of projects()) try {
-        const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.all();
+        const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(now());
         restored.prune(project,listed,now());
-        const lost = own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !Object.hasOwn(known,s.id));
+        const lost = own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !known.has(s.id));
         // Without a record nobody can tell for how long an earlier version has shown them as lost.
         restored.note(lost.map(({id}) => ({id,project})),now());
         if (!wanted) continue;
@@ -51,4 +53,5 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
             } catch (error) { report(error); }
         }
     } catch (error) { report(error); }
+    finished?.();
 }

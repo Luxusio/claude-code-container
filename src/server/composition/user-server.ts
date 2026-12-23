@@ -56,6 +56,9 @@ async function become(entry: string, folder?: string) {
     }
     const services: FeatureContext["services"] = {};
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), restored = restoredSessions();
+    /** Before that, a lost session is one that the start of this server may open again. */
+    let running = false;
+    const lost = (project: string, ids: string[]) => { if (running) restored.lost(project,ids,Date.now()); };
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
     function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) {
@@ -67,7 +70,7 @@ async function become(entry: string, folder?: string) {
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
-    const sessions = createSessions({projects,owner,entry,report,names,closed,restored,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+    const sessions = createSessions({projects,owner,entry,report,names,closed,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
@@ -143,7 +146,7 @@ async function become(entry: string, folder?: string) {
         publishServer(descriptor);
         ends.resume();
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }

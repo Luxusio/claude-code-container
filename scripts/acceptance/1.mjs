@@ -127,7 +127,7 @@ await sandbox(async t => {
     const inEditor = async () => (await l(".document:not([hidden]) .cm-line").allTextContents()).join("\n");
 
     const connected = await clause("A new user starts without a project, Jira, Talos or a remote and opens a folder by its path",async () => {
-        await l(".tree").getByText("＋ 버튼으로 작업할 폴더를 연결하세요.").waitFor();
+        await l(".tree").getByText("＋ 버튼으로 첫 프로젝트를 만드세요.").waitFor();
         await picture("first-page");
         assert.deepEqual((await server.api("projectList")).projects,[]);
         await page.getByLabel("프로젝트 만들기").click();

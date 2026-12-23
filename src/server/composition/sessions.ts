@@ -79,6 +79,8 @@ export interface SessionPorts {
     names?: SessionNames;
     closed?: ClosedSessions;
     restored?: RestoredSessions;
+    /** Hears of sessions that nobody holds any more. */
+    lost?(project: string, sessions: string[]): void;
     /** Folders that Git still deletes, also for a server that has ended. */
     foldersBeingRemoved?(): string[];
     /** A terminal was started here. Reports its end later. */
@@ -102,7 +104,7 @@ export function createSessions(ports: SessionPorts) {
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
-    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names,closed:ports.closed,restored:ports.restored,report:ports.report});
+    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
 
     async function checkListed(project: string, session: string) {
         if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");

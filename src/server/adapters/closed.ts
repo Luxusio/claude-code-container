@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
+import { uptime } from "node:os";
 import { z } from "zod";
 import { jsonStore } from "./json-store.js";
 
 const closed = z.record(z.uuid(),z.object({project:z.uuid(),at:z.number()}));
-const restored = z.record(z.uuid(),z.object({project:z.uuid(),at:z.number(),/** The session that goes on with it. */ by:z.uuid().optional()}));
+const restored = z.record(z.uuid(),z.object({project:z.uuid(),at:z.number(),/** The session that goes on with it. */ by:z.uuid().optional(),
+    /** A running server saw that it was lost, so the computer had not stopped by then. */ seen:z.boolean().optional()}));
 /** A session that just started may be missing in a list that was read before. */
 const settled = 60000;
 
@@ -28,10 +30,20 @@ export type ClosedSessions = ReturnType<typeof closedSessions>;
 export function restoredSessions() {
     const store = jsonStore<z.infer<typeof restored>>({file:"sessions/restored.json",version:1,schema:restored,initial:() => ({})});
     return {
+        /** Which of them get no attempt (any more). One that a running server saw as lost still gets it after a restart of the computer:
+         *  a server can outlive the terminals for a moment while the computer stops. */
+        settled(now: number, booted = now - uptime() * 1000): Set<string> {
+            return new Set(Object.entries(store.read()).filter(([,r]) => !r.seen || r.at > booted).map(([id]) => id));
+        },
         /** No server of this version was here before. */
         fresh:() => !existsSync(store.path()),
         all:store.read,
-        note(entries: {id: string; project: string}[], at: number) { store.update(list => { for (const {id,project} of entries) list[id] ??= {project,at}; }); },
+        note(entries: {id: string; project: string}[], at: number) { store.update(list => { for (const {id,project} of entries) if (!list[id] || list[id].seen) list[id] = {project,at}; }); },
+        /** Lost while this server runs: a fault. Opening these again by itself could repeat its cause. */
+        lost(project: string, sessions: string[], at: number) {
+            const known = store.read(), added = sessions.filter(id => !Object.hasOwn(known,id));
+            if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
+        },
         by(session: string, next: string) { store.update(list => { if (list[session]) list[session].by = next; }); },
         /** Drops what no list shows any more. */
         prune(project: string, listed: Set<string>, now: number) {
