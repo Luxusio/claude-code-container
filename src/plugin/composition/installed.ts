@@ -7,7 +7,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { listProfiles } from "../../profile.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
-import { copies, readFolder, revisionOf } from "../adapters/copies.js";
+import { copies, readCopy, readFolder, revisionOf } from "../adapters/copies.js";
 import { coreOperations } from "../adapters/core-operations.js";
 import { folderWatches } from "../adapters/folder-watch.js";
 import { readRepository } from "../adapters/git-source.js";
@@ -16,7 +16,7 @@ import { defaultLimits, type Launcher, type Limits } from "../adapters/process.j
 import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copies.js";
 import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
-import { admit, PluginError, parsePlugin, versionOf, writes, type Installed, type Version } from "../domain/index.js";
+import { admit, describeSkill, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
 import type { LifecyclePorts, Registration } from "../ports/index.js";
 import { createServers, type Enabled } from "./servers.js";
 
@@ -141,6 +141,14 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
             void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
     });
     return {service,registry,lifecycle,renew,servers,enabled,enabledOne,
+        /** Every skill of the plugins that are on in this project. One that cannot be read is left out, and the card says why. */
+        async skillList(project: string): Promise<SkillEntry[]> {
+            const found: SkillEntry[] = [];
+            for (const {plugin,revision} of enabled(project)) for (const skill of plugin.skills) try {
+                found.push(describeSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md")));
+            } catch (error) { lifecycle.failed(plugin.name,revision,error); }
+            return found;
+        },
         /** Hands the skills of this project to a CLI that is about to start, and keeps their files until the session ends. */
         async skills(project: string, session: string, place: CliPlace): Promise<string[]> {
             const names: string[] = [];

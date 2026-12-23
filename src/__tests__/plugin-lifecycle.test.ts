@@ -48,11 +48,12 @@ it("the example brings a skill, a view, steps and settings in one plugin, only w
     const plugins = s.context.services.plugins!, add = () => s.service.get("steps","notes/add")!.execute({project,text:"one"},context());
     const place = {provider:"claude",environment:"local",profile:""} as const;
     const views = async () => (await s.call("pluginViews",{project}) as unknown as {views: unknown[]}).views;
-    expect([plugins.names(project),await plugins.skills(project,"one",place),await views()]).toEqual([[],[],[]]);
+    expect([plugins.names(project),await plugins.skills(project,"one",place),await plugins.skillList(project),await views()]).toEqual([[],[],[],[]]);
     await expect(add()).rejects.toMatchObject({code:"plugin-stopped"});
     await s.call("pluginProjects",{plugin:"notes",projects:[project]});
     expect(plugins.names(project)).toEqual(["notes"]);
     expect(await views()).toEqual([{plugin:"notes",id:"board",title:"메모",place:["panel","widget"]}]);
+    expect(await plugins.skillList(project)).toEqual([{plugin:"notes",skill:"notes",command:"notes",description:expect.stringContaining("short notes"),callable:true,automatic:true}]);
     const [skills] = await plugins.skills(project,"one",place);
     expect(readFileSync(join(skills,"skills/notes/SKILL.md"),"utf8")).toBe(readFileSync(join(folder,"skills/notes/SKILL.md"),"utf8"));
 

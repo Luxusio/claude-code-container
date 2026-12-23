@@ -71,6 +71,8 @@ export interface PluginService {
     answer(name: string, caller: {session: string; project: string}, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
     /** Puts the skills of the plugins where this CLI finds them, and returns how to name them to it. Their files stay until the session ends or `release`. */
     skills(project: string, session: string, place: {provider: "claude" | "codex"; environment: "local" | "docker"; profile: string}): Promise<string[]>;
+    /** The skills that a session of this project gets. `skill` names one in what CCC keeps, `command` is its name after `<plugin>:` in a CLI. */
+    skillList(project: string): Promise<{plugin: string; skill: string; command: string; description: string; hint?: string; callable: boolean; automatic: boolean}[]>;
     release(session: string): void;
     /** All views of the plugins that are on, whatever the project. */
     views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]}[];

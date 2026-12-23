@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import type { SourceFile } from "./package.js";
 import { pluginFile, type Plugin } from "./plugin.js";
 
@@ -11,4 +12,37 @@ export function skillCopy(cli: "claude" | "codex", plugin: Plugin, files: readon
     const manifest = cli === "claude" ? json(".claude-plugin/plugin.json",about)
         : json(pluginFile,{$schema:"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",...about});
     return [manifest,...skills];
+}
+
+export interface SkillEntry {
+    plugin: string;
+    /** The folder below `skills/`. It names the skill in what CCC keeps. */
+    skill: string;
+    /** What a CLI calls it after `<plugin>:`. Usually the same as `skill`. */
+    command: string;
+    description: string;
+    /** What to write after the command, such as `[issue-number]`. */
+    hint?: string;
+    /** False if a user may not start it directly, by the wish of its author or because its head cannot be read. */
+    callable: boolean;
+    /** False if the agent does not find it by itself. */
+    automatic: boolean;
+}
+const words = (value: unknown, most: number) => typeof value === "string" ? value.replace(/\s+/g," ").trim().slice(0,most) : "";
+/** Reads the head of a SKILL.md as Claude Code does: every field may be missing. */
+export function describeSkill(plugin: string, skill: string, text: string): SkillEntry {
+    const [,head,body] = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(text) ?? [undefined,"",text];
+    let fields: Record<string,unknown> = {}, isRead = true;
+    try {
+        // An alias could make a small file huge.
+        const value: unknown = parse(head,{maxAliasCount:0,logLevel:"error"});
+        if (typeof value === "object" && value !== null && !Array.isArray(value)) fields = value as Record<string,unknown>;
+        else isRead = value === null || value === undefined;
+    } catch { isRead = false; }
+    const name = fields.name === undefined || fields.name === null ? skill : String(fields.name), isNamed = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u.test(name);
+    const first = body?.split("\n").map(line => line.replace(/^#+\s*/,"").trim()).find(Boolean);
+    const hint = Array.isArray(fields["argument-hint"]) ? "[" + fields["argument-hint"].join(", ") + "]" : fields["argument-hint"];
+    return {plugin,skill,command:isNamed ? name : skill,description:words(fields.description,1024) || words(first,1024),
+        ...(words(hint,200) ? {hint:words(hint,200)} : {}),
+        callable:isRead && isNamed && fields["user-invocable"] !== false,automatic:fields["disable-model-invocation"] !== true};
 }

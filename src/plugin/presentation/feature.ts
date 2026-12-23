@@ -22,7 +22,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
     context.services.contributions = service;
     context.services.plugins = {
         names:installed.servers.names,answer:installed.servers.answer,
-        skills:installed.skills,release:session => lifecycle.release("session:" + session),
+        skills:installed.skills,skillList:installed.skillList,release:session => lifecycle.release("session:" + session),
         views:() => lifecycle.view().plugins.flatMap(e => installed.enabledOne(e.id) ?? []).flatMap(({plugin}) => plugin.views.map(({id,title,place}) => ({plugin:plugin.name,id,title,place}))),
     };
     const uploads = new Map<string,{parts: string[]; size: number; at: number}>();

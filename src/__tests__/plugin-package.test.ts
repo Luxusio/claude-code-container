@@ -3,7 +3,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { SourceFile } from "../plugin/domain/index.js";
-import { connectionName, parsePlugin, skillCopy } from "../plugin/domain/index.js";
+import { connectionName, parsePlugin, describeSkill, skillCopy } from "../plugin/domain/index.js";
 
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
 const files: SourceFile[] = readdirSync(example,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
@@ -71,4 +71,18 @@ it("gives a CLI the skills alone", () => {
 });
 it("names connections with characters that both CLIs accept", () => {
     expect([connectionName("notes","notes"),connectionName("acme.work","db")]).toEqual(["notes","acme_work_db"]);
+});
+
+it.each([
+    ["plain","---\nname: fix\ndescription: >\n  Fixes\n  an issue\nargument-hint: \"[issue]\"\n---\nText",{command:"fix",description:"Fixes an issue",hint:"[issue]",callable:true,automatic:true}],
+    ["a hint that YAML reads as a list","---\nargument-hint: [issue]\n---\nText",{command:"review",hint:"[issue]"}],
+    ["no head","# Reviews a change\n\nMore",{command:"review",description:"Reviews a change",callable:true}],
+    ["an empty head","---\n---\nText",{command:"review",description:"Text",callable:true}],
+    ["Windows line ends","---\r\nname: fix\r\n---\r\nText\r\n",{command:"fix",description:"Text"}],
+    ["not for the user","---\nuser-invocable: false\n---\nText",{callable:false,automatic:true}],
+    ["only for the user","---\ndisable-model-invocation: true\n---\nText",{callable:true,automatic:false}],
+    ["a head that cannot be read","---\nname: [\n---\nText",{command:"review",callable:false}],
+    ["a name that would add words to a command","---\nname: fix now\n---\nText",{command:"review",callable:false}],
+])("describes a skill with %s", (_,text,expected) => {
+    expect(describeSkill("tools","review",text)).toMatchObject({plugin:"tools",skill:"review",...expected});
 });
