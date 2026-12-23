@@ -23,6 +23,12 @@ CCC keeps the tasks of each project. Agents register their work and report each 
 - Work of a child session belongs to the task of its parent, if the parent has exactly one open task.
 - A project keeps 300 open tasks, 50 of them of one session, and the last 300 finished ones.
 
+## Page of one task
+
+Work on the home page opens its task (`web/tasks/item.ts`): the pieces that the agent filled in, the result, the changed files, the steps, and a field that speaks to the session. CCC draws the title, the state, the steps and every button that does something. An agent only fills pieces, which are data and never HTML (`web/tasks/pieces.ts`).
+
+A task without a session waits in **내 할 일** on the home page. **맡기기** opens a session for it, and the same request twice opens it once.
+
 ## Limits
 
 - Registering depends on the agent. CCC never makes up a task from output.
