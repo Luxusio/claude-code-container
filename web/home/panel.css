@@ -9,7 +9,7 @@
 .home-part[data-none]:not(:has(.ui-notice)){display:none}
 .home-jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
 .home-job{display:grid;gap:7px;align-content:start;min-width:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.home-job:hover{background:var(--active)}.home-job:is([data-tone=wait],[data-tone=bad]){background:var(--yellow-soft)}.home-job[data-tone=bad]{background:var(--alert)}
+.home-job:hover{background:var(--hover)}.home-job:is([data-tone=wait],[data-tone=bad]){background:var(--yellow-soft)}.home-job[data-tone=bad]{background:var(--alert)}
 .home-job:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .home-job strong{font-weight:600}.home-state{display:flex;align-items:center;gap:7px;min-width:0}
 .home-job meter{appearance:none;width:100%;height:4px;border-radius:2px;background:var(--meter)}

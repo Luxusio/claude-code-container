@@ -1,7 +1,7 @@
 .plugins{display:grid;align-content:start;gap:12px;overflow-wrap:anywhere}
 .plugin-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.plugin-bar>p{flex:1 1 340px}
 .plugin-list,.plugin-card,.plugin-review,.plugin-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.plugin-list{gap:12px}
-.plugin-card{--bg-field:var(--bg-field-in);padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}
+.plugin-card{padding:14px 16px;border:1px solid var(--edge-field);border-radius:var(--radius-group);background:var(--bg-field)}
 .plugin-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .plugin-card h3{font-size:var(--size-title)}.plugin-card h4{margin:0;font-size:var(--size);font-weight:600}
 .plugin-states{display:flex;flex-wrap:wrap;gap:6px}

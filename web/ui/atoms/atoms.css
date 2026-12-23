@@ -1,5 +1,5 @@
-.ui-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--target);padding:4px 11px;border:1px solid var(--edge);border-radius:var(--radius);
-    background:var(--chip);color:var(--text);font:inherit;text-align:center;white-space:nowrap;cursor:pointer}
+.ui-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--target);padding:4px 11px;border:1px solid var(--edge-field);border-radius:var(--radius);
+    background:var(--bg-field);color:var(--text);font:inherit;text-align:center;white-space:nowrap;cursor:pointer}
 .ui-button:hover{background:var(--active)}
 .ui-button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:550}
 .ui-button.main:not([aria-disabled=true]):hover{background:var(--main-hover)}

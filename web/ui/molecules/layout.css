@@ -9,7 +9,7 @@
 .ui-row.stacked .ui-row-text{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}.ui-row.stacked .ui-quiet{max-width:none;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
 .ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
 .ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}
-/* A group is a quiet ground. Inside of one there is no second one, only room. Fields and buttons on it stand out from it. */
-:is(.ui-section,.ui-group,.ui-effects){padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);--bg-field:var(--bg-field-in);--chip:var(--active)}.ui-section{margin:12px 0}.ui-section .ui-section{padding:0;border:0;background:none}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+/* A section is a quiet ground. Inside of one there is no second one, only room. What stands apart or is pressed as a whole is a `ui-group` with a line. */
+:is(.ui-section,.ui-group,.ui-effects){padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}.ui-group{border-color:var(--edge-field);background:var(--bg-field)}.ui-section{margin:12px 0}.ui-section .ui-section{padding:0;border:0;background:none}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
 .ui-section h3{flex:1;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
 .ui-details>summary{display:flex;align-items:center;gap:9px;list-style:none;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}

@@ -2,7 +2,7 @@
 .talk-log:empty{display:none}
 .talk-entry{min-width:0;overflow-wrap:anywhere}.talk-entry p,.talk-entry ul,.talk-entry ol,.talk-entry pre,.talk-entry blockquote{margin:0}
 .talk-own{display:grid;justify-items:end;gap:4px}
-.talk-bubble{max-width:min(80%,620px);padding:9px 14px;border-radius:18px;background:var(--bg-field);color:var(--text-strong);line-height:1.5;white-space:pre-wrap}
+.talk-bubble{max-width:min(80%,620px);padding:9px 14px;border-radius:18px;background:var(--chip);color:var(--text-strong);line-height:1.5;white-space:pre-wrap}
 .talk-note,.talk-system{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .talk-answer{display:grid;gap:8px;line-height:1.6}.talk-answer p{white-space:pre-wrap}
 .talk-answer :is(ul,ol){display:grid;gap:3px;padding-left:20px}
