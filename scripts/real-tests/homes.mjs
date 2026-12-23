@@ -78,7 +78,7 @@ await sandbox(async ({serve,home,root,env}) => {
         const one = await task("영수증 내려받기");
         await receipt.tool("task_update",{id:one.id,revision:one.revision,finished_steps:["s1","s2"]});
         await row("SHOP-138").getByText("테스트 작성 · 2/5 단계").waitFor();
-        await cart.tool("notify_operator",{kind:"input",text:"수량을 0으로 바꾸면 상품을 어떻게 할까요?",choices:["장바구니에서 빼기","0개로 남기기"]});
+        await cart.tool("ask_user",{question:"수량을 0으로 바꾸면 상품을 어떻게 할까요?",choices:["장바구니에서 빼기","0개로 남기기"]});
         const ask = part("stage").locator(".inbox-card");
         await ask.getByText("수량을 0으로 바꾸면").waitFor();
         await ask.getByText("장바구니 수량이 두 번").waitFor();
