@@ -20,7 +20,7 @@ const profiles = [ ["profileClaudeDir", "claude"], ["profileClaudeJsonFile", "cl
 describe("home resolution complete policy", () => {
     it("constructs without observing ports and resolves paths from the live home", () => {
         const f = fixture(); expect(f.trace).toEqual([]);
-        const simple = { cccHome: base, profilesDir: `${base}/profiles`, defaultProfileDir: next, runDir: `${base}/run`, configFile: `${base}/config.json`, legacyRemoteConfigDir: `${base}/remote` };
+        const simple = { cccHome: base, profilesDir: `${base}/profiles`, defaultProfileDir: next, runDir: `${base}/run`, configFile: `${base}/config.json` };
         for (const [name, expected] of Object.entries(simple)) expect(f.paths[name as keyof typeof simple]()).toBe(expected);
         f.changeHome("/home/two"); expect(f.paths.configFile()).toBe("/home/two/.ccc/config.json");
     });

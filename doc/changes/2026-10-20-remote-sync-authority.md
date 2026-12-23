@@ -6,7 +6,7 @@ and SSH authority; legacy, duplicate, unknown and foreign records cannot grant
 mutation authority. Checked replacement and creation retain exact binding proof,
 and existing project/container guards serialize admission with cleanup. Public
 termination requires valid saved configuration and checked native completion.
-See the [sync authority requirement](../remote/REQ__sync-authority.md).
+See the sync authority requirement.
 
 ## Known ceiling
 

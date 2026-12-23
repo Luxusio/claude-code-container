@@ -48,7 +48,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
         remove:(w,rule) => { void actions.remove(w,rule); }});
-    const origin = h("div"), main = h("div",{class:"auto-main"},head.root,origin,body);
+    const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);

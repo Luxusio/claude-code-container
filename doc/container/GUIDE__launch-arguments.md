@@ -48,8 +48,6 @@ settings. Invalid or unsafe existing settings are preserved and reported as a
 failure. The automatic `--dangerously-skip-permissions` argument is removed;
 explicit user arguments remain intact. This is a user-level default, not an
 override of project settings, command-line choices or managed policy.
-The separate `ccc remote` transport retains its previous launch arguments; it
-does not synchronize this local profile setting to the receiving host.
 
 CCC supplies `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` in the process
 launch environment.

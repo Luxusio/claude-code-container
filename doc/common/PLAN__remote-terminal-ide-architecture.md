@@ -7,6 +7,10 @@ scope: long-term remote terminal IDE architecture
 
 # Remote Terminal IDE Architecture
 
+> `ccc remote` and its Mutagen synchronization, which this plan names as its starting
+> point, were removed on 2026-12-23. See the
+> [change note](../changes/2026-12-23-remove-ccc-remote.md).
+
 ## Goal
 
 Turn CCC into a terminal-first remote IDE where source and Git live in an

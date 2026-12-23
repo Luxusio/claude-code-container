@@ -19,7 +19,7 @@ This file provides guidance to Codex (claude.ai/code) when working with code in 
 
 ```
 ~/.ccc/                 # Layout: doc/common/REQ__ccc-home-layout.md
-├── config.json         # Settings, incl. `ccc remote` configs under "remote"
+├── config.json         # Settings
 ├── profiles/
 │   ├── default/        # Account used without CCC_PROFILE
 │   │   ├── Codex/     # Codex credentials (mounted to /home/ccc/.Codex)
@@ -78,7 +78,6 @@ Codex-container/
 │   ├── clipboard-server.ts    # Host clipboard bridge
 │   ├── mcp-forward.ts         # MCP server forwarding
 │   ├── worktree.ts            # Git worktree workspace management
-│   ├── remote.ts              # Remote development helpers (Tailscale + Mutagen)
 │   └── utils.ts               # Shared utilities
 ├── scripts/
 │   └── install.js             # Cross-platform global installer
@@ -112,13 +111,6 @@ npm run uninstall:global # Uninstall globally (sudo on macOS/Linux)
 - `ccc shell` - Open bash shell in current project
 - `ccc <command>` - Run arbitrary command in current project
 - `ccc --env KEY=VALUE` - Set additional environment variable for session
-
-### Remote Development
-- `ccc remote <host>` - Connect to remote host (first time saves config)
-- `ccc remote` - Connect using saved config
-- `ccc remote setup` - Setup guide
-- `ccc remote check` - Check connectivity and sync status
-- `ccc remote terminate` - Stop sync session
 
 ## Key Concepts
 
@@ -169,15 +161,6 @@ Built from Dockerfile on first run. Includes:
 - SIGINT (Ctrl+C), SIGTERM, SIGHUP: cleanup session and exit
 - Normal exit: cleanup session
 - Container stopped only when no other sessions remain
-
-### Remote Development
-
-Run ccc on a remote desktop from your MacBook:
-- **Mutagen**: Direct sync to Docker container (no filesystem middleman)
-- **SSH**: Start container, run docker exec Codex
-- Config saved per-project in `~/.ccc/config.json` (under `remote`)
-- Use `ccc remote <host>` for first-time setup
-- Better performance on Windows/macOS (bypasses slow volume mounts)
 
 ## Code Guidelines
 

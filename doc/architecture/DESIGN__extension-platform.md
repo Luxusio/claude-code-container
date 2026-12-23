@@ -186,7 +186,7 @@ Automation은 이벤트와 행동을 연결한다. 수동 실행부터 시작하
 | MR 생성 | 공급자 권한과 계정 자격 | 세밀한 전용 권한이 없는 공급자도 있다. 승인 경유가 필수면 쓰기 토큰을 CLI에 직접 넘기지 않고 허가된 실행 서비스만 발급받는다. 다른 Git 자격 경로도 차단해야 한다. |
 | 운영 배포 | CI 보호 환경, 배포 계정과 승인 규칙 | 별도 클라우드 자격으로 직접 배포할 수 있으면 CI 승인만으로는 부족하다. |
 
-현재 [로컬 생성](../../src/container/application/container-launch-arguments.ts)과 [원격 생성](../../src/remote/adapters/remote-shell.ts)은 host 네트워크를 사용한다. 임시 컨테이너 두 개로 동일 loopback 주소·포트 bind를 비교했다. bridge는 두 개 모두 성공했고 host는 두 번째가 EADDRINUSE였다. 새 환경에서 격리 네트워크를 선택할 때는 내부 포트는 유지하고 필요한 호스트 포트만 loopback에 동적 할당한다. 같은 컨테이너 안의 여러 서버는 여전히 포트를 공유한다. 기존 localhost 프록시·클립보드·MCP·디바이스 연결 검증 전에는 기본값을 변경하지 않는다.
+현재 [컨테이너 생성](../../src/container/application/container-launch-arguments.ts)은 host 네트워크를 사용한다. 임시 컨테이너 두 개로 동일 loopback 주소·포트 bind를 비교했다. bridge는 두 개 모두 성공했고 host는 두 번째가 EADDRINUSE였다. 새 환경에서 격리 네트워크를 선택할 때는 내부 포트는 유지하고 필요한 호스트 포트만 loopback에 동적 할당한다. 같은 컨테이너 안의 여러 서버는 여전히 포트를 공유한다. 기존 localhost 프록시·클립보드·MCP·디바이스 연결 검증 전에는 기본값을 변경하지 않는다.
 
 ## Automation의 차이
 

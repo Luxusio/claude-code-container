@@ -107,9 +107,5 @@ export function createHomeLayoutPaths(
         return ports.joinHostPath(cccHome(), "config.json");
     }
 
-    function legacyRemoteConfigDir(): string {
-        return ports.joinHostPath(cccHome(), "remote");
-    }
-
-    return { cccHome, profilesDir, defaultProfileDir, ensureDefaultProfileDir, profileClaudeDir, profileClaudeJsonFile, profileCodexDir, runDir, locksDir, clipboardFilesDir, helperBinDir, clipboardStateDir, clipboardPortFile, clipboardStartingLock, configFile, legacyRemoteConfigDir };
+    return { cccHome, profilesDir, defaultProfileDir, ensureDefaultProfileDir, profileClaudeDir, profileClaudeJsonFile, profileCodexDir, runDir, locksDir, clipboardFilesDir, helperBinDir, clipboardStateDir, clipboardPortFile, clipboardStartingLock, configFile };
 }

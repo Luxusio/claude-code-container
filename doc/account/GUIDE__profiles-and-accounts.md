@@ -77,7 +77,7 @@ the same user, so one session can read the login of the profile and the CCC key 
 
 A profile with separate settings does not receive the MCP servers of the home folder
 and uses `profiles/<name>/shared/` in place of `~/.agents`, `~/.omx` and `~/.gemini`.
-OpenCode folders and `ccc remote` still use the shared ones. Separating removes every
+OpenCode folders still use the shared ones. Separating removes every
 server that came from the home folder, also one that is no longer there. The preview
 names the servers that stay. A damaged `claude.json` stops the start and is not changed,
 because it is the only copy of that list.

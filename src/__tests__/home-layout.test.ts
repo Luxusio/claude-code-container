@@ -37,8 +37,6 @@ function seedLegacyHome(): void {
     writeFileSync(ccc("clipboard-files", "shot.png"), "png");
     mkdirSync(ccc("bin"), { recursive: true });
     writeFileSync(ccc("clipboard.port"), "1234:token");
-    mkdirSync(ccc("remote"), { recursive: true });
-    writeFileSync(ccc("remote", "abc123.json"), JSON.stringify({ host: "desk", user: "me", remotePath: "" }));
     writeFileSync(ccc("config.json"), JSON.stringify({ defaultTool: "codex" }));
 }
 
@@ -136,7 +134,7 @@ describe("migrateHomeLayout", () => {
         expect(migrateHomeLayout(noSessions)).toEqual({ status: "not-needed" });
     });
 
-    it("moves credentials, runtime files and remote configs without losing content", () => {
+    it("moves credentials, and runtime files without losing content", () => {
         seedLegacyHome();
         const originalPort = statSync(ccc("clipboard.port"));
         const retired: string[] = [];
@@ -144,7 +142,7 @@ describe("migrateHomeLayout", () => {
 
         expect(result).toEqual({
             status: "migrated",
-            moved: ["clipboard.port", "claude", "claude.json", "codex", "locks", "clipboard-files", "bin", join("remote", "abc123.json")],
+            moved: ["clipboard.port", "claude", "claude.json", "codex", "locks", "clipboard-files", "bin"],
             failed: [],
         });
         expect(readFileSync(ccc("profiles", "default", "claude", ".credentials.json"), "utf-8")).toBe("claude-secret");
@@ -156,12 +154,12 @@ describe("migrateHomeLayout", () => {
         expect(retired).toEqual([]);
         expect(statSync(ccc("run", "clipboard.port")).ino).toBe(originalPort.ino);
         expect(readFileSync(ccc("run", "clipboard.port"), "utf-8")).toBe("1234:token");
-        expect(readCccConfig()).toEqual({ defaultTool: "codex", remote: { abc123: { host: "desk", user: "me", remotePath: "" } } });
+        expect(readCccConfig()).toEqual({ defaultTool: "codex" });
         if (process.platform !== "win32") {
             expect(statSync(ccc("profiles", "default", "codex")).mode & 0o777).toBe(0o700);
             expect(statSync(ccc("profiles")).mode & 0o777).toBe(0o700);
         }
-        for (const legacy of ["claude", "claude.json", "codex", "locks", "clipboard-files", "bin", "remote", "clipboard.port", ".layout-migration.lock"]) {
+        for (const legacy of ["claude", "claude.json", "codex", "locks", "clipboard-files", "bin", "clipboard.port", ".layout-migration.lock"]) {
             expect(existsSync(ccc(legacy))).toBe(false);
         }
 
@@ -300,21 +298,6 @@ describe("migrateHomeLayout", () => {
         expect(readFileSync(ccc("profiles", "default", "codex", "auth.json"), "utf8")).toBe("codex-secret");
     });
 
-    it("preserves primitive legacy remote values and existing destination values", () => {
-        mkdirSync(ccc("remote"), { recursive: true });
-        for (const [name, value] of [["nil", null], ["flag", false], ["number", 5], ["text", "fixture"], ["list", [1]], ["existing", "legacy"]] as const) writeFileSync(ccc("remote", `${name}.json`), JSON.stringify(value));
-        writeFileSync(ccc("config.json"), JSON.stringify({ untouched: "keep", remote: { existing: "destination" } }));
-        expect(migrateHomeLayout(noSessions)).toMatchObject({ status: "migrated", failed: [] });
-        expect(readCccConfig()).toEqual({ untouched: "keep", remote: { existing: "destination", flag: false, list: [1], nil: null, number: 5, text: "fixture" } });
-        expect(existsSync(ccc("remote"))).toBe(false);
-    });
-
-    it.each(["null", "[]", "3", '"text"'])("refuses destination config primitive %s without deleting remote sources", text => {
-        mkdirSync(ccc("remote"), { recursive: true }); writeFileSync(ccc("remote", "a.json"), "false"); writeFileSync(ccc("config.json"), text);
-        expect(migrateHomeLayout(noSessions)).toEqual({ status: "migrated", moved: [], failed: ["remote"] });
-        expect(readFileSync(ccc("config.json"), "utf8")).toBe(text); expect(readFileSync(ccc("remote", "a.json"), "utf8")).toBe("false");
-    });
-
     it("keeps going when one entry cannot move, and that entry stays on its old path", async () => {
         seedLegacyHome();
         const fs = await import("fs");
@@ -343,29 +326,6 @@ describe("migrateHomeLayout", () => {
         expect(layout.profileClaudeDir()).toBe(ccc("profiles", "default", "claude"));
         expect(layout.profileCodexDir()).toBe(ccc("codex"));
     });
-
-    it("keeps a remote config that is not valid JSON", () => {
-        mkdirSync(ccc("remote"), { recursive: true });
-        writeFileSync(ccc("remote", "bad.json"), "{nope");
-        const warn = vi.fn();
-        migrateHomeLayout({ hasLiveSessions: () => false, warn });
-        expect(existsSync(ccc("remote", "bad.json"))).toBe(true);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("not valid JSON"));
-        expect(migrateHomeLayout({ hasLiveSessions: () => false, warn })).toEqual({ status: "not-needed" });
-        expect(warn).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps legacy remote configs when config.json cannot be parsed", () => {
-        seedLegacyHome();
-        writeFileSync(ccc("config.json"), "{broken");
-        const warn = vi.fn();
-        const result = migrateHomeLayout({ hasLiveSessions: () => false, warn });
-
-        expect(result).toMatchObject({ status: "migrated", failed: ["remote"] });
-        expect(readFileSync(ccc("config.json"), "utf-8")).toBe("{broken");
-        expect(existsSync(ccc("remote", "abc123.json"))).toBe(true);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("not a valid JSON object"));
-    });
 });
 
 describe("config.json updates", () => {
@@ -374,9 +334,9 @@ describe("config.json updates", () => {
             config.defaultTool = "claude";
         });
         updateCccConfig((config) => {
-            config.remote = { h: { host: "x" } };
+            config.other = { h: { host: "x" } };
         });
-        expect(readCccConfig()).toEqual({ defaultTool: "claude", remote: { h: { host: "x" } } });
+        expect(readCccConfig()).toEqual({ defaultTool: "claude", other: { h: { host: "x" } } });
         if (process.platform !== "win32") expect(statSync(ccc("config.json")).mode & 0o777).toBe(0o600);
     });
 
@@ -387,41 +347,6 @@ describe("config.json updates", () => {
             config.defaultTool = "claude";
         })).toThrow(/not a valid JSON object/);
         expect(readFileSync(ccc("config.json"), "utf-8")).toBe("{broken");
-    });
-});
-
-// This integration executes a remote POSIX shell against a POSIX filesystem.
-describe.skipIf(process.platform === "win32")("remote claude folder script", () => {
-    async function resolveOnRemote(profile?: string): Promise<string> {
-        const { remoteClaudeDirScript } = await import("../remote.js");
-        const { spawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
-        const result = spawnSync("sh", ["-c", `umask 077; ${remoteClaudeDirScript(profile)}; printf %s "$_ccc_claude_dir"`], {
-            env: { ...process.env, HOME: home },
-            encoding: "utf-8",
-        });
-        expect(result.status).toBe(0);
-        return result.stdout;
-    }
-
-    it("follows the same rule as the local resolver", async () => {
-        // Fresh remote home: new layout, marked.
-        expect(await resolveOnRemote()).toBe(ccc("profiles", "default", "claude"));
-        expect(existsSync(ccc("profiles", "default", ".ccc-default-profile"))).toBe(true);
-        rmSync(ccc(), { recursive: true, force: true });
-
-        // Pre-layout remote home with a user profile named default: the old no-profile folder.
-        mkdirSync(ccc("claude"), { recursive: true });
-        mkdirSync(ccc("profiles", "default", "claude"), { recursive: true });
-        expect(await resolveOnRemote()).toBe(ccc("claude"));
-        expect(existsSync(ccc("profiles", "default", ".ccc-default-profile"))).toBe(false);
-
-        // Migrated remote home, with a stale old folder left behind: the marked profile.
-        ensureDefaultProfileDir();
-        expect(await resolveOnRemote()).toBe(ccc("profiles", "default", "claude"));
-
-        // Named profiles never fall back.
-        expect(await resolveOnRemote("work")).toBe(ccc("profiles", "work", "claude"));
-        expect(await resolveOnRemote("default")).toBe(ccc("profiles", "default", "claude"));
     });
 });
 

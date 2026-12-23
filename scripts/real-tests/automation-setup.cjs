@@ -61,10 +61,12 @@ sandbox(async t => {
     await main.getByText("지금은 꺼져 있습니다",{exact:false}).waitFor();
 
     // A change by an agent goes back to what it was, off included.
-    await again("의존성 점검을 10시 반으로 바꿔 줘");
+    await again("의존성 점검을 10시 반으로 바꿔 줘. Codex로 해 줘");
     await main.getByText("AI가 바꿨습니다",{exact:false}).waitFor();
     await main.getByText("매주 월요일 10:30",{exact:false}).first().waitFor();
     assert.equal((await rules())[0].enabled,true);
+    const [said,blocks] = await main.evaluate(e => [".auto-origin>*",".auto-body>*"].map(s => { const {left,width} = e.querySelector(s).getBoundingClientRect(); return [left,width].map(Math.round); }));
+    assert.deepEqual(said,blocks,"in one column with the blocks");
     await shot("changed");
     await press("되돌리기");
     await main.getByText("매주 월요일 14:00",{exact:false}).first().waitFor();
@@ -72,11 +74,11 @@ sandbox(async t => {
     assert.deepEqual((await rules()).map(r => [r.enabled,r.active]),[[false,1]]);
 
     // What cannot be done is said in the words of the agent, and the sentence is still there.
-    await again("모르는 서비스에 글이 오면 알려 줘");
+    await again("Codex로 모르는 서비스에 글이 오면 알려 줘");
     await main.getByText("그 서비스는 CCC와 연결되어 있지 않습니다.").waitFor();
     await shot("refused"); await fits("refused");
     await press("문장 고치기");
-    assert.equal(await ask.inputValue(),"모르는 서비스에 글이 오면 알려 줘");
+    assert.equal(await ask.inputValue(),"Codex로 모르는 서비스에 글이 오면 알려 줘");
     assert.equal((await rules()).length,1);
     assert.deepEqual(page.problems ?? [],[]);
     console.log("PASS an agent sets up an automation from one sentence");
