@@ -40,7 +40,7 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 .auto-start{padding-top:clamp(12px,7vh,64px)}.auto-start h2{margin:8px 0 18px;font-size:var(--size-head)}.auto-start h3{margin:26px 0 4px;padding-left:8px;font-weight:500}
 .auto-ask{display:grid;justify-items:end;gap:6px;padding:8px;border-radius:var(--radius-dialog);background:var(--bg-field)}.auto-ask:focus-within{outline:2px solid var(--focus)}
 .auto-ask>textarea:focus-visible{outline:none}.auto-ask>textarea{min-height:64px;border:0;outline:0;background:none;resize:none;font-size:var(--size-title)}.auto-start>.ui-button{margin:12px 0 0 -3px}.auto-start>.ui-button:first-child{margin:0 0 8px -12px}
-.auto-lines{margin:10px 0 14px;padding:4px 16px;border:1px solid var(--edge);border-radius:var(--radius-dialog);background:var(--bg-group);--bg-field:var(--bg-field-in)}
+.auto-lines{margin:10px 0 14px;padding:4px 16px;border:1px solid var(--edge);border-radius:var(--radius-dialog);background:var(--bg-group)}
 .auto-lines>div+div{border-top:1px solid var(--border)}.auto-lines .ui-notice{margin:0 0 12px}
 .auto-line{display:grid;grid-template-columns:76px minmax(0,1fr) 16px;align-items:center;gap:8px;width:calc(100% + 20px);min-height:62px;margin-inline:-10px;padding:10px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .auto-line:focus-visible{outline:2px solid var(--focus);outline-offset:1px}.auto-line-name{color:var(--text-soft)}.auto-line .glyph{grid-column:3;width:14px;color:var(--muted);transition:rotate .2s}

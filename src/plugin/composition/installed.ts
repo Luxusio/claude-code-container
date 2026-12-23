@@ -16,7 +16,8 @@ import { defaultLimits, type Launcher, type Limits } from "../adapters/process.j
 import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copies.js";
 import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
-import { admit, describeSkill, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
+import { readSkill } from "../adapters/skill-file.js";
+import { admit, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
 import type { LifecyclePorts, Registration } from "../ports/index.js";
 import { createServers, type Enabled } from "./servers.js";
 
@@ -145,7 +146,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         async skillList(project: string): Promise<SkillEntry[]> {
             const found: SkillEntry[] = [];
             for (const {plugin,revision} of enabled(project)) for (const skill of plugin.skills) try {
-                found.push(describeSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md")));
+                found.push(readSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md")));
             } catch (error) { lifecycle.failed(plugin.name,revision,error); }
             return found;
         },

@@ -92,7 +92,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (mine !== listing) return;
         ({rules} = answer);
         listed = true;
-        if (!disposed) drawList();
+        // The first time everything else must be there too: with no rules the start takes the place of the list.
+        if (!disposed && catalog) drawList();
     }
     /** Why the last reading failed, above what was known. It goes with the next one that works. */
     let unread: HTMLElement | undefined;
