@@ -141,7 +141,7 @@ await sandbox(async t => {
     const uneven = {split:"row",sizes:[.88,.12],children:[{split:"column",sizes:[.75,.25],children:[{tabs:["session"]},{tabs:["terminal"]}]},{tabs:["git","files"],active:"git"}]};
     const boxes = () => l(".dv-groupview").evaluateAll(all => all.map(e => { const {width,height} = e.getBoundingClientRect(); return [Math.round(width),Math.round(height)]; }));
     const same = async (expected, what) => { await t.delay(500); const now = await boxes(); assert(now.length === expected.length && now.flat().every((n,i) => Math.abs(n - expected.flat()[i]) < 3),what + ": " + JSON.stringify([now,expected])); };
-    const reload = async () => { await t.delay(100); await page.reload(); await l(".dv-default-tab").first().waitFor(); };
+    const reload = async () => { await t.delay(100); await page.reload(); await l(".dv-default-tab").first().waitFor({state:"attached"}); };
     await store(() => uneven); await shows("session","terminal","git","files"); await t.delay(500); const drawn = await boxes(), saved = await kept();
     for (const width of [1000,900,600,940,1440]) { await page.setViewportSize({width,height:900}); await t.delay(200); }
     await same(drawn,"narrow and wide again"); await t.delay(1000); assert.equal(await kept(),saved);
