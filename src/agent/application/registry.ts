@@ -1,6 +1,6 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
-import { assigned as assignment, maximumAnswer, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
+import { assigned as assignment, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
@@ -381,6 +381,19 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         expected(caller: string): Field[] | undefined {
             const s = find(caller);
             return s && unreported(s) ? s.assigned!.fields.map(field => ({...field})) : undefined;
+        },
+        /** Its report did not fit. The CLI told the agent why. */
+        misreported(caller: string) {
+            const s = find(caller);
+            if (!s || !unreported(s)) return;
+            const wrong = s.assigned!.wrong = (s.assigned!.wrong ?? 0) + 1;
+            if (wrong % mostWrong === 0) question(s,"wrong"); else host.changed?.();
+        },
+        /** The user says what the agent could not find out. Only that is replaced, so a repetition changes nothing. */
+        decide(id: string, field: string, value: boolean) {
+            const report = lookup(undefined,id).assigned && host.reports?.read(id);
+            if (!report) throw new AgentError("unavailable","The result of this task is no longer kept.");
+            if (report.fields[field] === notKnown) host.reports!.keep(id,{...report,fields:{...report.fields,[field]:value}});
         },
         /** The agent says that its task is done. The caller checked the fields. */
         finish(caller: string, answer: string, fields: Record<string,FieldValue>) {

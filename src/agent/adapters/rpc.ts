@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Registry } from "../application/registry.js";
-import { askTool, maximumAnswer, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
+import { askTool, maximumAnswer, notKnown, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
 import { fitsContext, senders } from "./native.js";
 
 export function envelope(contextId: string, text: string, messageId: string = randomUUID()) {
@@ -23,11 +23,11 @@ export function send(registry: Registry, caller: string | undefined, params: unk
 }
 
 function asking(asked: Parameters<typeof questionOf>[0]) { const {text,choices} = questionOf(asked); return [text,choices] as const; }
-const typeOf = ({type,choices}: Field) => type === "text" ? z.string().max(4000) : type === "number" ? z.number() : type === "boolean" ? z.boolean() : z.enum(choices as [string,...string[]]);
+const typeOf = ({type,choices}: Field) => type === "text" ? z.string().max(4000) : type === "number" ? z.number() : type === "boolean" ? z.union([z.boolean(),z.literal(notKnown)]) : z.enum(choices as [string,...string[]]);
 /** The CLI shows the agent what is wrong with a value, so it can correct itself. */
 const resultOf = (fields: Field[]) => ({
     result: z.string().trim().min(1).max(maximumAnswer).describe("The complete result for the user. They may read only this."),
-    ...(fields.length ? {fields: z.strictObject(Object.fromEntries(fields.map(field => [field.name,typeOf(field).describe(field.title)])))} : {}),
+    ...(fields.length ? {fields: z.strictObject(Object.fromEntries(fields.map(field => [field.name,typeOf(field).describe(field.title + (field.type === "boolean" ? " (\"" + notKnown + "\" if you could not find out. The user is asked then, so do not guess.)" : ""))])))} : {}),
 });
 
 /** `save` stores what changed before the agent hears that it happened. `more` adds the tools of other parts of CCC. `only`: there are no others. */
@@ -38,6 +38,8 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
     const id = z.string().uuid();
     const messageId = z.string().min(1).max(128);
     const message = z.string().min(1).max(8192);
+    const expected = only ? undefined : registry.expected(caller);
+    let understood = false;
     if (!only) registerSessionTools();
     function registerSessionTools() {
     server.registerTool("spawn_agent", {
@@ -47,7 +49,6 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             environment: z.enum(["local","docker"]).optional().describe("Default: where this session runs."),
             request_id: id.optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     }, async ({provider, task, mode, environment, request_id}) => text({id: await registry.delegate(caller, {provider, task, mode, environment, request: request_id})}));
-    const expected = registry.expected(caller);
     const comes = expected ? "End your turn after this call: the answer comes by itself and you go on in this session."
         : "The answer comes from \"operator\" via read_agent_inbox or the next prompt hook.";
     server.registerTool(askTool, {
@@ -59,6 +60,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
         description: "Report that the task of this session is done, or why it cannot be done. Call it once, at the end. The automation of the user goes on with this result.",
         inputSchema: resultOf(expected),
     }, given => {
+        understood = true;
         const {result, fields = {}} = given as {result: string; fields?: Record<string,FieldValue>};
         registry.finish(caller, result, fields);
         return text({state: "reported"});
@@ -99,4 +101,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
     res.once("close", () => { void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, body);
+    // The library refuses values that do not fit before the tool sees them.
+    const asked = body as {method?: unknown; params?: {name?: unknown}} | undefined;
+    if (expected && !understood && asked?.method === "tools/call" && asked.params?.name === reportTool) { registry.misreported(caller); save(); }
 }

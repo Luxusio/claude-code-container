@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
-import { maximumFields, type Field } from "../../agent/domain/assignment.js";
+import { maximumFields, notKnown, type Field } from "../../agent/domain/assignment.js";
 import { hasChannel, isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -139,7 +139,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         return input;
     };
     /** Where a job is now. It is asked for by its session, so it works in every later server too. */
-    async function progress(project: string, session: string, {checkout,runtime,minutes}: Job, late = false): Promise<StepOutcome> {
+    async function progress(project: string, session: string, {checkout,runtime,minutes,fields:wanted = []}: Job, {late,answer:told}: Pick<StepContext,"answer"> & {late?: boolean} = {}): Promise<StepOutcome> {
         const unknown = (text: string) => new ServerError("unconfirmed",text + " 세션과 작업 폴더를 확인하세요.",{session});
         const {state,answer,reason,fields,waiting} = await jobs().outcome(project,session).catch(error => { report(error); throw unknown("맡긴 작업의 기록을 읽지 못했습니다."); });
         const known = (await sessions.list(project).catch(() => undefined))?.sessions.find(s => s.id === session);
@@ -157,6 +157,16 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         // It did its work, so it must not run again only because its text is gone.
         if (answer === undefined) throw unknown("맡긴 작업은 끝났지만 답변이 남아 있지 않습니다.");
         const text = answer.replace(controlCharacters,"");
+        // A condition must not take what nobody knows for a no. The choice names its value, so a repeated answer fills no other one.
+        const open = () => wanted.find(f => f.type === "boolean" && fields?.[f.name] === notKnown);
+        const [,name,says] = /^(\w+)=(yes|no)$/.exec(told?.choice ?? "") ?? [];
+        if (name && open()?.name === name) {
+            await jobs().decide(project,session,name,says === "yes");
+            fields![name] = says === "yes";
+        }
+        const unclear = open();
+        if (unclear) return {wait:{reason:"answer",key:"field",session,fixed:true,question:`에이전트가 알아내지 못했습니다. 직접 골라 주세요.\n${unclear.title}\n\n에이전트의 답변: ${text.slice(-1500)}`,
+            choices:[{id:unclear.name + "=yes",label:"예"},{id:unclear.name + "=no",label:"아니요"}]}};
         return {output:{session,project,checkout:known && "cwdRef" in known.refs ? known.refs.cwdRef : checkout ?? "",runtime,answer:text.slice(-longestAnswer).replace(/^[\udc00-\udfff]/,""),
             shortened:text.length > longestAnswer,...(fields ? {fields} : {}),untrusted:true}};
     }
@@ -188,14 +198,14 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
                 try { ({session} = await jobs().start({...work,project,requestId,title:nameOf(context.run)})); }
                 catch (error) { return refused(project,input.runtime,"delegate.changed",error); }
             }
-            return progress(project,session,input,context.late);
+            return progress(project,session,input,context);
         },
         async reconcile(value,context) {
             const project = projectOf(context), session = context.session ?? await jobs().find(project,context.requestId);
             if (session === undefined) return "not-done";
             // A job that failed gave no result. The user may try again.
             const {state} = await jobs().outcome(project,session).catch(() => ({state:"unknown"}));
-            return state === "failed" || state === "cancelled" ? "not-done" : progress(project,session,value as Job,context.late);
+            return state === "failed" || state === "cancelled" ? "not-done" : progress(project,session,value as Job,context);
         },
         async cancel(_value,context) {
             const project = projectOf(context), session = context.session ?? await jobs().find(project,context.requestId);

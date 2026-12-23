@@ -67,7 +67,7 @@ export function createEngine(ports: EnginePorts) {
     function announce(run: Run, a: Activity) {
         const {wait} = a, notice = a.state === "failed" ? {key:noticeKey(run.id,"failed"),id:run.id + "|failed",kind:"failed" as const,title:run.name,text:failureText(run)}
             : a.state === "waiting" && wait && asks(wait) ? {key:noticeKey(run.id,wait.id),id:run.id + "|" + wait.id,kind:wait.reason === "approval" ? "approval" as const : "question" as const,
-                title:run.name,text:wait.question,choices:wait.choices,reply:wait.reason === "answer"} : undefined;
+                title:run.name,text:wait.question,choices:wait.choices,reply:wait.reason === "answer" && !wait.fixed} : undefined;
         if (!notice) return;
         if (ports.raise(run,notice)) change(run.id,r => r.activities[a.path]?.state === a.state && r.activities[a.path].wait?.id === wait?.id && !r.activities[a.path].raised ? [{type:"raised",wait:wait?.id ?? "failed"}] : undefined);
         else noticesAt ??= ports.now() + noticeAgain;
@@ -108,7 +108,7 @@ export function createEngine(ports: EnginePorts) {
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
             ...(cause ? {cause} : {}),...(account ? {account} : {}),
-            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),
+            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),...(given.fixed === true ? {fixed:true} : {}),
             ...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
@@ -479,9 +479,9 @@ export function createEngine(ports: EnginePorts) {
                     if (again?.type === "answered" && again.choice === answer.choice && again.text === answer.text) return undefined;
                     throw closed();
                 }
-                const {reason,choices} = a.wait!;
+                const {reason,choices,fixed} = a.wait!;
                 if (!asks(a.wait)) throw closed();
-                if (answer.choice !== undefined ? !choices?.some(c => c.id === answer.choice) : reason !== "answer" || !answer.text?.trim())
+                if (answer.choice !== undefined ? !choices?.some(c => c.id === answer.choice) : reason !== "answer" || fixed || !answer.text?.trim())
                     throw new AutomationError("invalid","제시된 답 가운데 하나를 고르세요.");
                 result = "accepted";
                 const facts: NewFact[] = [{type:"answered",path:a.path,wait,...answer}];

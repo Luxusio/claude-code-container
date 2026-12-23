@@ -43,6 +43,7 @@ const stop=extra=>{const out=fire("Stop",extra).filter(o=>o.decision);note({stop
  if(text.includes("silent")){while(!fs.existsSync(home+"/go"))await new Promise(r=>setTimeout(r,20));fire("UserPromptSubmit");}
  while(text.includes("stay")&&!fs.existsSync(home+"/go"))await new Promise(r=>setTimeout(r,20));
  if(text.includes("wrong"))note({refused:await report("x",{fixable:"yes"})});
+ if(text.includes("again")){for(let i=0;i<5;i++)await report("x",{fixable:"yes"});await report("찾지 못함",{fixable:"unknown",level:"low"});return;}
  note({said:await report("원인: 만료",tool.inputSchema.properties.fields?{fixable:true,level:"high"}:undefined)});
  if(text.includes("goes on")){await new Promise(r=>setTimeout(r,5));fire("UserPromptSubmit");}
  stop();
@@ -100,7 +101,7 @@ local("opens an ordinary session with the message, takes the reported values and
     expect(run).toMatchObject({tty:true});
     expect(run.args!.at(-1)).toBe(assigned(request.prompt));
     expect(run.args).not.toContain("-p");
-    expect(tool.inputSchema.properties.fields).toMatchObject({required:["fixable","level"],additionalProperties:false,properties:{fixable:{type:"boolean",description:"고칠 수 있음"},level:{enum:["low","high"]}}});
+    expect(tool.inputSchema.properties.fields).toMatchObject({required:["fixable","level"],additionalProperties:false,properties:{fixable:{anyOf:[{type:"boolean"},{const:"unknown"}],description:expect.stringMatching(/^고칠 수 있음 .*unknown/)},level:{enum:["low","high"]}}});
     // The agent hears what was wrong and nothing of it was taken.
     expect(lines().find(l => l.refused)!.refused).toMatchObject({isError:true});
     await vi.waitFor(() => expect(lines().some(l => l.said && !l.said.isError)).toBe(true));
@@ -119,6 +120,17 @@ local("opens an ordinary session with the message, takes the reported values and
     await next.sessions.remove({project,id:a.session});
     expect(readdirSync(join(home,".ccc/server/reports"))).toEqual([]);
     expect(lines().filter(l => l.pid)).toHaveLength(1);
+});
+
+local("tells the user when reports keep failing, and lets them decide what the agent could not find out", async () => {
+    const s = await server(), {session} = await s.service.start(work("again",{fields}));
+    expect(await s.service.wait(project,session)).toEqual({state:"completed",answer:"찾지 못함",fields:{fixable:"unknown",level:"low"}});
+    expect(s.registry.notifications()).toMatchObject([{session,text:questions.wrong}]);
+    await s.service.decide(project,session,"fixable",true);
+    // A repetition and a value that the agent did know change nothing.
+    await s.service.decide(project,session,"fixable",false);
+    await s.service.decide(project,session,"level",false);
+    expect((await s.service.outcome(project,session)).fields).toEqual({fixable:true,level:"low"});
 });
 
 local("asks an agent once that stops without a result, and then the user", async () => {

@@ -106,7 +106,7 @@ export interface Work {
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
  *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
  *  `waiting`: it needs the user, who can answer in its terminal. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
@@ -117,6 +117,8 @@ export interface DelegationService {
     /** The session that a request started. For finding out what became of it after a crash. */
     find(project: string, requestId: string): Promise<string | undefined>;
     outcome(project: string, session: string): Promise<WorkOutcome>;
+    /** The user's own answer to a yes or no that the agent reported as `unknown`. */
+    decide(project: string, session: string, field: string, value: boolean): Promise<void>;
     /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
     /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */

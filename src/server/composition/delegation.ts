@@ -252,6 +252,7 @@ export function delegation(ports: DelegationPorts) {
             },
             find:async (project,requestId) => (await registry(project)).requested(requestId),
             outcome,
+            async decide(project,session,field,value) { const agents = await registry(project); await plain(() => agents.decide(session,field,value)); },
             async wait(project,session,signal) {
                 for (;;) {
                     signal?.throwIfAborted();

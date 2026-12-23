@@ -13,6 +13,8 @@ export interface Wait {
     key: string;
     question?: string;
     choices?: {id: string; label: string}[];
+    /** Only one of the choices is an answer. */
+    fixed?: boolean;
     until?: number;
     cause?: Cause;
     /** Why the account cannot be used, if that is what is missing. */
