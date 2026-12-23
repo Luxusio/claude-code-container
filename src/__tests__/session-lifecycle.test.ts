@@ -1,0 +1,136 @@
+// Closing a session, taking that back, and what returns after the computer or the process that holds the terminals stopped.
+// Real owner processes and shells in a temporary HOME. No provider CLI.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeProjects } from "../project/composition/native.js";
+import type { Projects } from "../project/application/projects.js";
+import { closedSessions, restoredSessions } from "../server/adapters/closed.js";
+import { sessionNames } from "../server/adapters/names.js";
+import { sessionClosing } from "../server/composition/closing.js";
+import { restoreSessions } from "../server/composition/restoring.js";
+import { createSessions, type StartSession } from "../server/composition/sessions.js";
+import { ownerClient } from "../terminal/adapters/owner-client.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
+
+const local = it.skipIf(process.platform === "win32");
+let home: string, owner: OwnerConnection, projects: Projects, project: string;
+const client = randomUUID(), report = vi.fn();
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    vi.stubEnv("SHELL","/bin/sh");
+    vi.stubEnv("ENV","");
+    vi.stubEnv("CCC_PROFILE","");
+    report.mockClear();
+    mkdirSync(join(home,"a/inside"),{recursive:true});
+    projects = nativeProjects();
+    project = projects.open(join(home,"a")).project.id;
+    owner = ownerClient({launcher});
+});
+afterEach(async () => {
+    owner.close();
+    await stopOwner(home);
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+/** Everything that a server has, as after its start. */
+function server() {
+    const names = sessionNames({enabled:() => true,report}), closed = closedSessions(), restored = restoredSessions();
+    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    const closing = (time: number) => sessionClosing({owner,closed,client,report,changed:vi.fn(),time});
+    const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,client,enabled:() => enabled,closing:() => false,report});
+    const list = async () => (await sessions.list(project)).sessions;
+    return {sessions,closing,restore,list,restored};
+}
+const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:90,rows:30,requestId:randomUUID(),...more});
+async function endOwner(signal: NodeJS.Signals = "SIGKILL") {
+    const pid = ownerPid(home)!;
+    process.kill(pid,signal);
+    await gone(pid);
+}
+
+local("ends a closed session only after the time in which the user can take it back", async () => {
+    const {sessions,closing,list} = server(), quick = closing(0), slow = closing(60000);
+    const kept = await sessions.start(shell()), ended = await sessions.start(shell());
+    slow.close(project,kept.id);
+    expect((await list()).find(s => s.id === kept.id)).toMatchObject({state:"running",closed:expect.any(Number)});
+    await slow.reopen(project,kept.id);
+    const back = (await list()).find(s => s.id === kept.id)!;
+    expect(back).toMatchObject({state:"running",pid:kept.pid});
+    expect(back).not.toHaveProperty("closed");
+
+    quick.close(project,ended.id);
+    await vi.waitFor(async () => expect((await list()).find(s => s.id === ended.id)).toMatchObject({state:"exited",closed:expect.any(Number)}),{timeout:20000});
+    await expect(quick.reopen(project,ended.id)).rejects.toMatchObject({code:"exited"});
+    expect(alive(kept.pid)).toBe(true);
+    expect(report).not.toHaveBeenCalled();
+});
+
+local("the next server ends what the one before had closed", async () => {
+    const first = server(), {id,pid} = await first.sessions.start(shell()), slow = first.closing(60000);
+    slow.close(project,id);
+    slow.stop();
+    server().closing(0).resume();
+    expect(await gone(pid,20000)).toBe(true);
+});
+
+local("opens the terminals again after a restart, once, in their folder and with their name", async () => {
+    const first = server();
+    await first.restore();
+    const s = await first.sessions.start(shell({folder:"inside"})), below = await first.sessions.start(shell({parent:s.id}));
+    const shut = await first.sessions.start(shell()), work = await first.sessions.start(shell({origin:"agent"}));
+    await first.sessions.rename(project,s.id,"빌드");
+    first.closing(60000).close(project,shut.id);
+    await endOwner();
+    const next = server();
+    await next.restore();
+    const list = await next.list(), again = list.find(o => "restored" in o && o.restored === s.id)!;
+    expect(again).toMatchObject({state:"running",title:"빌드",cwd:join(home,"a/inside"),cols:90,rows:30,origin:"user"});
+    expect(list.find(o => "restored" in o && o.restored === below.id)).toMatchObject({state:"running",parent:again.id});
+    // Neither what the user closed nor what an agent started is repeated.
+    expect(list.map(o => o.id).sort()).toEqual([again.id,list.find(o => o.parent === again.id)!.id,shut.id,work.id].sort());
+    expect(list.filter(o => o.state === "running")).toHaveLength(2);
+    // Another start of the server finds nothing to do.
+    await server().restore();
+    expect((await server().list()).map(o => o.id).sort()).toEqual(list.map(o => o.id).sort());
+    expect(report).not.toHaveBeenCalled();
+});
+
+local("returns also what ended with an orderly shutdown of the computer", async () => {
+    const first = server();
+    await first.restore();
+    const {id} = await first.sessions.start(shell());
+    await endOwner("SIGTERM");
+    expect((await first.list())[0]).toMatchObject({id,state:"lost"});
+    await server().restore();
+    expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);
+});
+
+local("opens nothing if the user does not want it, and nothing that an earlier version left behind", async () => {
+    const {id} = await server().sessions.start(shell());
+    await endOwner();
+    // The first server of this version cannot tell how old that is.
+    await server().restore();
+    await server().restore();
+    expect(await server().list()).toEqual([expect.objectContaining({id,state:"lost"})]);
+    const second = await server().sessions.start(shell());
+    await endOwner();
+    await server().restore(false);
+    await server().restore();
+    expect((await server().list()).find(s => s.id === second.id)).toMatchObject({state:"lost"});
+});
+
+local("tells what a program in a shell reports, until the user has seen its result", async () => {
+    const {sessions,list} = server(), {id} = await sessions.start(shell());
+    await owner.call("claim",{project,id,client});
+    const say = (state: string) => owner.call("input",{project,id,client,data:`printf '\\033]7501;state=${state}\\007'\r`});
+    const shows = (state?: string) => vi.waitFor(async () => expect((await list())[0].activity?.state).toBe(state),{timeout:10000});
+    await say("blocked");
+    await shows("waiting");
+    await say("done");
+    await shows("ready");
+    await owner.call("seen",{project,id});
+    await shows(undefined);
+});

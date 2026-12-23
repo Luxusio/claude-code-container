@@ -5,7 +5,8 @@ import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
 import { sessionState } from "./parts/state";
 import { startSession, undecided } from "./start";
-import { stopLabel, stopSession } from "./stop";
+import { archived } from "../app/tree";
+import { closes, closeSession, stopLabel, stopSession } from "./stop";
 
 /** Only a shell that no longer runs needs words. */
 function ending(s: Session) {
@@ -20,11 +21,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 셸"});
     const add = button("새 셸",() => open(),{icon:"plus",data:{action:"start"}});
     // All shells share this button. It does not wait for one of them, so the others can still be ended.
-    const end = button("종료",() => void stop(),{kind:"quiet",data:{action:"stop"}});
+    const end = button("닫기",() => void stop(),{kind:"quiet",data:{action:"stop"}});
     const empty = nothing("이 세션의 작업 폴더에서 셸을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
     root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,end),empty,...surface.nodes));
 
-    const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !s.completed && s.parent === scope.session && scope.session) : [];
+    const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !archived(s) && s.parent === scope.session && scope.session) : [];
     function draw(focus = false) {
         if (!visible) return;
         const list = shells();
@@ -39,7 +40,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setButton(add,{blocked:scope.session ? "" : "세션을 먼저 선택하세요."});
         end.hidden = empty.hidden = false;
         if (current) empty.hidden = true; else end.hidden = true;
-        if (current) setButton(end,{label:stopLabel(current)});
+        if (current) setButton(end,{label:closes(current) ? "닫기" : stopLabel(current)});
         surface.show(current,focus);
     }
     async function open() {
@@ -58,7 +59,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     async function stop() {
         const s = shells().find(item => item.id === chosen);
-        if (s) await stopSession(app,s);
+        if (s) await (closes(s) ? closeSession(app,s) : stopSession(app,s));
     }
     const off = store.on(() => draw());
     return {

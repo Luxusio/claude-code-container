@@ -20,16 +20,21 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         find: (path: string) => locate(store.read(),path,folders.observe),
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
         keep: () => store.update(() => undefined),
+        /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it. */
         open(path: string) {
             const folder = folders.canonical(path);
-            return store.update(registry => open(registry,folder,folders.observe,clock.id,clock.now()));
+            return store.update(registry => {
+                const found = open(registry,folder,folders.observe,clock.id,clock.now());
+                delete found.project.loose;
+                return found;
+            });
         },
         /** Projects made for a session without one, whose folder is still as it was made. */
         untouched: () => store.read().projects.filter(p => p.loose && !p.archived && p.checkouts.length === 1
             && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.empty(p.checkouts[0].path)).map(describe),
         /** A new folder of its own, for a session without a project. */
         loose() {
-            const folder = folders.canonical(folders.fresh(new Date(clock.now())));
+            const folder = folders.canonical(folders.fresh(clock.now()));
             return store.update(registry => {
                 const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
                 project.loose = true;

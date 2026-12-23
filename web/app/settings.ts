@@ -150,7 +150,7 @@ function general(root: HTMLElement, app: App): Panel {
         void queue(() => save(name,before,true));
     }
     const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
-        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
+        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작한 뒤 열려 있던 세션 복원"),onOff("commit","에이전트가 작업 한 단위마다 커밋 (이 컴퓨터에만, push 안 함)"),onOff("showRead","확인한 알림도 목록에 표시"),
         number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
     root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
         h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,

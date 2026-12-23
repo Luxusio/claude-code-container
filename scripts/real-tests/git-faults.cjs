@@ -1036,10 +1036,13 @@ sandbox(async t => {
             await v.show(sessions.again);
             await card("point of again").waitFor();
             assert.equal(await card("point of one").count(),0);
+            // The panel of another project starts at its first view.
             await v.show(sessions.two);
+            await v.tab("기록");
             await card("point of two").waitFor();
             assert.equal(await card("point of again").count(),0);
             await v.show(sessions.one);
+            await v.tab("기록");
             await mode("복구");
             await card("only in one").first().waitFor();
             // Also while the new folder is still being read, and if it cannot be read.
@@ -1049,6 +1052,7 @@ sandbox(async t => {
             assert.equal(await card("only in one").count(),0);
             delete answers.gitStatus;
             await v.notice.getByRole("button",{name:"다시 시도"}).click();
+            await v.tab("기록");
             await card("first of two").first().waitFor();
         },
         async "a double click stages lines once"() {

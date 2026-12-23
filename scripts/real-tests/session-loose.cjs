@@ -27,7 +27,7 @@ sandbox(async t => {
     // Nobody has to choose a folder to begin.
     await shot("start");
     await page.getByRole("button",{name:"폴더 없이 시작"}).click();
-    await dialog.getByText("ccc-sessions",{exact:false}).waitFor();
+    await dialog.getByText(/^만든 파일은 .*ccc-sessions/).waitFor();
     await shot("dialog");
     assert.equal(folders().length,1);
     await page.keyboard.press("Escape");
@@ -56,7 +56,6 @@ sandbox(async t => {
     const order = await l(".tree > *").evaluateAll(all => all.map(e => e.classList.contains("group") ? "최근" : e.classList.contains("project") ? "shop" : "·").join(" "));
     assert.match(order,/^shop ·+( ·)* 최근 ·( ·)*$/,order);
     await shot("list");
-    await page.keyboard.press("Control+Shift+k").catch(() => undefined);
     await l("input[type=search]").fill("ccc-sessions-nothing");
     await until(async () => await rows().count() === 0,"nothing found");
     await l("input[type=search]").fill("");
@@ -69,4 +68,22 @@ sandbox(async t => {
     page = await t.page(context,server.url + url,{git:"simple"});
     await until(async () => await rows().count() === 3,"the list after a restart");
     assert.equal(await l(".tree .project").count(),1);
+
+    // Without its session the folder leaves the page, and what was written into it stays.
+    const looseOf = async () => (await server.api("projectList",{archived:true})).projects.filter(p => p.loose), [one] = (await looseOf()).filter(p => p.checkouts[0].path.endsWith(folders()[0]));
+    const [session] = (await server.api("sessionList",{project:one.id})).sessions;
+    await page.evaluate(hash => { location.hash = hash; },"#p/" + one.id + "/" + session.id);
+    // The tab from before the restart may still have the input.
+    await t.owns(page,"[data-panel=session]");
+    await t.line(page,"exit");
+    await until(async () => (await server.api("sessionList",{project:one.id})).sessions[0].state === "exited","its shell ended");
+    await server.api("sessionForget",{project:one.id,id:session.id});
+    assert.equal((await looseOf()).find(p => p.id === one.id).archived,true);
+    await until(async () => await rows().count() === 2,"it left the list");
+    assert(existsSync(join(one.checkouts[0].path,"here.txt")));
+
+    // The other one becomes a project as soon as its folder is opened as one.
+    const [other] = (await looseOf()).filter(p => !p.archived);
+    await server.api("projectOpen",{path:other.checkouts[0].path});
+    await until(async () => await l(".tree .project").count() === 2 && await rows().count() === 2,"a project with its session");
 });

@@ -1,4 +1,5 @@
-/** The changes of a folder for who does not know Git: see, save, take back, and the way to all of Git.
+/** The changes that are not saved yet, for who does not know Git: see, save, take back, and the way to all of Git.
+ *  `git-review.mjs` checks the history and the review.
  *  Real page, real Git in a temporary home. Optional: folder for pictures. */
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -12,6 +13,8 @@ sandbox(async t => {
     const env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"};
     const root = t.folder("shop"), git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
     const put = (name,text) => writeFileSync(join(root,name),text), read = name => readFileSync(join(root,name),"utf8");
+    // Git takes a file away for a moment before it writes the new one.
+    const holds = (name,text) => existsSync(join(root,name)) && read(name).includes(text);
     git("init","-q");
     put("안내문.md","# 배송 안내\n\n주문 후 3일 안에 도착합니다.\n");
     put("가격표.csv","상품,가격\n컵,9000\n접시,12000\n");
@@ -30,12 +33,15 @@ sandbox(async t => {
     put("가격표.csv","상품,가격\n컵,9900\n접시,12000\n");
     put("교환 안내.md","# 교환\n\n7일 안에 신청하세요.\n");
     await tool.click();
+    // The history comes first. Its first line is the work that is not saved yet.
+    const work = () => panel.locator(".git-graph .changes").click();
+    await work();
     await until(async () => (await names()).length === 3,"three files");
     await until(async () => (await tool.getAttribute("title")) === "변경: 바뀐 파일 3개","the number");
     await rows.filter({hasText:"안내문.md"}).click();
     await panel.getByText("제주는 하루 더 걸립니다.").waitFor();
     await shot("simple");
-    // No word of Git is on the screen, except the one way to it.
+    // Beside the history no word of Git is on the screen, except the one way to it.
     const text = (await panel.innerText()).replace("Git 전체 보기","");
     assert.doesNotMatch(text,/스테이징|커밋|Push|Pull|Fetch|[Ss]tash|브랜치|rebase|HEAD|Git/,text);
 
@@ -44,11 +50,11 @@ sandbox(async t => {
     git("add","안내문.md");
     await until(async () => (await names()).length === 3,"still three files");
     await back("가격표.csv");
-    await until(() => read("가격표.csv").includes("9000"),"the file is as before");
+    await until(() => holds("가격표.csv","9000"),"the file is as before");
     await until(async () => (await names()).length === 2,"two files");
     assert(read("안내문.md").includes("제주"),"the other file stays");
     await button("되돌린 변경 다시 가져오기").click();
-    await until(() => read("가격표.csv").includes("9900"),"the change is back");
+    await until(() => holds("가격표.csv","9900"),"the change is back");
     // Git writes the file first and forgets the stash after that.
     await until(() => git("stash","list") === "","nothing is left aside");
     await back("교환 안내.md");
@@ -88,6 +94,7 @@ sandbox(async t => {
     assert.equal(await button("Push").isVisible(),false);
     await page.reload();
     await button("Git 전체 보기").waitFor();
+    assert.equal(await panel.locator(".git-work").isVisible(),false);
     // The button of the area leads there as well.
     await page.getByRole("button",{name:"크게 보기"}).click();
     await button("Push").waitFor();
@@ -108,6 +115,7 @@ sandbox(async t => {
     git("merge","--abort"); put("가격표.csv","상품,가격\n컵,7000\n접시,12000\n");
     // Until the list knows that, a click on the file would still be about the conflict.
     await panel.getByText("합치지 못한 파일 1개").waitFor({state:"hidden"});
+    await work();
     await until(async () => (await names()).join() === "가격표.csv","one file");
     await page.setViewportSize({width:390,height:760});
     await rows.filter({hasText:"가격표.csv"}).click();

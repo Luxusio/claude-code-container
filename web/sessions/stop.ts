@@ -3,9 +3,13 @@ import { explain } from "../app/errors";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations } from "../app/tree";
+import { notice, toast } from "../ui";
+import { archived } from "../app/tree";
 import { sessionState } from "./parts/state";
 import { forget, terminalFor } from "../terminal/pool";
 
+/** As long as the server lets a closed session go on, less the time that the click needs to arrive. */
+const closingTime = 28000;
 /** Whether 종료 can reach a program. An external session has no terminal here. */
 const open = ({state,source}: Session) => state === "running" || (state === "unknown" && source !== "external");
 /** 종료 keeps the session in the list. Only 제거 deletes something for good. */
@@ -34,6 +38,40 @@ export function goesOn(session: Session) {
     // The helpers inside the program end with it.
     const count = listed ? work({...listed,subagents:[]}).running : 0;
     return count ? " 하위 작업 " + count + "개는 함께 종료되지 않습니다." : "";
+}
+/** A session of the user's list is closed: it leaves the list, and its program ends a little later. */
+export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
+export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
+export async function reopenSession(app: App, session: Session) {
+    const {project,id,title} = session;
+    try {
+        await app.change({about:"‘" + title + "’ 세션 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id})});
+        await page().store.loadSessions(project);
+        app.select({project,session:id});
+    } catch (error) {
+        const why = (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽의 지난 세션에서 출력을 볼 수 있습니다." : undefined;
+        app.failed(error,{why});
+        await page().store.loadSessions(project);
+    }
+}
+/** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */
+export async function closeSession(app: App, session: Session) {
+    const {project,id,title} = session, {mark,label} = sessionState(session);
+    if (session.state === "running" && ["working","waiting","ready"].includes(mark)) {
+        const text = "지금 상태는 ‘" + label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 출력은 왼쪽의 지난 세션에 남습니다." + goesOn(session);
+        if (!await app.confirm({title:"세션을 닫을까요?",text,action:"닫기",danger:true})) return false;
+    }
+    try {
+        await app.change({about:"‘" + title + "’ 세션 닫기",done:() => undefined,run:send => send("sessionClose",{project,id})});
+    } catch (error) {
+        app.failed(error,{about:"‘" + title + "’ 세션 닫기:"});
+        return false;
+    } finally { await page().store.loadSessions(project); }
+    if (session.state !== "running") return true;
+    const close = toast(notice({kind:"info",text:"‘" + title + "’ 세션을 닫았습니다."},
+        {next:{label:"되살리기",data:{action:"reopen"},run() { close(); return reopenSession(app,session); }}}),{stay:true,key:"closed " + id});
+    setTimeout(close,closingTime);
+    return true;
 }
 /** Ends the program, or removes an ended session for good. True if the session is no longer listed. */
 export async function stopSession(app: App, session: Session) {

@@ -36,6 +36,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
                 return;
             }
             case "forget": { const r = requests.forget.parse(input); return sessions.forget(r.project,r.id); }
+            case "seen": { const r = requests.seen.parse(input); return sessions.seen(r.project,r.id); }
             case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }
         }
     }

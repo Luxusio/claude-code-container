@@ -516,7 +516,7 @@ sandbox(async t => {
             await page.getByText("처리됐는지 확인하지 못했습니다").first().waitFor();
             await limit.fill("9");
             // One click, as soon as the page has found the server again.
-            await page.locator("footer .dot.running").waitFor();
+            await page.locator("footer .line[hidden]").waitFor({state:"attached"});
             await press("저장");
             await t.until(async () => (await byName("잃은 답")).definition.limit === 9,"the present text",3000);
             await main.getByText("아직 적용하지 않았습니다.").waitFor();
@@ -530,7 +530,7 @@ sandbox(async t => {
             await press("저장");
             await page.getByText("처리됐는지 확인하지 못했습니다").first().waitFor();
             await page.locator(".auto-rule",{hasText:"두 번째 시도"}).waitFor();
-            await page.locator("footer .dot.running").waitFor();
+            await page.locator("footer .line[hidden]").waitFor({state:"attached"});
             await next("automationCreate",late(2500));
             await next("automationActivate",late(800));
             await press("적용하고 켜기");

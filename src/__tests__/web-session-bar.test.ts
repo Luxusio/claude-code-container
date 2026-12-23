@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App, Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
-import type { Session } from "../../web/app/store.js";
+import type { Project, Session } from "../../web/app/store.js";
+import { placeOf } from "../../web/app/where.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},setVisible() {},dispose() {}})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
+import { sessionMenu } from "../../web/sessions/menu.js";
 import { mount } from "../../web/sessions/view.js";
 
 beforeEach(() => {
@@ -16,7 +18,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 function shown(more: Partial<Session>) {
     const session = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime:"claude"},...more} as Session;
-    const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,on:() => () => undefined,loadSessions:async () => undefined};
+    const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,view:() => ({project:"p",session:"s"}),on:() => () => undefined,loadSessions:async () => undefined};
     setPage({store,terminal:{}} as never);
     const failed = vi.fn();
     const request = async () => { throw Object.assign(new Error("no"),{code:"invalid"}); };
@@ -25,11 +27,8 @@ function shown(more: Partial<Session>) {
     const root = new StandInElement("div");
     const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p",session:"s"});
     panel.setVisible(true);
-    const opener = inPage(root).all.find(e => e.dataset.action === "session-menu")!, list = inPage(root).all.find(e => e.getAttribute("role") === "menu")!;
-    // Without an entry there is no menu to open.
-    if (!opener.hidden) list.dispatchEvent(Object.assign(new Event("beforetoggle"),{newState:"open"}));
-    const buttons = inPage(root).all.filter(e => e.dataset.action && e !== opener);
-    return {root,failed,buttons,actions:buttons.map(b => b.dataset.action + " " + b.textContent)};
+    const items = sessionMenu(app as unknown as App,session), bar = inPage(root).all.find(e => e.className === "bar")!;
+    return {root,failed,items,bar,actions:items.map(i => i.data!.action + " " + i.label)};
 }
 
 it("offers for a session from outside only to remove it, and only once it does not run", () => {
@@ -45,12 +44,31 @@ it("offers for a session from outside only to remove it, and only once it does n
 it("ends a session of its own that may still run, and says how long its output is kept", () => {
     expect(shown({state:"unknown"}).actions).toContain("stop 종료");
     expect(shown({state:"exited"}).actions).toContain("stop 제거");
-    const archive = shown({}).buttons.find(b => b.dataset.action === "archive") as unknown as HTMLElement;
+    const archive = shown({}).items.find(i => i.data!.action === "archive")!;
     expect(archive.title).toMatch(/보관해도 출력은 저장하지 않습니다.*30분/);
 });
 
 it("shows a failed removal as a failure with its code", async () => {
-    const {buttons,failed} = shown({state:"exited"});
-    buttons.find(b => b.dataset.action === "stop")!.press();
+    const {items,failed} = shown({state:"exited"});
+    void items.find(i => i.data!.action === "stop")!.run();
     await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"invalid"}),{about:"‘s’ 세션 제거:"}));
+});
+
+it("leaves the room above a running session to its terminal, and says how a session ended",() => {
+    expect(shown({}).bar.hidden).toBe(true);
+    expect(shown({state:"unknown"}).bar.hidden).toBe(false);
+    const {bar} = shown({state:"exited",resumable:true});
+    expect(bar.hidden).toBe(false);
+    expect(bar.textContent).toMatch(/종료됨.*같은 설정으로 새 세션/);
+});
+
+it("names beside a session only a place that is not the usual one",() => {
+    const project = {id:"p",name:"shop",archived:false,checkouts:[{id:"a",path:"/x/shop",state:"ready"},{id:"b",path:"/x/more",state:"ready"}]} as Project;
+    const at = (refs: object, p = project) => placeOf({source:"ccc",refs:{runtime:"claude",cwdRef:"a",...refs}} as Session,p).text;
+    expect(at({environment:"local",profile:"default"})).toBe("shop");
+    expect(at({environment:"docker",profile:"work"})).toBe("shop · Docker · work");
+    expect(at({cwdRef:"b"})).toBe("shop · more");
+    expect(at({checkouts:["a","b"]})).toBe("shop · shop 외 1개 폴더");
+    // The folder that CCC made for a session without a project has no name of the user.
+    expect(at({environment:"docker"},{...project,loose:true})).toBe("Docker");
 });

@@ -30,7 +30,7 @@ sandbox(async t => {
     await becomes(["deep","deep/more","deep/x.txt","shut","a.txt","new.txt"]);
     assert.equal(await page.locator('[data-panel="files"] .file-problem').textContent(),"");
     // While it is hidden nobody asks. It is current as soon as it is shown again.
-    await page.locator('[data-tool="git"]').click();
+    await t.tool(page,"messages");
     await t.delay(300);
     const asked = page.calls.filter(c => c === "fileList").length;
     write("c.txt");

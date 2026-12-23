@@ -8,6 +8,7 @@ import { callAboutListed, fenceInput, type OwnerClient } from "../../terminal/ad
 import { size } from "../../terminal/adapters/protocol.js";
 import { ServerError } from "../adapters/errors.js";
 import type { Events } from "../application/events.js";
+import type { SessionClosing } from "../composition/closing.js";
 import type { Sessions } from "../composition/sessions.js";
 import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 
@@ -42,6 +43,9 @@ const schemas = {
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
+    /** Takes it out of the list. Its program ends a little later, and until then `sessionReopen` brings it back. */
+    sessionClose:z.strictObject(session),
+    sessionReopen:z.strictObject(session),
     sessionForget:z.strictObject(session),
     sessionComplete:z.strictObject({...session,completed:z.boolean()}),
     /** The user looks at this session. */
@@ -84,11 +88,12 @@ export function sessionApi(ports: {
     owner: OwnerClient;
     sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold" | "isStarting">>;
     events: Events;
+    closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
     changed(): Promise<void>;
     agents?(project: string): Pick<Registry,"list" | "seen"> | undefined;
 }) {
-    const {projects,owner,sessions,events,features = []} = ports;
+    const {projects,owner,sessions,events,closing,features = []} = ports;
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
@@ -109,6 +114,8 @@ export function sessionApi(ports: {
         });
         return events.since(after);
     }
+    const unused = async (project: string) => !(await sessions.list(project)).sessions.length
+        && !projects.list(true).find(p => p.id === project)?.checkouts.some(c => sessions.isStarting?.(project,c.id));
     const added = new Map(features.flatMap(f => Object.entries(f.actions ?? {})));
     const kinds = requestKinds(features);
     for (const name of added.keys()) if (Object.hasOwn(schemas,name)) throw new Error("Duplicate request: " + name);
@@ -120,7 +127,7 @@ export function sessionApi(ports: {
         /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
         async projectLoose() {
             for (const project of projects.untouched())
-                if (!(await sessions.list(project.id)).sessions.length && !sessions.isStarting?.(project.id,project.checkouts[0].id)) return project;
+                if (await unused(project.id)) return project;
             return published(projects.loose());
         },
         projectRename:({project,name}) => projects.rename(project,name),
@@ -145,7 +152,17 @@ export function sessionApi(ports: {
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
-        sessionForget:input => sessions.remove(input),
+        async sessionClose({project,id}) {
+            if (!closing || !(await sessions.list(project)).sessions.some(s => s.id === id && s.source === "ccc")) throw new ServerError("not-found","Refresh the session list.");
+            return closing.close(project,id);
+        },
+        async sessionReopen({project,id}) { await closing?.reopen(project,id); },
+        async sessionForget(input) {
+            const value = await sessions.remove(input);
+            // Its files stay. Without a session nothing on the page leads there, so nobody has to ask for it any more.
+            if (projects.list().some(p => p.id === input.project && p.loose) && await unused(input.project)) await published(projects.archive(input.project,true));
+            return value;
+        },
         async sessionComplete(input) {
             const {project,id:session,completed} = input;
             const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
@@ -155,10 +172,14 @@ export function sessionApi(ports: {
             if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
             return value;
         },
-        sessionSeen({project,session}) {
+        async sessionSeen({project,session}) {
             const agents = ports.agents?.(project);
-            // A shell, or an agent that an earlier server coordinates, has nothing to look at.
-            if (agents?.list().some(a => a.id === session)) agents.seen(session);
+            // A program in a shell can say by itself how it ended.
+            if (agents?.list().some(a => a.id === session)) return void agents.seen(session);
+            const shown = (await sessions.list(project)).sessions.find(s => s.id === session);
+            if (shown?.source !== "ccc" || shown.state !== "running" || !shown.activity) return;
+            await owner.call("seen",{project,id:session});
+            events.publish({type:"session.seen",project,session});
         },
         async sessionRename({project,session,title}) {
             await sessions.rename(project,session,title);

@@ -324,7 +324,7 @@ it("pastes text that cannot leave the paste or press keys", () => {
 it("opens the Inbox for a damaged address", () => {
     for (const hash of ["#p/%","#v/%E0%A4","","#p","#x/y"]) expect(parse(hash)).toEqual({page:"inbox"});
     expect(parse("#p/a/b")).toEqual({project:"a",session:"b"});
-    expect(parse("#v/test.kit%2Fboard")).toEqual({page:"test.kit/board"});
+    expect(parse("#v/kit%2Fboard")).toEqual({page:"kit/board"});
 });
 
 it("writes back every line end as it was read", () => {

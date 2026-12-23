@@ -110,7 +110,7 @@ await sandbox(async t => {
     // A reload directly after a change of the arrangement does not lose it.
     await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
     for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await t.tool(page,"layout"); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
-    await l("footer .dot.running").waitFor();
+    await l("footer .line[hidden]").waitFor({state:"attached"});
     console.log("PASS a reload keeps the last change of the arrangement");
 
     // In a narrow window all panels share one strip of tabs. What comes and goes there keeps its place in the wide arrangement.
@@ -187,7 +187,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마|세션 복원|커밋/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");

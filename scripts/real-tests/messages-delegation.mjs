@@ -16,7 +16,7 @@ const scenario = (name,run) => async () => {
         const code = async (action,params) => (await server.post(action,{project,...params})).value.code;
         const messagesOf = async (session,id) => (await view(session)).messages.find(m => m.id === id);
         const events = async () => JSON.stringify((await server.api("eventList",{after:0})).events);
-        await run({...box,project,replace,view,code,messagesOf,events,api:(a,p) => server.api(a,{project,...p}),...terminals(() => server,project),
+        await run({...box,project,replace,view,code,messagesOf,events,api:(a,p) => server.api(a,{project,...p}),whole:(a,p) => server.api(a,p),...terminals(() => server,project),
             queue:join(box.home,".ccc/server/messages",project + ".json")});
     });
     console.log("PASS " + name);
@@ -231,7 +231,7 @@ const bounded = scenario("only what the CLI shows counts as received, and one wr
     }
 });
 
-const retried = scenario("a refused child can be asked for again; an uncertain one is never called a success",async ({open,api,code,view,runs,home,replace,stored}) => {
+const retried = scenario("a refused child can be asked for again; an uncertain one is never called a success",async ({whole,open,api,code,view,runs,home,replace,stored}) => {
     const shell = await open("shell"), parent = await open("claude"), jobs = [];
     const job = requestId => ({session:shell.id,requestId,runtime:"codex",mode:"job",task:"wait"});
     for (let i = 0; i < 8; i++) jobs.push((await api("delegateStart",job(randomUUID()))).id);
@@ -251,6 +251,11 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     const child = (await parent.tool("spawn_agent",ask)).id;
     await until(() => runs().filter(r => r.last.endsWith("설치 뒤 시작")).length === 1,"the task runs after all");
     assert.equal((await parent.tool("spawn_agent",ask)).id,child);
+
+    // The next server would open the creator again under a new ID. Here the same creator repeats its request.
+    const current = await whole("pageSettings");
+    delete current.problem;
+    await whole("pageSettingsApply",{expected:current,candidate:{...current,sessions:{nameFromPrompt:true,...current.sessions,restore:false}}});
 
     // The server dies after it registered the child and before a terminal existed. Without an owner that window is wide.
     const owner = JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid;

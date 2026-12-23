@@ -42,9 +42,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     }
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
-        const open = () => go({project,session:s.id}), view = store.view(), here = "session" in view && view.session === s.id;
-        return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); },
-            ...(here ? {openRelations() { document.body.classList.remove("menu"); app.open("graph",{project,session:s.id}); }} : {})});
+        const open = () => go({project,session:s.id});
+        return drawRow(s,{depth,work,project,alone:!!store.project(project)?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
     function folded(key: string, title: string, rows: HTMLElement[], count = rows.length) {
         if (!rows.length) return [];
@@ -80,7 +79,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const lost = projects.some(p => store.listed(p.id) === "failed");
         return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
-            ...rows,...folded("recent","보관한 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
+            ...rows,...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
     }
     function projectRows(p: Project, query: string) {
         const {rows,old,named} = sessionsOf(p,query);
@@ -90,7 +89,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
-            ...rows.flatMap(row => sessionRow(p.id,row)),...folded(p.id,"보관한 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
+            ...rows.flatMap(row => sessionRow(p.id,row)),...folded(p.id,"지난 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
      *  So does a double click. The first one opens the session, whose line below would move the rows before the second. */

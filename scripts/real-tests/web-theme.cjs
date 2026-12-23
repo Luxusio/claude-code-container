@@ -161,7 +161,7 @@ sandbox(async t => {
     t.problems.splice(0,t.problems.length,...t.problems.filter(p => !p.includes("ERR_INTERNET_DISCONNECTED")));
     await page.evaluate(() => { localStorage.setItem("ccc-theme","dark"); });
     await second.reload();
-    await second.locator("footer .dot.running").waitFor();
+    await second.locator("footer .line[hidden]").waitFor({state:"attached"});
     assert.deepEqual([await second.evaluate(() => window.firstTheme),await theme(second)],["dark","dark"],"kept, and set before the first paint although the system is light");
     await second.locator("#settings").click();
     await choice.selectOption("light");
@@ -297,12 +297,10 @@ sandbox(async t => {
     await visible("button in the terminal note",l(center + " .note [data-action=claim]"),"edge");
     await watcher.locator(center + " .xterm-helper-textarea").focus();
     await t.line(watcher,"exit");
-    await watcher.locator("body>aside .session .dot.ended").waitFor();
+    // What the user has done with goes to the earlier sessions. It has no mark there.
+    await t.past(watcher);
+    assert.equal(await watcher.locator("body>aside .session .dot.ended").first().evaluate(e => getComputedStyle(e).backgroundColor),"rgba(0, 0, 0, 0)");
     await watcher.close();
-    const dot = l("body>aside .session[aria-current] .dot.ended");
-    await dot.waitFor();
-    await page.mouse.move(700,500);
-    await visible("dot of an ended session",dot,"edge");
     console.log("PASS edges, rings and dots:",measured.join(", "));
 
     // A plugin page follows and keeps what was typed into it.

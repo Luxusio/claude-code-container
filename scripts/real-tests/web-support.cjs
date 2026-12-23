@@ -88,7 +88,7 @@ async function sandbox(run, extra = {}) {
         async page(context, url, {git = "full"} = {}) {
             if (git === "full" && !leveled.has(context)) {
                 leveled.add(context);
-                await context.addInitScript(() => { if (window.top === window && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
+                await context.addInitScript(() => { if (window.top === window && location.protocol === "http:" && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
             }
             // Every check of the page can also say what is hard to see in one of the themes: THEME_LOOK=<file>.
             if (process.env.THEME_LOOK && !followed.has(context)) {
@@ -104,7 +104,7 @@ async function sandbox(run, extra = {}) {
             page.on("request",r => { if (r.method() === "POST") { let action = ""; try { action = r.postDataJSON()?.action; } catch { /* image */ } calls.push(action || new URL(r.url()).pathname.replace(/\/[a-f0-9]{48}/,"")); } });
             await page.goto(url);
             // The dots of sessions look the same, and in a narrow window they are hidden in the closed sidebar.
-            await page.locator("footer .dot.running").waitFor();
+            await page.locator("footer .line[hidden]").waitFor({state:"attached"});
             return Object.assign(page,{calls,cdp:await context.newCDPSession(page)});
         },
         /** Chromium without a window cannot be covered by another one, so say it to the page. */
@@ -138,9 +138,21 @@ async function sandbox(run, extra = {}) {
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },
-        /** What the menu of the shown session offers: 포크, 보관, 종료 or 제거. */
-        inMenu(page, name, where = center) {
-            const opener = page.locator(where + " [data-action=session-menu]"), entry = page.locator(`${where} .ui-menu [data-action=${name}]`);
+        /** Ends a program at once. Closing a session in the page gives the user half a minute to take it back. */
+        async endNow(server, project, id) {
+            const client = require("node:crypto").randomUUID();
+            await server.api("sessionClaim",{project,id,client});
+            await server.api("sessionStop",{project,id,client});
+        },
+        /** Unfolds the sessions that the user has done with. */
+        async past(page) {
+            const fold = page.locator(".tree .archive").filter({hasText:"지난 세션"}).first();
+            await fold.waitFor();
+            if (await fold.getAttribute("aria-expanded") === "false") await fold.click();
+        },
+        /** What the menu of the shown session offers: 포크, 보관, 닫기, 되살리기, 종료 or 제거. */
+        inMenu(page, name) {
+            const opener = page.locator(".tools > [data-action=more]"), entry = page.locator(`#more [data-action=${name}]`);
             return {
                 entry, open:() => opener.click(),
                 async click() { await opener.click(); await entry.click(); },

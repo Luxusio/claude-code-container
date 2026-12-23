@@ -28,7 +28,7 @@ sandbox(async t => {
     await t.start(page,"one");
     await t.start(page,"one");
     for (const again of [false,true]) {
-        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator("footer .dot.running").waitFor(); }
+        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator("footer .line[hidden]").waitFor({state:"attached"}); }
         await session(0).click();
         await page.locator(center + " .stage[data-owner=true]").waitFor();
         await focus();
@@ -181,7 +181,7 @@ sandbox(async t => {
     await note(page).getByText("연결 유실").waitFor();
     await t.delay(2500);
     await picture(page,"no-owner");
-    assert.match(await note(page).innerText(),/^연결 유실\s+터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다\. 자동으로 다시 시작하지 않습니다\.$/);
+    assert.match(await note(page).innerText(),/^연결 유실\s+터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다\.$/);
     assert.equal(await note(page).getByRole("button").count(),0);
     console.log("PASS the last line and one clear note without the server and without the terminal owner");
 });

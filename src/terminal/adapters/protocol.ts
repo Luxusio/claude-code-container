@@ -36,6 +36,8 @@ export const requests = {
     resize:z.strictObject({...holder,...size,lease}),
     stop:z.strictObject({...holder,lease}),
     forget:z.strictObject(target),
+    /** Owners of earlier versions do not know it. They report no program either. */
+    seen:z.strictObject(target),
     complete:z.strictObject({...target,completed:z.boolean()}),
 };
 export type OwnerRequests = { [K in keyof typeof requests]: z.input<typeof requests[K]> };

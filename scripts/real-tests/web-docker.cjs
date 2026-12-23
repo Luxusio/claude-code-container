@@ -104,7 +104,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     }
     // The container of the chosen profile, first in a panel that shows another one, then in a new page.
     for (const fresh of [false,true]) {
-        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l("footer .dot.running").waitFor(); }
+        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l("footer .line[hidden]").waitFor({state:"attached"}); }
         await dialog();
         await l("dialog .further summary").click();
         await l("dialog select[name=profile]").selectOption("work");

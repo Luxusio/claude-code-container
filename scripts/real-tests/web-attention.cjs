@@ -16,7 +16,7 @@ const codex=()=>Object.fromEntries(args.flatMap(arg=>{
 }));
 const hooks=${JSON.stringify(name)}==="claude"?JSON.parse(args[args.indexOf("--settings")+1]).hooks:codex();
 const run=(command,input)=>new Promise(done=>{
- const child=execFile("/bin/sh",["-c",command],(_error,out)=>{if(out)console.log("HOOK SAID "+out);done()});
+ const child=execFile("/bin/sh",["-c",command],(_error,out)=>{if(out&&!out.includes("automatic commits"))console.log("HOOK SAID "+out);done()});
  child.stdin.end(JSON.stringify(input));
 });
 const send=async(event,more={})=>{
@@ -147,7 +147,7 @@ sandbox(async t => {
     assert.match(await page.title(),/^\(1\) CCC/);
     for (const id of [first,second,third]) {
         const {data} = await server.api("sessionRead",{project,id,client:randomUUID(),after:0});
-        assert(!data.includes("HOOK SAID"),"the hooks print nothing");
+        assert(!data.includes("HOOK SAID"),"the hooks print nothing but the rule about commits");
     }
     console.log("PASS working, waiting, ready and idle, in the tree and the title");
 
@@ -156,7 +156,7 @@ sandbox(async t => {
     await l('.dash-widget .ui-row',{hasText:"결제 테스트를 추가해줘"}).first().getByText("답변 필요").waitFor();
     await picture("dashboard");
     await row(second).click();
-    await l(`.tree [data-key="r:${second}"]`).click();
+    await t.tool(page,"graph");
     await l(`[data-panel=graph] .node[data-id="${second}"]`).getByText("답변 필요").waitFor();
     assert.equal(await l(`[data-panel=graph] .node[data-id="${second}"] circle.wait`).count(),1);
     await picture("graph");

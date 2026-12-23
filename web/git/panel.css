@@ -94,6 +94,16 @@
 /* The line is lower than a button has to be, so the button reaches over its neighbors where nobody sees it. */
 .git-code .hunk .ui-button{position:sticky;right:0;margin-left:auto;min-height:0;height:20px;padding:0 9px;border:0;border-radius:0;color:inherit;background:var(--info);font:600 var(--size-small)/1 var(--font)}.git-code .hunk .ui-button:hover{text-decoration:underline}.git-code .hunk .ui-button::before{content:"";position:absolute;inset:-6px 0}
 .git-code .git-row.hunk{z-index:1}
+.git-code .gutter.talk{position:relative}.git-code .gutter.talk:hover::before{content:"+";position:absolute;left:4px;color:var(--focus);font-weight:700}
+.git-code .said .gutter{box-shadow:inset 3px 0 var(--yellow)}
+
+/* What the user said about lines, until it goes to a session. */
+.git-review{flex:none;max-height:45%;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px;border-top:1px solid var(--border-strong);background:var(--bg-bar)}
+.git-remark{display:flex;flex-direction:column;gap:5px}.git-remark textarea{field-sizing:content;min-height:44px;max-height:130px}
+.git-remarks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}.git-remarks>li{display:flex;align-items:center;gap:4px}
+.git-remark-text{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:4px 6px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.git-remark-text:hover{background:var(--hover)}.git-remark-text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-review select{flex:0 1 auto;min-width:0;max-width:220px}
 
 .git-conflict{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px}
 .git-sides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;flex:1 0 130px;min-height:130px}.git-sides mark{background:var(--yellow-soft);color:inherit}
@@ -137,11 +147,22 @@
 .git-acts{margin:0 -8px}
 }
 
-/* For who does not work with Git: only the changed files, the lines of one, and saving. Whatever the width is. */
+/* For who does not work with Git: the history of the work, what was chosen there, and its lines. Whatever the width is. */
 .git-plain{padding:4px 9px;border-bottom:1px solid var(--border)}.git-plain>.ui-quiet{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
 .git-panel2[data-level=full]>.git-plain,.git-panel2[data-level=simple]>:is(.git-bar,.git-tabs){display:none}
+/* The history on top. What was chosen there stands below it, and below that the lines of one file. */
 .git-panel2[data-level=simple]>.git-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.git-panel2[data-level=simple]>.git-main>:not(.git-work,.git-diff){display:none}.git-panel2[data-level=simple]>.git-main>section{border-right:0;grid-column:1}
-.git-panel2[data-level=simple]>.git-main:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
+.git-panel2[data-level=simple]>.git-main>section{border-right:0;grid-column:1}
+.git-panel2[data-level=simple]>.git-main>.git-refs{display:none}.git-panel2[data-level=simple]>.git-main>.git-history{display:flex}
+.git-panel2[data-level=simple]>.git-main>.git-history>.git-head{display:none}
+.git-panel2[data-level=simple]>.git-main[data-tab=graph]>.git-work,.git-panel2[data-level=simple]>.git-main[data-tab=graph][data-shown=row]>.git-diff,.git-panel2[data-level=simple]>.git-main[data-tab=work]>.git-chosen{display:none}
+.git-panel2[data-level=simple]>.git-main:is([data-tab=work],.chosen){grid-template-rows:minmax(0,2fr) minmax(0,3fr)}
+.git-panel2[data-level=simple]>.git-main:is([data-tab=work],.chosen[data-shown=commit]):not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,2fr) minmax(0,5fr)}
+.git-panel2[data-level=simple]>.git-main>:is(.git-work,.git-chosen){border-top:1px solid var(--border-strong)}
+.git-panel2[data-level=simple] .git-graph code{display:none}
+/* The files need the room while the lines of one are open. */
+.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit{display:none}
+/* Turning to a branch or joining two belongs to all of Git, so the names only tell. */
+.git-panel2[data-level=simple] .git-graph .ref{pointer-events:none}
 .git-panel2[data-level=simple] .git-work .git-row{padding-left:10px}
 .git-panel2[data-level=simple] .git-diff .hunk .text{visibility:hidden}

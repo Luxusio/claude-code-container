@@ -368,7 +368,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         await t.delay(1500);
         await picture("owner-dead");
         const note = await l(center + " .note").textContent();
-        assert.equal(await l("footer .line").textContent(),"연결됨");
+        assert.equal(await l("footer .line").isHidden(),true);
         assert(!/서버 연결이 끊겼습니다|아직 실행 중일 수/.test(note),"The page is connected and the shell has ended, but the note says: " + note);
         return note;
     });

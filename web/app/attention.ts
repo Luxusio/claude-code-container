@@ -3,7 +3,7 @@ import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { nameOf, sessionState } from "./labels";
 import { page } from "./page";
-import { waits } from "./tree";
+import { archived, waits } from "./tree";
 import type { Session, Store } from "./store";
 
 const listeners = new Set<() => void>();
@@ -65,7 +65,7 @@ export function createAttention(app: App, store: Store) {
         const view = store.view();
         if (document.hidden || !("project" in view)) return;
         const {project} = view, s = store.session(project,view.session);
-        if (s?.activity?.state !== "ready" || told.get(s.id) === s.activity.since) return;
+        if (!s?.activity || s.activity.state !== "ready" && s.activity.state !== "failed" || told.get(s.id) === s.activity.since) return;
         told.set(s.id,s.activity.since);
         app.request("sessionSeen",{project,session:s.id}).catch(() => setTimeout(() => {
             told.delete(s.id);
@@ -86,7 +86,7 @@ export function createAttention(app: App, store: Store) {
             const state = s.activity?.state, before = known.get(s.id);
             known.set(s.id,state ?? "");
             // The first look at a session is no news.
-            if (before === undefined || state === before || s.completed || state !== "waiting" && state !== "ready") continue;
+            if (before === undefined || state === before || archived(s) || state !== "waiting" && state !== "ready" && state !== "failed") continue;
             const {since} = s.activity!;
             if (!leading || handled.get(s.id) === since) continue;
             others.postMessage({session:s.id,since});
@@ -113,7 +113,7 @@ export function createAttention(app: App, store: Store) {
     }
     function follow() {
         // Also one that is idle: its next prompt may not have reached this page yet, or come from another window.
-        const reports = (s: Session) => s.state === "running" && !s.completed && reporting.has(s.refs.runtime);
+        const reports = (s: Session) => s.state === "running" && !archived(s) && reporting.has(s.refs.runtime);
         const wanted = document.hidden && (noticesOn() || everySession(store).some(reports));
         if (!wanted) { leading?.abort(); leading = undefined; }
         else if (!leading) {

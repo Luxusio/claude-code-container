@@ -1,0 +1,15 @@
+import type { Project, Session } from "./store";
+import { folderName } from "./dom";
+
+/** Where a session works, beside its name. This computer is the usual place and is not named: the dialog of a new session says
+ *  what that allows. */
+export function placeOf(s: Session, p: Project) {
+    const checkout = p.checkouts.find(c => c.id === s.refs.cwdRef), {environment = "local",profile} = s.refs, own = s.source === "ccc";
+    const others = p.checkouts.filter(c => c !== checkout && s.refs.checkouts?.includes(c.id));
+    const folder = checkout && folderName(checkout.path), named = !p.loose && folder && (folder !== p.name || others.length);
+    return {
+        text:[!p.loose && p.name,own && (environment === "docker" ? "Docker" : environment !== "local" && environment),
+            own && profile !== "default" && profile,named && folder + (others.length ? " 외 " + others.length + "개 폴더" : "")].filter(Boolean).join(" · "),
+        title:checkout ? [checkout,...others].map(c => c.path).join("\n") : "",
+    };
+}

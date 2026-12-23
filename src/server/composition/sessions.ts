@@ -13,6 +13,7 @@ import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
+import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService, PluginService } from "../presentation/services.js";
 import { agentProfile, joinedContainer, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
@@ -73,6 +74,8 @@ export interface SessionPorts {
     accounts?(): AccountService | undefined;
     plugins?(): PluginService | undefined;
     names?: SessionNames;
+    closed?: ClosedSessions;
+    restored?: RestoredSessions;
     /** Folders that Git still deletes, also for a server that has ended. */
     foldersBeingRemoved?(): string[];
     /** A terminal was started here. Reports its end later. */
@@ -96,7 +99,7 @@ export function createSessions(ports: SessionPorts) {
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
-    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names});
+    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names,closed:ports.closed,restored:ports.restored,report:ports.report});
 
     async function checkListed(project: string, session: string) {
         if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");

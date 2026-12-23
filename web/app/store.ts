@@ -3,6 +3,7 @@ import type { Scope } from "./contract";
 import type { Events } from "./events";
 import { treeRows } from "./tree";
 import type { Helper } from "../sessions/parts/state";
+import type { ShownActivity } from "../../src/agent/domain/index.js";
 import type { Origin } from "../../src/terminal/domain/index.js";
 
 export interface Checkout { id: string; path: string; state: "ready" | "missing" | "replaced" }
@@ -16,11 +17,15 @@ export interface Session {
     /** Tool and number, for example `Claude 2`. */
     label?: string;
     /** What the agent said it does. Missing: it said nothing. */
-    activity?: {state: "working" | "waiting" | "ready" | "idle"; since: number};
+    activity?: {state: ShownActivity; since: number};
     mode?: "pty" | "pipe";
     state: "running" | "exited" | "lost" | "unknown";
     exitCode?: number;
     completed?: boolean;
+    /** When the user closed it. Its program goes on for a short time after that. */
+    closed?: number;
+    /** The session of before a restart that this one goes on with. */
+    restored?: string;
     /** Ended, and CCC can continue its conversation in a new session. */
     resumable?: boolean;
     createdAt?: number;
@@ -93,6 +98,10 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loadSessions = (project: string) => once(project,async () => {
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
         sessions.set(project,answer.sessions);
+        // The session that the user looks at was opened again under a new ID.
+        const next = "project" in view && view.project === project && !answer.sessions.some(s => s.id === (view as {session?: string}).session)
+            ? answer.sessions.find(s => s.restored !== undefined && s.restored === (view as {session?: string}).session) : undefined;
+        if (next) location.replace(format({project,session:next.id}));
     });
     /** Whether its sessions are read with every poll. */
     const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));

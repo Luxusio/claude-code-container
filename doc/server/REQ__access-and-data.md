@@ -23,7 +23,7 @@ What the server must keep, the one place in the code that ensures it, and the te
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
-| The page says where something runs with all rights of the user: new session, session, extra terminal, execution environments, automation steps, integrations, first start of a plugin. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
+| The page says where something runs with all rights of the user: new session, extra terminal, execution environments, automation steps, integrations, first start of a plugin. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
 
 ## Limits
 
@@ -69,8 +69,10 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `pty/used-requests`, `pty/spawn-helper`, `pty/owner.log` | Hashes of the IDs of older starts; a program of node-pty; output of the terminal owner | No |
 | `repositories/git-<hash>.run.json` | Folder and process of a Git command that changes a repository now | No |
 | `repositories/records.json` | Repositories and working copies | No |
+| `sessions/closed.json` | Sessions that the user closed: ID, project and time | No |
 | `sessions/containers.json` | Container of each Docker session | No |
 | `sessions/names.json` | Name of each session | First line of a prompt, at most 60 characters. [It can be turned off](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `sessions/restored.json` | Sessions that ended with the computer and were opened again once: ID, project, time and the new session | No |
 | `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
 | `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `system/login.log` | Errors of a server that started at login | No |

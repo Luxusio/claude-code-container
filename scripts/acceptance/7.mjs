@@ -223,7 +223,7 @@ await sandbox(async t => {
     // 3. Panels and sessions, again and again.
     const tool = (name, shown) => ({click:`[data-tool="${name}"]`,shown:`[data-panel="${name}"] ${shown}`}), to = id => ({click:`.tree [data-key="s:${id}"]`,shown:`.tree [data-key="s:${id}"][aria-current]`});
     const pageOf = name => ({click:`[data-key="v:${name}"]`,shown:`[data-page="${name}"]`});
-    const targets = [to(first),tool("git",".git-bar"),to(third),tool("files",".file-list"),pageOf("dashboard"),to(second),tool("terminal",".term"),{click:'.tree [data-key^="r:"]',shown:'[data-panel="graph"]'},pageOf("inbox"),pageOf("settings")];
+    const targets = [to(first),tool("git",".git-bar"),to(third),tool("files",".file-list"),pageOf("dashboard"),to(second),tool("terminal",".term"),tool("graph",".graph"),pageOf("inbox"),pageOf("settings")];
     let sizes;
     const switched = await clause("150 changes of panel and session","real",async () => {
         const start = await memory(page);

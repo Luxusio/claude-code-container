@@ -33,6 +33,7 @@ export interface OwnerReplies {
     resize: object;
     stop: object;
     forget: object;
+    seen: object;
     complete: TerminalSummary;
 }
 

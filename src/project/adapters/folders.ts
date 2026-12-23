@@ -18,8 +18,8 @@ function observe(path: string): FolderIdentity | undefined {
 export const looseFolders = () => join(homedir(),"ccc-sessions");
 export const nativeFolders: Folders = {
     observe,
-    fresh(day) {
-        const two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");
+    fresh(at) {
+        const day = new Date(at), two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");
         mkdirSync(looseFolders(),{recursive:true});
         for (let i = 1; ; i++) {
             const path = join(looseFolders(),i === 1 ? name : name + "-" + i);

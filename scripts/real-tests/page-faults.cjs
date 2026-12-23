@@ -35,7 +35,7 @@ sandbox(async t => {
         });
         let sequence = 1;
         await page.goto(server.url + hash);
-        await page.locator("body>footer").getByText("연결됨").waitFor();
+        await page.locator("body>footer .line").waitFor({state:"hidden"});
         await t.delay(300);
         return Object.assign(page,{tell:type => events.push(type)});
     }

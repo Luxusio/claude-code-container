@@ -33,13 +33,15 @@ describe("the folder of a session without a project",() => {
         rmSync(third.checkouts[0].path,{recursive:true});
         expect(projects.untouched().map(p => p.id)).toEqual([second.id]);
     });
+    it("becomes a project with the same sessions once the user opens the folder",() => {
+        const projects = open(), {id,checkouts:[{path}]} = projects.loose();
+        expect(projects.open(path).project.id).toBe(id);
+        expect(open().list()[0]).not.toHaveProperty("loose");
+    });
     it("leaves ordinary projects as they are",() => {
         const projects = open(), folder = mkdtempSync(join(home,"app-"));
         projects.open(folder);
         expect(projects.untouched()).toEqual([]);
         expect(projects.list()[0]).not.toHaveProperty("loose");
-        const {id,checkouts:[{path}]} = projects.loose();
-        // Opened like any folder, it stays what it is.
-        expect(projects.open(path).project).toMatchObject({id,loose:true});
     });
 });

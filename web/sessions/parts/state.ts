@@ -8,6 +8,7 @@ export interface ShownSession {
     title: string;
     label?: string;
     activity?: {state: NonNullable<SessionFacts["activity"]>; since: number};
+    closed?: number;
     mode?: "pty" | "pipe";
     state: SessionFacts["state"];
     exitCode?: number;

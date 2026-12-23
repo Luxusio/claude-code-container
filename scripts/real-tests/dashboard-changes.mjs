@@ -35,7 +35,7 @@ await sandbox(async t => {
             await t.delay(400);
         };
         try {
-            await run({page,l,fakes,again,open:id => l(`[data-key="v:${id}"]`).click()});
+            await run({page,l,fakes,again,open:id => page.evaluate(to => { location.hash = to; },"#v/" + id)});
             console.log("PASS " + name);
         } catch (error) {
             failures.push(name);
@@ -191,7 +191,7 @@ await sandbox(async t => {
     await check("a defect while the arrangement is saved names the arrangement",async ({page,l,fakes}) => {
         await t.start(page,"app");
         fakes.set("dashboardSave",defect);
-        await l('[data-tool="git"]').click();
+        await l('[data-tool="files"]').click();
         await l(".ui-toast .ui-notice.defect").getByText(/^화면 배치가 저장됐는지 확인하지 못했습니다\. .*이 번호로 서버 기록에서/).waitFor();
     });
 

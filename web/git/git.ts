@@ -13,6 +13,7 @@ import type { PluginActions } from "./plugin-actions";
 import type { Folder, Step } from "./folder";
 import type { History } from "./history";
 import type { Message, Reading } from "./message";
+import type { Review } from "./review";
 import type { SheetOptions } from "./sheet";
 import type { Stashes } from "./stash";
 import type { Undo } from "./undo";
@@ -40,10 +41,12 @@ export interface Git {
     readonly main: HTMLElement;
     /** The panel shows one part at a time, behind tabs. */
     readonly narrow: boolean;
-    /** All of Git is shown. Otherwise only what changed, in words for everybody, with saving and taking back. */
+    /** All of Git is shown. Otherwise the history of the work, one commit or the present changes to
+     *  read and to comment on, in words for everybody, with saving and taking back. */
     readonly full: boolean;
     showFull(full: boolean): void;
     readonly undo: Undo;
+    readonly review: Review;
     showTab(tab: Tab): void;
     menu(at: HTMLElement, items: MenuItem[]): void;
     /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.
