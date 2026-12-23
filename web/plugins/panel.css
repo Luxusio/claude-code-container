@@ -6,7 +6,7 @@
 .plugin-card h3{font-size:var(--size-title)}.plugin-card h4{margin:0;font-size:var(--size);font-weight:600}
 .plugin-states{display:flex;flex-wrap:wrap;gap:6px}
 .plugin-review{padding:12px 0 0;border-top:1px solid var(--border-faint)}
-.plugin-review .ui-effects{padding:0;border:0}
+.plugin-review .ui-effects{padding:0;border:0;background:none}
 .plugins .ui-field,.plugins .ui-actions{margin:0}.plugin-settings>.ui-button{justify-self:start}
 .plugin-secret{display:flex;flex-wrap:wrap;align-items:start;gap:8px}.plugin-secret>.ui-field{flex:1 1 200px}.plugin-secret>.ui-button{margin-top:23px}
 .plugin-away{margin-left:auto}

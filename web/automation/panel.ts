@@ -129,15 +129,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const create = () => leave(() => openStart());
     /** The first screen takes the whole width: nothing beside it helps to answer the question. */
     function openStart(text = "") {
-        const view = startView({zone,text,...(rules.length ? {back:toList} : {}),
+        const ready = h("div"), all = () => ready.replaceChildren(preparedList(prepared,use) || "");
+        all();
+        const view = startView({zone,text,prepared:ready,...(rules.length ? {back:toList} : {}),
             has:need => need === "slack" ? catalog?.triggers.some(t => t.id === "slack/message") ? "ready" : "connect"
                 : !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
             connect:need => app.open(need === "slack" ? "plugins" : "integrations"),
             said:text => { openSetup(text.trim()); },example:wish => { void make(wish); },
             empty:() => openWork({name:"새 자동화",project,draft:blank()})});
-        const ready = h("div"), all = () => ready.replaceChildren(preparedList(prepared,use) || "");
-        all();
-        view.root.append(ready);
         alone({...view,draw() { view.draw(); all(); }});
         view.focus();
     }

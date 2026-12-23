@@ -62,7 +62,6 @@ sandbox(async t => {
     assert.equal((await api("automationList")).rules.length,1);
 
     // Only what differs is asked, by its names. A list follows the field that it depends on.
-    slack.names.C0RELEASE = "release-alerts";
     await card.getByRole("button",{name:"준비된 자동화 보기"}).click();
     const ready = page.locator(".auto-prepared").getByRole("button",{name:"장애 알림 원인 찾기"});
     await ready.waitFor();
@@ -71,9 +70,17 @@ sandbox(async t => {
     const make = dialog.getByRole("button",{name:"만들기"});
     assert.equal(await make.getAttribute("aria-disabled"),"true");
     const choose = async (field,name) => { await dialog.getByRole("button",{name:new RegExp("^" + field)}).click(); await dialog.last().getByRole("button",{name,exact:true}).click(); await dialog.getByRole("button",{name:field + ": " + name}).waitFor(); };
+    // The user renames a channel while this is open.
+    await dialog.getByRole("button",{name:/^채널/}).click();
+    await dialog.last().getByRole("button",{name:"#release",exact:true}).waitFor();
+    slack.names.C0RELEASE = "release-alerts";
+    await dialog.last().getByRole("button",{name:"새로고침"}).click();
+    await dialog.last().getByRole("button",{name:"#release-alerts",exact:true}).waitFor();
+    await shot("names");
+    await page.keyboard.press("Escape");
     await choose("채널","#release-alerts");
     await choose("글쓴이","Grafana (앱)");
-    await dialog.getByLabel("이 말이 있을 때").fill("FAIL");
+    await dialog.getByLabel("들어 있어야 할 말").fill("FAIL");
     await shot("fill");
     await make.click();
     await main.getByText("채널: #release-alerts",{exact:false}).waitFor();

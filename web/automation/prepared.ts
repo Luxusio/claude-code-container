@@ -28,7 +28,7 @@ export const connectionsOf = async (app: App): Promise<Option[]> => (await app.r
 /** What the user can begin with, besides a sentence of their own. */
 export const preparedList = (items: PreparedAutomation[], open: (item: PreparedAutomation) => void): Child => items.length > 0
     && h("section",{class:"auto-prepared",attrs:{"aria-label":"준비된 자동화"}},h("h3",{class:"ui-quiet"},"플러그인에 준비된 자동화"),
-        ...items.map(item => row({title:item.title,detail:[item.from,item.missing.length && "다른 플러그인 필요",item.description].filter(Boolean).join(" · "),open:() => open(item)})));
+        ...items.map(item => row({title:item.title,detail:[item.from !== item.title && item.from,item.missing.length && "다른 플러그인 필요",item.description].filter(Boolean).join(" · "),open:() => open(item)})));
 
 /** Something that the automation uses is not there yet. */
 function lacking(item: PreparedAutomation, {app}: PreparedPorts) {
@@ -70,7 +70,8 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             });
             choose.classList.add("auto-pick");
             choose.setAttribute("aria-label",label + ": " + choose.textContent);
-            return h("div",{class:"ui-field"},h("span",{},label),choose,description && h("small",{class:"ui-quiet"},description));
+            choose.id = "blank-" + id;
+            return h("div",{class:"ui-field"},h("label",{htmlFor:choose.id},label),choose,description && h("small",{class:"ui-quiet"},description));
         }
         if (type === "text") return field(label,input({value,oninput:v => set(id,v)}),{hint:description}).root;
         const options = type === "connection" ? connections : (offered?.[type as keyof Choices] ?? []).map(c => ({value:c.id,label:c.label}));
