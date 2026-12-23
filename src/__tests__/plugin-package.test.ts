@@ -3,6 +3,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { SourceFile } from "../plugin/domain/index.js";
+import { readYaml } from "../plugin/adapters/yaml.js";
 import { connectionName, parsePlugin, describeSkill, skillCopy } from "../plugin/domain/index.js";
 
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
@@ -84,5 +85,5 @@ it.each([
     ["a head that cannot be read","---\nname: [\n---\nText",{command:"review",callable:false}],
     ["a name that would add words to a command","---\nname: fix now\n---\nText",{command:"review",callable:false}],
 ])("describes a skill with %s", (_,text,expected) => {
-    expect(describeSkill("tools","review",text)).toMatchObject({plugin:"tools",skill:"review",...expected});
+    expect(describeSkill("tools","review",text,readYaml)).toMatchObject({plugin:"tools",skill:"review",...expected});
 });

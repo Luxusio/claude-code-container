@@ -10,6 +10,7 @@ import { featureDirectory } from "../../server/adapters/json-store.js";
 import { copies, readCopy, readFolder, revisionOf } from "../adapters/copies.js";
 import { coreOperations } from "../adapters/core-operations.js";
 import { folderWatches } from "../adapters/folder-watch.js";
+import { readYaml } from "../adapters/yaml.js";
 import { readRepository } from "../adapters/git-source.js";
 import { emptyHost, pluginHost } from "../adapters/host.js";
 import { defaultLimits, type Launcher, type Limits } from "../adapters/process.js";
@@ -145,7 +146,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         async skillList(project: string): Promise<SkillEntry[]> {
             const found: SkillEntry[] = [];
             for (const {plugin,revision} of enabled(project)) for (const skill of plugin.skills) try {
-                found.push(describeSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md")));
+                found.push(describeSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md"),readYaml));
             } catch (error) { lifecycle.failed(plugin.name,revision,error); }
             return found;
         },
