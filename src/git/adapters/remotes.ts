@@ -1,3 +1,5 @@
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
@@ -46,6 +48,11 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
         return {state:"done"};
     });
 }
+/** A check of the user that must not be left out in silence, such as the upload of large files by Git LFS. */
+async function checksPush(repo: Repository) {
+    const folder = await maybe(repo,["rev-parse","--path-format=absolute","--git-path","hooks"]);
+    return folder !== undefined && access(join(folder,"pre-push")).then(() => true,() => false);
+}
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
@@ -53,6 +60,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
+        : request.unattended && await checksPush(repo) ? blocked("not-permitted","이 저장소에는 push 전에 실행되는 프로그램(pre-push 훅)이 있습니다. 자동화는 이 프로그램을 실행하지 않으므로 직접 push하세요.")
         : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Fetch하세요.") : {};
     // The panel shows no submodule, so it sends none. The check of the user for commits that are missing there stays.
     const recurse = await maybe(repo,["config","--get","push.recurseSubmodules"]);
@@ -62,7 +70,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
         const written = await write(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
+            "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref],request.unattended ? {config:["core.hooksPath=/dev/null"]} : {});
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.

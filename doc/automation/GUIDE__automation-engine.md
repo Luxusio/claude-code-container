@@ -62,7 +62,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 
 ## Sending a branch
 
-`git.push` sends the commits of the branch that is checked out, with the Git access of this computer, so that a merge request can be made. An agent is told to commit and not to push. The step never sends the default branch, which it asks the remote for, never replaces commits of others and never forces anything. Without a new commit it fails and says so. `dirty` tells that some changes are in no commit. It looks at the remote first, so it may be repeated. It needs a trusted project, like the steps that open sessions.
+`git.push` sends the commits of the branch that is checked out, with the Git access of this computer, so that a merge request can be made. An agent is told to commit and not to push. The step never sends the default branch, which it asks the remote for, never replaces commits of others and never forces anything. Without a new commit it fails and says so. `dirty` tells that some changes are in no commit. It looks at the remote first, so it may be repeated. It needs a trusted project, like the steps that open sessions. Nobody looks while it runs and a session can write into `.git/hooks`, so it starts no hook at all (`unattended` in `src/git/adapters/remotes.ts`). A repository with a `pre-push` hook is refused, because leaving that check out in silence could send what the user wanted to stop, or a branch without its large files.
 
 ## Runs
 
