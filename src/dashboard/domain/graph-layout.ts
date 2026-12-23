@@ -1,7 +1,7 @@
 import type { EdgeKind, Graph, GraphCheckout } from "./graph.js";
 
 type Session = Graph["sessions"][number];
-export interface GraphView { kinds: ReadonlySet<EdgeKind>; hideEnded: boolean; search: string; projects: ReadonlyMap<string,string> }
+export interface GraphView { kinds: ReadonlySet<EdgeKind>; hideEnded: boolean; search: string; projects: ReadonlyMap<string,string>; /** The session the drawing is about. It stays also after its end. */ own?: string }
 export interface Placed { id: string; x: number; y: number; session?: Session; checkout?: GraphCheckout; /** Shown only because a visible session came from it. */ faint: boolean }
 export interface Drawing { nodes: Placed[]; edges: {kind: EdgeKind; from: Placed; to: Placed; silent?: true}[]; headers: {text: string; x: number; y: number}[]; width: number; height: number; hidden: number }
 export const node = {width:176,height:48};
@@ -14,7 +14,7 @@ export function layoutGraph(graph: Graph, view: GraphView): Drawing {
     const words = view.search.trim().toLowerCase();
     const names = new Map(graph.checkouts.map(c => [c.id,(c.name + " " + (c.repository ?? "")).toLowerCase()])), uses = new Map<string,string[]>();
     for (const e of graph.edges) if (e.kind === "uses") uses.set(e.from,[...uses.get(e.from) ?? [],e.to]);
-    const wanted = (s: Session) => (!view.hideEnded || s.state !== "exited" && s.state !== "lost")
+    const wanted = (s: Session) => (!view.hideEnded || s.id === view.own || s.state !== "exited" && s.state !== "lost")
         && (!words || (s.title + " " + s.id + " " + (view.projects.get(s.project) ?? "") + " " + (uses.get(s.id) ?? []).map(c => names.get(c)).join(" ")).toLowerCase().includes(words));
     const shown = new Map<string,boolean>();
     for (const s of graph.sessions) if (wanted(s)) {

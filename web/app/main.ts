@@ -56,7 +56,7 @@ const app: App = {
     change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
-        if (panel === "settings" || isPage(panel) || isSetting(panel)) {
+        if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
             if (scope) {
                 pageScopes.set(panel,scope);
                 pages.get(isSetting(panel) ? "settings" : panel)?.host.setScope(scope,true);
@@ -108,7 +108,7 @@ const app: App = {
 };
 const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
     tell(content,key) { toast(notice(content),{stay:true,key}); }});
-const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
+const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.failed(error);
 /** Nobody handled it. An answer of the server keeps its kind, and without a server the footer says so. */
@@ -223,7 +223,7 @@ function draw() {
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
     // All settings sections are one page.
     const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
-    const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
+    const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
     const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
     const state = session && sessionState(session);

@@ -42,8 +42,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     }
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
-        const open = () => go({project,session:s.id});
-        return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
+        const open = () => go({project,session:s.id}), view = store.view(), here = "session" in view && view.session === s.id;
+        return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); },
+            ...(here ? {openRelations() { document.body.classList.remove("menu"); app.open("graph",{project,session:s.id}); }} : {})});
     }
     function folded(key: string, title: string, rows: HTMLElement[], count = rows.length) {
         if (!rows.length) return [];
@@ -75,15 +76,23 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
             ...rows.flatMap(row => sessionRow(p.id,row)),...folded(p.id,"보관한 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
     }
-    /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is. */
+    /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
+     *  So does a double click. The first one opens the session, whose line below would move the rows before the second. */
     let pressed = false, letGo = 0;
+    /** The longest time between two clicks that systems take for a double click by default. */
+    const twice = 500;
     function press() {
         clearTimeout(letGo);
         pressed = true;
     }
-    function release() {
+    function release(event?: MouseEvent) {
         clearTimeout(letGo);
         if (!pressed) return;
+        if (event?.detail === 1 && (event.target as Element).closest?.(".session")) {
+            mark();
+            letGo = window.setTimeout(release,twice);
+            return;
+        }
         pressed = false;
         draw();
     }
@@ -95,11 +104,21 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         clearTimeout(letGo);
         letGo = window.setTimeout(release);
     });
+    const chosen = (view = store.view()) => "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
+    /** Marks what is open. */
+    function mark() {
+        const view = store.view(), selected = chosen(view);
+        for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
+        // The work of an agent has no row of its own. The one that leads to it is marked instead.
+        if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
+            const row = relations(store.sessions(view.project)).row(view.session);
+            tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
+        }
+    }
     function draw() {
         if (pressed) return;
-        const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([selected,query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         if (state === drawn) return;
         drawn = state;
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
@@ -108,12 +127,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
-        for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
-        // The work of an agent has no row of its own. The one that leads to it is marked instead.
-        if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
-            const row = relations(store.sessions(view.project)).row(view.session);
-            tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
-        }
+        mark();
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
     store.on(draw);

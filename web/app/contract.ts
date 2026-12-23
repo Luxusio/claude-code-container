@@ -104,5 +104,7 @@ export interface PanelEntry {
     place: "center" | "right" | "below" | "settings";
     /** `session`: listed in the session toolbar. `page`: listed in the sidebar. `settings`: a settings section. */
     entry: "session" | "page" | "settings";
+    /** Also a page of its own, about more than one session. No list names it: other panels lead there. */
+    overview?: true;
     load(): Promise<PanelModule>;
 }

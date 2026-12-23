@@ -28,6 +28,8 @@ export interface RowOptions {
     rename(): void;
     /** Shows the list of the work below. */
     openWork(): void;
+    /** Shows what belongs to the session. Only for the one that is open: a line below each would double the list. */
+    openRelations?(): void;
 }
 function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
     element.style.paddingLeft = 24 + 14 * Math.min(depth,8) + more + "px";
@@ -35,7 +37,7 @@ function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
 }
 
 /** A session in the list on the left. Its `data-key` finds it again after the list was drawn anew. */
-export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork}: RowOptions): HTMLElement[] {
+export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork,openRelations}: RowOptions): HTMLElement[] {
     const {label} = sessionState(s), {name,tool} = nameOf(s), words = [name,tool,label].filter(Boolean), queued = s.agent?.queued;
     const line = h("button",{type:"button",class:"session",title:words.join(" · "),ariaLabel:words.join(", "),data:{key:"s:" + s.id,project},
         onclick:open,ondblclick:rename,
@@ -44,10 +46,12 @@ export function sessionRow(s: ShownSession, {depth,work,project,open,rename,open
         stateDot(s),toolMark(s.refs.runtime),h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
         queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined);
     const row = h("div",{class:"session-row"},indented(line,depth),iconButton("edit","세션 이름 바꾸기 (F2)",rename,{data:{key:"e:" + s.id}}));
-    if (!work.running && !work.waiting) return [row];
+    const relations = openRelations ? [indented(h("button",{type:"button",class:"work-line",title:"이 세션과 이어진 세션 보기",ariaLabel:name + ", 세션 관계",
+        data:{key:"r:" + s.id,project},onclick:openRelations},"세션 관계"),depth,14)] : [];
+    if (!work.running && !work.waiting) return [row,...relations];
     const below = h("button",{type:"button",class:"work-line",title:"이 세션이 맡긴 작업 보기",data:{key:"w:" + s.id,project},onclick:openWork},...workWords(work));
     below.ariaLabel = name + ", " + below.textContent;
-    return [row,indented(below,depth,14)];
+    return [row,indented(below,depth,14),...relations];
 }
 /** Stands in for a session that is no longer listed, above the work it left behind. */
 export const orphansRow = (work: Work) => indented(h("div",{class:"work-line gone-parent",

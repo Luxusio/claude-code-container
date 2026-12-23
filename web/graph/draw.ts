@@ -41,7 +41,7 @@ function edge({kind,from,to,silent}: Drawing["edges"][number]) {
     }
     return s("path",{class:"edge " + kind + (silent ? " silent" : ""),d,"data-from":from.id,"data-to":to.id});
 }
-function box(item: Placed) {
+function box(item: Placed, own: boolean) {
     const {session,checkout} = item, state = session && stateOf(session);
     // A tool of an extension is known here only by its internal ID. Its session is named after it.
     const tool = session && runtimes[session.runtime];
@@ -50,7 +50,7 @@ function box(item: Placed) {
     const helpers = session ? helpersText(session.subagents ?? []) : "";
     const detail = session ? state!.label + " · " + (helpers || named)
         : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
-    const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail},
+    const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : "") + (own ? " own" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail + (own ? ", 이 세션" : "")},
         s("rect",{width:node.width,height:node.height,rx:session ? 8 : 3}));
     if (session) group.append(s("circle",{cx:16,cy:18,r:4.5,class:"state " + state!.tone}));
     group.append(text(short(title,session ? 20 : 23),session ? 27 : 12,22),text(short(detail,24),session ? 27 : 12,38,"sub"));
@@ -59,7 +59,7 @@ function box(item: Placed) {
 /** Draws everything once. Later changes of the selection only touch classes. */
 export function drawGraph(graph: Graph, view: GraphView) {
     const drawing = layoutGraph(graph,view);
-    const layer = s("g",{},...drawing.edges.map(edge),...drawing.headers.map(t => text(short(t.text,60),t.x,t.y,"head")),...drawing.nodes.map(box));
+    const layer = s("g",{},...drawing.edges.map(edge),...drawing.headers.map(t => text(short(t.text,60),t.x,t.y,"head")),...drawing.nodes.map(n => box(n,n.id === view.own)));
     const svg = s("svg",{viewBox:`0 0 ${Math.max(1,drawing.width)} ${Math.max(1,drawing.height)}`,role:"group","aria-label":"세션 관계"},layer) as SVGSVGElement;
     return {svg,layer,drawing};
 }

@@ -1,6 +1,6 @@
 import "./panel.css";
 import { helperWords } from "../../src/agent/domain/index.js";
-import type { EdgeKind, Graph } from "../../src/dashboard/domain/index.js";
+import { around, type EdgeKind, type Graph } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
@@ -9,18 +9,23 @@ import { drawGraph, stateOf } from "./draw";
 
 const relations: [EdgeKind, string][] = [["created","생성"],["talks","통신"],["uses","작업 사본"]];
 const everyProject = {value:"",label:"모든 프로젝트"};
+/** The choice that stands for one session and what belongs to it. Beside it are the IDs of projects. */
+const only = (session: string) => "session:" + session;
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let selected = "", zoom = 1, showEnded = false;
-    /** The chosen project, "" for all. The first list decides whether the one the user comes from is there. */
-    let chosen = first.project ?? "", asked = first.project;
+    /** The session this panel lies below, if it does. */
+    let own = first.session;
+    /** That session, a chosen project, or "" for all. The first list decides whether the project the user comes from is there. */
+    let chosen = own ? only(own) : first.project ?? "", asked = first.project;
+    const aboutOwn = () => own !== undefined && chosen === only(own);
     let graph: Graph = {sessions:[],checkouts:[],edges:[]};
     let projects: Map<string,string> | undefined, drawn: ReturnType<typeof drawGraph> | undefined;
     const kinds = new Set<EdgeKind>(["created","talks"]);
     const canvas = h("div",{class:"graph-canvas"}), problem = h("div");
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
     const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => draw()});
-    const project = select([everyProject],{label:"프로젝트",onchange:turnTo});
+    const project = select([everyProject],{label:"보여 줄 범위",onchange:turnTo});
     const ended = toggle("끝난 세션 표시",{onchange(on) { showEnded = on; draw(); }});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const filters = relations.map(([kind,label]) => {
@@ -73,12 +78,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!relationsOf.value()) return;
         const focused = document.activeElement?.closest?.(".node")?.getAttribute("data-id");
         const {scrollLeft,scrollTop} = canvas;
-        drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map()});
+        drawn = drawGraph(graph,{kinds,hideEnded:!showEnded,search:search.value,projects:projects ?? new Map(),...(aboutOwn() ? {own} : {})});
         const {drawing} = drawn, {hidden} = drawing, all = graph.sessions.length;
         const shown = "세션 " + (all - hidden) + "개" + (hidden ? " · 숨김 " + hidden + "개" : "");
         if (count.textContent !== shown) count.textContent = shown;
         size(drawn);
         canvas.replaceChildren(drawing.nodes.length ? drawn.svg : nothing(all > 0));
+        if (aboutOwn() && all === 1 && drawing.nodes.length)
+            canvas.append(h("p",{class:"graph-alone"},"아직 이어진 세션이 없습니다. 이 세션이 다른 세션을 만들거나 메시지를 주고받으면 여기에 나타납니다."));
         choose(find(selected) ? selected : "");
         if (focused) find(focused)?.focus({preventScroll:true});
         canvas.scrollTo(scrollLeft,scrollTop);
@@ -130,7 +137,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "확장 · " + session.runtime],
                     ["프로젝트",projects?.get(session.project)]),
                 session.external ? h("p",{class:"ui-quiet"},text)
-                    : button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),
+                    : session.id !== own && button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),
                 related("만든 세션",pick("created","to")),related("여기서 만든 세션",pick("created","from")),
                 related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]),
                 related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]),
@@ -168,8 +175,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         every:5000,
         async read(wanted,signal) {
             const {projects} = await app.request<{projects: {id: string; name: string}[]}>("projectList",{},signal);
-            const from = projects.some(p => p.id === wanted) ? wanted : "";
-            return {projects,from,graph:await app.request<Graph>("dashboardQuery",{query:"graph",...(from ? {project:from} : {})},signal)};
+            const session = own !== undefined && wanted === only(own) ? own : undefined;
+            const from = session !== undefined || projects.some(p => p.id === wanted) ? wanted : "";
+            // Sessions of different projects can talk to each other, so those of one session are looked for everywhere.
+            const graph = await app.request<Graph>("dashboardQuery",{query:"graph",...(from && session === undefined ? {project:from} : {})},signal);
+            return {projects,from,graph:session === undefined ? graph : around(graph,session)};
         },
         draw(now) {
             if (!now) {
@@ -181,19 +191,32 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 return;
             }
             const names = new Map(now.projects.map(p => [p.id,p.name]));
-            if (!projects || JSON.stringify([...names]) !== JSON.stringify([...projects]) || now.from !== project.value)
-                setOptions(project,[everyProject,...now.projects.map(p => ({value:p.id,label:p.name}))],now.from);
+            const changed = !projects || JSON.stringify([...names]) !== JSON.stringify([...projects]);
             projects = names;
+            if (changed || now.from !== project.value) offer(now.from);
             chosen = now.from;
             graph = now.graph;
             draw();
         }});
+    function offer(value: string) {
+        setOptions(project,[...(own ? [{value:only(own),label:"이 세션"}] : []),everyProject,...[...projects ?? []].map(([value,label]) => ({value,label}))],value);
+    }
     function turnTo(next: string) {
         chosen = next;
         reading.moved();
     }
     return reading.panel({
-        setScope({project:next}) {
+        setScope({project:next,session}) {
+            if (session !== own) {
+                // Whoever looks at more than one session goes on with that.
+                const follows = own === undefined || aboutOwn();
+                own = session;
+                if (follows) asked = next;
+                const turned = follows ? session ? only(session) : next ?? "" : chosen;
+                offer(turned);
+                return turnTo(turned);
+            }
+            if (session) return;
             if (!next || next === asked) return;
             asked = next;
             if (projects && !projects.has(next)) return;

@@ -25,6 +25,19 @@ export type EdgeKind = "created" | "talks" | "uses";
 export interface Edge { kind: EdgeKind; from: string; to: string; silent?: true }
 export interface Graph { sessions: Omit<GraphSession, "parent" | "peers" | "checkouts">[]; checkouts: GraphCheckout[]; edges: Edge[] }
 
+/** What belongs to one session: whoever started it, whatever it started, and whoever it talks to, however many steps away.
+ *  Working in the same folder relates nobody. */
+export function around(graph: Graph, session: string): Graph {
+    const near = new Map<string,string[]>(), found = new Set(graph.sessions.some(s => s.id === session) ? [session] : []);
+    for (const {kind,from,to} of graph.edges) if (kind !== "uses") {
+        near.set(from,[...near.get(from) ?? [],to]);
+        near.set(to,[...near.get(to) ?? [],from]);
+    }
+    for (const id of found) for (const next of near.get(id) ?? []) found.add(next);
+    const edges = graph.edges.filter(e => found.has(e.from)), used = new Set(edges.map(e => e.to));
+    return {sessions:graph.sessions.filter(s => found.has(s.id)),checkouts:graph.checkouts.filter(c => used.has(c.id)),edges};
+}
+
 /** One node per session and per checkout ID. Names and paths never decide what belongs together. */
 export function buildGraph(sessions: GraphSession[], checkouts: GraphCheckout[], exchanges: {from: string; to: string}[] = []): Graph {
     const unique = [...new Map(sessions.map(s => [s.id,s])).values()], ids = new Set(unique.map(s => s.id));

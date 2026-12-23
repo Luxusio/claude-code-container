@@ -194,5 +194,7 @@ it("notices imports that go up and circles", () => {
 });
 
 it("names the pages as the user knows them", () => {
-    expect(panels.filter(p => p.entry === "page").map(p => p.title).sort()).toEqual(["대시보드","세션 관계","알림","자동화"]);
+    expect(panels.filter(p => p.entry === "page").map(p => p.title).sort()).toEqual(["대시보드","알림","자동화"]);
+    // It belongs to a session. The page about all of them is reached from the dashboard.
+    expect(panels.filter(p => p.overview).map(p => [p.title,p.entry])).toEqual([["세션 관계","session"]]);
 });

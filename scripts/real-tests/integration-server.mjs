@@ -257,7 +257,8 @@ async function page({connection,project,close}) {
             const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
             return seen(".panel-body") && !seen(".ui-spinner");
         });
-        for (const id of ["inbox","dashboard","automation","graph"]) { await p.locator(`[data-key="v:${id}"]`).click(); await loaded(); }
+        for (const id of ["inbox","dashboard","automation"]) { await p.locator(`[data-key="v:${id}"]`).click(); await loaded(); }
+        await p.evaluate(() => { location.hash = "#v/graph"; }); await loaded();
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
         await open();

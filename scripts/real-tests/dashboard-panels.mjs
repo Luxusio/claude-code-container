@@ -200,6 +200,23 @@ try {
     await shot("graph-real");
     await by("세션 열기").click();
     assert.deepEqual(await page.evaluate(() => window.opened.at(-1)),["select",{project,session:agent.id}]);
+    // Below a session: only what belongs to it, whatever else runs. The choice leads to all of them.
+    const alone = await start({runtime:"shell"}), drawnNow = () => page.locator(".node.session").evaluateAll(all => all.map(n => n.dataset.id).sort()), pair = [agent.id,child.id].sort();
+    await open("graph",{project,session:child.id});
+    await page.waitForSelector('.node.own[data-id="' + child.id + '"]');
+    assert.deepEqual(await drawnNow(),pair);
+    await page.getByLabel("보여 줄 범위").selectOption({label:"모든 프로젝트"});
+    await page.waitForSelector('.node[data-id="' + alone.id + '"]');
+    assert.equal(await page.locator(".node.own").count(),0);
+    await open("graph",{project,session:alone.id});
+    await page.getByText("아직 이어진 세션이 없습니다.").waitFor();
+    assert.deepEqual(await drawnNow(),[alone.id]);
+    await shot("graph-alone");
+    // The panel stays open while the user goes to another session.
+    await page.evaluate(scope => window.turn(scope),{project,session:agent.id});
+    await page.waitForSelector('.node.own[data-id="' + agent.id + '"]');
+    assert.deepEqual(await drawnNow(),pair);
+    pass("the relations of one session, alone and with others, and of all sessions");
     await page.evaluate(() => {
         const sessions = Array.from({length:200},(_,i) => ({id:"s-" + i,project:"p" + i % 4,title:["로그인 개발","변경 검토","대안 구현"][i % 3],runtime:["claude","codex","shell"][i % 3],state:i % 4 ? "running" : "exited",completed:false,external:false}));
         const edges = sessions.flatMap((s,i) => [...(i >= 40 ? [{kind:"created",from:"s-" + (i % 4 + 4 * ((i >> 2) % Math.max(1,i >> 4))),to:s.id}] : []),...(i % 9 === 0 && i + 4 < 200 ? [{kind:"talks",from:s.id,to:"s-" + (i + 4)}] : []),{kind:"uses",from:s.id,to:"c" + i % 8}]);

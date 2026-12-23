@@ -52,6 +52,7 @@ window.dock = async () => {
     window.theDock = dock;
 };
 let panel;
+window.turn = scope => panel.setScope(scope);
 window.show = async (id, scope = {}) => { panel?.dispose(); const root = document.getElementById("panel"); root.replaceChildren(); panel = (await load[id]()).mount(root,app,scope); panel.setVisible(true); };
 window.panel = () => panel; window.pending = () => handlers.size;
 `;

@@ -119,7 +119,7 @@ const domain = [
         profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
     part("environments/container",wide(...containers,preparing.root)),
     part("sessions/row",h("div",{class:"gallery-wide tree"},...sessions.flatMap((s,i) =>
-        sessionRow(s,{depth:i % 3,work:i ? none : some,project:"p",open:nothing,rename:nothing,openWork:nothing})),orphansRow(some))),
+        sessionRow(s,{depth:i % 3,work:i ? none : some,project:"p",open:nothing,rename:nothing,openWork:nothing,...(i ? {} : {openRelations:nothing})})),orphansRow(some))),
     part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
         h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
             helperCard({id:"h",type:"Explore",state:"running"})))),

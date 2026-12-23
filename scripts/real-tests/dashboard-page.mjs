@@ -35,6 +35,7 @@ await sandbox(async t => {
         if (!await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
         if (name === "settings-file") { await l("#settings").click(); await l('[data-section="settings-file"]').click(); }
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
+        else if (name === "graph") { await l('[data-key="v:dashboard"]').click(); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
         else await l('[data-key="v:' + name + '"]').click();
     };
     const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h3"};

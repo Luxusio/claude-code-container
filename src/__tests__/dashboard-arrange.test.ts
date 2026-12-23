@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RequestError } from "../../web/app/contract.js";
 import { explain } from "../../web/app/errors.js";
 import { connectArrangement } from "../../web/dashboard/arrangement.js";
-import { chosenSizes, sameStructure, adopt, buildGraph, checkLayout, fromDock, frontPanel, groupOf, layoutGraph, movePanel, node, panelsOf, parseCode, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
+import { chosenSizes, sameStructure, adopt, buildGraph, checkLayout, fromDock, frontPanel, groupOf, layoutGraph, movePanel, node, panelsOf, parseCode, around, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
 
 const known = {widgets:[]};
 const valid = (root: LayoutNode) => expect(checkLayout({schemaVersion:1,id:"l",root},known)).toEqual([]);
@@ -105,6 +105,21 @@ it("200 sessions in five projects are laid out without overlap on a few screens"
     expect(running.edges.every(e => e.kind === "created")).toBe(true);
     const loop = buildGraph([{...list[0],id:"a",parent:"b"},{...list[0],id:"b",parent:"a"}],[]);
     expect(layoutGraph(loop,{kinds:new Set(["created"]),hideEnded:false,search:"",projects:new Map()}).nodes).toHaveLength(2);
+});
+
+it("shows of one session who started it, what it started and whom it talks to, but not who only shares its folder", () => {
+    const make = (id: string, more: Partial<GraphSession> = {}): GraphSession => ({id,project:"p",title:id,runtime:"claude",state:"running",completed:false,external:false,peers:[],checkouts:["c"],...more});
+    const graph = buildGraph([make("root"),make("child",{parent:"root"}),make("grandchild",{parent:"child"}),make("friend",{project:"q",peers:["child"],checkouts:["d"]}),
+        make("stranger"),make("ended",{state:"exited",checkouts:["e"]})],[...["c","d","e"].map(id => ({id,project:"p",name:id,path:"/" + id}))]);
+    const ids = (session: string) => around(graph,session).sessions.map(s => s.id);
+    for (const one of ["root","child","grandchild","friend"]) expect(ids(one)).toEqual(["root","child","grandchild","friend"]);
+    expect(ids("stranger")).toEqual(["stranger"]);
+    expect(ids("nobody")).toEqual([]);
+    expect(around(graph,"root").checkouts.map(c => c.id)).toEqual(["c","d"]);
+    // The session itself is there also after its end.
+    const view = {kinds:new Set<EdgeKind>(["created"]),hideEnded:true,search:"",projects:new Map<string,string>()};
+    expect(layoutGraph(around(graph,"ended"),view).nodes).toHaveLength(0);
+    expect(layoutGraph(around(graph,"ended"),{...view,own:"ended"}).nodes.map(n => n.id)).toEqual(["ended"]);
 });
 
 /** The server and the dock are stand-ins. The module between them is the real one. */
