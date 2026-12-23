@@ -18,7 +18,9 @@ await sandbox(async t => {
     const run = (cwd, ...args) => spawnSync(process.execPath,args,{cwd,env,encoding:"utf8"});
 
     // Both ways to install contain the same kit.
-    const npm = realpathSync(execFileSync("/usr/bin/which",["npm"],{encoding:"utf8"}).trim()), packs = t.folder("packs");
+    // A tool manager may put a shell script in place of npm.
+    const beside = join(dirname(process.execPath),"../lib/node_modules/npm/bin/npm-cli.js");
+    const npm = existsSync(beside) ? beside : realpathSync(execFileSync("/usr/bin/which",["npm"],{encoding:"utf8"}).trim()), packs = t.folder("packs");
     const packed = run(source,npm,"pack","--ignore-scripts","--json","--pack-destination",packs);
     assert.equal(packed.status,0,packed.stderr);
     execFileSync("/usr/bin/tar",["-xzf",join(packs,JSON.parse(packed.stdout)[0].filename),"-C",packs]);
