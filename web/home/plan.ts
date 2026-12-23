@@ -1,3 +1,4 @@
+import { withTrust } from "../automation/trust";
 import { RequestError, type PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import { homes as shared } from "./homes";
@@ -39,7 +40,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     function enabling(r: RuleSummary) {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
-                await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
+                await app.change({about:"자동화 ‘" + r.name + "’",done:sure => !sure ? undefined : on ? "켰습니다." : "껐습니다.",run:send => found.during(() => withTrust(app,send,() => send("automationEnable",{rule:r.id,enabled:on}))).then(sure => { if (!sure) void found.refresh(); return sure; })});
             } catch (error) { app.failed(error,{check:found.refresh}); void found.refresh(); }
         }});
         made.querySelector("input")!.ariaLabel = r.name + " 켜기";

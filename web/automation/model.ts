@@ -50,6 +50,28 @@ export function parsed(source: string): Definition | undefined {
 
 export const comparisons: Option[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([value,label]) => ({value,label}));
 
+const valueTypes: Record<string,Schema> = {text:{type:"string"},number:{type:"number"},boolean:{type:"boolean"}};
+/** What a step gives to later ones. An agent that was asked for named values gives exactly these. */
+function outputOf(step: StepDefinition, catalog: Catalog): Schema {
+    const output = catalog.operations.find(o => o.id === step.type)?.output ?? {};
+    if (!output.properties?.fields) return output;
+    const wanted = Array.isArray(step.input.fields) ? step.input.fields.filter(isObject) : [], {fields,...others} = output.properties;
+    const properties = Object.fromEntries(wanted.map(({name,title,type,choices}) => [String(name),
+        {...(valueTypes[String(type)] ?? {type:"string",...(Array.isArray(choices) ? {enum:choices} : {})}),title:String(title)}]));
+    return {...output,properties:{...others,...(wanted.length ? {fields:{...fields,properties,additionalProperties:false}} : {})}};
+}
+/** Hands work to an agent. */
+export const job = "session.delegate";
+/** What the user knows a block by, where the name of the operation says less. */
+export const blockNames: Record<string,string> = {[job]:"AI에게 맡기기",approve:"나에게 물어보기",ask:"나에게 답 받기",code:"TypeScript 코드"};
+/** The words of the user name a job better than its kind does. */
+function firstLine({type,input}: StepDefinition) {
+    if (type !== job || typeof input.prompt !== "string") return "";
+    const line = input.prompt.split("\n")[0].replace(/\{\{[^{}]*\}\}/g,"…").replace(/[\s…:]+$/,"").trim();
+    return line.length > 60 ? line.slice(0,59).trimEnd() + "…" : line;
+}
+export const titleOf = (catalog: Pick<Catalog,"operations">, s: StepDefinition) => s.title || firstLine(s) || blockNames[s.type] || (catalog.operations.find(o => o.id === s.type)?.title ?? s.type);
+export const without = (title: string) => title.replace(/\s*\([^()]*\)$/,"");
 export interface Source { path: string; label: string; schema: Schema }
 /** Values a step may connect to: the event and the steps before it. */
 export function sources(d: Definition, before: number, catalog: Catalog): Source[] {
@@ -64,9 +86,9 @@ export function sources(d: Definition, before: number, catalog: Catalog): Source
     found.push({path:"event.id",label:"이벤트 › ID",schema:{type:"string"}},{path:"event.data",label:"이벤트 › 전체 내용",schema:event ?? {}},{path:"project",label:"프로젝트",schema:{type:"string"}});
     const at = (path: string[]) => path[0] === "steps" ? schemaAt(outputs.get(path[1]) ?? {},path.slice(2)) : schemaAt(event ?? {},path);
     d.steps.slice(0,before).forEach((step,i) => {
-        const output = step.type === "transform" ? inferred(step.input,at) : step.type === "code" ? step.output ?? {} : catalog.operations.find(o => o.id === step.type)?.output ?? {};
+        const output = step.type === "transform" ? inferred(step.input,at) : step.type === "code" ? step.output ?? {} : outputOf(step,catalog);
         outputs.set(step.id,output);
-        leaves(output,"steps." + step.id,`${i + 1}. ${step.title || step.id}`);
+        leaves(output,"steps." + step.id,`${i + 1}. ${titleOf(catalog,step)}`);
     });
     return found;
 }

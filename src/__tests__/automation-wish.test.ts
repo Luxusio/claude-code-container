@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Definition } from "../../web/automation/model.js";
-import { follow, isSimple, setTask, taskOf, whenText } from "../../web/automation/simple.js";
+import { setTask, whenText } from "../../web/automation/simple.js";
 import { blank } from "../../web/automation/work.js";
 import { examples, readWish } from "../../web/automation/wish.js";
 
@@ -49,34 +49,12 @@ it("every example is a rule with one job",() => {
     for (const {wish} of examples(zone)) {
         const d = {...blank(),trigger:wish.trigger!};
         setTask(d,{tool:"codex",text:wish.task,environment:"docker"});
-        expect(isSimple(d)).toBe(true);
-        expect(taskOf(d,"1")).toEqual({tool:"codex",text:wish.task,project:"1",environment:"docker",mapped:false});
+        expect(d.steps).toEqual([{id:"session-delegate",type:"session.delegate",input:{runtime:"codex",environment:"docker",prompt:expect.stringMatching(new RegExp("^" + wish.task.slice(0,8)))}}]);
     }
 });
-it("hands the issue on without showing how, and only as long as an issue starts it",() => {
-    const d = made(issues());
-    expect(d.steps[0].input.prompt).toBe("할 일\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}");
-    expect(taskOf(d,"1").text).toBe("할 일");
-    d.trigger = {type:"manual",settings:{}};
-    follow(d,"1");
-    expect(d.steps[0].input).toEqual({runtime:"claude",environment:"local",prompt:"할 일"});
-});
-it("leaves the choice to the settings of the integrations only for an issue",() => {
-    const d = made(issues(),true);
-    expect(d.steps).toEqual([{id:"issue-start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"Jira"}}]);
-    expect([isSimple(d),taskOf(d,undefined).mapped]).toEqual([true,true]);
-    d.trigger = {type:"manual",settings:{}};
-    follow(d,undefined);
-    expect(d.steps[0]).toMatchObject({type:"session.delegate",input:{runtime:"claude",environment:"local"}});
-});
-it("keeps what the three lines do not show, and leaves everything else to the steps",() => {
-    const d = made({type:"manual",settings:{}});
-    Object.assign(d.steps[0],{id:"mine",input:{...d.steps[0].input,minutes:5,profile:"work"}});
-    setTask(d,{...taskOf(d,"1"),tool:"codex"});
-    expect(d.steps).toEqual([{id:"mine",type:"session.delegate",input:{runtime:"codex",environment:"local",prompt:"할 일",minutes:5,profile:"work"}}]);
-    const test = [{value:"{{issue.key}}",is:"exists" as const}];
-    expect([blank(),{...d,when:test},{...d,steps:[{...d.steps[0],when:test}]},{...d,steps:[...d.steps,{id:"b",type:"transform",input:{}}]},
-        {...d,steps:[{id:"a",type:"session.start",input:{}}]}].map(isSimple)).toEqual([false,false,false,false,false]);
+it("hands the issue on, or leaves everything to the settings of the integrations",() => {
+    expect(made(issues()).steps[0].input.prompt).toBe("할 일\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}");
+    expect(made(issues(),true).steps).toEqual([{id:"issue-start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"Jira"}}]);
 });
 it("says the start in words",() => {
     const say = (type: string, settings = {}) => whenText({...blank(),trigger:{type,settings}},id => "제목 " + id)[0];
@@ -84,4 +62,8 @@ it("says the start in words",() => {
         say("issue.assigned"),say("manual"),say("event",{event:"session.ended"})])
         .toEqual(["매일 09:00","매주 월·목요일 09:00","90분마다","2시간마다","내게 새 이슈가 배정되면","직접 시작할 때","제목 session.ended"]);
     expect(whenText({...blank(),trigger:issues()},String)[1]).toBe("5분마다 확인");
+});
+it("shows how the start of a plugin is set",() => {
+    const triggers = [{id:"slack/message",title:"Slack 채널에 새 글이 올라오면",output:{},settings:[{key:"channel",title:"채널 ID",type:"text"},{key:"without",title:"있으면 시작하지 않을 말",type:"text"}]}];
+    expect(whenText({...blank(),trigger:{type:"slack/message",settings:{channel:"C0123456"}}},id => triggers.find(t => t.id === id)!.title,{triggers})).toEqual(["Slack 채널에 새 글이 올라오면","채널 ID: C0123456"]);
 });

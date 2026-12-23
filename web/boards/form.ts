@@ -1,3 +1,4 @@
+import { withTrust } from "../automation/trust";
 import { addWidget, updateWidget, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
@@ -68,7 +69,10 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
         if (wrong) throw new RequestError("invalid",wrong.message,undefined,{kind:"input"});
         // The user has seen the text that is sent and pressed the button for it.
         if (now.unread.length) now = await send("automationReview",{rule:now.id,hashes:now.unread.map(u => u.hash)});
-        if (now.active === undefined) await send("automationActivate",{rule:now.id,revision:now.revision});
+        if (now.active === undefined) {
+            const {id,revision} = now, sure = await withTrust(app,send,() => send("automationActivate",{rule:id,revision}));
+            if (!sure) throw new RequestError("trust-needed","프로젝트를 허용해야 ‘개발 시작’을 쓸 수 있습니다.",undefined,{kind:"input"});
+        }
         return now.id;
     }
     /** The user works through it, so it takes the middle, and the conversation is one press away. */

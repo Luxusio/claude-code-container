@@ -1,4 +1,4 @@
-// A new automation from one sentence, in the real page of a built server with a temporary HOME: the first question, the three lines,
+// A new automation from one sentence, in the real page of a built server with a temporary HOME: the first question, the blocks,
 // trying it while it is off, and turning it on. The agent is a stand-in that answers at once.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
 const assert = require("node:assert/strict");
@@ -11,7 +11,7 @@ sandbox(async t => {
     const context = await browser.newContext({viewport:{width:1280,height:800}}), page = await t.page(context,server.url);
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"start-" + name + ".png")}) : undefined;
     const main = page.locator(".auto-main"), press = name => main.getByRole("button",{name,exact:true}).click();
-    const line = part => main.locator("[data-part=" + part + "]"), rules = async () => (await server.api("automationList")).rules;
+    const line = part => main.locator({when:"[data-block=when]",what:"[data-block=session-delegate]",after:"[data-block=crew]"}[part]), rules = async () => (await server.api("automationList")).rules;
     const fits = async what => {
         for (const width of [390,1280]) {
             await page.setViewportSize({width,height:800});
@@ -36,8 +36,8 @@ sandbox(async t => {
     await ask.fill("매주 월요일 오후 2시에 Codex로 의존성을 점검해 줘");
     await ask.press("Enter");
     await line("when").getByText("매주 월요일 14:00").waitFor();
-    await line("what").getByText("Codex: 의존성을 점검해 줘").waitFor();
-    await line("after").getByText("알림으로 알려 주기").waitFor();
+    await line("what").getByText("의존성을 점검해 줘").waitFor();
+    await line("after").getByText("Codex · app · 이 컴퓨터에서 실행, 내 권한 전체 · 끝나면 알림").waitFor();
     await main.getByText("“매주 월요일 오후 2시에 Codex로 의존성을 점검해 줘”로 만들었습니다. 확인하고 켜세요.").waitFor();
     const [made] = await t.until(async () => { const all = await rules(); return all.length && all; },"the rule");
     assert.deepEqual([made.enabled,made.active,(await rules()).length],[false,undefined,1]);
@@ -45,13 +45,13 @@ sandbox(async t => {
     assert.equal(await main.getByRole("button",{name:"실행 기록"}).count(),0,"no history before the first run");
     await shot("made"); await fits("made");
 
-    // A line opens in its place, and closing it saves the draft.
-    await line("what").locator(".auto-line").click();
+    // A block opens in its place, and closing it saves the draft.
+    await line("what").locator(".auto-face").click();
     await line("what").getByLabel("할 일").fill("의존성을 점검하고 표로 정리해 줘");
     await shot("what"); await fits("what");
     await line("what").getByRole("button",{name:"확인"}).click();
-    await line("what").getByText("Codex: 의존성을 점검하고 표로 정리해 줘").waitFor();
-    await line("when").locator(".auto-line").click();
+    await line("what").getByText("의존성을 점검하고 표로 정리해 줘").waitFor();
+    await line("when").locator(".auto-face").click();
     await line("when").getByLabel("시각").fill("08:30");
     await shot("when"); await fits("when");
     await line("when").getByRole("button",{name:"확인"}).click();
@@ -62,10 +62,12 @@ sandbox(async t => {
     // Trying it runs once and leaves it off.
     await press("한 번 실행해 보기");
     await page.locator("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
-    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
+    // Asked once, before the run instead of in the middle of it.
+    await page.locator("dialog[open]").getByRole("button",{name:"허용하고 실행"}).click();
+    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor({timeout:15000});
     assert.equal((await rules())[0].enabled,false);
     await shot("tried");
-    await page.getByRole("tab",{name:"간단히"}).click();
+    await page.getByRole("tab",{name:"블록",exact:true}).click();
     await main.getByRole("button",{name:"실행 기록"}).waitFor();
 
     // On, then a change that waits until it is applied.
@@ -74,7 +76,7 @@ sandbox(async t => {
     await main.getByRole("switch",{name:"켜짐"}).waitFor();
     assert.equal(await main.getByRole("button",{name:"켜기",exact:true}).count(),0);
     await shot("on");
-    await line("after").locator(".auto-line").click();
+    await line("after").locator(".auto-face").click();
     await line("after").getByRole("switch").click();
     await line("after").getByRole("button",{name:"확인"}).click();
     await press("변경 적용");
@@ -84,7 +86,7 @@ sandbox(async t => {
     await press("고급");
     await page.getByLabel("단계 추가").waitFor();
     await shot("advanced");
-    await page.getByRole("tab",{name:"간단히"}).click();
+    await page.getByRole("tab",{name:"블록",exact:true}).click();
     await line("when").waitFor();
 
     // A sentence without a start says so instead of guessing.
@@ -96,10 +98,12 @@ sandbox(async t => {
     await press("← 자동화 목록");
     await page.locator(".auto-list").getByRole("button",{name:"새 자동화"}).click();
     await press("빈 자동화로 직접 만들기");
-    await page.getByLabel("단계 추가").waitFor();
+    await main.getByText("직접 시작할 때").waitFor();
+    assert.equal(await main.getByRole("button",{name:"켜기",exact:true}).getAttribute("aria-disabled"),"true","nothing to turn on yet");
+    await press("← 자동화 목록");
+    await page.locator("dialog[open]").getByRole("button",{name:"버리기"}).click();
     // An example takes no typing at all.
     await page.locator(".auto-list").getByRole("button",{name:"새 자동화"}).click();
-    await page.locator("dialog[open]").getByRole("button",{name:"버리기"}).click();
     await main.getByRole("button",{name:"매일 아침 저장소 변경 요약"}).click();
     await line("when").getByText("매일 09:00").waitFor();
     await t.until(async () => (await rules()).length === 3,"three rules");

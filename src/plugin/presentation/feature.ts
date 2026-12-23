@@ -79,6 +79,8 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
         actions:{
             ...viewActions(context,installed),
             pluginList:reading(z.strictObject({}),list),
+            /** What a user or an automation can call in this project. Without a project: only what is on everywhere. */
+            pluginSkills:reading(z.strictObject({project:z.uuid().optional()}),async ({project}) => ({skills:await installed.skillList(project)})),
             pluginConnect:action(z.strictObject({path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),async ({path}) => {
                 const folder = await readFolder(path);
                 return after(lifecycle.offer({source:{type:"folder",path:folder.path},files:folder.files,omitted:folder.omitted}));

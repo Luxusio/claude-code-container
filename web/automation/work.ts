@@ -1,7 +1,7 @@
 import type { Definition, Json, Problem, RuleDetail, StepDefinition } from "./model";
 
-/** `simple`: the three lines of a rule with one job. */
-export type View = "simple" | "edit" | "code" | "preview" | "runs";
+/** `blocks`: one start and what is done after it. The others show the same rule with every detail. */
+export type View = "blocks" | "edit" | "code" | "preview" | "runs";
 /** One rule as the user edits it. What they type goes into the draft and nowhere else. The draft began from `rule`, the version
  *  of the server, and an answer of the server moves only `rule`, `saved` and `problems` on. To give the draft up, open a new Work. */
 export interface Work {
