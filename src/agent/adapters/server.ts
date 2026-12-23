@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
@@ -72,11 +72,13 @@ export interface Surroundings {
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
     naming?: Naming;
+    /** Answers a request of a session to a plugin. False: its project has no plugin of this name. */
+    plugin?(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
 }
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugin,...around}: Surroundings = {}) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -185,13 +187,20 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             res.end(JSON.stringify(data));
         };
         try {
+            const pluginName = caller && /^\/plugin\/([A-Za-z0-9_-]{1,129})$/.exec(req.url ?? "")?.[1];
+            // A tool of a plugin may take a whole document.
+            const bodyLimit = pluginName ? 1024 * 1024 : 65536;
             let body = "";
             req.setEncoding("utf8");
             for await (const chunk of req) {
                 body += chunk;
-                if (body.length > 65536) throw new Error("Request too large");
+                if (body.length > bodyLimit) throw new Error("Request too large");
             }
             const data = JSON.parse(body);
+            if (caller && pluginName) {
+                if (!await plugin?.(pluginName,caller,req,res,data)) res.writeHead(404).end();
+                return;
+            }
             if (caller && req.url === "/mcp") {
                 await agentTools(registry, caller, req, res, data, save);
                 return save();

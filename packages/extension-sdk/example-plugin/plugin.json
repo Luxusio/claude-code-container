@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "notes",
+  "version": "0.1.0",
+  "description": "Keeps short notes that every session of a space can read",
+  "extensions": {
+    "io.github.luxusio.ccc": {"api": "0.1", "title": "메모", "permissions": ["session.read"], "sessionState": "notes_sessions"}
+  }
+}

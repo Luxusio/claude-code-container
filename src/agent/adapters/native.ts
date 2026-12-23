@@ -103,22 +103,24 @@ const codexSettings = [
 /** Text that CCC or the user wrote. `terminal` opens the usual screen with it, `job` ends with the answer. */
 export interface Prompt { text: string; mode: "terminal" | "job" }
 
-/** `folders`: further folders the CLI may use besides the one it starts in. */
-export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = []) {
+/** `folders`: further folders the CLI may use besides the one it starts in. `plugins`: names of the plugin servers it can reach. */
+export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], plugins: readonly string[] = []) {
     // `=` keeps the option of Claude from also taking the arguments that follow.
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
     const job = prompt !== undefined && prompt !== "" && given?.mode !== "terminal";
     const opening = prompt && !job ? [prompt] : [];
     if (provider === "claude") {
-        const server = {type: "http", url: url + "/mcp", headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}};
-        return ["claude", ...more, "--mcp-config", JSON.stringify({mcpServers: {ccc_agent: server}}),
+        const server = (path: string) => ({type: "http", url: url + path, headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}});
+        const mcpServers = {ccc_agent: server("/mcp"), ...Object.fromEntries(plugins.map(name => [name, server("/plugin/" + name)]))};
+        return ["claude", ...more, "--mcp-config", JSON.stringify({mcpServers}),
             "--settings", JSON.stringify(claudeSettings), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
+            ...plugins.flatMap(name => ["-c", `mcp_servers.${name}.url="${url}/plugin/${name}"`, "-c", `mcp_servers.${name}.bearer_token_env_var="CCC_AGENT_KEY"`]),
             ...codexSettings,
             ...(prompt ? [prompt] : [])];
     }
