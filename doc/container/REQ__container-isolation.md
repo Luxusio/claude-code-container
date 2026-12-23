@@ -47,6 +47,10 @@ A project that used a server started inside another project's container no longe
 reaches it. Servers on the computer, and containers that publish a port, are
 still reached on `localhost`.
 
+The container also gets `CCC_LIVE_WEB=1`. It allows the browser of the agent to
+open a DevTools port, which only programs of the container can reach. See
+[live screens](../device-lab/GUIDE__live-screen.md).
+
 ## Verification
 
 `isolated-network.test.ts` covers the network, `docker.test.ts` the choice for

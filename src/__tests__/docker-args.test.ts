@@ -403,6 +403,8 @@ describe("buildDockerRunArgs — structure", () => {
         const args = buildDockerRunArgs(makeOpts({ isolatedNetwork: "ccc-isolated" }));
         expect(args.filter(arg => arg === "--network")).toHaveLength(1);
         expect(args[args.indexOf("--network") + 1]).toBe("ccc-isolated");
+        expect(args).toContain("CCC_LIVE_WEB=1");
+        expect(buildDockerRunArgs(makeOpts())).not.toContain("CCC_LIVE_WEB=1");
     });
 
     it("contains --network host", () => {

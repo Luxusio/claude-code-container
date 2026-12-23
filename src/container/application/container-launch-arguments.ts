@@ -10,6 +10,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
             operations.push({ kind: "bind", source, destination, ...(readonly ? { readonly } : {}) });
         };
         const env = (key: string, value: string) => { operations.push({ kind: "env", key, value }); };
+        if (opts.isolatedNetwork) env("CCC_LIVE_WEB", "1");
         const tmpfs = (destination: string) => {
             operations.push({ kind: "tmpfs", destination, mode: 0o711, noexec: true, nosuid: true, nodev: true });
         };
