@@ -6,7 +6,7 @@
 color-scheme:dark;
 --bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#1e1e20;--bg-filter:#303032;--bg-code:#111113;
 --hover:#ffffff0e;--active:#ffffff17;--chip:#ffffff14;
---border:#323234;--border-faint:#ffffff12;--border-field:#7e7e85;--border-strong:#454548;
+--border:#323234;--border-faint:#ffffff12;--border-field:#9a9aa2;--border-strong:#454548;
 --text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#b0b0b5;
 --focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#88888e;
 --yellow-soft:#e6be6126;
@@ -22,11 +22,11 @@ color-scheme:dark;
 --radius-small:6px;--radius:8px;--radius-card:10px;--radius-dialog:14px;
 --target:28px;--radius-group:12px;
 /* `--edge-field` is the one thin line, for what is typed in, pressed or stands apart. A section, a list and a box inside a box have a ground or only room,
-   with `--edge`. Whoever asks the system for more contrast sees both. */
+   with `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
 --edge:transparent;--edge-field:#ffffff24;
 --bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }
-@media(prefers-contrast:more){:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
+@media(prefers-contrast:more){:root:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
 .theme-dark{background:var(--bg);color:var(--text)}
 :root[data-theme=light]{
 color-scheme:light;

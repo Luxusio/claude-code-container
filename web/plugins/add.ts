@@ -1,6 +1,7 @@
 import type { App } from "../app/contract";
+import type { List } from "./model";
 import { explain } from "../app/errors";
-import { details, field, form, h, input, notice, tabs, type Child, type Field } from "../ui";
+import { choice as choose, details, field, form, h, input, notice, tabs, type Child, type Field } from "../ui";
 
 const packageLimit = 12 * 1024 * 1024, part = 90000;
 interface Source {
@@ -16,9 +17,9 @@ interface Source {
 }
 
 /** Asks for a new plugin. `add` sends a request that answers with the new list, and rejects with its failure. */
-export function addPlugin(app: App, {kit,add,check}: {kit?: string; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
+export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string; shipped?: List["shipped"]; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
     /** `sent` is the place whose request runs or ran last. The user may look at another one before it ends. */
-    let selected = "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
+    let selected = shipped.length ? "shipped" : "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
     const update = () => main({blocked:sources[selected].blocked()});
     const text = (name: string, placeholder: string) => {
         const control = input({code:true,placeholder,oninput:update});
@@ -36,7 +37,13 @@ export function addPlugin(app: App, {kit,add,check}: {kit?: string; add(action: 
         }});
         return add("pluginInstallFile",{upload,name:chosen.name});
     }
+    const ours = choose("CCC가 만든 플러그인",shipped.map(({id,title,description}) => ({value:id,label:title})),{name:"shipped",value:shipped[0]?.id});
+    const about = h("p",{}), ofOurs = () => shipped.find(e => e.id === ours.value), describe = () => { about.textContent = ofOurs()?.description ?? ""; };
+    ours.root.addEventListener("change",describe);
+    describe();
     const sources: Record<string,Source> = {
+        ...(shipped.length ? {shipped:{label:"CCC 제공",text:"CCC와 함께 설치된 플러그인입니다. CCC를 업데이트하면 함께 바뀝니다.",fields:[],more:h("div",{},shipped.length > 1 ? ours.root : h("h3",{},shipped[0].title),about),blocked:() => "",
+            submit:() => add("pluginConnect",{path:ofOurs()!.path})}} : {}),
         folder:{label:"폴더",text:"이 컴퓨터에 있는 플러그인 폴더를 연결합니다. 그 안의 파일을 저장하면 새 내용을 불러옵니다.",
             fields:[field("폴더의 전체 경로",path)],
             more:kit && details("직접 만들려면",[h("p",{},"아래 폴더의 README.md를 보세요. 예제와 검사 도구가 함께 있습니다."),h("code",{class:"plugin-path"},kit)]),

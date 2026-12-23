@@ -164,7 +164,10 @@ sandbox(async t => {
     await second.locator("footer .line[hidden]").waitFor({state:"attached"});
     assert.deepEqual([await second.evaluate(() => window.firstTheme),await theme(second)],["dark","dark"],"kept, and set before the first paint although the system is light");
     await second.locator("#settings").click();
+    await second.evaluate(() => { window.faded = []; document.addEventListener("transitionrun",e => { if (e.propertyName === "color") window.faded.push(e.target.textContent); }); });
     await choice.selectOption("light");
+    await second.waitForTimeout(100);
+    assert.deepEqual(await second.evaluate(() => window.faded),[],"no text fades while its ground has the other color already");
     await second.emulateMedia({colorScheme:"dark"});
     assert.equal(await theme(second),"light","the choice wins over the system");
     await t.until(async () => await theme(page) === "light","the other tab follows again");

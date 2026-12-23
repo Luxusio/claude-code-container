@@ -183,6 +183,7 @@ await sandbox(async t => {
                 await route.continue();
             });
             await add.click();
+            await tab("폴더").click();
             await dialog.locator("[name=path]").fill(late);
             await dialog.getByRole("button",{name:"추가",exact:true}).click();
             await staysOpen(page);

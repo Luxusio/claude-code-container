@@ -1,4 +1,3 @@
-import { parse } from "yaml";
 import type { SourceFile } from "./package.js";
 import { pluginFile, type Plugin } from "./plugin.js";
 
@@ -30,12 +29,11 @@ export interface SkillEntry {
 }
 const words = (value: unknown, most: number) => typeof value === "string" ? value.replace(/\s+/g," ").trim().slice(0,most) : "";
 /** Reads the head of a SKILL.md as Claude Code does: every field may be missing. */
-export function describeSkill(plugin: string, skill: string, text: string): SkillEntry {
+export function describeSkill(plugin: string, skill: string, text: string, yaml: (text: string) => unknown): SkillEntry {
     const [,head,body] = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(text) ?? [undefined,"",text];
     let fields: Record<string,unknown> = {}, isRead = true;
     try {
-        // An alias could make a small file huge.
-        const value: unknown = parse(head,{maxAliasCount:0,logLevel:"error"});
+        const value = yaml(head);
         if (typeof value === "object" && value !== null && !Array.isArray(value)) fields = value as Record<string,unknown>;
         else isRead = value === null || value === undefined;
     } catch { isRead = false; }

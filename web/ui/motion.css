@@ -34,3 +34,5 @@ body.menu>aside{animation:ui-drawer .3s var(--ease-out)}
 @keyframes ui-grow{from{scale:.92}}
 @keyframes ui-slide{from{opacity:0;translate:24px 0}}
 @keyframes ui-drawer{from{translate:-100% 0}}
+/* While the page gets the colors of the other theme, see web/app/theme.ts. */
+:root[data-recolor] *,:root[data-recolor] :before,:root[data-recolor] :after{transition:none!important}
