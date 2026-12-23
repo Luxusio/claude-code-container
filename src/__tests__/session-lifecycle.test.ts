@@ -76,6 +76,20 @@ local("the next server ends what the one before had closed", async () => {
     expect(await gone(pid,20000)).toBe(true);
 });
 
+local("repeats nothing that a running server saw end, unless the computer was restarted since", async () => {
+    const {sessions,restore,list,restored} = server();
+    await restore();
+    const s = await sessions.start(shell());
+    await endOwner();
+    const seen = Date.now();
+    restored.lost(project,[s.id],seen);
+    await server().restore();
+    expect((await list()).map(o => o.state)).toEqual(["lost"]);
+
+    expect(restored.settled(seen + 1000,seen - 1000).has(s.id)).toBe(true);
+    expect(restored.settled(seen + 1000,seen + 500).has(s.id)).toBe(false);
+});
+
 local("opens the terminals again after a restart, once, in their folder and with their name", async () => {
     const first = server();
     await first.restore();

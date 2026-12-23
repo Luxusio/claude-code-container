@@ -22,7 +22,7 @@ The terminal owner keeps this in memory only. The page learns of it with its nex
 
 - When a server starts and the terminal owner is gone, `restoring.ts` opens again what ran then: a shell in its folder, Claude and Codex with their conversation. Name, pin and parent stay.
 - Each session is tried once, and that is noted before (`restored.json`). A failure leaves it as "연결 유실", where the user can continue it.
-- An owner that dies while the server runs restores nothing. That is a fault, and repeating it by itself could repeat its cause.
+- An owner that dies while the server runs restores nothing. That is a fault, and repeating it by itself could repeat its cause. The server notes what it saw as lost (`seen` in `restored.json`), so the next server leaves it alone too, unless the computer was restarted since.
 - Not restored: what the user closed or completed, work that an agent or an automation started, sessions in containers, Antigravity, and what an earlier version of CCC left behind.
 - No prompt is sent. The output of before is not kept.
 - Setting: "다시 시작한 뒤 열려 있던 세션 복원", `sessions.restore`, on if missing.
