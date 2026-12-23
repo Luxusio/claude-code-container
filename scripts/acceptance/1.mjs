@@ -244,7 +244,7 @@ await sandbox(async t => {
     },committed);
     await clause("Back from the history, the diff below the working changes is not that of the commit",async () => {
         await tab("변경");
-        await group("스테이징 안 됨 2").waitFor();
+        await group("스테이징 안 됨 3").waitFor(); // the rest of cart.js, README.md, notes.txt
         await t.delay(500);
         await picture("back-from-history");
         if (!await panel.locator(".git-diff").isVisible()) return "it is closed";

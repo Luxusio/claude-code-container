@@ -50,7 +50,7 @@
 .git-path{flex:1;min-width:0;display:flex}.git-path>*{overflow:hidden;text-overflow:ellipsis}.git-path .folder{flex:0 1000 auto;color:var(--muted)}.git-path .file{flex:0 1 auto}
 /* What is not staged and what is, each below its own line. */
 .git-work .git-group{color:var(--text);border-bottom:1px solid var(--border)}.git-work .git-row:not(.git-group){padding-left:20px}
-.git-work :is(.git-stage,.git-unstage){--tone:var(--green);flex:none;min-height:0;height:22px;padding:0 8px;font-size:var(--size-small);border-color:color-mix(in srgb,var(--tone) 55%,transparent);color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--bg))}
+.git-work :is(.git-stage,.git-unstage){--tone:var(--green);flex:none;min-height:0;height:22px;padding:0 8px;font-size:var(--size-small);border-color:color-mix(in srgb,var(--tone) 80%,transparent);color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--bg))}
 .git-work .git-unstage{--tone:var(--red)}
 .git-work :is(.git-stage,.git-unstage):not([aria-disabled=true]):hover{background:color-mix(in srgb,var(--tone) 20%,var(--bg))}
 .git-work :is(.git-stage,.git-unstage)[aria-disabled=true]{color:var(--muted);border-color:var(--border)}
