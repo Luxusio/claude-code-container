@@ -1,4 +1,4 @@
-import { fileURLToPath } from "node:url";
+import { claudeLink } from "../../agent/adapters/claude-link.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
@@ -52,9 +52,6 @@ function resumeArguments(provider: Provider, id: string, fork: boolean) {
     if (!runtimeFacts[provider].reportsConversation) return ["--continue"];
     return [provider === "claude" ? "--resume" : "resume",id];
 }
-
-/** The extension of Claude Code that takes messages of CCC. */
-const claudeLink = () => fileURLToPath(new URL("../../../scripts/claude-link",import.meta.url));
 
 /** In place of a container ID: `ccc` itself chooses the account and with it the container. */
 const routed = "routed";

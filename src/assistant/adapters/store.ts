@@ -23,7 +23,7 @@ const state = z.object({
     fresh:z.boolean().optional(),
 });
 export type AssistantState = z.infer<typeof state>;
-export const assistantState = (turns: number) => jsonStore<AssistantState>({file:folder + "/state.json",version:1,schema:state,initial:() => ({turns,works:[]})});
+export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:1,schema:state,initial:() => ({turns,works:[]})});
 
 /** The conversation, one line for each entry. A later line with the same ID replaces the earlier one, so an answer costs one line and
  *  a crash can cut off no more than the last one. */

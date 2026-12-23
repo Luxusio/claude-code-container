@@ -176,6 +176,7 @@ it("gives a plugin only the documented variables", async () => {
 const writers: Record<string,string[]> = {
     "assistant/adapters/engine.ts":["assistant/folder/"],
     "assistant/adapters/store.ts":["assistant/conversation.jsonl"],
+    "agent/adapters/claude-link.ts":["claude-link/"],
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],
