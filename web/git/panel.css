@@ -10,7 +10,10 @@
 /* Where the user works has frames, as it is chosen. What can be done there has none, so nothing blocked looks like a box. */
 .git-bar{display:flex;align-items:center;gap:4px 14px;padding:4px 9px 5px}
 .git-place{flex:0 1 auto;min-width:0;display:flex;gap:7px}.git-place>select{flex:0 1 auto}.git-place>.git-branch{flex:0 1 auto;min-width:80px}
-.git-acts{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap}.git-acts>.ui-button{padding:4px 8px}.git-acts>.ui-quiet:not(:empty){margin:0 8px}
+.git-acts{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap}.git-acts>.ui-button{padding:4px 8px}
+/* The sign stands above the word, so that all of them fit side by side beside a session. */
+.git-acts>.git-tool{flex-direction:column;gap:2px;padding:4px 7px 3px;min-width:44px;height:auto;font-size:var(--size-small);line-height:1.2}.git-tool .glyph{width:17px;height:17px}
+.git-acts>.git-ways{align-self:stretch;height:auto;width:var(--target);min-width:0;padding:0;margin-left:-6px}.git-ways .glyph{width:12px;height:12px}.git-acts>.ui-quiet:not(:empty){margin:0 8px}
 .git-branch{max-width:240px}.git-branch>span{overflow:hidden;text-overflow:ellipsis}
 .git-op{padding:7px 9px;background:var(--yellow-soft);border-bottom:1px solid var(--yellow-line)}.git-op b{color:var(--yellow)}.git-op>span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .git-notice{flex:none;padding:7px 9px;border-bottom:1px solid var(--border);max-height:35%;overflow:auto}.git-notice .git-output{margin-top:6px}
@@ -43,6 +46,7 @@
 .git-row :is(.subject,.name){flex:1;overflow:hidden;text-overflow:ellipsis}.git-row .sub{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:var(--size-small)}
 .git-row .more{flex:none;visibility:hidden}.git-row:is(:hover,.current,:focus-within) .more{visibility:visible}
 @media(hover:none){.git-row .more{visibility:visible}}
+.git-refs .git-row>.glyph{color:var(--muted)}.git-refs .git-row .sub{flex-shrink:100}.git-refs .git-row.now{font-weight:600}.git-refs .git-row.now>.glyph{color:var(--lane-1)}.git-refs .git-switch{min-height:0;height:22px;padding:0 8px;font-size:var(--size-small)}
 .git-group{color:var(--muted);font-size:var(--size-small)}.git-group .name{font-weight:600}
 .git-row .glyph{flex:none;width:14px;height:14px}
 /* The signs of files: what is new, gone, renamed or changed. */
@@ -50,21 +54,30 @@
 .git-path{flex:1;min-width:0;display:flex}.git-path>*{overflow:hidden;text-overflow:ellipsis}.git-path .folder{flex:0 1000 auto;color:var(--muted)}.git-path .file{flex:0 1 auto}
 /* What is not staged and what is, each below its own line. */
 .git-work .git-group{color:var(--text);border-bottom:1px solid var(--border)}.git-work .git-row:not(.git-group){padding-left:20px}
-.git-work :is(.git-stage,.git-unstage){--tone:var(--green);flex:none;min-height:0;height:22px;padding:0 8px;font-size:var(--size-small);border-color:color-mix(in srgb,var(--tone) 80%,transparent);color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--bg))}
-.git-work .git-unstage{--tone:var(--red)}
-.git-work :is(.git-stage,.git-unstage):not([aria-disabled=true]):hover{background:color-mix(in srgb,var(--tone) 20%,var(--bg))}
+.git-work :is(.git-stage,.git-unstage){flex:none;min-height:0;height:22px;padding:0 8px;font-size:var(--size-small);border-color:var(--green);color:var(--green);background:var(--green-soft)}
+.git-work .git-unstage{border-color:var(--red);color:var(--red);background:var(--red-soft)}
+.git-work .git-stage:not([aria-disabled=true]):hover{color:var(--green);background:var(--green-chosen)}.git-work .git-unstage:not([aria-disabled=true]):hover{color:var(--red);background:var(--red-chosen)}
 .git-work :is(.git-stage,.git-unstage)[aria-disabled=true]{color:var(--muted);border-color:var(--border)}
 /* Over the end of the path, so the names keep their room while the pointer is elsewhere. */
 @media(hover:hover){.git-work .more{position:absolute;right:8px}}
 
-.git-graph .git-row{padding-left:0}.git-graph .lanes{flex:none;overflow:hidden;height:100%;display:block}.git-graph .lanes svg{display:block;max-width:none}
+.git-history{container:graph/inline-size}
+.git-graph .git-row{padding-left:4px}.git-graph .labels{order:1;flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px}.git-graph .labels:empty{display:none}.git-graph .lanes~*{order:2}
+.git-graph .work{fill:none;stroke:var(--muted);stroke-width:1.700;stroke-dasharray:3 3}.git-graph .box{fill:var(--bg);stroke-width:1.700;stroke-dasharray:3 2}.git-graph .link{display:none}
+.git-graph text{fill:var(--bg);font:600 10px var(--font)}.git-graph .git-row.kept .subject{color:var(--muted)}
+.git-graph .lanes{flex:none;overflow:hidden;height:100%;display:block}.git-graph .lanes svg{display:block;max-width:none}
 .git-graph .author{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}.git-graph :is(.when,code){flex:none;color:var(--muted);font-size:var(--size-small)}.git-graph code{font-family:var(--mono)}
-.git-graph .ref{flex:0 1 auto;min-width:26px;max-width:130px;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--border-strong);border-radius:var(--radius-small);padding:0 5px;font-size:var(--size-small);line-height:17px;color:var(--lane-1)}
-.git-graph .ref.now{border-color:currentColor;background:var(--info);font-weight:600}.git-graph .ref.remote{color:var(--lane-2)}.git-graph .ref.tag{color:var(--lane-3)}.git-graph .ref.stash{color:var(--lane-4)}
+.git-graph .ref{flex:0 1 auto;min-width:26px;max-width:150px;display:inline-flex;align-items:center;gap:4px;overflow:hidden;border:1px solid var(--border-strong);border-radius:var(--radius-small);padding:0 5px;font-size:var(--size-small);line-height:18px;color:var(--lane-1);background:var(--bg)}
+.git-graph .ref>span{overflow:hidden;text-overflow:ellipsis}.git-graph .ref .glyph{flex:none;width:12px;height:12px}.git-graph .ref.rest{flex:none;color:var(--muted);font-family:inherit;cursor:pointer}
+.git-panel2 .drop{outline:2px solid var(--focus);outline-offset:-1px;background:var(--selected)}
+.git-graph .ref.now{border-color:currentColor;background:var(--info);font-weight:600}.git-graph .ref.remote:not(.head){color:var(--lane-2)}.git-graph .ref.tag{color:var(--lane-3)}.git-graph .ref.stash{color:var(--lane-4)}
+/* As in a drawing of the history: whose commit it is, then the line, then what it says. A thin line leads from the name to its commit. */
+@container graph (min-width:560px){.git-graph .labels,.git-graph .labels:empty{order:0;display:flex;flex:0 0 150px;justify-content:flex-end}.git-graph .lanes{order:1;margin-left:-7px}.git-graph .link{display:block;stroke-width:1}}
 /* The names of branches give way first. */
-.git-graph .subject{min-width:80px}.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
+.git-graph .subject{min-width:80px}.git-graph .changes .git-sign{align-items:center;gap:2px;font-size:var(--size-small)}.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
 
 .git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}/* As high as the message, so the list above keeps the rest. */
+.git-commit-run{display:flex;gap:4px}.git-commit-run .main{flex:1;min-width:0}
 .git-commit textarea{field-sizing:content;min-height:var(--target);max-height:130px}
 .git-detail{flex:none;padding:8px;max-height:45%;overflow:auto;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
 .git-detail :is(p,pre){white-space:pre-wrap;overflow-wrap:anywhere}.git-detail pre{font:inherit}.git-detail code{font:var(--size-small) var(--mono);color:var(--muted);overflow-wrap:anywhere}
@@ -98,8 +111,9 @@
 .git-shape{font:var(--size-small)/1.6 var(--mono);background:var(--bg-code);padding:8px;border-radius:var(--radius);overflow:auto}
 .git-confirm{padding:6px 10px;border:1px solid var(--yellow-line);border-radius:var(--radius);background:var(--yellow-soft)}
 
-/* Three columns, but the middle one has only room for what a commit is about. */
-@container git (max-width:1050px){.git-graph :is(.author,.when,code){display:none}}
+/* What a commit is about needs its room first. */
+@container graph (max-width:760px){.git-graph :is(.author,code){display:none}}
+@container graph (max-width:620px){.git-graph .when{display:none}}
 @container git (max-width:760px){
 .git-panel2 .git-tabs{display:flex}.git-main,.git-main.nofile{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.git-main>section{border-right:0}
 .git-main>.git-diff{grid-column:auto}
@@ -115,7 +129,6 @@
 .git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile) .git-detail{display:none}
 .git-main.chosen[data-tab=graph]{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 .git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,3fr) minmax(0,4fr)}
-.git-graph :is(.author,.when,code){display:none}
 /* The search gets a line of its own before its words are cut, and the buttons of a commit do not end at its edge. */
 .git-history>.git-head>input{flex-basis:130px}.git-detail{max-height:60%}
 .git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}

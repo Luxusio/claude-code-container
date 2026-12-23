@@ -109,7 +109,11 @@ export class Changes {
     private drawFile(i: number, row: Row, depth: number) {
         const line = h("div",{title:codeWord(row.code) + ": " + pathText(row),
             attrs:{role:"option","aria-selected":String(this.picked.has(row.id) || this.git.compare.showsRow(row.id))},
-            onclick:event => this.press(event,i,row)},
+            onclick:event => this.press(event,i,row),
+            oncontextmenu:event => {
+                event.preventDefault();
+                this.menu(row,line);
+            }},
         codeSign(row.code),pathLine(this.folders ? split(row.path).name : row.path),row.submodule && h("span",{class:"sub"},"서브모듈"),
         row.layer !== "conflict" && this.mover(partOf(row),[row]));
         if (this.folders) line.style.paddingLeft = this.indent(depth);
@@ -125,6 +129,17 @@ export class Changes {
         move.classList.add("more",part === "staged" ? "git-unstage" : "git-stage");
         move.tabIndex = -1;
         return move;
+    }
+    /** The menu of one of the picked files is about all of them. */
+    private menu(row: Row, at: HTMLElement) {
+        const rows = this.picked.has(row.id) ? this.chosen : [row], many = rows.length > 1 ? `파일 ${rows.length}개 ` : "";
+        if (this.git.folder.locked()) return;
+        this.git.menu(at,[
+            ...(row.layer === "conflict" ? [] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(rows)},
+                {label:many + "stash에 넣기…",run:() => this.git.stashes.create(rows)}]),
+            {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},
+            {label:"경로 복사",run:() => navigator.clipboard.writeText(rows.map(r => r.path).join("\n")).catch(() => this.git.message.say(row.path))},
+        ]);
     }
     private toggle(item: Exclude<Item,{row: Row}>) {
         const key = "folder" in item ? item.part + ":" + item.path : item.part;

@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, blocked, branchName, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, blocked, branchName, contained, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
 import { aliases } from "./reading.js";
-import { commitOf, digest, fileState, identify, isAncestor, operation, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, text, write } from "./run.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -135,6 +135,51 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     return plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
         ...(open > 0 ? {confirm:{field:"published",message:`이미 원격에 있는 커밋 ${open}개의 이력이 바뀝니다. 다음 push에서 원격 이력을 다시 써야 합니다.`}} : {}),
         warnings:[...sessionWarning(sessions),...(Number(merges) ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
+}
+/** Applies one commit once more, or its opposite. */
+export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry-pick" | "revert">): Promise<Plan> {
+    const back = kind === "revert", [sha,parent,second,sessions] = await Promise.all([commitOf(repo,commit),commitOf(repo,commit + "^"),commitOf(repo,commit + "^2"),around.sessions()]);
+    const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"}, facts = {branch:now.branch,head:now.head,targetSha:sha};
+    const run = async () => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart));
+    if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
+    if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
+    if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
+    const changes = (await compare(repo,parent,sha)).files, touched = new Set(changes.flatMap(f => f.from ? [f.path,f.from] : [f.path]));
+    const overlap = [...new Set(now.all.flatMap(row => touched.has(row.path) || row.from && touched.has(row.from) ? [row.path] : []))];
+    const known = unfinished(now) ?? (back && !await isAncestor(repo,sha,now.head) ? blocked("elsewhere","현재 브랜치에 없는 커밋입니다.")
+        : now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
+        : overlap.length ? blocked("overlap","커밋하지 않은 변경과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap))
+        : await contained(repo,{kind,other:sha},now.head) ? blocked("up-to-date","이 커밋의 내용은 이미 현재 브랜치에 있습니다.") : undefined);
+    const [base,theirs] = back ? [sha,parent] : [parent,sha];
+    const outlook = known ? undefined : await merged(repo,["--merge-base=" + base,now.head,theirs],async (tree,conflicts,env) => ({conflicts,writes:await files(repo,now.head,tree,env)}));
+    // Without a forecast every file of the commit may be written.
+    const writes = known ? [] : outlook?.writes ?? await files(repo,base,theirs);
+    for (const {path} of writes) touched.add(path);
+    const quiet = known ? [] : (await hidden(repo)).filter(path => touched.has(path));
+    const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await protect(repo,writes));
+    const {commits:list,total} = await commits(repo,["--no-walk=unsorted",sha]);
+    return plan(ids,{...facts,commits:list,commitCount:total,files:changes,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
+}
+/** Moves the branch back by one commit. Neither the index nor a file changes, so what was committed is staged again. */
+export async function uncommit({repo,now}: Context, {commit}: Of<"uncommit">): Promise<Plan> {
+    const [parent,second,shared] = await Promise.all([commitOf(repo,commit + "^"),commitOf(repo,commit + "^2"),published(repo,commit)]);
+    const own = now.head === commit, list = own ? (await commits(repo,["--no-walk=unsorted",commit])).commits : [];
+    return plan({head:now.head,branch:now.branch},{branch:now.branch,targetSha:parent,commits:list,commitCount:list.length},async () => {
+        // The expected commit is part of the move, so a branch that went on meanwhile stays.
+        await must(repo,["update-ref","--deref","-m","ccc: commit taken back","HEAD",parent!,commit],"branch-failed","커밋을 취소하지 못했습니다.");
+        return {state:"done",head:parent};
+    },{...(unfinished(now) ?? (!own ? blocked("moved","마지막 커밋이 아니어서 취소할 수 없습니다.") : second ? blocked("merge-commit","병합 커밋은 여기서 취소할 수 없습니다.")
+        : !parent ? blocked("root-commit","첫 커밋은 취소할 수 없습니다.") : {})),
+    ...(own && shared ? {confirm:{field:"published",message:"이 커밋은 이미 원격에 있습니다. 취소하면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
+}
+export async function createTag({repo}: Context, request: Of<"tag-create">): Promise<Plan> {
+    const name = await branchName(repo,request.name,"태그"), ref = "refs/tags/" + name;
+    const [from,taken] = await Promise.all([commitOf(repo,request.from),maybe(repo,["rev-parse","--verify","--quiet",ref])]);
+    return plan({from:from ?? "gone",name:taken ?? "free"},{target:name,targetSha:from},async () => {
+        // The empty value stands for a name that must not exist yet.
+        await must(repo,["update-ref",ref,from!,""],"tag-failed","태그를 만들지 못했습니다.");
+        return {state:"done",head:from};
+    },!from ? blocked("missing","태그를 붙일 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 태그가 있습니다.") : {});
 }
 const unnamed = ({unlisted}: Snapshot) => unlisted ? [`이름을 표시할 수 없는 변경 ${unlisted}개는 목록에 없습니다.`] : [];
 const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";

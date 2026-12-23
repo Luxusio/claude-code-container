@@ -35,7 +35,7 @@ export class Operation {
     private show(title: string, text: string, actions: Node[] = []) { this.root.replaceChildren(h("b",{},title),h("span",{},text),...actions); }
     private step(kind: "continue" | "skip" | "abort", action: string) {
         const {index,head,operation} = this.git.folder.status!;
-        this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
+        return this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
     }
     private async trust() {
         const {app,folder} = this.git, wanted = folder.status?.untrusted;

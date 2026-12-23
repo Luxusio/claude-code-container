@@ -85,7 +85,7 @@ sandbox(async t => {
     // Git works in this folder for somebody else: nothing can be pressed that the server would refuse.
     writeFileSync(hook,"#!/bin/sh\nwhile [ -e " + join(t.home,"wait") + " ]; do sleep .1; done\n"); writeFileSync(join(t.home,"wait"),""); put("notes.md","slow\n"); await row("notes.md").waitFor();
     const [{id:project}] = (await server.api("projectList")).projects, slow = {kind:"commit",message:"느린 훅"}, {ids} = await server.api("gitPreview",{project,request:slow}), work = server.api("gitRun",{project,request:slow,seen:ids,requestId:crypto.randomUUID()});
-    await panel.locator(".git-op",{hasText:"Git 실행 중"}).waitFor(); for (const b of [button("모두 스테이징").first(),button("Stash…"),panel.locator(".git-commit button"),row("notes.md").locator("button.more")]) assert(await b.isDisabled(),"nothing to press while Git runs"); await shot("side-running");
+    await panel.locator(".git-op",{hasText:"Git 실행 중"}).waitFor(); for (const b of [button("모두 스테이징").first(),button("Stash…"),panel.locator(".git-commit .main"),button("확인 후 커밋…"),row("notes.md").locator("button.more")]) assert(await b.isDisabled(),"nothing to press while Git runs"); await shot("side-running");
     rmSync(join(t.home,"wait")); await work; await t.until(() => row("notes.md").locator("button.more").isEnabled(),"free again",70000); await row("notes.md").hover(); await row("notes.md").getByRole("button",{name:"스테이징",exact:true}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); git("commit","-qm","메모"); await panel.locator(".git-commit textarea").fill(""); writeFileSync(hook,"#!/bin/sh\nexit 0\n");
     console.log("PASS diffs that are named and current, a lost answer, and a folder in which Git runs");
 

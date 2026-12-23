@@ -29,6 +29,9 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("switch"),branch:ref,loose:flag}),
     z.strictObject({kind:z.literal("merge"),source:point,mode:z.enum(["ff","no-ff","ff-only"])}),
     z.strictObject({kind:z.literal("rebase"),onto:point,published:flag}),
+    z.strictObject({kind:z.enum(["cherry-pick","revert"]),commit:sha}),
+    z.strictObject({kind:z.literal("uncommit"),commit:sha,published:flag}),
+    z.strictObject({kind:z.literal("tag-create"),name:branch,from:sha}),
     z.strictObject({kind:z.enum(["continue","skip","abort"]),hidden:flag}),
     z.strictObject({kind:z.literal("resolve"),file:row,choice:z.enum(["ours","theirs","file","content","delete"]),content:z.string().max(100000).optional(),markers:flag}),
     z.strictObject({kind:z.literal("worktree-add"),from:sha,branch:branch.optional(),detach:flag}),
@@ -37,7 +40,8 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("worktree-connect"),worktree:row}),
     z.strictObject({kind:z.literal("stash"),message:typed(z.string().max(500).refine(m => !/[\0\n\r]/.test(m)),"메모는 한 줄로 500자까지 쓸 수 있습니다."),
         untracked:z.boolean(),files:files.optional()}),
-    z.strictObject({kind:z.enum(["stash-apply","stash-drop"]),stash:sha}),
+    z.strictObject({kind:z.literal("stash-apply"),stash:sha,drop:flag}),
+    z.strictObject({kind:z.literal("stash-drop"),stash:sha}),
 ]);
 const whitespace = flag;
 export const schemas = {

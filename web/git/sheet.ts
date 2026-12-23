@@ -11,6 +11,8 @@ export interface SheetOptions {
     title: string;
     action: string;
     danger?: boolean;
+    /** Runs at once if there is nothing that the user has to read first. */
+    quick?: boolean;
     /** Undefined: something is still missing, so there is nothing to look at yet. */
     request(): Request | undefined;
     /** Extra fields. `change` reads the preview again. */
@@ -29,6 +31,8 @@ export interface SheetHost {
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
     /** Present lines of a changed file. */
     diff(file: FileChange): Promise<string[]>;
+    /** The user has read this and wants it. */
+    agreed?(preview: Preview): void;
     /** After every attempt, whatever its result. */
     after(): Promise<void>;
     /** Nobody sees the dialog any more. */
@@ -37,6 +41,29 @@ export interface SheetHost {
 const linesShown = 400, filesShown = 20;
 const lineClass = (line: string) => line[0] === "+" ? "plus" : line[0] === "-" ? "minus" : "";
 
+/** Nothing is refused, asked, lost or in conflict, there is no warning, and everything is as the panel showed it. */
+const plain = ({blocked,confirm,warnings,facts:{lost,conflicts,ignored}}: Preview) =>
+    !blocked && !confirm && !warnings.length && !lost?.length && !conflicts?.length && !ignored?.length;
+
+/** Looks at a request like the dialog does and runs exactly that, if there is nothing to read first. `known`: the user has agreed to
+ *  these hooks before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
+export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<{shown?: Seen} | undefined> {
+    const {shown} = options, request = options.request();
+    if (!request) return {shown};
+    // The dialog looks again and tells why it could not be read.
+    const preview = await host.preview(request).catch(() => undefined);
+    if (!preview || !plain(preview) || !known(preview) || (shown && newsOf(shown,preview))) return {shown};
+    try {
+        const outcome = await host.run(request,preview.ids);
+        options.done?.(outcome);
+        await host.after();
+    } catch (error) {
+        await host.after();
+        if (error instanceof RequestError && error.code === "changed") return {shown:{ids:preview.ids,files:preview.facts.files}};
+        if (!maybeDone(error) || !await options.lost?.().catch(() => false)) host.failed(error);
+    }
+    return undefined;
+}
 /** One confirmation: show what will happen, run exactly that, and show again if anything moved. Returns the way to close it. */
 export function openSheet(host: SheetHost, options: SheetOptions) {
     const body = h("div",{class:"git-sheet-body"}), message = h("div",{class:"git-message"});
@@ -131,6 +158,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     async function run() {
         const request = options.request();
         if (!request || !preview || busy || reason()) return;
+        host.agreed?.(preview);
         const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
         let missed = false;
         busy = true;

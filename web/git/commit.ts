@@ -1,5 +1,5 @@
 import type { CommitDetail } from "../../src/git/domain/model";
-import { button, checkbox, h, setButton, textarea } from "../ui";
+import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -21,9 +21,17 @@ export class CommitBox {
     }});
     private readonly amendLabel = checkbox("마지막 커밋 고치기",{onchange:() => void this.fillAmend()});
     private readonly amend = this.amendLabel.querySelector("input")!;
-    private readonly commitButton = button("커밋…",() => this.commit(),{kind:"main"});
-    readonly root = h("div",{class:"git-commit"},this.amendLabel,this.message,this.commitButton);
-    constructor(private readonly git: Git) {}
+    private readonly commitButton = button("커밋",() => this.commit(),{kind:"main"});
+    /** For who wants to read once more what goes in, and which programs start with it. */
+    private readonly lookButton = iconButton("search","확인 후 커밋…",() => this.commit(true));
+    readonly root = h("div",{class:"git-commit"},this.amendLabel,this.message,h("div",{class:"git-commit-run"},this.commitButton,this.lookButton));
+    constructor(private readonly git: Git) {
+        this.message.addEventListener("keydown",event => {
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+            event.preventDefault();
+            this.commitButton.click();
+        });
+    }
 
     get written() { return [...this.drafts.values()].some(text => text.trim()); }
     /** The message belongs to the folder that is shown. */
@@ -48,13 +56,14 @@ export class CommitBox {
         this.amendLabel.hidden = !status?.head || !!status.operation;
         const missing = blocked ? "" : this.missing();
         setButton(this.commitButton,{label:missing || this.action(),blocked:blocked || missing});
+        setButton(this.lookButton,{blocked:blocked || missing});
     }
-    /** What the button does now, so the user knows it before the dialog opens. */
+    /** What the button does now. */
     private action() {
         const {status} = this.git.folder, staged = status?.changes.filter(r => r.layer === "staged").length;
-        if (this.amend.checked) return "마지막 커밋 고치기…";
-        if (status?.operation?.kind === "merge") return "병합 커밋…";
-        return staged && !status.truncated ? `파일 ${staged}개 커밋…` : "커밋…";
+        if (this.amend.checked) return "마지막 커밋 고치기";
+        if (status?.operation?.kind === "merge") return "병합 커밋";
+        return staged && !status.truncated ? `파일 ${staged}개 커밋` : "커밋";
     }
     /** What a commit still needs. */
     private missing() {
@@ -76,11 +85,13 @@ export class CommitBox {
         },{choice});
     }
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
-    private commit() {
+    private commit(look = false) {
         const status = this.git.folder.status!, place = this.place, message = this.message.value, amend = this.amend.checked;
         const staged = status.changes.filter(r => r.layer === "staged");
         this.unanswered = undefined;
-        this.git.ask({
+        return this.git.ask({
+            // Not every file could be listed, so the user has not seen them all.
+            quick:!look && !status.truncated,
             title:amend ? "마지막 커밋 고치기" : "커밋",
             action:"커밋",
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
@@ -91,6 +102,23 @@ export class CommitBox {
                 return this.recall();
             },
         });
+    }
+    /** Undoes the last commit. Its message comes back into the box, unless the user has begun with another one. */
+    async takeBack(commit: string) {
+        let words = "";
+        const known = await this.git.attempt("last message",async current => {
+            const last = await this.detail(commit);
+            if (current()) words = messageOf(last);
+        });
+        if (!known) return;
+        await this.git.ask({title:"마지막 커밋 취소",action:"커밋 취소",quick:true,request:() => ({kind:"uncommit",commit}),
+            says:() => ({text:"커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다."}),done:() => {
+                if (this.message.value.trim()) return;
+                this.drafts.set(this.place,words);
+                this.message.value = words;
+                this.git.choices.change("draft");
+                this.draw();
+            }});
     }
     private forget(place: string, message: string) {
         if ((this.drafts.get(place) ?? message) === message) {

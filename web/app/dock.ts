@@ -68,6 +68,21 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             }
             return {element,init() {}};
         },
+        /** One group over the whole area, for as long as the user looks at it. The arrangement stays as it was. */
+        createRightHeaderActionComponent:({api}) => {
+            const toggle = h("button",{type:"button",class:"icon dock-expand",onclick:() => { if (api.isMaximized()) api.exitMaximized(); else api.maximize(); }});
+            const draw = () => {
+                const large = api.isMaximized();
+                toggle.replaceChildren(icon(large ? "shrink" : "expand"));
+                toggle.title = toggle.ariaLabel = large ? "원래 크기로" : "크게 보기";
+                toggle.hidden = !large && dock.groups.length < 2;
+            };
+            const stops: {dispose(): void}[] = [];
+            return {element:toggle,init() {
+                stops.push(dock.onDidMaximizedGroupChange(draw),dock.onDidAddGroup(draw),dock.onDidRemoveGroup(draw));
+                draw();
+            },dispose() { for (const stop of stops) stop.dispose(); }};
+        },
         createComponent:({id}) => {
             const element = h("div",{class:"dock-place"});
             places.set(id,element);
@@ -132,7 +147,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         return sibling ? {panel:sibling,side:"center"} : {side:"right"};
     }
     // Activating attaches the panel again, which would take the focus from a terminal inside.
-    function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) rearrange(() => panel.api.setActive()); }
+    function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) {
+        // Another group covers it.
+        if (dock.hasMaximizedGroup() && !panel.api.isMaximized()) dock.exitMaximizedGroup();
+        if (dock.activePanel !== panel) rearrange(() => panel.api.setActive());
+    }
     function open(id: string, at?: Scope, inactive = false) {
         if (!known.has(id)) return;
         if (at) own.set(id,at); else own.delete(id);
@@ -166,6 +185,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     /** Looks for what the user moved, resized, opened or closed on the wide screen. */
     function noticed() {
+        if (dock.hasMaximizedGroup()) return;
         const now = screen(), before = seen;
         if (!now || shape(now) === shown) return;
         look(now);
@@ -173,7 +193,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (!before || !sameStructure(now,before)) keepShares();
         edited(before ? chosenSizes(now,before,desktop) : now);
     }
-    function look(now = screen()) { seen = now; shown = shape(now); }
+    function look(now = dock.hasMaximizedGroup() ? seen : screen()) { seen = now; shown = shape(now); }
     reset();
     const arrangement = connectArrangement(app,{
         titles,
@@ -236,6 +256,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     const observer = new ResizeObserver(resize);
     observer.observe(root);
     document.addEventListener("visibilitychange",sync);
+    // The others have their size again. That is not a change of the user, but the window may be another one by now.
+    dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(() => look()); });
     dock.onDidActivePanelChange(settle);
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;

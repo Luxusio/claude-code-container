@@ -229,6 +229,12 @@ async function changeEverything() {
     await go({kind:"commit",message:"rest"});
     at(join(box.root,"sub module"))("-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null","checkout","-q","--","m");
     ran();
+    const rest = box.git("rev-parse","HEAD");
+    await go({kind:"revert",commit:rest});
+    await go({kind:"cherry-pick",commit:rest});
+    await go({kind:"uncommit",commit:box.git("rev-parse","HEAD")});
+    await go({kind:"commit",message:"rest again"});
+    await go({kind:"tag-create",name:"odd-$(x)",from:rest});
     await go({kind:"fetch",remote:"origin"});
     await go({kind:"push",remote:"origin",target:"main"});
     await go({kind:"branch-create",name:"topic/-x",from:main});

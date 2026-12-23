@@ -394,7 +394,7 @@ await sandbox(async t => {
             assert.deepEqual([sent,count()],[1,1]);
             // What the user would press next finds nothing left to commit, and no message for it.
             assert.deepEqual([await sheet.count(),await panel.locator(".git-commit textarea").inputValue()],[0,""]);
-            assert(await panel.locator(".git-commit button").isDisabled(),"nothing is staged any more");
+            assert(await panel.locator(".git-commit .main").isDisabled(),"nothing is staged any more");
             await shot("12-commit-after");
             await history("AB-1 결과");
         });

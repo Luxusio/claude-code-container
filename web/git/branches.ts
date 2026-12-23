@@ -1,10 +1,11 @@
-import type { Branch, Stash, Tag, Worktree } from "../../src/git/domain/model";
-import { h, iconButton, input, type MenuItem } from "../ui";
+import type { Branch, GraphRow, Stash, Tag, Worktree } from "../../src/git/domain/model";
+import { button, h, icon, iconButton, input, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
 import { short, when } from "./words";
 
-type Reference = {branch: Branch; remote: boolean} | {tag: Tag} | {tree: Worktree} | {stash: Stash};
+export type Reference = {branch: Branch; remote: boolean} | {tag: Tag} | {tree: Worktree} | {stash: Stash};
+const iconOf = (item: Reference) => "tag" in item ? "tag" : "stash" in item ? "stash" : "tree" in item ? "folder" : item.remote ? "cloud" : "git";
 type Item = {group: string; key: string; count: number} | Reference;
 
 function track(text = "") {
@@ -27,13 +28,35 @@ function words(item: Reference): [name: string, about: string, all: string] {
 /** Branches, tags, stashes and working copies of the repository, with what can be done with each. */
 export class Branches {
     private items: Item[] = [];
+    /** On the way to the history. */
+    private leaving = 0;
     private readonly closed = new Set(["remote","tag"]);
     private readonly filter = input({type:"search",label:"브랜치 찾기",placeholder:"브랜치 찾기",oninput:() => this.draw()});
     private readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"브랜치와 작업 사본"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     readonly root = h("section",{class:"git-refs",ariaLabel:"브랜치"},h("div",{class:"git-head git-line"},this.filter),this.body);
     constructor(private readonly git: Git) {}
-    find() { this.filter.focus(); }
+    focus() { this.filter.focus(); }
+    /** The one that a label in the graph stands for. */
+    find(kind: GraphRow["refs"][number]["kind"], name: string): Reference | undefined {
+        const {refs} = this.git.folder;
+        if (kind === "tag") {
+            const tag = refs?.tags.find(t => t.name === name);
+            return tag && {tag};
+        }
+        if (kind === "stash") {
+            const stash = refs?.stashes.find(s => s.name === name);
+            return stash && {stash};
+        }
+        const remote = kind === "remote", branch = refs?.[remote ? "remotes" : "branches"].find(b => b.name === name);
+        return branch && {branch,remote};
+    }
+    /** What a double click does: work on this branch. */
+    open(item: Reference) {
+        if (!("branch" in item) || item.branch.current) return;
+        const {branchActions} = this.git;
+        void (item.remote ? branchActions.follow(item.branch) : branchActions.switchTo(item.branch));
+    }
     reset() {
         this.list.home();
         this.draw();
@@ -61,7 +84,7 @@ export class Branches {
             return h("div",{class:"git-group",attrs:{role:"option","aria-selected":"false","aria-expanded":String(open)},onclick:() => {
                 this.list.at = i;
                 this.toggle(item.key);
-            }},h("span",{class:"name"},`${open ? "▾" : "▸"} ${item.group} ${item.count}`));
+            }},icon(open ? "open" : "closed"),h("span",{class:"name"},`${item.group} ${item.count}`));
         }
         const [name,about,all] = words(item), more = iconButton("more","메뉴",event => {
             event.stopPropagation();
@@ -69,15 +92,31 @@ export class Branches {
         });
         more.classList.add("more");
         more.tabIndex = -1;
-        return h("div",{title:all,attrs:{role:"option","aria-selected":"false"},onclick:() => {
+        const branch = "branch" in item && item, change = branch && !branch.branch.current && button("전환",event => {
+            event.stopPropagation();
+            this.open(item);
+        },{blocked:this.git.folder.blocked});
+        if (change) {
+            change.classList.add("more","git-switch");
+            change.tabIndex = -1;
+        }
+        const line = h("div",{title:all + (change ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
+            class:branch && branch.branch.current ? "now" : "",attrs:{role:"option","aria-selected":"false"},onclick:event => {
+            clearTimeout(this.leaving);
+            // The list was drawn anew after the first of the two clicks.
+            if (event.detail > 1) return this.open(item);
             this.list.at = i;
             this.list.reset();
             if ("tree" in item) return this.menu(item,this.list.row(i) ?? more);
-            void this.git.history.locate("branch" in item ? item.branch.sha : "tag" in item ? item.tag.sha : item.stash.sha);
+            const go = () => void this.git.history.locate("branch" in item ? item.branch.sha : "tag" in item ? item.tag.sha : item.stash.sha);
+            // Behind tabs the history takes the place of this list, so a second click has to be waited for.
+            if (branch && this.git.narrow) this.leaving = window.setTimeout(go,250); else go();
         },oncontextmenu:event => {
             event.preventDefault();
             this.menu(item,more);
-        }},h("span",{class:"name"},name),about && h("span",{class:"sub"},about),more);
+        }},icon(iconOf(item)),h("span",{class:"name"},name),about && h("span",{class:"sub"},about),change,more);
+        if (branch) this.git.drag.join(line,() => item);
+        return line;
     }
     private toggle(key: string) {
         if (!this.closed.delete(key)) this.closed.add(key);
@@ -92,7 +131,7 @@ export class Branches {
         else return;
         event.preventDefault();
     }
-    private menu(item: Reference, at: HTMLElement) {
+    menu(item: Reference, at: HTMLElement) {
         if (!this.git.folder.status) return;
         this.git.menu(at,"branch" in item ? this.ofBranch(item.branch,item.remote) : "tag" in item ? this.ofTag(item.tag)
             : "stash" in item ? this.git.stashes.items(item.stash) : this.ofTree(item.tree));
@@ -100,7 +139,7 @@ export class Branches {
     private ofBranch(b: Branch, remote: boolean): MenuItem[] {
         const {branchActions:act,history} = this.git, items: MenuItem[] = [];
         if (remote) items.push({label:"로컬 브랜치로 만들어 전환",
-            run:() => act.create(b.sha,{name:b.name.split("/").slice(1).join("/"),track:b.ref,change:true})});
+            run:() => act.follow(b)});
         else if (!b.current) items.push({label:"이 브랜치로 전환",run:() => act.switchTo(b)});
         if (!b.current) items.push(...act.integrate(b.ref,b.name));
         items.push({label:"여기서 새 브랜치",run:() => act.create(b.sha)});
@@ -126,5 +165,8 @@ export class Branches {
             {label:w.missing ? "등록 정리" : "제거",danger:true,run:() => act.removeWorktree(w)});
         return items;
     }
-    dispose() { this.list.dispose(); }
+    dispose() {
+        clearTimeout(this.leaving);
+        this.list.dispose();
+    }
 }

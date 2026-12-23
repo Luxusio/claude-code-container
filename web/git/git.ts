@@ -8,6 +8,7 @@ import type { Choice, Choices } from "./choices";
 import type { CommitBox } from "./commit";
 import type { Compare } from "./compare";
 import type { Detail } from "./detail";
+import type { Drag } from "./drag";
 import type { ExtensionActions } from "./extension-actions";
 import type { Folder, Step } from "./folder";
 import type { History } from "./history";
@@ -30,15 +31,19 @@ export interface Git {
     readonly commit: CommitBox;
     readonly compare: Compare;
     readonly detail: Detail;
+    readonly drag: Drag;
     readonly extensions: ExtensionActions;
     readonly history: History;
     readonly stashes: Stashes;
     /** Holds the parts. Its classes and data say which of them are in view. */
     readonly main: HTMLElement;
+    /** The panel shows one part at a time, behind tabs. */
+    readonly narrow: boolean;
     showTab(tab: Tab): void;
     menu(at: HTMLElement, items: MenuItem[]): void;
-    /** Shows what a request will do and runs it after the user agreed. */
-    ask(options: SheetOptions): void;
+    /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.
+     *  Answers when it ran, or when the user is asked. */
+    ask(options: SheetOptions): Promise<void>;
     /** Runs at once. True if it went well. */
     run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
     /** The same for several requests that belong together. They all run in the folder that is shown now, one after the other,

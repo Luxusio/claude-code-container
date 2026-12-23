@@ -202,12 +202,12 @@ const steps = {
         await serve(root);
         const project = (await api("projectList",{})).projects.find(p => p.checkouts[0].path === root).id;
         const client = randomUUID(), session = await api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
-        await open({project,session:session.id}); const press = async (button,name = button) => { await text(button).click(); await sheet().getByRole("button",{name,exact:true}).click(); await sheet().waitFor({state:"detached"}); };
+        await open({project,session:session.id});
         await until(() => text("Push").isEnabled(),"remote known"); await text("Push").click(); await sheet().getByText("없음 (새 브랜치)").waitFor(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"});
         assert.equal(gitIn(bare)("rev-parse","main"),git("rev-parse","HEAD")); await page.locator(".git-bar").getByText("↑0 ↓0").waitFor();
         gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".git-bar").getByText("↑1 ↓0").waitFor();
         await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await sheet().locator("select").selectOption("rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
-        await page.locator(".git-bar").getByText("↑1 ↓0").waitFor(); await press("Push"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
+        await page.locator(".git-bar").getByText("↑1 ↓0").waitFor(); await text("Push").click(); await page.getByText("커밋 1개를 origin/main에 보냈습니다.").waitFor(); assert.equal(await sheet().count(),0,"nothing to ask"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
         git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".git-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
         await sheet().getByText(/이력을 다시 씁니다/).click(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"}); assert.equal(gitIn(bare)("log","-1","--format=%s","main"),"고친 커밋");
         console.log("  pushed, pulled with rebase, rewrote the remote only after an extra confirmation");
@@ -291,12 +291,12 @@ const steps = {
         await press("Enter"); await delay(300); assert(await sheet().isVisible(),"without a name nothing runs"); assert.match(await sheet().getByRole("button",{name:"만들기"}).getAttribute("aria-description"),/빈 칸/);
         await page.keyboard.type("keys"); await until(() => sheet().getByRole("button",{name:"만들기"}).isEnabled(),"looked at"); await press("Enter"); await sheet().waitFor({state:"detached"}); assert.equal(git("rev-parse","keys"),git("rev-parse","HEAD^"));
         // One thing that cannot be done says why, and is not left out of the way of the keys.
-        await page.getByLabel("커밋 상세 닫기").focus(); await press("Enter"); assert.match(await focused(),/git-graph/); const commit = page.locator(".git-commit button"); assert.equal(await commit.getAttribute("aria-description"),"커밋 메시지를 입력하세요."); await commit.focus(); assert(await commit.evaluate(e => e === document.activeElement)); await press("Enter"); assert.equal(await sheet().count(),0);
+        await page.getByLabel("커밋 상세 닫기").focus(); await press("Enter"); assert.match(await focused(),/git-graph/); const commit = text("확인 후 커밋…"); assert.equal(await commit.getAttribute("aria-description"),"커밋 메시지를 입력하세요."); await commit.focus(); assert(await commit.evaluate(e => e === document.activeElement)); await press("Enter"); assert.equal(await sheet().count(),0);
         await page.locator(".git-commit textarea").fill("키로 커밋"); await commit.focus(); await press("Enter"); await sheet().waitFor(); await press("Escape"); await sheet().waitFor({state:"detached"}); assert(await commit.evaluate(e => e === document.activeElement),"back at the button"); assert.equal(git("log","-1","--format=%s"),"셋째");
         // Closing a commit while the history is read again does not select it once more.
         await graph.locator(".git-row",{hasText:"둘째"}).click(); await page.locator(".git-detail").waitFor();
         await page.route("**/api",async route => { if (route.request().postDataJSON().action === "gitGraph") await delay(1500); await route.continue(); });
-        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator(".ref.tag",{hasText:"neu"}).waitFor(); await page.unroute("**/api");
+        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator('.ref.rest[title~="neu"]').waitFor(); await page.unroute("**/api");
         assert.match(await graph.locator("[aria-selected=true]").textContent(),/작업 중인 변경/);
         await end("SIGTERM");
     },

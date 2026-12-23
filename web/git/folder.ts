@@ -13,7 +13,7 @@ type Question = "gitStatus" | "gitRepositories" | "gitReferences" | "gitGraph" |
 export interface Step { request: Request; seen: Record<string,string> }
 interface Write extends Pick<Change<Outcome>,"done" | "why"> {
     /** One step went well. */
-    went?(): void;
+    went?(outcome: Outcome): void;
 }
 interface Host {
     /** Something that the buttons depend on is different. */
@@ -47,6 +47,7 @@ export class Folder {
     private reads = new AbortController();
     private timer = 0;
     private writing = 0;
+    private held = 0;
     /** The next state comes from a change made here, so nobody has to be told that something else changed a file. */
     private own = false;
     /** Numbers of the last look and of the newest one that was answered. */
@@ -56,7 +57,7 @@ export class Folder {
 
     /** Aborted as soon as the panel is hidden or shows another folder. */
     get signal() { return this.reads.signal; }
-    get busy() { return this.writing > 0; }
+    get busy() { return this.writing + this.held > 0; }
     /** Git still works in this folder, or may not run here yet. The server refuses every change then. */
     locked(status = this.status) { return !!status && (!!status.running || !!status.untrusted); }
     /** Why nothing can be changed now. Empty if something can. */
@@ -99,7 +100,7 @@ export class Folder {
                 let outcome: Outcome = {state:"done"};
                 for (const step of steps) {
                     outcome = await this.step(step,send,at);
-                    went?.();
+                    went?.(outcome);
                 }
                 return outcome;
             },why);
@@ -115,6 +116,17 @@ export class Folder {
         this.host.draw();
         try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
         finally { this.fetches.delete(requestId); }
+    }
+
+    /** Nothing else can be changed while a change is being prepared. */
+    async hold<T>(work: () => Promise<T>) {
+        this.held++;
+        this.host.draw();
+        try { return await work(); }
+        finally {
+            this.held--;
+            this.host.draw();
+        }
     }
 
     show(visible: boolean) {
@@ -196,6 +208,13 @@ export class Folder {
         if (listed) Object.assign(listed,{problem:undefined,branch:next.branch,detached:next.detached,head:next.head,changes:this.changes,
             truncated:next.truncated,operation:next.operation?.kind});
         return this.host.status(before,this.own);
+    }
+    /** Changed files by what happened to them, each file once. */
+    get kinds() {
+        const signs = new Map<string,"edited" | "added" | "removed">();
+        for (const {path,code} of this.status?.changes ?? []) signs.set(path,code === "D" ? "removed" : code === "A" || code === "?" ? "added" : signs.get(path) ?? "edited");
+        const all = [...signs.values()], count = (sign: string) => all.filter(s => s === sign).length;
+        return {edited:count("edited"),added:count("added"),removed:count("removed")};
     }
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }

@@ -3,6 +3,7 @@ import { button, h, input, loading, setButton, tabs } from "../ui";
 import type { Choice } from "./choices";
 import type { Git } from "./git";
 import { GraphView } from "./graph";
+import { drawLabels } from "./labels";
 import { Points } from "./points";
 import { Recovery } from "./recovery";
 import { short } from "./words";
@@ -44,6 +45,8 @@ export class History {
             absent:() => git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
             menu:(row,at) => this.commitMenu(row,at),
+            labels:(refs,most) => drawLabels(git,refs,most),
+            changes:() => git.folder.kinds,
         });
         this.points = new Points(git);
         this.recovery = new Recovery(git);
@@ -149,11 +152,16 @@ export class History {
         const {folder,branchActions,extensions,message} = this.git;
         if (!folder.status) return;
         // The menu of one of two compared commits is about both, in the order they were selected.
+        const stash = row.refs.find(r => r.kind === "stash"), kept = stash && folder.refs?.stashes.find(s => s.sha === row.sha);
+        if (kept) return this.git.menu(at,this.git.stashes.items(kept));
         const {chosen} = this.graph, commits = chosen.includes(row.sha) ? chosen : [row.sha];
         this.git.menu(at,[
             {label:"여기서 새 브랜치",run:() => branchActions.create(row.sha)},
             {label:"새 작업 사본에서 열기",run:() => branchActions.addWorktree(row.sha)},
-            ...(row.sha === folder.status.head ? [] : branchActions.integrate(row.sha,short(row.sha))),
+            {label:"여기에 태그",run:() => branchActions.tag(row.sha)},
+            ...(row.sha === folder.status.head ? [{label:"이 커밋 취소 (내용은 스테이징에 남음)",run:() => this.git.commit.takeBack(row.sha)}]
+                : [...branchActions.integrate(row.sha,short(row.sha)),{label:"이 커밋만 가져오기 (cherry-pick)",run:() => branchActions.pick("cherry-pick",row.sha)}]),
+            {label:"이 커밋 되돌리기 (revert)",run:() => branchActions.pick("revert",row.sha)},
             {label:"커밋 ID 복사",run:() => navigator.clipboard.writeText(row.sha).catch(() => message.say(row.sha))},
             ...extensions.items("commit",commits),
         ]);

@@ -1,7 +1,7 @@
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Queue } from "../application/queue.js";
 import type { Outcome, Request } from "../domain/model.js";
-import { createBranch, deleteBranch, landed, merge, proceed, rebase, renameBranch, switchBranch } from "./branches.js";
+import { createBranch, createTag, deleteBranch, landed, merge, pick, proceed, rebase, renameBranch, switchBranch, uncommit } from "./branches.js";
 import { commit, committed, lines, resolve, stage, stash, stashApply, unstage } from "./changes.js";
 import { stashList } from "./history.js";
 import { withRepositoryLock } from "./lock.js";
@@ -24,6 +24,9 @@ export async function planFor(context: Context, request: Request): Promise<Plan>
         case "switch": return switchBranch(context,request);
         case "merge": return merge(context,request);
         case "rebase": return rebase(context,request);
+        case "cherry-pick": case "revert": return pick(context,request);
+        case "uncommit": return uncommit(context,request);
+        case "tag-create": return createTag(context,request);
         case "continue": case "skip": case "abort": return proceed(context,request);
         case "resolve": return resolve(context,request);
         case "worktree-add": return addWorktree(context,request);
