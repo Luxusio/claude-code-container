@@ -3,6 +3,7 @@ import type { StepDefinition } from "../../src/automation/domain/rule.js";
 import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
+import { isPluginList, pick } from "./names";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
 import { group, offered, written } from "./values";
@@ -90,14 +91,14 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         return made;
     }
     /** One value: written by hand, or connected to a value of the same type. */
-    function valueField(name: string, schema: Schema, value: Json | undefined, from: Source[], store: (value: Json | undefined) => void, required = false) {
+    function valueField(name: string, schema: Schema, value: Json | undefined, from: Source[], store: (value: Json | undefined) => void, required = false, given: JsonObject = {}) {
         // Typing does not draw again, so the latest text is kept here.
         const set = (next: Json | undefined) => { value = next; store(next); };
         const type = (next: Json | undefined) => { set(next); changed(); };
         const label = (schema.title ?? name) + (required ? " *" : ""), kind = Array.isArray(schema.type) ? schema.type[0] : schema.type;
         const hint = schema.description, whole = typeof value === "string" ? wholeReference(value) : undefined;
         const named = schema["x-ccc-choices"], known = schema.enum ? schema.enum.map(v => ({value:String(v),label:words[name]?.[String(v)] ?? String(v)}))
-            : named ? optionsOf(ports.choices[named]) : undefined;
+            : named && !isPluginList(named) ? optionsOf(ports.choices[named]) : undefined;
         let wide = false, content: HTMLElement;
         if (whole) {
             const source = from.find(s => s.path === whole);
@@ -109,6 +110,16 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         } else if (schema.properties) {
             wide = true;
             content = group(label,[object(schema,isObject(value) ? value : {},from,set)],hint);
+        } else if (isPluginList(named) && catalog.names) {
+            const now = written(value), names = catalog.names;
+            const choose = button(now ? names.of(named,given,now) : "고르기",async () => {
+                const chosen = await pick(schema.title ?? name,named,given,names);
+                // Other fields may offer something else now.
+                if (chosen !== undefined && !ended) { set(chosen); redraw(); }
+            });
+            choose.setAttribute("aria-label",label + ": " + choose.textContent);
+            choose.classList.add("auto-pick");
+            content = group(label,[choose],hint);
         } else if (known && (schema.enum || known.length || named === "accounts")) {
             // Nobody types the ID of an account.
             const options = [{value:"",label:required ? "선택" : "기본값"},...known], now = written(value);
@@ -144,7 +155,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         return h("div",{class:"auto-fields"},...Object.entries(schema.properties ?? {}).map(([key,child]) => valueField(key,child,value[key],from,next => {
             if (next === undefined) delete value[key]; else value[key] = next;
             set(value);
-        },schema.required?.includes(key))));
+        },schema.required?.includes(key),value)));
     }
     /** Free names, for steps without a fixed input. */
     function free(value: JsonObject, from: Source[]) {
@@ -208,7 +219,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 {hint:known?.note}).root,
             ...(current === "schedule" ? schedule(settings,changed,redraw) : []),
             ...own.map(s => valueField(s.key,{title:s.title,type:s.type === "number" || s.type === "boolean" ? s.type : "string",
-                ...(s.choices ? {enum:s.choices} : {})},settings[s.key],[],v => { if (v === undefined) delete settings[s.key]; else settings[s.key] = v; })));
+                ...(s.description ? {description:s.description} : {}),...(s.choices ? {enum:s.choices} : {}),...(isPluginList(s.choicesFrom) ? {"x-ccc-choices":s.choicesFrom} : {})},
+                settings[s.key],[],v => { if (v === undefined) delete settings[s.key]; else settings[s.key] = v; },false,settings)));
     }
 
     function code(step: StepDefinition, from: Source[]) {

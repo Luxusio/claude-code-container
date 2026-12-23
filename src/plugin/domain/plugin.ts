@@ -6,7 +6,7 @@ import { isViewDomain } from "./view-domains.js";
 
 export const pluginFile = "plugin.json", serversFile = "mcp.json";
 /** The version of the CCC part of a plugin that this CCC offers. */
-export const pluginApi = "0.1";
+export const pluginApi = "0.2";
 /** Where a plugin keeps what only CCC reads. Other clients ignore it. */
 export const vendor = "io.github.luxusio.ccc";
 /** Codex reads no later version, see DESIGN__next-stage.md. */

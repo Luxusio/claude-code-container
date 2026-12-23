@@ -4,6 +4,7 @@ import { h, icon, type MenuItem } from "../ui";
 import { addIcons } from "../ui/atoms/icon";
 import { sentence, wording, type Group, type Wording } from "./blocks";
 import { blockNames, job, without, type Catalog, type OperationInfo, type Source, type StepDefinition } from "./model";
+import { isPluginList } from "./names";
 import type { Skill } from "./skills";
 import { written } from "./values";
 
@@ -68,8 +69,9 @@ export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: L
     if (type === "issue.start") return "이슈에 맞는 프로젝트 (연동 설정)";
     const {properties = {}} = catalog.operations.find(o => o.id === type)?.input ?? {};
     const plain = (v: Json) => typeof v === "string" ? words.told(v) : typeof v === "object" ? "" : String(v);
-    return Object.entries(properties).flatMap(([key,{title,type:kind}]) => {
-        const value = input[key], text = value === undefined || kind === "boolean" ? "" : short(plain(value));
+    return Object.entries(properties).flatMap(([key,{title,type:kind,"x-ccc-choices":from}]) => {
+        const value = input[key], named = catalog.names && isPluginList(from) && typeof value === "string" && value && !value.includes("{{");
+        const text = value === undefined || kind === "boolean" ? "" : short(named ? catalog.names!.of(from!,input,value) : plain(value));
         return text && text !== "〔" + without(title ?? key) + "〕" ? [without(title ?? key) + ": " + text] : [];
     }).slice(0,3).join(" · ");
 }

@@ -14,6 +14,6 @@ const permissions: Record<Permission,string> = {
 export const permissionText = (name: Permission) => permissions[name] ?? name;
 const kinds: Record<Provided,string> = {
     steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동", repositoryProviders:"원격 저장소 연동",
-    sessionListeners:"세션이 바뀔 때 하는 일", gitActions:"Git 작업", runtimes:"세션 도구", environments:"실행 위치",
+    sessionListeners:"세션이 바뀔 때 하는 일", gitActions:"Git 작업", runtimes:"세션 도구", environments:"실행 위치", choices:"이름으로 고르는 목록",
 };
 export const kindText = (kind: string) => kinds[kind as Provided] ?? kind;

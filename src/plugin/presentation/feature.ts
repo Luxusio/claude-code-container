@@ -8,6 +8,7 @@ import { kit, shipped } from "../composition/kit.js";
 import {
     changedFiles, confirmed, PluginError, isDoubtfulPath, kinds, versionOf, type Installed, type Plugin, type Version,
 } from "../domain/index.js";
+import { choiceList } from "../adapters/protocol.js";
 import type { Registration } from "../ports/index.js";
 import { viewActions } from "./views.js";
 
@@ -15,6 +16,7 @@ const id = z.string().min(1).max(64), revision = z.string().regex(/^[a-f0-9]{64}
 const one = {plugin:id}, exact = {...one,revision};
 /** Where it is offered. */
 const chosen = z.union([z.literal("all"),z.array(z.uuid()).max(1000)]);
+const choices = z.array(z.object({value:z.string().min(1).max(500),label:z.string().trim().min(1).max(300)}));
 const uploadTime = 10 * 60000;
 
 export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => context => {
@@ -135,6 +137,14 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
             /** For menus and pickers: what running plugins and built-in modules offer, without functions. */
             pluginContributed:reading(z.strictObject({kinds:z.array(z.enum(kinds)).min(1).max(kinds.length)}),({kinds}) => ({contributions:
                 Object.fromEntries(kinds.map(kind => [kind,service.list(kind).map(c => JSON.parse(JSON.stringify(c)) as object)]))})),
+            /** The names behind the values of a field. Slow or refused by a service at times, so the page asks for each list by itself. */
+            pluginChoices:reading(z.strictObject({from:z.string().regex(choiceList),given:z.record(z.string().max(100),z.unknown()).optional()}),async ({from,given = {}}) => {
+                const found = service.get("choices",from);
+                if (!found) throw new PluginError("not-found","이 목록을 제공하는 플러그인이 꺼져 있거나 설치되지 않았습니다: " + from.split("/")[0]);
+                const read = choices.safeParse(await found.list(given,AbortSignal.timeout(60000)));
+                if (!read.success) throw new PluginError("invalid","플러그인이 내놓은 목록의 형식이 올바르지 않습니다: " + from);
+                return {choices:read.data.slice(0,5000),uses:found.uses ?? []};
+            }),
             pluginGitAction:action(z.strictObject({project:z.uuid(),checkout:z.uuid(),name:z.string().max(200),commits:z.array(z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/)).max(100),requestId}),
                 ({project,checkout,name,commits,requestId}) => {
                     const found = service.get("gitActions",name);

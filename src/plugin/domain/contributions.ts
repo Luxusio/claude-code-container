@@ -15,6 +15,7 @@ export const methods: Record<Provided,[required: string[], optional: string[]]> 
     gitActions:[["run"],[]],
     runtimes:[["command"],[]],
     environments:[["command"],[]],
+    choices:[["list"],[]],
 };
 const eventPermission: Record<string,Permission> = {session:"session.events",git:"git.read",project:"project.read"};
 

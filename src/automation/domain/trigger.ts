@@ -4,6 +4,8 @@ import { differences, written, type Placed } from "./address.js";
 export interface Declared extends Placed {
     title: string;
     choices?: string[];
+    /** The list of a plugin that knows the names of the values. */
+    choicesFrom?: string;
 }
 type Values = Readonly<Record<string,unknown>>;
 type Kept = string | number | boolean;

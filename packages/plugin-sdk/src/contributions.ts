@@ -14,6 +14,9 @@ export interface Setting {
      *  `https:`, and asks the user about other texts of an automation. For secrets, a connection also goes by a value that
      *  looks like a host name, such as `a.example`. A number or a switch counts only with the mark. */
     address?: boolean;
+    /** For a trigger: the user picks the value by its name from this list, as `<plugin>/<id>` of a `ChoiceList`. The rule keeps
+     *  the value and shows the present name. In the input schema of a step the same goes as `"x-ccc-choices": "<plugin>/<id>"`. */
+    choicesFrom?: string;
 }
 
 export interface StepContext {
@@ -117,6 +120,17 @@ export interface SessionEnvironment {
     command(place: SessionPlace, inner: SessionCommand, signal: AbortSignal): Promise<SessionCommand & {/** Ends what the direct child leaves behind. */ cleanup?: string[]}>;
 }
 
+/** Values of the service with the names that people know them by, such as the channels of a chat. */
+export interface ChoiceList {
+    id: string;
+    title: string;
+    /** Names of the other fields of the form that this list depends on. */
+    uses?: string[];
+    /** `given`: what the same form holds so far. At most 5,000 are used.
+     *  Say in an error with a code what the user has to do first. */
+    list(given: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<{value: string; label: string}[]>;
+}
+
 /** What `main` can register. */
 export interface Provided {
     steps: AutomationStep;
@@ -127,6 +141,7 @@ export interface Provided {
     gitActions: GitAction;
     runtimes: SessionRuntime;
     environments: SessionEnvironment;
+    choices: ChoiceList;
 }
 /** Together with what only the modules of CCC bring. */
 export interface Contributions extends Provided {

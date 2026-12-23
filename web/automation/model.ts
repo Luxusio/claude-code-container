@@ -4,14 +4,17 @@ import type { Activity, RunEvent, Status, Wait } from "../../src/automation/doma
 import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
 import type { Option } from "../ui";
+import type { Names } from "./names";
 
 export type { Activity, Definition, Json, JsonObject, Problem, Schema, Sent, Status, StepDefinition, Wait };
 export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema }
 export interface Catalog {
     operations: OperationInfo[];
-    triggers: {id: string; title: string; output: Schema; settings?: {key: string; title: string; type: string; choices?: string[]}[]}[];
+    triggers: {id: string; title: string; output: Schema; settings?: {key: string; title: string; type: string; choices?: string[]; choicesFrom?: string; description?: string}[]}[];
     events: {type: string; title: string; output: Schema; note?: string}[];
     codeError: string | null;
+    /** What the user knows the values of plugins by. */
+    names?: Names;
 }
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles" | "accounts",Choice[]>;
