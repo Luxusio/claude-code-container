@@ -20,13 +20,15 @@ interface Ports {
     names?: SessionNames;
     closed?: Pick<ClosedSessions,"of">;
     restored?: Pick<RestoredSessions,"followed">;
+    /** Hears of sessions that nobody holds any more. */
+    lost?(project: string, sessions: string[]): void;
     report?(error: unknown): void;
 }
 const hasEnded = ({state}: Terminal) => state === "exited" || state === "lost";
 const showsAgent = ({refs,mode}: Terminal) => isProvider(refs.runtime) && mode === "pty";
 
 /** One list of the terminals that CCC opened and of the agents that run elsewhere. */
-export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,report}: Ports) {
+export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,lost,report}: Ports) {
     /** What cannot be read must not hide the sessions. */
     function known<T>(read: () => Map<string,T> | undefined): Map<string,T> {
         try { return read() ?? new Map<string,T>(); }
@@ -36,6 +38,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
     async function terminals(project: string) {
         const all = await listSessions(owner,project), registry = agentsOf(project);
         for (const s of all) if (hasEnded(s)) registry?.over(s.id);
+        const gone = all.filter(s => s.state === "lost").map(s => s.id);
+        if (gone.length) try { lost?.(project,gone); } catch (error) { report?.(error); }
         return all;
     }
     /** The same for a start. What cannot be read cannot be repeated either: the new owner sets that file aside and begins an empty list. */
