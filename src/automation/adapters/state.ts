@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import type { Json } from "../domain/json.js";
-import type { Definition, Rule } from "../domain/rule.js";
+import type { Definition, Origin, Rule } from "../domain/rule.js";
 import { comparisons, type Test } from "../domain/template.js";
 
 const json: z.ZodType<Json> = z.json();
@@ -33,11 +33,12 @@ export const definition: z.ZodType<Definition> = z.strictObject({
     profile:z.string().min(1).max(64).optional(),limit:z.int().min(1).max(20),notify:z.boolean().optional(),
 });
 export const name = z.string().trim().min(1).max(200);
+export const origin: z.ZodType<Origin> = z.strictObject({plugin:z.string().min(1).max(64),automation:z.string().min(1).max(64),version:z.string().max(60)});
 const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
     versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),
     by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name}).optional()}).optional(),
-    stopped:z.string().max(1000).optional(),deleted:z.boolean().optional(),
+    stopped:z.string().max(1000).optional(),origin:origin.optional(),deleted:z.boolean().optional(),
 });
 export function ruleStore() {
     const store = jsonStore<Rule[]>({file:"automation/rules.json",version:1,schema:z.array(rule),initial:() => []});

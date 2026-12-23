@@ -40,6 +40,8 @@ export interface Definition {
     notify?: boolean;
 }
 export interface Version { version: number; at: number; definition: Definition }
+/** The automation of a plugin that a rule was copied from. The rule belongs to the user and no longer follows the plugin. */
+export interface Origin { plugin: string; automation: string; version: string }
 export interface Rule {
     id: string;
     name: string;
@@ -61,6 +63,7 @@ export interface Rule {
     by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string}};
     /** Why CCC turned it off by itself. */
     stopped?: string;
+    origin?: Origin;
     deleted?: boolean;
 }
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
