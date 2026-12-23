@@ -4,3 +4,4 @@
 .ui-menu small{display:block}.ui-menu [aria-disabled=true]{color:var(--muted);cursor:not-allowed}
 .ui-menu button.apart:not(:first-child){position:relative;margin-top:9px}.ui-menu button.apart:not(:first-child):before{content:"";position:absolute;inset:-5px 4px auto;height:1px;background:var(--border-faint)}
 .ui-menu button:has(small){padding-block:7px}
+.ui-menu>strong{display:block;padding:9px 9px 3px;color:var(--text-soft);font-size:var(--size-small);font-weight:500}

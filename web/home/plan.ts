@@ -46,7 +46,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         return made;
     }
     root.replaceChildren(h("header",{},h("h2",{},"자동화"),button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
-        button("모두 보기",() => app.open("automation",{}),{kind:"quiet"})),problem,list);
+        button("모두 보기",() => app.open("automation",{list:true}),{kind:"quiet"})),problem,list);
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),

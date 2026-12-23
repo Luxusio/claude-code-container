@@ -37,7 +37,10 @@ it("asks before typed text gets lost between the form and the whole document, an
 
 it("a new rule is unsaved until the server has it", () => {
     const w = begin({name:"새 자동화",draft:blank()});
+    expect(edited(w),"nothing of the user is in it").toBe(false);
+    w.draft.steps.push({id:"one",type:"delay",input:{}});
     expect(edited(w)).toBe(true);
+    expect(edited(begin({name:"가져온 규칙",draft:{...blank(),steps:w.draft.steps}})),"an imported one").toBe(true);
     answered(w,rule(),content(w));
     expect(edited(w)).toBe(false);
 });

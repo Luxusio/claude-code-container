@@ -69,7 +69,7 @@ export function activate(context) {
     context.register("steps", {
         id: "reply", title: "Slack 스레드에 답글", effect: "write",
         input: { type: "object", additionalProperties: false, required: ["channel", "thread", "text"], properties: {
-            channel: channelId, thread: { ...time, title: "스레드", description: "첫 글의 시각 값(ts)" }, text,
+            channel: channelId, thread: { ...time, title: "스레드", "x-ccc-from": ["ts"], description: "첫 글의 시각 값(ts)" }, text,
             once: { type: "boolean", title: "이미 답했으면 건너뛰기", description: "같은 봇이 다른 실행에서 답한 스레드에는 쓰지 않습니다. 기본은 켜짐" } } },
         output: sent,
         async preview({ channel, thread, text: body }) { return { channel, thread, text: body }; },
@@ -85,7 +85,7 @@ export function activate(context) {
     });
     context.register("steps", {
         id: "thread", title: "Slack 스레드 읽기", effect: "read",
-        input: { type: "object", additionalProperties: false, required: ["channel", "thread"], properties: { channel: channelId, thread: { ...time, title: "스레드" } } },
+        input: { type: "object", additionalProperties: false, required: ["channel", "thread"], properties: { channel: channelId, thread: { ...time, title: "스레드", "x-ccc-from": ["ts"] } } },
         output: { type: "object", properties: { text: { type: "string" }, count: { type: "number" } }, required: ["text", "count"] },
         async execute({ channel, thread }, { signal }) {
             const { found } = await all(context.settings, "conversations.replies", { channel, ts: thread }, "messages", { signal });

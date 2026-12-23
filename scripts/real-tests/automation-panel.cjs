@@ -39,20 +39,20 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
         await once(web,"listening");
         browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
         const page = await browser.newPage({viewport:{width:1200,height:850}}), errors = [];
-        page.on("pageerror",e => errors.push(e.message)); page.setDefaultTimeout(30000);
+        page.on("pageerror",e => errors.push(e.message)); page.setDefaultTimeout(15000);
         const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"automation-" + name + ".png")}) : undefined;
         const click = name => page.getByRole("button",{name,exact:true}).first().click();
         const tab = name => page.getByRole("tab",{name,exact:true}).click();
         const addStep = type => page.getByLabel("단계 추가").selectOption(type);
         await page.goto("http://127.0.0.1:" + web.address().port);
         // With no rules the page begins with the first question.
-        await click("빈 자동화로 직접 만들기");
+        await click("빈 자동화로 직접 만들기"); await click("고급");
         await page.getByLabel("자동화 이름").fill("셸 열기");
         await page.getByLabel("시작 조건").selectOption("issue.assigned");
         await addStep("ask");
         await page.getByLabel("질문 *",{exact:true}).fill("진행할까요? ");
         await page.getByLabel("질문 * 연결").selectOption("issue.key");
-        assert.equal(await page.getByLabel("질문 *",{exact:true}).inputValue(),"진행할까요? {{issue.key}}");
+        assert.equal(await page.getByLabel("질문 *",{exact:true}).inputValue(),"진행할까요? 〔이슈 키〕");
         await addStep("session.start");
         // Applying an incomplete rule names the missing values and starts nothing.
         await click("적용하고 켜기");
@@ -65,7 +65,7 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
         const offered = await page.getByLabel("세션 * 연결").locator("option").allTextContents();
         assert(offered.some(o => o.includes("session")) && !offered.some(o => o.includes("dirty")));
         await page.getByLabel("세션 * 연결").selectOption("steps.session-start.session");
-        await page.getByText(/← 2\. session-start › session/).waitFor();
+        await page.getByText("← 2. 터미널 세션 열기 › session",{exact:true}).waitFor();
         await addStep("code");
         await page.locator(".cm-content").click();
         await page.keyboard.press("ControlOrMeta+a");
@@ -107,7 +107,7 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
         await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         await shot("done");
         // A rule for every project asks for one at the start. Its end reaches the Inbox only because the rule says so.
-        await click("새 자동화"); await click("빈 자동화로 직접 만들기");
+        await click("새 자동화"); await click("빈 자동화로 직접 만들기"); await click("고급");
         await page.waitForFunction(() => document.querySelector("[aria-label='자동화 이름']")?.value === "새 자동화");
         await page.getByLabel("자동화 이름").fill("모든 프로젝트용");
         await page.getByLabel("프로젝트",{exact:true}).selectOption("");

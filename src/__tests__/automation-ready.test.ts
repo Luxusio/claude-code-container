@@ -104,7 +104,7 @@ it("develops a new issue of the team up to a merge request with a reviewer", asy
 
 it.each([true,false])("answers an alert in its thread, and proposes a fix only for a defect in the code: %s", async fixable => {
     const g = await hub();
-    agent = work => { if (!work.fields) { git("commit","-q","--allow-empty","-m","fix"); return {answer:"고쳤습니다."}; } return {answer:"토큰 만료",fields:{evidence:"로그",certain:"확실함",fixable}}; };
+    agent = work => { if (!work.fields) { git("commit","-q","--allow-empty","-m","fix"); return {answer:"고쳤습니다."}; } return {answer:"토큰 만료",fields:{evidence:"로그",certain:"확실함",check1:fixable}}; };
     await on(filled("alert-cause",{...usual,"<channel ID>":"C1","<ID of the app that writes the alerts>":"B1","<short title>":"알림"}));
     await vi.waitFor(() => expect(emit).toBeDefined());
     emit!({id:"C1:1.1",data:{channel:"C1",ts:"1700000000.000100",text:"500 급증",link:"https://slack.example/1"}});

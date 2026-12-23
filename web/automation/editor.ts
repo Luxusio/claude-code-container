@@ -4,6 +4,7 @@ import { button, checkbox, details, field, h, iconButton, input, notice, section
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
 import { schedule } from "./schedule";
+import { known as knownBy, wording, type Wording } from "./blocks";
 import { group, offered, written } from "./values";
 
 const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
@@ -38,6 +39,12 @@ export function problemNotices(problems: Problem[]) {
     return [wrong && notice({kind:"input",text:wrong}),doubtful && notice({kind:"state",text:doubtful})];
 }
 
+/** Puts a value where the cursor is, as if it had been typed. */
+export function insertAt(field: HTMLTextAreaElement, text: string) {
+    field.setRangeText(text,field.selectionStart,field.selectionEnd,"end");
+    field.dispatchEvent(new Event("input"));
+    field.focus();
+}
 export interface EditorPorts {
     catalog: Catalog;
     choices: Choices;
@@ -45,8 +52,10 @@ export interface EditorPorts {
     /** Output formats that are not valid now, as they were typed. They survive a new form. */
     formats: Map<StepDefinition,string>;
     changed(): void;
-    /** Only when it starts, for a view that says the rest in its own way. */
-    only?: "trigger";
+    /** Only when it starts, or one step, for a view that says the rest in its own way. */
+    only?: "trigger" | StepDefinition;
+    /** Fields of that step which the view shows itself. */
+    hide?: string[];
 }
 
 /** Form for one definition. It changes `d` in place and keeps everything it does not show. */
@@ -69,6 +78,10 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             host.replaceChildren(...problemNotices(own).filter((n): n is HTMLDivElement => !!n));
         }
     }
+
+    /** Names of the values that a field may use, made once for each list. */
+    const names = new Map<Source[],Wording>();
+    const wordsOf = (from: Source[]) => { let found = names.get(from); if (!found) names.set(from,found = wording(from,d,catalog)); return found; };
 
     /** Offers the values of the event and of earlier steps beside the name of a field. */
     function connector(label: string, fitting: Source[], connect: (path: string) => void) {
@@ -106,11 +119,13 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             content = field(label,input({type:"number",value:written(value),oninput:v => type(v === "" ? undefined : Number(v))}),{hint}).root;
         } else {
             wide = (schema.maxLength as number | undefined ?? 0) > 1000;
-            content = field(label,textarea({rows:wide ? 3 : 1,value:written(value),oninput:v => type(v === "" ? undefined : v)}),{hint}).root;
+            content = field(label,textarea({rows:wide ? 3 : 1,value:wordsOf(from).shown(written(value)),oninput:v => type(v === "" ? undefined : wordsOf(from).stored(v))}),{hint}).root;
         }
         const fitting = whole ? [] : compatible(from,schema);
         return h("div",{class:"auto-value" + (wide ? " wide" : "")},content,fitting.length > 0 && connector(label,fitting,path => {
-            // Text may contain several values. Other types take the connected value as it is.
+            const text = content.querySelector("textarea");
+            // Text may contain several values. Each one goes where the user writes. Other types take the connected value as it is.
+            if (text?.value) return insertAt(text,"〔" + wordsOf(from).name(path) + "〕");
             set((kind === "string" && !known ? written(value) : "") + "{{" + path + "}}");
             redraw();
         }));
@@ -132,7 +147,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         },schema.required?.includes(key))));
     }
     /** Free names, for steps without a fixed input. */
-    function named(value: JsonObject, from: Source[]) {
+    function free(value: JsonObject, from: Source[]) {
         const name = input({code:true,placeholder:"예: branch",oninput:() => row.error()}), row = field("새 값 이름",name);
         function add() {
             const key = name.value.trim();
@@ -231,7 +246,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             h("p",{class:"ui-quiet"},"ccc.input, ccc.event, ccc.now와 await ccc.call(\"작업\", 입력)을 쓸 수 있습니다. 파일, 네트워크, 환경변수는 쓸 수 없습니다."),
             host,
             allowed,
-            group("코드에 전달할 입력",named(step.input,from)),
+            group("코드에 전달할 입력",free(step.input,from)),
             details("출력 형식(JSON Schema)",[output.root],typed !== undefined),
         ];
     }
@@ -240,7 +255,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const info = catalog.operations.find(o => o.id === step.type), from = sources(d,i,catalog), last = i === d.steps.length - 1;
         const move = (to: number) => { d.steps.splice(to,0,...d.steps.splice(i,1)); redraw(); };
         const inputs = step.type === "code" ? code(step,from)
-            : info?.input.properties ? [object(info.input,step.input,from,v => { step.input = v; })] : named(step.input,from);
+            : info?.input.properties ? [object(info.input,step.input,from,v => { step.input = v; })] : free(step.input,from);
         const made = section(`${i + 1}. ${step.type === "code" ? "TypeScript 코드" : info?.title ?? step.type}`,[
             room(step.id),
             ...inputs,
@@ -254,6 +269,17 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         made.classList.add("auto-card");
         made.dataset.step = step.id;
         return made;
+    }
+    /** What a block needs, and the rest behind one click. */
+    function single(step: StepDefinition) {
+        const from = knownBy(d,step,d.failed?.includes(step) ? "failed" : "steps",catalog), {input:schema = {}} = catalog.operations.find(o => o.id === step.type) ?? {};
+        if (step.type === "code") return code(step,from);
+        if (!schema.properties) return free(step.input,from);
+        const all = Object.entries(schema.properties).filter(([key]) => !ports.hide?.includes(key));
+        const part = (wanted: boolean) => all.filter(([key]) => (!!schema.required?.includes(key) || step.input[key] !== undefined) === wanted);
+        const fields = (list: typeof all) => object({...schema,properties:Object.fromEntries(list)},step.input,from,v => { step.input = v; });
+        const more = part(false);
+        return [fields(part(true)),more.length > 0 && details("더 설정하기",[fields(more)])];
     }
     function add(type: string) {
         const base = type.split("/").pop()!.toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/^[^a-z]+/,"") || "step";
@@ -280,7 +306,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute("aria-label") : null;
         lists = [];
         told = [];
-        if (ports.only) return root.replaceChildren(trigger());
+        names.clear();
+        if (ports.only) return root.replaceChildren(...(ports.only === "trigger" ? [trigger()] : single(ports.only).filter(n => !!n)));
         const start = section("시작",[trigger(),details("이벤트 조건",tests(d,sources(d,0,catalog)),!!d.when)]);
         const steps = [{value:"",label:"단계 추가…"},...catalog.operations.map(o => ({value:o.id,label:o.title})),{value:"code",label:"TypeScript 코드"}];
         root.replaceChildren(...[
@@ -288,7 +315,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             start,
             ...d.steps.map(card),
             h("div",{class:"auto-add"},select(steps,{label:"단계 추가",onchange:add})),
-            ...(d.failed ? [notice({kind:"state",title:`실패하면 실행할 단계가 ${d.failed.length}개 있습니다`,text:"이 화면에서는 고칠 수 없습니다. 자동화 문서에서 확인하세요."})] : []),
+            ...(d.failed ? [notice({kind:"state",title:`실패하면 실행할 단계가 ${d.failed.length}개 있습니다`,text:"‘블록’ 화면에서 고칠 수 있습니다."})] : []),
             running(),
             ...lists,
         ]);
