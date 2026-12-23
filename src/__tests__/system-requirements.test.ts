@@ -176,7 +176,7 @@ it("gives an extension only the documented variables", async () => {
 const writers: Record<string,string[]> = {
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
-    "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],
+    "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
     "extension/adapters/copies.ts":["extensions/copies/","extensions/data/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
     "project/adapters/store.ts":["projects.json"],

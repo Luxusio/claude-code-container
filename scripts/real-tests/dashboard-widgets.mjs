@@ -18,13 +18,13 @@ try {
             const long = " 로그인 화면의 오류 문구와 재시도 흐름을 함께 정리하는 작업";
             const title = i => "세션 " + (i + 1) + (i % 2 ? long : "");
             const sessions = many(i => ({id:"s" + i,project:"p",title:title(i),runtime:i % 2 ? "codex" : "claude",state:"running",completed:false,external:false}));
-            const blocked = [undefined,{reason:"login"},{reason:"missing",profiles:["work"]},{reason:"limit",retryAt:at},{reason:"unread"},{reason:"renewal"}];
+            const blocked = [undefined,{reason:"login"},{reason:"changed"},{reason:"limit",retryAt:at},undefined,undefined];
             const answers = {
                 recentSessions:{rows:many(i => ({id:"s" + i,project:"p",projectName:"결제 서비스",title:title(i),
                     state:i % 3 ? "exited" : "running",createdAt:at}))},
                 graph:{sessions,checkouts:[],edges:sessions.slice(1).map((s,i) => ({kind:"created",from:"s" + (i >> 1),to:s.id}))},
                 usage:{at,warningPercent:20,rows:many(i => ({provider:i % 2 ? "codex" : "claude",profile:"profile-" + i,
-                    state:i % 6 === 1 ? "login" : i % 6 === 2 ? "failed" : "ready",
+                    state:[1,2].includes(i % 6) ? "login" : i % 6 === 4 ? "waiting" : "ready",
                     blocked:blocked[count === 1 ? 1 : i % 6],windows:[{label:"5시간",remaining:70,reset:at},{label:"7일",remaining:i % 6 === 3 ? 0 : 12}]}))},
                 changedRepositories:{checked:count,failed:count > 1 ? 2 : 0,rows:many(i => ({name:"저장소-" + i,folder:"app" + i,branch:"feature/" + i + long.replaceAll(" ","-"),
                     project:"p",checkout:"c" + i}))},

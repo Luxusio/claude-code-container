@@ -1,8 +1,8 @@
-// Real Chromium, panel, requests, locks and state files. Logins and usage answers are stand-ins.
+// Real Chromium, panel, requests, locks and state files. Logins are stand-ins that nobody may open.
 // Run: PW=<playwright-core> BIN=<chromium> node --import tsx scripts/real-tests/account-panel.mjs [screenshot folder]
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -16,29 +16,21 @@ for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CC
 const from = path => import("../../src/" + path);
 const {standinLogins} = await from("__tests__/helpers/login-standin.ts");
 const {accountFeature} = await from("account/presentation/feature.ts");
-const {nativeAccountPorts} = await from("account/composition/native.ts");
 const {sessionApi} = await from("server/presentation/api.ts");
 const {createEvents} = await from("server/application/events.ts");
 const {nativeOperations} = await from("server/composition/operations.ts");
 const {createProfile} = await from("profile.ts");
 const {nativeProjects} = await from("project/composition/native.ts");
 
-const logins = await standinLogins(home,0), hour = Date.now() + 3600_000;
-createProfile("company");
-logins.codex("mac","A",hour); logins.codex("company","B",hour); logins.claudeProfile("company","C",hour); logins.claude("D",hour);
-let lookups = 0;
-const ask = async (provider,profile) => {
-    assert.notEqual(provider,"claude","CCC asks nobody about a Claude account");
-    lookups++;
-    if (profile === "company") return {provider,profile,windows:[],state:"failed"};
-    return {provider,profile,state:"ready",windows:[{label:"5시간",remaining:72,reset:hour},{label:"주간",remaining:0,reset:hour}]};
-};
+const logins = standinLogins(home), hour = Date.now() + 3600_000;
+createProfile("company"); createProfile("spare");
+logins.codex("mac"); logins.codex("company"); logins.claudeProfile("company","C"); logins.claude("D");
 const projects = nativeProjects(), starts = [];
 mkdirSync(join(home,"app"));
 const project = projects.open(join(home,"app")).project.id;
 const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
-const api = sessionApi({projects,sessions,events,features:[accountFeature(changed => nativeAccountPorts(changed,logins.host,ask))(context)],changed:async () => {}});
+const api = sessionApi({projects,sessions,events,features:[accountFeature()(context)],changed:async () => {}});
 const entry = `import "./web/app/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
 const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",target:"es2022",plugins:[pageStyles]});
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
@@ -82,35 +74,33 @@ try {
         await button("계속").click();
         await preview.waitFor();
     };
-    // Claude says itself what is left, once it runs.
+    // A CLI says itself what is left, once it answered.
     await page.getByText("첫 답 뒤에 표시").first().waitFor();
-    await page.getByText("조회 실패").first().waitFor();
-    // The same answer, as a service gives it that was asked too often.
-    const often = await browser.newPage();
-    await often.addInitScript(() => { window.edit = (action,answer) => { if (/^account(List|Usage)$/.test(action)) for (const row of [...answer.accounts ?? [],...answer.real ?? [],...answer.logins ?? []])
-        if (row.usage?.state === "failed") row.usage.state = "limited"; }; });
-    await often.goto(page.url());
-    await often.getByText("조회가 잠시 제한됨").first().waitFor();
-    await often.close();
+    const tell = async remaining => { context.services.accounts.reported({profile:"company",runtime:"codex"},[{label:"5시간",remaining:72,reset:hour},{label:"주간",remaining,reset:hour}],"team@example.com"); await page.evaluate(() => handlers[0]([],false)); };
+    await tell(41);
+    await page.getByText("41% 남음").waitFor();
+    await page.getByText("team@example.com").first().waitFor();
+    console.log("ok the limits and the address appear once the CLI told them");
     // Profiles are for few users, so they are folded away.
     await page.locator(".acct > details > summary").click();
 
-    await connect("codex:mac","<b>개인</b>");
+    await connect("codex","<b>개인</b>");
     assert.equal(await page.evaluate(() => panel.dirty()),true);
     await shot("preview");
     assert.equal(await company.locator(connected).count(),0);
     await button("취소").click();
     assert.equal(await page.evaluate(() => calls.includes("accountApply")),false,"cancelling applies nothing");
-    await connect("codex:mac","<b>개인</b>");
+    await connect("codex","<b>개인</b>");
     await button("적용").click();
     await company.getByText("<b>개인</b>").waitFor();
+    await dialog.waitFor({state:"detached"});
     assert.equal(await page.evaluate(() => panel.dirty()),false);
     console.log("ok connect after a preview, alias shown as text");
 
-    await connect("codex:company","회사");
-    await preview.getByText("로그인 파일을 컨테이너가 볼 수 없는").waitFor();
-    await shot("move");
-    logins.codex("company","E",hour);
+    await connect("claude","회사");
+    await preview.getByText("로그인은 건드리지 않습니다").waitFor();
+    await shot("claude");
+    logins.claudeProfile("company","E");
     const looks = await page.evaluate(() => calls.filter(c => c === "accountPreview").length);
     await button("적용").click();
     await dialog.getByText("미리 본 뒤 상태가 바뀌었습니다").waitFor();
@@ -118,14 +108,15 @@ try {
     assert.equal(await company.locator(connected).count(),1);
     await button("적용").click();
     await company.getByText("회사",{exact:true}).waitFor();
+    assert.equal(await company.getByRole("button",{name:"계정 연결"}).getAttribute("aria-disabled"),"true","every login of the profile has its name");
     console.log("ok a changed login needs a new look at the preview");
 
-    await choose(company,"회사 메뉴","먼저 선택");
+    await choose(company,"<b>개인</b> 메뉴","연결 해제");
     // It happened, but the answer is lost. Nothing repeats it, and the user can look at the present state.
     await page.evaluate(() => { window.lost = "accountApply"; });
-    await button("적용").click();
-    await page.waitForFunction(() => document.querySelector('section .acct-item:has([data-key^="menu:"]) b')?.textContent === "회사");
-    assert.equal(await dialog.count(),0);
+    await button("연결 해제").click();
+    await company.getByText("<b>개인</b>").waitFor({state:"detached"});
+    await dialog.waitFor({state:"detached"});
     assert.deepEqual(await page.evaluate(() => failures),[{code:"unconfirmed",next:["check"]}]);
     await choose(company,"company 프로필 메뉴","설정 분리");
     await button("적용").click();
@@ -147,102 +138,75 @@ try {
     assert.equal(await dialog.locator(".ui-notice").count(),0,"the field says it, and only once");
     await shot("name");
     await button("취소").click();
-    await page.getByText("대화를 이어갈 수 있는 범위").click();
-    // How it is used stands with the profile, how it is stands above.
     const office = company.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})}), real = page.locator(".account-row",{hasText:"회사"});
-    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
-    await page.waitForTimeout(300);
     await office.waitFor();
     await shot("accounts");
-    console.log("ok order with a lost answer, separation, new alias, name conflict");
+    console.log("ok a disconnect with a lost answer, separation, new alias, name conflict");
 
     // A login that works is not mentioned.
-    await office.waitFor();
     assert.equal(await page.locator(".acct .ui-badge",{hasText:/로그인/}).count(),0);
-    const {readLogin,loginIdentity,takeLogin} = await from("credentials/adapters/login.ts");
-    logins.fail(true);
-    logins.codex("company","E",Date.now() - 1000);
-    takeLogin("company",loginIdentity("E","E"));
-    await readLogin("codex",loginIdentity("E","E"),["company"],logins.host);
-    createProfile("other"); logins.claudeProfile("other","O",hour);
-    process.env.CCC_CODEX_ACCOUNTS = "default,company";
-    await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
-    await office.getByText("로그인 갱신 실패").waitFor();
-    await page.getByText("터미널에서 정한 계정을 씁니다").first().waitFor();
-    await company.getByRole("button",{name:"계정 연결"}).click();
-    const other = dialog.locator("option",{hasText:"Claude · 프로필 other의 로그인"});
-    assert.match(await other.textContent(),/자기 프로필에서만 쓸 수 있음/);
-    assert.equal(await other.evaluate(o => o.disabled),true);
-    await button("취소").click();
+    const again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    logins.claudeProfile("company","F");
+    await again();
+    await office.getByText("다른 계정으로 바뀜").waitFor();
+    await real.getByRole("button",{name:"새 프로필에 로그인"}).waitFor();
+    await shot("changed");
+    logins.claudeProfile("company","E");
+    await again();
+    await office.getByText("다른 계정으로 바뀜").waitFor({state:"detached"});
+    // Codex tells nobody whose login it is, so only a missing one is seen.
+    await connect("codex","팀");
+    await button("적용").click();
+    await company.getByText("팀",{exact:true}).waitFor();
+    logins.noCodex("company");
+    await again();
+    const team = page.locator(".account-row",{hasText:"팀"});
+    await team.getByText("로그인 필요").waitFor();
     await shot("problems");
     // The projects are listed after the user left. Nothing is asked or started.
     await page.evaluate(() => { window.slow = "projectList"; });
-    await real.getByRole("button",{name:"로그인",exact:true}).click();
+    await team.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => window.release);
     await page.evaluate(() => { panel.setVisible(false); release(); });
     await page.waitForTimeout(300);
     assert.equal(starts.length,0);
     await page.evaluate(() => panel.setVisible(true));
-    await real.getByRole("button",{name:"로그인",exact:true}).click();
+    await team.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
     assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
-    logins.codex("company","E",hour);
     assert.equal(await page.evaluate(() => asked.signal.aborted),false);
-    await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    await again();
     assert.equal(await page.evaluate(() => asked.signal.aborted),true,"the question before a sign-in goes with the page");
-    await office.getByRole("button",{name:"새 로그인 사용"}).click();
-    await button("적용").click();
-    await office.getByText("로그인 갱신 실패").waitFor({state:"detached"});
-    console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
-
-    // The folder of the profile with the login is away. A sign-in cannot help, so none is offered.
-    const elsewhere = page.locator("section",{has:page.getByRole("heading",{name:"other",exact:true})}), folder = join(home,".ccc/profiles/company");
-    await elsewhere.getByRole("button",{name:"계정 연결"}).click();
-    await dialog.getByLabel("연결할 로그인").selectOption("codex:company");
-    // It is known already and keeps its name.
-    await dialog.getByLabel("계정 별칭").fill("other");
-    await button("계속").click();
-    await preview.waitFor();
-    await button("적용").click();
-    const borrowed = elsewhere.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
-    const again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
-    await borrowed.getByText("프로필 폴더 없음").waitFor({state:"detached"});
-    renameSync(folder,folder + ".away");
+    logins.codex("company");
     await again();
-    await borrowed.getByText("프로필 폴더 없음",{exact:true}).waitFor();
-    await real.getByText(/프로필 company의 폴더를 찾을 수 없습니다.*디스크를 연결하세요/).waitFor();
-    assert.equal(await borrowed.getByText("로그인 필요").count() + await real.getByRole("button",{name:"로그인",exact:true}).count(),0);
-    await shot("missing-folder");
-    renameSync(folder + ".away",folder);
-    await again();
-    await borrowed.getByText("프로필 폴더 없음").waitFor({state:"detached"});
-    await choose(elsewhere,"회사 메뉴","연결 해제");
+    await team.getByText("로그인 필요").waitFor({state:"detached"});
+    await choose(company,"팀 메뉴","연결 해제");
     await button("연결 해제").click();
-    await borrowed.waitFor({state:"detached"});
-    console.log("ok a missing profile folder is named, and signing in is not offered for it");
+    await company.getByText("팀",{exact:true}).waitFor({state:"detached"});
+    console.log("ok another account in the profile, a missing login with sign-in, and its return");
 
     // The list changes while a menu or a dialog is open.
     const focused = () => page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
-    const sessions = n => page.evaluate(n => {
-        window.edit = (action, b) => { if (b.accounts) for (const a of b.accounts) a.sessions = n; };
+    const percent = n => page.evaluate(n => {
+        window.edit = (action, b) => { if (action === "accountList") for (const a of b.real) if (a.runtime === "claude" && a.account) a.usage = {state:"ready",windows:[{label:"5시간",remaining:n}]}; };
         calls.length = 0;
         handlers[0]([],false);
     },n);
     const listed = async () => { await page.waitForFunction(() => calls.includes("accountList")); await page.waitForTimeout(300); };
     await page.getByRole("button",{name:"회사 계정 메뉴",exact:true}).click();
     await page.getByRole("menuitem",{name:"이름 변경"}).waitFor();
-    await sessions(3);
+    await percent(33);
     await listed();
     assert.equal(await page.getByRole("menuitem",{name:"이름 변경"}).isVisible(),true,"an open menu stays");
     assert.notEqual(await focused(),"");
     await page.keyboard.press("Escape");
-    await real.getByText(/세션 3개 실행 중/).waitFor();
+    await real.getByText(/33% 남음/).waitFor();
     assert.equal(await focused(),"회사 계정 메뉴");
     await company.getByRole("button",{name:"계정 연결"}).focus();
     await page.keyboard.press("Enter");
     await dialog.waitFor();
-    await sessions(4);
-    await real.getByText(/세션 4개 실행 중/).waitFor();
+    await percent(44);
+    await real.getByText(/44% 남음/).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"detached"});
     assert.equal(await focused(),"계정 연결","the focus returns to the button that was drawn again");
@@ -320,7 +284,7 @@ try {
         assert.equal(await company.locator(connected).count(),remaining - 1);
         if (early) await page.unroute("**/api");
         else {
-            await connect("codex:company","새 회사");
+            await connect("claude","새 회사");
             await button("적용").click();
             await company.getByText("새 회사",{exact:true}).waitFor();
         }
@@ -336,12 +300,13 @@ try {
     await page.setViewportSize({width:360,height:800});
     await shot("narrow");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    assert.equal(logins.untouched(),true,"nobody opened or changed a login");
     await page.evaluate(() => panel.dispose());
     assert.equal(await page.evaluate(() => document.querySelector("#root").childElementCount + handlers.length),0);
     assert.deepEqual(problems,[]);
-    console.log("ok hidden panel is silent, narrow width, clean removal; usage lookups: " + lookups);
+    console.log("ok hidden panel is silent, narrow width, clean removal");
 } finally {
     await browser.close();
-    server.closeAllConnections(); server.close(); logins.close();
+    server.closeAllConnections(); server.close();
     rmSync(home,{recursive:true,force:true});
 }

@@ -101,11 +101,10 @@ it("keeps the account of an agent whose start may have happened, and never undoe
         if (answer !== "started") throw new TerminalError(answer,"");
         return {id,pid:1,project,refs:{environment:"docker",runtime:"codex"},state:"running"};
     }} as unknown as OwnerClient;
-    const failed = vi.fn(), report = vi.fn(), agents = coordinator(() => () => {});
+    const failed = vi.fn(), agents = coordinator(() => () => {});
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
-    const started = () => { throw new Error("no record"); };
-    const accounts = () => ({assign:async () => ({account:"x",label:"",env:{},started,failed})}) as unknown as AccountService;
-    const sessions = createSessions({projects,owner:stub,entry:"/ccc.js",hosted:() => undefined,host:async () => hosted,accounts,report,
+    const accounts = () => ({assign:async () => ({account:"x",label:"",env:{},failed})}) as unknown as AccountService;
+    const sessions = createSessions({projects,owner:stub,entry:"/ccc.js",hosted:() => undefined,host:async () => hosted,accounts,
         container:(_root,cwd) => ({invocation:{} as never,containerId:"c".repeat(64),cwd})});
     const start = () => sessions.start(shell({environment:"docker",runtime:"codex"}));
     try {
@@ -118,7 +117,6 @@ it("keeps the account of an agent whose start may have happened, and never undoe
         expect(failed).toHaveBeenCalledOnce();
         answer = "started";
         const {id} = await start();
-        expect(report).toHaveBeenCalledOnce();
         expect(failed).toHaveBeenCalledOnce();
         expect(agents.registry.list().map(s => s.id)).toContain(id);
     } finally { agents.shutdown(); }

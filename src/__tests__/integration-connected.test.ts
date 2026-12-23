@@ -4,7 +4,6 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
-import { nativeAccountPorts } from "../account/composition/native.js";
 import { stableUuid } from "../automation/adapters/platform.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { extensionFeature } from "../extension/presentation/feature.js";
@@ -51,7 +50,7 @@ export function activate(context) {
         findMergeRequest:async (s,repository,source) => { const {state,faults:{late = []}} = open(s,"find"); return [...state.merges,...late].filter(m => m.repository === repository && m.source === source).at(-1); },
         createMergeRequest:async (s,request) => { const {state,save,faults:{lost,denied,slowly = 0}} = open(s,"create"), hit = f => f === true || f === request.repository; if (hit(lost)) throw new TypeError("fetch failed"); if (hit(denied)) throw Object.assign(new Error("no commits"),{code:"refused"}); await new Promise(next => setTimeout(next,slowly)); const made = {id:String(state.merges.length + 1),url:"https://forge.example/m/" + (state.merges.length + 1),state:"open",...request}; state.merges.push(made); save(); if (state.crash) process.exit(1); return made; }});
 }`;
-let home: string, service: string, logins: Awaited<ReturnType<typeof standinLogins>>;
+let home: string, service: string, logins: ReturnType<typeof standinLogins>;
 const cleanup: (() => unknown)[] = [];
 beforeEach(async () => {
     home = temporaryHome();
@@ -65,11 +64,10 @@ beforeEach(async () => {
     service = join(home,"service.json");
     writeFileSync(service,JSON.stringify({calls:[],merges:[],repositories:[{id:"7",name:"team/app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"},{id:"8",name:"other/app",cloneUrl:"https://forge.example/other/app.git",defaultBranch:"main"}],
         issues:[issue(1),issue(2),issue(3),{...issue(4),key:"-rf /"}]}));
-    logins = await standinLogins(home,0);
+    logins = standinLogins(home);
 });
 afterEach(async () => {
     for (const end of cleanup.splice(0).reverse()) await end();
-    logins.close();
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
 });
@@ -96,7 +94,7 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             sessions.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
+    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(),
         createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
@@ -647,11 +645,10 @@ it("tells the inbox once, and waits for a profile whose login ended", async () =
     await until(async () => !(await notices()).length,"closed notice");
 
     // The account service decides whether an agent in Docker has a login.
-    logins.codex("company","B",Date.now() + 3600000);
-    const step = {kind:"connect",profile:"company",runtime:"codex",source:"company",alias:"own"};
+    logins.codex("company");
+    const step = {kind:"connect",profile:"company",runtime:"codex",alias:"own"};
     await w.call("accountApply",{change:step,requestId:randomUUID(),stamp:(await w.call("accountPreview",{change:step})).stamp});
-    // CCC holds the login of a connected account itself.
-    for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
+    logins.noCodex("company");
     change(s => { s.issues.push(issue(5)); });
     await map(w,{environment:"docker",runtime:"codex",profile:"company"},2);
     const asked = await startIssue(w,{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
@@ -696,10 +693,10 @@ it("tells the inbox once when automatic issues wait for an account, or for a pro
     const w = await serve([]);
     await install(w);
     const connection = await connect(w);
-    logins.codex("company","B",Date.now() + 3600000);
-    const step = {kind:"connect",profile:"company",runtime:"codex",source:"company",alias:"own"};
+    logins.codex("company");
+    const step = {kind:"connect",profile:"company",runtime:"codex",alias:"own"};
     await w.call("accountApply",{change:step,requestId:randomUUID(),stamp:(await w.call("accountPreview",{change:step})).stamp});
-    for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
+    logins.noCodex("company");
     await map(w,{environment:"docker",runtime:"codex",profile:"company"});
     const waiting = async (reason: string) => (await w.call("integrationState")).records.filter((r: any) => r.reason === reason).length;
     const notices = async () => (await w.call("inboxList")).notices.filter((n: any) => n.feature === "integration" && n.state === "open");

@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
@@ -156,6 +156,39 @@ it("learns what is left of a Claude account from the status line only, and shows
         const strange = await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({five_hour:{used_percentage:101}})});
         expect(strange.ok).toBe(false);
     } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it("asks the installed Codex itself what is left, after an answer and not too often, and never for its login", async () => {
+    const heard: [string,LimitWindow[],string?][] = [], {host,url} = await serve({limits:(...told) => void heard.push(told)});
+    const {id,key} = host.open("codex"), root = temporaryHome(), asked = join(root,"asked");
+    const setting = nativeArguments("codex",url).find(a => a.startsWith("hooks.Stop="))!;
+    const command = [...setting.matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m => JSON.parse(m[1]) as string)[1];
+    // Answers as the documentation of `codex app-server` says, with a message of its own in between.
+    const program = (answer: string) => writeFileSync(join(root,"codex"),`#!/usr/bin/env node
+const fs=require("node:fs"),say=m=>console.log(JSON.stringify(m));fs.appendFileSync(${JSON.stringify(asked)},process.argv.slice(2).join(" ")+"\\n");
+require("node:readline").createInterface({input:process.stdin}).on("line",l=>{const {id,method,params}=JSON.parse(l);fs.appendFileSync(${JSON.stringify(asked)},method+" "+JSON.stringify(params)+"\\n");
+if(method==="initialize"){say({method:"configWarning",params:{}});say({id,result:{userAgent:"x"}})}
+if(method==="account/read")say({id,result:{account:{type:"chatgpt",email:"team@example.com",planType:"pro"},requiresOpenaiAuth:true}});
+if(method==="account/rateLimits/read")say(${answer})});`,{mode:0o700});
+    const env = {PATH:root + ":" + process.env.PATH!,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}, resetsAt = 1798016107;
+    const stop = () => run(command,{hook_event_name:"Stop"},env);
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+        program(`{id,result:{rateLimits:{limitId:"codex",primary:{usedPercent:28,windowDurationMins:300,resetsAt:${resetsAt}},secondary:{usedPercent:59,windowDurationMins:10080,resetsAt:null},credits:null}}}`);
+        expect(await Promise.all([stop(),stop()])).toEqual(Array(2).fill({out:"",code:0}));
+        expect(heard).toEqual([[id,[{label:"5시간",remaining:72,reset:resetsAt * 1000},{label:"주간",remaining:41}],"team@example.com"]]);
+        expect(readFileSync(asked,"utf8").trim().split("\n")).toEqual(["app-server",'initialize {"clientInfo":{"name":"ccc","title":"CCC","version":"1.0.0"}}',
+            "initialized undefined",'account/read {"refreshToken":false}',"account/rateLimits/read null"]);
+        // With an API key, or without the program, there is nothing to tell.
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program('{id,error:{code:-32600,message:"chatgpt authentication required"}}');
+        expect(await stop()).toEqual({out:"",code:0});
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        rmSync(join(root,"codex"));
+        env.PATH = "/usr/bin:/bin";
+        expect(await stop()).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(1);
+    } finally { vi.useRealTimers(); rmSync(root,{recursive:true,force:true}); }
 });
 
 it("waits for the user while a question is open, whatever the CLI does meanwhile", async () => {

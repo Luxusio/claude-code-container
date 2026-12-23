@@ -1,5 +1,4 @@
 import { basename } from "node:path";
-import { collectQuota } from "../../credentials/adapters/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { UsageRow } from "../../server/presentation/services.js";
@@ -10,7 +9,7 @@ const usageAge = 60000, summaryAge = 3000, together = 6;
 const missing = (what: string) => new ServerError("unavailable",what);
 
 /** Reads for widgets and the graph. Nothing here writes, starts or calls a model. */
-export function dashboardQueries(context: FeatureContext, loadUsage: () => Promise<UsageRow[]> = () => collectQuota()) {
+export function dashboardQueries(context: FeatureContext) {
     const {projects,sessions,services} = context;
     let usage: {until: number; rows: Promise<UsageRow[]>; at: number} | undefined;
     const summaries = new Map<string,{until: number; value: Promise<unknown>}>();
@@ -87,7 +86,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             case "graph": return graph(project);
             case "usage": {
                 if (!usage || usage.until <= Date.now()) {
-                    const at = Date.now(), read = (services.accounts?.usage?.() ?? loadUsage());
+                    const at = Date.now(), read = services.accounts?.usage?.() ?? Promise.resolve([]);
                     const next = usage = {until:at + usageAge,at,rows:read};
                     read.catch(() => { if (usage === next) usage = undefined; });
                 }

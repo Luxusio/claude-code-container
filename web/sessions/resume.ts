@@ -46,19 +46,6 @@ export function whyNot({refs:{runtime,environment = "local"}}: Session, error: u
 export const placeOf = ({project,refs:{cwdRef,environment,profile}}: Session): Scope =>
     ({project,checkout:cwdRef,...(environment === "docker" && profile ? {profile} : {})});
 
-const notVerified = {title:"대화가 남아 있는지 알 수 없습니다",action:"그래도 열기",
-    text:"이 대화는 Docker 컨테이너 안에만 있습니다. 그 뒤 컨테이너가 교체되었는지 확인할 기록이 없습니다. "
-        + "교체되었다면 이 대화는 이어갈 수 없고, CLI는 빈 대화를 새로 시작합니다."};
-/** The server says it if it does not know whether the conversation still exists. Then the user decides. Undefined: they declined. */
-async function openAgain(app: App, session: Session) {
-    const choice: StartChoice = {...samePlace(session),resumeOf:session.id};
-    try { return await startSession(choice)(); }
-    catch (error) {
-        if ((error as {code?: string}).code !== "conversation-unverified") throw error;
-        return await app.confirm({...notVerified,text:"‘" + session.title + "’: " + notVerified.text}) ? startSession({...choice,evenIfGone:true})() : undefined;
-    }
-}
-
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
 export async function resumeSession(app: App, session: Session) {
@@ -67,7 +54,7 @@ export async function resumeSession(app: App, session: Session) {
     try {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
             of:{...placeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
-            why:error => whyNot(session,error),run:() => openAgain(app,session)});
+            why:error => whyNot(session,error),run:startSession({...samePlace(session),resumeOf:session.id})});
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {

@@ -153,9 +153,9 @@ export function delegation(ports: DelegationPorts) {
         const place = await loginPlace(project,session);
         if (place) ports.accounts()?.conversation?.(session,id,place);
     }
-    async function noteLimits(project: string, session: string, windows: LimitWindow[]) {
+    async function noteLimits(project: string, session: string, windows: LimitWindow[], email?: string) {
         const place = await loginPlace(project,session);
-        if (place) ports.accounts()?.reported?.(place,windows);
+        if (place) ports.accounts()?.reported?.(place,windows,email);
     }
     function publish(project: string, fact: AgentFact) {
         if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
@@ -177,7 +177,7 @@ export function delegation(ports: DelegationPorts) {
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
-            limits:(session,windows) => void noteLimits(project,session,windows).catch(report),
+            limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
             commits,
         });

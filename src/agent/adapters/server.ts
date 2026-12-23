@@ -27,6 +27,16 @@ const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max
 /** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
 const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
 const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
+/** Of the app server of Codex: the window in minutes, the reset in seconds. */
+const codexLimitsEvent = z.object({windows:z.array(z.object({usedPercent:z.number().min(0).max(100),windowDurationMins:z.number().positive().optional(),
+    resetsAt:z.number().positive().optional()})).max(10),email:z.string().max(254).optional()});
+/** Each question starts a program. */
+const codexLimitsPause = 3 * 60_000;
+function windowName(minutes: number | undefined) {
+    if (minutes === undefined) return "한도";
+    if (minutes === 7 * 24 * 60) return "주간";
+    return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
+}
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
@@ -77,8 +87,8 @@ export interface Surroundings {
     checkProject?(): void;
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
-    /** Hears what Claude says about the limits of its account. */
-    limits?(session: string, windows: LimitWindow[]): void;
+    /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
+    limits?(session: string, windows: LimitWindow[], email?: string): void;
     naming?: Naming;
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
@@ -91,6 +101,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
+    /** When each session was last asked for the limits of Codex. */
+    const askedLimits = new Map<string, number>();
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -169,6 +181,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     housekeeping.unref();
     function close(id: string, end?: "closed" | "never" | "unknown") {
         registry.close(id, end);
+        askedLimits.delete(id);
         revoke(id);
         external.delete(id);
         save();
@@ -235,6 +248,18 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
                 conversation?.(caller, id);
+                return reply({});
+            }
+            if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "codex") {
+                const told = codexLimitsEvent.safeParse(data);
+                if (!told.success) {
+                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= codexLimitsPause;
+                    if (wanted) askedLimits.set(caller, now);
+                    return reply({wanted});
+                }
+                const windows = told.data.windows.map(w => ({label:windowName(w.windowDurationMins),remaining:100 - w.usedPercent,
+                    ...(w.resetsAt === undefined ? {} : {reset:w.resetsAt * 1000})}));
+                if (windows.length) limits?.(caller, windows, told.data.email);
                 return reply({});
             }
             if (caller && req.url === "/limits") {

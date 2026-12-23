@@ -179,11 +179,11 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
 });
 
 it.skipIf(process.platform === "win32")("settles the account of delegated work in every outcome", async () => {
-    const given: {session: string; account?: string; started: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>}[] = [];
+    const given: {session: string; account?: string; failed: ReturnType<typeof vi.fn>}[] = [];
     const accounts = {async assign({session,account}: {session: string; account?: string}) {
-        const row = {session,account,started:vi.fn(),failed:vi.fn()};
+        const row = {session,account,failed:vi.fn()};
         given.push(row);
-        return {account:"a",label:"office",env:{CCC_SESSION_ACCOUNT:"a"},started:row.started,failed:row.failed};
+        return {account:"a",label:"office",env:{CCC_PROFILE:"work"},failed:row.failed};
     }};
     let confirm = true;
     const s = await server(accounts,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
@@ -196,22 +196,20 @@ it.skipIf(process.platform === "win32")("settles the account of delegated work i
     const {session} = await s.service.start(work(docker));
     expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
     expect(given[0]).toMatchObject({session,account});
-    expect(given[0].started).toHaveBeenCalledExactlyOnceWith(runs()[0].pid);
     expect(given[0].failed).not.toHaveBeenCalled();
     // It joins the container that the user prepared. The ccc command in it claims that itself.
-    expect(runs()[0].env).toMatchObject({[preparedContainerVariable]:"c".repeat(64),CCC_PROFILE:"work",CCC_SESSION_ACCOUNT:"a"});
+    expect(runs()[0].env).toMatchObject({[preparedContainerVariable]:"c".repeat(64),CCC_PROFILE:"work"});
     expect(s.claim).not.toHaveBeenCalled();
     // A subfolder has no container of its own, so nothing is started.
     await expect(s.service.start(work({...docker,folder:"sub"}))).rejects.toMatchObject({code:"unsupported"});
     expect(given).toHaveLength(1);
     // Not started.
     await expect(s.service.start(work({...docker,checkouts:[more]}))).rejects.toMatchObject({code:"unsupported"});
-    expect([given[1].started.mock.calls.length,given[1].failed.mock.calls.length]).toEqual([0,1]);
+    expect(given[1].failed).toHaveBeenCalledOnce();
     // Unknown at first.
     confirm = false;
     const unclear = await s.service.start(work({...docker,prompt:"unclear"}));
     expect(await s.service.wait(project,unclear.session)).toEqual({state:"completed",answer:"answer: unclear"});
-    expect(given[2].started).toHaveBeenCalledOnce();
     expect(given[2].failed).not.toHaveBeenCalled();
     confirm = true;
     // Without a prepared container nothing is chosen or started.

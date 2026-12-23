@@ -2,11 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { nativeAccountPorts } from "../account/composition/native.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { coordinator } from "../agent/adapters/server.js";
-import { accountsInUse } from "../credentials/adapters/account-routing.js";
-import { loginIdentity, nativeLoginHost } from "../credentials/adapters/login.js";
 import { createProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
@@ -15,31 +12,30 @@ import { createSessions } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
-import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
+import { standinLogins } from "./helpers/login-standin.js";
 import { launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real terminal owner, session processes, requests and state. A script stands for `ccc`, so no container is started.
-let home: string, owner: OwnerClient, logins: StandinLogins;
-beforeEach(async () => {
+let home: string, owner: OwnerClient;
+beforeEach(() => {
     home = temporaryHome();
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     owner = ownerClient({launcher});
-    logins = await standinLogins(home,0);
 });
-afterEach(async () => { owner.close(); await stopOwner(home); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+afterEach(async () => { owner.close(); await stopOwner(home); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-it.skipIf(process.platform === "win32")("runs two accounts of one profile and another profile at the same time in one project", async () => {
-    const entry = join(home,"ccc.mjs"), hour = Date.now() + 3600_000, client = randomUUID();
-    writeFileSync(entry,"console.log('ACCOUNT=' + process.env.CCC_PROFILE + '|' + (process.env.CCC_SESSION_ACCOUNT ?? 'own') + '|');setInterval(()=>{},1000);");
+it.skipIf(process.platform === "win32")("runs the accounts of two profiles at the same time in one project, each with the login of its profile", async () => {
+    const entry = join(home,"ccc.mjs"), client = randomUUID(), logins = standinLogins(home);
+    writeFileSync(entry,"console.log('PROFILE=' + (process.env.CCC_PROFILE ?? 'default') + '|');setInterval(()=>{},1000);");
     mkdirSync(join(home,"app"));
-    createProfile("company"); createProfile("personal");
-    logins.codex("mac","A",hour); logins.codex("company","B",hour); logins.codex("personal","C",hour);
+    for (const name of ["company","personal"]) { createProfile(name); logins.codex(name); }
+    // A name for terminals does not count here.
+    vi.stubEnv("CCC_CODEX_ACCOUNTS","personal");
     const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
     const agents = coordinator(() => () => {},20000);
     const events = createEvents(Date.now,vi.fn()), context = {events,projects,owner,operations:nativeOperations(),services:{}} as unknown as FeatureContext;
-    const feature = accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"})))(context);
-    const hosted = {coordinator:agents,port:1,watch:vi.fn()};
+    const feature = accountFeature()(context), hosted = {coordinator:agents,port:1,watch:vi.fn()};
     const sessions = createSessions({projects,owner,entry,hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,
         container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})});
     const api = sessionApi({projects,owner,sessions,events,features:[feature],changed:async () => undefined});
@@ -48,48 +44,26 @@ it.skipIf(process.platform === "win32")("runs two accounts of one profile and an
         if (status !== 200) throw Object.assign(new Error(JSON.stringify(body)),body);
         return body as any;
     };
-    for (const [source,alias] of [["mac","own"],["company","office"]]) {
-        const change = {kind:"connect",profile:"company",runtime:"codex",source,alias};
-        await call("accountApply",{change,requestId:randomUUID(),stamp:(await call("accountPreview",{change})).stamp});
-    }
-    const start = (profile: string, extra: object = {}) => call("sessionStart",{project,environment:"docker",runtime:"codex",profile,client,requestId:randomUUID(),cols:200,rows:24,...extra}) as Promise<{id: string; pid: number}>;
+    const change = {kind:"connect",profile:"company",runtime:"codex",alias:"office"};
+    await call("accountApply",{change,requestId:randomUUID(),stamp:(await call("accountPreview",{change})).stamp});
+    const start = (profile: string, extra: object = {}) => call("sessionStart",{project,environment:"docker",runtime:"codex",profile,client,requestId:randomUUID(),cols:200,rows:24,...extra}) as Promise<{id: string}>;
     const says = async (id: string) => {
         let text = "";
-        await vi.waitFor(async () => { text = (await owner.call("read",{project,id,client,after:0,wait:200})).data; expect(text).toMatch(/ACCOUNT=.*\|.*\|/s); });
-        return /ACCOUNT=([^|]*)\|([^|]*)\|/s.exec(text.replace(/\s/g,""))!.slice(1);
+        await vi.waitFor(async () => { text = (await owner.call("read",{project,id,client,after:0,wait:200})).data; expect(text).toMatch(/PROFILE=.*\|/s); });
+        return /PROFILE=([^|]*)\|/s.exec(text.replace(/\s/g,""))![1];
     };
-    const [one,two,three] = await Promise.all([start("company"),start("company"),start("personal")]);
-    const [a,b,c] = await Promise.all([one,two,three].map(s => says(s.id)));
-    expect([a[0],b[0],c[0]]).toEqual(["company","company","personal"]);
-    expect([a[1],b[1]].sort()).toEqual([`codex:${loginIdentity("A","A")}:mac`,`codex:${loginIdentity("B","B")}:company`].sort());
-    // Nothing is connected to this profile. It works as before, and CCC claims no account for it.
-    expect(c[1]).toBe("own");
+    const [one,two,three] = await Promise.all([start("company"),start("personal"),start("default")]);
+    expect(await Promise.all([one,two,three].map(s => says(s.id)))).toEqual(["company","personal","default"]);
     const service = context.services.accounts!;
-    expect([one,two].map(s => service.accountOf(s.id)?.label).sort()).toEqual(["office","own"]);
-    expect(service.accountOf(three.id)).toBeUndefined();
+    expect(service.accountOf(one.id)?.label).toBe("office");
+    // Nothing is connected to these profiles, and CCC claims no account for them.
+    expect([two,three].map(s => service.accountOf(s.id))).toEqual([undefined,undefined]);
 
-    // Another login on the Mac does not move the running session, and is not used for a new one.
-    const pinned = [one,two].find(s => service.accountOf(s.id)?.label === "own")!;
-    logins.codex("mac","D",hour);
-    expect(service.accountOf(pinned.id)?.label).toBe("own");
-    expect((await says((await start("company")).id))[1]).toBe(`codex:${loginIdentity("B","B")}:company`);
-
-    // The process counts, not the server that started it.
-    expect(accountsInUse("codex")).toHaveLength(3);
-    await owner.call("claim",{project,id:pinned.id,client});
-    await owner.call("stop",{project,id:pinned.id,client});
-    await vi.waitFor(() => expect(accountsInUse("codex")).not.toContain(loginIdentity("A","A")));
     await expect(start("company",{environment:"local",account:randomUUID()})).rejects.toMatchObject({code:"unsupported"});
-    const requestId = randomUUID(), chosen = service.accountOf([one,two].find(s => s !== pinned)!.id)!;
-    const explicit = await start("company",{account:chosen.account,requestId});
-    expect((await start("company",{account:chosen.account,requestId})).id).toBe(explicit.id);
+    const requestId = randomUUID(), {account} = service.accountOf(one.id)!, explicit = await start("company",{account,requestId});
+    expect((await start("company",{account,requestId})).id).toBe(explicit.id);
     await expect(start("company",{account:randomUUID(),requestId})).rejects.toMatchObject({code:"conflict"});
     await expect(start("company",{account:randomUUID()})).rejects.toMatchObject({code:"unknown-account"});
+    expect(logins.untouched()).toBe(true);
     agents.shutdown();
-});
-
-it("never combines a temporary HOME with the Keychain of the OS account", () => {
-    const host = nativeLoginHost();
-    expect(host.platform).not.toBe("darwin");
-    expect(host.binaries).toEqual([join(home,".local/bin")]);
 });

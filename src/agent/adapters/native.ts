@@ -80,6 +80,36 @@ command=own()
 if command: subprocess.run(["/bin/sh","-c",command],input=raw)
 t.join()'`;
 
+/** Codex tells its own app server, and nothing else, what is left of its account. This asks the installed program after an answer, as its
+ *  documentation describes, and only when CCC wants to know. CCC itself never sees the login. No real CLI was used to check it. */
+const codexLimitsHook = `/usr/bin/python3 -I -c 'import os,json,subprocess,threading,urllib.request as u
+def tell(data):
+ return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/limits",data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2))
+try:
+ if tell({}).get("wanted"):
+  p=subprocess.Popen(["codex","app-server"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+  t=threading.Timer(20,p.kill)
+  t.start()
+  try:
+   def ask(n,method,params):
+    p.stdin.write((json.dumps({"id":n,"method":method,"params":params})+chr(10)).encode())
+    p.stdin.flush()
+    for line in p.stdout:
+     r=json.loads(line)
+     if r.get("id")==n and "method" not in r: return r.get("result") or {}
+    return {}
+   ask(1,"initialize",{"clientInfo":{"name":"ccc","title":"CCC","version":"1.0.0"}})
+   p.stdin.write((json.dumps({"method":"initialized"})+chr(10)).encode())
+   a=ask(2,"account/read",{"refreshToken":False}).get("account") or {}
+   r=ask(3,"account/rateLimits/read",None).get("rateLimits") or {}
+   data={"windows":[{k:w[k] for k in ("usedPercent","windowDurationMins","resetsAt") if w.get(k) is not None} for w in (r.get("primary"),r.get("secondary")) if w]}
+   if a.get("email"): data["email"]=a["email"]
+   tell(data)
+  finally:
+   t.cancel()
+   p.kill()
+except Exception: pass'`;
+
 interface Hook { command: string; timeout?: number; async?: boolean }
 interface HookGroup { matcher?: string; hook: Hook }
 /** In the background, so that no CLI waits for CCC. */
@@ -103,7 +133,7 @@ const codexHooks: Record<string, HookGroup[]> = {
     UserPromptSubmit: [{hook: {command: hook}}, {hook: {command: conversationHook}}, {hook: background}],
     PostToolUse: activityOnly,
     PermissionRequest: activityOnly,
-    Stop: activityOnly,
+    Stop: [{hook: background}, {hook: {command: codexLimitsHook, timeout: 30, async: true}}],
     Interrupt: [{hook: interrupt}],
 };
 const claudeSettings = {statusLine: {type: "command", command: statusLine}, hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>

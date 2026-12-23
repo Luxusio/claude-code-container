@@ -17,9 +17,9 @@ import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { TypedSession } from "../adapters/state.js";
 import type { AccountService } from "../presentation/services.js";
-import { agentProfile, joinedContainer, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
+import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
 import { typedCommand, typedReferences } from "./typed-session.js";
-import { conversations, forks, livesInContainer, type Resumed } from "./conversations.js";
+import { conversations, forks, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
 import { sessionList } from "./session-list.js";
 import { placeOf, referencesOf, refuseArchived, resolveFolders } from "./session-place.js";
@@ -39,8 +39,6 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
-    /** The user agreed to an empty conversation if the one of `resumeOf` was deleted with its container, which nobody can tell. */
-    evenIfGone?: boolean;
     /** Opens a copy of the conversation of this session, which goes on unchanged, with the account it had. */
     forkOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
@@ -172,11 +170,10 @@ export function createSessions(ports: SessionPorts) {
         }
         const env = terminalEnvironment(checkout.path);
         const container = (ports.container ?? preparedContainer)(checkout.path,cwd,profile === "default" ? undefined : profile);
-        await ports.accounts?.()?.freshen?.(profile);
         return openIn(start,id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
     }
     async function openAgent(start: Start, runtime: Provider) {
-        const {request,project,checkout,cwd,startFolder,folder,others,profile,refs,hold} = start;
+        const {request,project,checkout,cwd,startFolder,folder,others,profile,hold} = start;
         const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn} = request;
         const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
             parent,origin,forkOf,account,prompt});
@@ -188,12 +185,6 @@ export function createSessions(ports: SessionPorts) {
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
-        if (livesInContainer(refs)) {
-            const container = joinedContainer(command);
-            try { talks.checkContainer(request,container); }
-            // Also after a refusal, so that the page no longer offers what is gone.
-            finally { talks.rememberContainer(id,refs,container); }
-        }
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */

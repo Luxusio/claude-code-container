@@ -58,8 +58,8 @@ it("calls for the user only where a run cannot go on without them", () => {
     expect([runText(of("event","job")),runTone(of("event","job"))]).toEqual(["맡긴 작업 대기","off"]);
     // The cause belongs to the wait, not to what came after it.
     expect(runText(of("done","login"))).toBe("완료");
-    const lacks = (account: "missing" | "limit") => ({status:"limit",wait:{reason:"limit" as const,cause:"login" as const,account}});
-    expect([runText(lacks("missing")),runTone(lacks("missing"))]).toEqual(["프로필 폴더 없음","wait"]);
+    const lacks = (account: "login" | "limit") => ({status:"limit",wait:{reason:"limit" as const,cause:"login" as const,account}});
+    expect([runText(lacks("login")),runTone(lacks("login"))]).toEqual(["로그인 필요","wait"]);
     expect([runText(lacks("limit")),runTone(lacks("limit"))]).toEqual(["한도 도달","off"]);
     expect([runText(of("toString")),runTone(of("toString"))]).toEqual(["toString","off"]);
 });

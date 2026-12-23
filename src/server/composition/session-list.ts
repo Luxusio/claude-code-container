@@ -7,7 +7,7 @@ import { TerminalError, type LaterReferences } from "../../terminal/domain/sessi
 import { activityOf } from "../../agent/domain/shown.js";
 import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
-import { forks, livesInContainer, reports, type Conversations } from "./conversations.js";
+import { forks, reports, type Conversations } from "./conversations.js";
 import { labels } from "./session-title.js";
 
 type Terminal = OwnerReplies["start"];
@@ -16,7 +16,7 @@ interface Ports {
     projects: Pick<Projects,"list">;
     owner: OwnerClient;
     agentsOf(project: string): Coordinator["registry"] | undefined;
-    conversations: Pick<Conversations,"of" | "replacedContainers">;
+    conversations: Pick<Conversations,"of">;
     names?: SessionNames;
     closed?: Pick<ClosedSessions,"of">;
     restored?: Pick<RestoredSessions,"followed">;
@@ -65,8 +65,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
     /** Whether the user can continue or copy the conversation of a terminal. */
     function offers(hosted: Terminal[]) {
         const ofAgents = hosted.filter(showsAgent), known = ofAgents.length ? conversations.of(ofAgents) : new Map<string,string>();
-        const ended = ofAgents.filter(hasEnded), gone = ended.some(s => livesInContainer(s.refs)) ? conversations.replacedContainers() : undefined;
-        const resumable = new Set(ended.filter(s => (!reports(s.refs.runtime) || known.has(s.id)) && !gone?.has(s.id)).map(s => s.id));
+        const ended = ofAgents.filter(hasEnded);
+        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
         return (s: Terminal, origin?: Beginning["origin"]) => {
             const resume = resumable.has(s.id) ? {resumable:true as const} : {};
             // An agent's own session is not theirs to copy.

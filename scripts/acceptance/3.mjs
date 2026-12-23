@@ -1,17 +1,18 @@
-// Acceptance scenario 3: three Codex sessions at once, two in one profile with different accounts and one in another profile.
-// Settings and logins, a login that runs out while they work, messages under the hands of the user, a container that is
+// Acceptance scenario 3: three Codex sessions at once, two in one profile and one in another profile with another account.
+// Settings and logins, a login that its CLI replaces while they work, messages under the hands of the user, a container that is
 // replaced, conversations that go on, and a child that outlives its parent.
 //   node scripts/acceptance/3.mjs [folder for pictures]      (dist must be built; Node 22.18 or later; PW and BIN choose another browser)
 // Everything runs in a temporary HOME. Prints one line per clause and exits non-zero on a FAIL.
 //   real      server, terminal owner, `ccc codex` processes, Chromium, and the real Docker behind the front of 4-docker.mjs
-//   stand-in  the Codex CLI in the containers, its logins, the CLI that renews them, the sign-in service and the usage service
-// The user's side is done in the page. The API is asked only where a clause says so. Docker, the log of the stand-in CLI and the
-// sign-in service are read directly, only to compare. The clipboard programs are stand-ins too, so the user's clipboard stays out.
-// A running session looks at its login only once a minute, and eight containers and sessions start, so this takes four to five minutes.
+//   stand-in  the Codex CLI in the containers, with its app server, and its logins
+// The user's side is done in the page. The API is asked only where a clause says so. Docker and the log of the stand-in CLI
+// are read directly, only to compare. The clipboard programs are stand-ins too, so the user's clipboard stays out.
+// Since 2026-12-23 every CLI keeps its own login and an account of its own needs a profile of its own, so two accounts in one profile and a
+// renewal by CCC are no part of this any more. Eight containers and sessions start, so this takes minutes.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,7 +27,6 @@ if (!process.env.BIN) {
         process.env.BIN = join(root,folder,"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
 }
 const {sandbox,center,choose,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
-const {standinLogins} = await import("../../src/__tests__/helpers/login-standin.ts");
 const pictures = process.argv[2];
 if (pictures) { mkdirSync(pictures,{recursive:true}); process.env.CCC_WEB_TEST_ARTIFACTS = pictures; }
 
@@ -60,17 +60,27 @@ const remaining = () => { const rows = table(); return [...mine].filter(([pid,at
 
 /** The Codex CLI in the containers. It takes exactly the arguments, hooks, login file and tools that CCC gives the real one, keeps
  *  its conversation in the folder for conversations, and records every byte it is given. It reads its login again for every prompt.
+ *  Its app server answers as the documentation says, and like the real one it runs the hooks for the end of an answer.
  *  `!sh` runs a command like an AI would, `!tool` calls a tool of CCC, `!later` sends messages while the user goes on typing. */
 const codex = String.raw`#!/usr/bin/env node
 const {execFile}=require("node:child_process"),fs=require("node:fs"),{randomUUID}=require("node:crypto"),args=process.argv.slice(2);
 if(args.includes("--version")){console.log("codex-cli 0.0.0");process.exit(0)}
-if(args.includes("--help")||args[0]==="app-server")process.exit(1);
-const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,CODEX_HOME:folder}=process.env,out=t=>process.stdout.write("\r\n"+t+"\r\n> ");
-const hooks=[...args.find(a=>a.startsWith("hooks.UserPromptSubmit=")).matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m=>JSON.parse(m[1]));
+if(args.includes("--help"))process.exit(1);
+if(args[0]==="app-server"){
+ if(args.length>1)process.exit(1);
+ const {account}=JSON.parse(fs.readFileSync(process.env.HOME+"/.codex/auth.json","utf8")),say=m=>console.log(JSON.stringify(m));
+ require("node:readline").createInterface({input:process.stdin}).on("line",l=>{const {id,method}=JSON.parse(l);
+  if(method==="initialize")say({id,result:{}});
+  if(method==="account/read")say({id,result:{account:{type:"chatgpt",email:account+"@example.com"}}});
+  if(method==="account/rateLimits/read")say({id,result:{rateLimits:{primary:{usedPercent:account==="company"?28:59,windowDurationMins:300,resetsAt:Math.floor(Date.now()/1000)+3600}}}})}).on("close",()=>process.exit(0));
+ return;
+}
+const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key}=process.env,folder=process.env.CODEX_HOME||process.env.HOME+"/.codex",out=t=>process.stdout.write("\r\n"+t+"\r\n> ");
+const hooksOf=event=>[...args.find(a=>a.startsWith("hooks."+event+"=")).matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m=>JSON.parse(m[1])),hooks=hooksOf("UserPromptSubmit");
 const at=args.indexOf("resume"),id=at<0?randomUUID():args[at+1],talk=folder+"/sessions/"+id+".jsonl";
 if(at>=0&&!fs.existsSync(talk)){console.error("No conversation "+id);process.exit(1)}
 const turns=()=>fs.existsSync(talk)?fs.readFileSync(talk,"utf8").trim().split("\n").map(l=>JSON.parse(l).text):[];
-const login=()=>{const t=JSON.parse(fs.readFileSync(folder+"/auth.json","utf8")).tokens,c=JSON.parse(Buffer.from(t.access_token.split(".")[1],"base64url"));return {account:t.account_id,token:c.jti,left:Math.round(c.exp-Date.now()/1000),renews:t.refresh_token!==""}};
+const login=()=>JSON.parse(fs.readFileSync(folder+"/auth.json","utf8"));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const shell=(command,input="")=>new Promise(done=>{const c=execFile("/bin/sh",["-c",command],(e,o,err)=>done(o+(err||"")));c.stdin.end(input)});
 async function call(name,input){const r=await fetch(url+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:input}})});
@@ -80,9 +90,10 @@ async function call(name,input){const r=await fetch(url+"/mcp",{method:"POST",he
  fs.mkdirSync(place,{recursive:true});fs.writeFileSync(place+"/"+self+".raw","");
  const log=(kind,data)=>fs.appendFileSync(place+"/"+self+".jsonl",JSON.stringify({kind,...data})+"\n");
  async function prompt(text){
-  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext.replace(/^.*automatic commits.*\\n?/,"")}
-  fs.appendFileSync(talk,JSON.stringify({text})+"\n");const now=login();
+  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext.replace(/^.*automatic commits.*\n?/,"")}
+  fs.mkdirSync(folder+"/sessions",{recursive:true});fs.appendFileSync(talk,JSON.stringify({text})+"\n");const now=login();
   log("prompt",{text,context,...now});out("["+now.account+"] "+text+(context?"\r\n  + "+(context.match(/"from":/g)||[]).length+" messages":""));
+  for(const command of hooksOf("Stop"))void shell(command,JSON.stringify({session_id:id,hook_event_name:"Stop"}));
  }
  async function work(task){
   // The child: says hello to its parent, works on, and reports as soon as the tests of the project passed.
@@ -106,29 +117,25 @@ async function call(name,input){const r=await fetch(url+"/mcp",{method:"POST",he
 })().catch(e=>{console.error(e);process.exit(1)});
 `;
 
-let box, kept, logins;
+let box, kept;
 await sandbox(async t => {
     home = t.home;
     const {until} = t, at = (...p) => join(home,...p), put = (path,text) => { mkdirSync(dirname(path),{recursive:true}); writeFileSync(path,text); };
     const app = t.folder("app");
-    // Sign-ins of the user. Codex account A lies in the profile "work", B in "personal". Both profiles also have a Claude account.
-    logins = await standinLogins(home,4000);
-    mkdirSync(at(".local/bin"),{recursive:true}); renameSync(at("bin/codex"),at(".local/bin/codex"));
-    logins.codex("work","company",Date.now() + 5 * 3600_000);
-    logins.claudeProfile("work","claude-company",Date.now() + 5 * 3600_000); logins.claudeProfile("personal","claude-private",Date.now() + 5 * 3600_000);
+    // Sign-ins of the user, one in each profile. Only the CLI in the container opens them.
+    const login = (profile, account, number = 1) => put(at(".ccc/profiles",profile,"codex/auth.json"),JSON.stringify({account,number,secret:"secret of " + account}));
+    login("work","company"); login("personal","private");
     // The user switched the Harness plugin of Codex off. Otherwise CCC downloads it from GitHub into every profile.
     for (const profile of ["work","personal"]) put(at(".ccc/profiles",profile,"codex/config.toml"),"[plugins.\"harness@harness\"]\nenabled = false\n");
-    // The usage service, inside the server. Any other address is refused and recorded.
-    put(at("services.cjs"),`const fs=require("node:fs");globalThis.fetch=(real=>async(url,options)=>{const {hostname}=new URL(url);if(hostname==="127.0.0.1")return real(url,options);fs.appendFileSync(${JSON.stringify(at("asked"))},hostname+"\\n");
-const reset=Math.floor(Date.now()/1000)+3600;if(hostname==="chatgpt.com")return Response.json({rate_limit:{primary_window:{used_percent:options.headers["ChatGPT-Account-Id"]==="company"?28:59,limit_window_seconds:18000,reset_at:reset}}});
-if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new Error("Unexpected request");})(globalThis.fetch);`);
+    // The server has nobody to ask. Any address is refused and recorded.
+    put(at("services.cjs"),`const fs=require("node:fs");globalThis.fetch=(real=>async(url,options)=>{const {hostname}=new URL(url);if(hostname==="127.0.0.1")return real(url,options);fs.appendFileSync(${JSON.stringify(at("asked"))},hostname+"\\n");throw new Error("Unexpected request");})(globalThis.fetch);`);
     put(at("asked"),"");
     // An empty clipboard. Without a C compiler CCC asks these programs instead of its own helper.
     for (const name of ["osascript","pbpaste","pbcopy"]) t.program(name,"");
     for (const name of ["pngpaste","cc"]) t.program(name,"process.exit(1);");
 
     try { box = isolatedDocker(home,t.program); }
-    catch (error) { logins.close(); return report("NOT VERIFIED","The whole scenario, because it needs real containers","real",error.message); }
+    catch (error) { return report("NOT VERIFIED","The whole scenario, because it needs real containers","real",error.message); }
     const env = {HOME:home,CCC_PROFILE:"default",PATH:at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...box.env};
     let child, watch;
     try {
@@ -160,15 +167,13 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const enter = async id => { await page.keyboard.press("Enter"); press(id,"\r"); };
         /** Korean through an input method. `open` leaves the last syllable unfinished. */
         async function syllable(id, steps) { await t.compose(page,steps); return async () => { await t.commit(page,steps.at(-1)); press(id,steps.at(-1)); }; }
-        async function start(profile, alias) {
+        async function start(profile) {
             const before = await keys();
             await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
             await choose(page,{runtime:"codex",environment:"docker"});
             await dialog.locator("select[name=profile]").selectOption(profile);
-            await dialog.locator("select[name=account] option",{hasText:alias}).waitFor({state:"attached"});
-            await dialog.locator("select[name=account]").selectOption({label:alias});
             await dialog.locator("select[name=environment] option:checked",{hasText:"바로 시작 가능"}).waitFor({state:"attached"});
-            await picture("new-session-" + profile + "-" + alias);
+            await picture("new-session-" + profile);
             await dialog.locator("button[type=submit]").click();
             await dialog.waitFor({state:"detached",timeout:30000});
             return until(async () => (await keys()).find(k => !before.includes(k)),"new session");
@@ -190,9 +195,6 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         async function say(id, text) { await show(id); const n = done(id); await page.keyboard.insertText(text); press(id,text); await enter(id); return finished(id,n); }
         const usage = async (id, text) => { await show(id); await l("#usage").getByText(text).waitFor(); };
         const inside = (container, ...command) => { try { return box.docker("exec",container,...command); } catch { return ""; } };
-        const renewals = account => logins.refreshes.filter(r => r.account === account);
-        const claimsOf = text => { const {tokens} = JSON.parse(text); return {account:tokens.account_id,refresh:tokens.refresh_token,token:JSON.parse(Buffer.from(tokens.access_token.split(".")[1],"base64url")).jti}; };
-
         // Containers of both profiles ---------------------------------------------------------------------------------
         const containers = {};
         const containerOf = profile => box.mine().find(id => (() => { try { return JSON.parse(box.docker("inspect",id))[0].Mounts; } catch { return []; /* It was just removed. */ } })().some(m => m.Destination === "/home/ccc/.codex" && m.Source.endsWith("/profiles/" + profile + "/codex")));
@@ -219,38 +221,32 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
 
         // Accounts and three sessions ---------------------------------------------------------------------------------
         let one, two, three, first = {};
-        const accounts = () => l(".acct"), card = name => accounts().locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
-        const running = await clause("Three sessions run at the same time: two in one profile with different accounts, one in another profile","stand-in",async () => {
-            // This login runs out after the sessions started. CCC renews four minutes before the end. On a busy computer the three
-            // accounts and sessions below need more than a minute, and nothing may be renewed before they run.
-            logins.codex("personal","private",Date.now() + 240_000 + 130_000);
-            await settings("accounts");
-            async function connect(profile, source, alias) {
+        const accounts = () => l(".acct"), advanced = async () => { await settings("accounts"); if (!await l(".acct > details").evaluate(e => e.open)) await l(".acct > details > summary").click(); }, card = name => accounts().locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
+        const running = await clause("Three sessions run at the same time: two in one profile, one in another profile with another account","stand-in",async () => {
+            await advanced();
+            for (const [profile,alias] of [["work","회사"],["personal","개인"]]) {
                 await card(profile).getByRole("button",{name:"계정 연결"}).click();
-                await dialog.getByLabel("연결할 로그인").selectOption("codex:" + source);
                 await dialog.getByLabel("계정 별칭").fill(alias);
                 await dialog.getByRole("button",{name:"계속"}).click();
-                await dialog.getByRole("heading",{name:alias + " 계정을 " + profile + "에 연결"}).waitFor();
                 await dialog.locator(".acct-preview").waitFor();
                 await dialog.getByRole("button",{name:"적용"}).click();
                 await card(profile).locator(".acct-item b",{hasText:alias}).waitFor();
+                await dialog.waitFor({state:"detached"});
             }
-            await connect("work","work","회사"); await connect("work","personal","개인"); await connect("personal","personal","개인");
             await picture("accounts");
-            one = await start("work","회사"); two = await start("work","개인"); three = await start("personal","개인");
+            one = await start("work"); two = await start("work"); three = await start("personal");
             for (const id of [one,two,three]) first[id] = await ready(id);
-            assert.deepEqual([one,two,three].map(id => first[id].account),["company","private","private"]);
+            assert.deepEqual([one,two,three].map(id => first[id].account),["company","company","private"]);
             assert.equal(new Set([one,two,three].map(id => first[id].conversation)).size,3);
             for (const id of [one,two,three]) assert.equal((await say(id,"첫 질문")).account,first[id].account);
             await usage(one,"Codex · 회사 · 5시간 72% 남음"); await picture("session-company");
-            await usage(two,"Codex · 개인 · 5시간 41% 남음"); await usage(three,"Codex · 개인 · 5시간 41% 남음"); await picture("session-private");
-            assert.equal(logins.refreshes.length,0,"nothing had to be renewed yet");
-            return "work/회사, work/개인 and personal/개인. The bar below each session names its own account and what is left of it";
+            await usage(two,"Codex · 회사 · 5시간 72% 남음"); await usage(three,"Codex · 개인 · 5시간 41% 남음"); await picture("session-private");
+            return "work, work and personal. The bar below each session names its account and what the CLI itself told about it after its first answer";
         },prepared);
 
         await clause("What one session changes in the settings is there for the other session of its profile, and not for the other profile","real",async () => {
-            await say(one,`!sh printf '\\n[mcp_servers.warehouse]\\ncommand = "true"\\n' >> $CODEX_HOME/config.toml; mkdir -p $CODEX_HOME/skills/review; echo 'Review the stock' > $CODEX_HOME/skills/review/SKILL.md; echo half > /home/ccc/scratch.txt`);
-            const look = "!sh cat $CODEX_HOME/config.toml $CODEX_HOME/skills/review/SKILL.md";
+            await say(one,`!sh printf '\\n[mcp_servers.warehouse]\\ncommand = "true"\\n' >> ~/.codex/config.toml; mkdir -p ~/.codex/skills/review; echo 'Review the stock' > ~/.codex/skills/review/SKILL.md; echo half > /home/ccc/scratch.txt`);
+            const look = "!sh cat ~/.codex/config.toml ~/.codex/skills/review/SKILL.md";
             const same = (await say(two,look)).output, other = (await say(three,look)).output;
             assert(same.includes("[mcp_servers.warehouse]") && same.includes("Review the stock"),same);
             assert(!other.includes("warehouse") && !other.includes("Review the stock"),other); assert(other.includes("harness@harness"),"the other profile keeps its own settings");
@@ -258,45 +254,24 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         },running);
 
         // Logins apart ------------------------------------------------------------------------------------------------
-        const everything = "!sh for f in /dev/shm/ccc-login-*/credential $(find /home/ccc /tmp -name auth.json 2>/dev/null); do tr -d '\\n' < $f 2>/dev/null && echo; done";
-        const readable = text => text.split("\n").filter(l => l.startsWith("{")).map(claimsOf);
-        await clause("No container can read what renews a connected login, and no session reads a login of the other profile","stand-in",async () => {
-            const secrets = ["work","personal"].map(p => JSON.parse(readFileSync(at(".ccc/server/account/logins",p,"auth.json"),"utf8")).tokens.refresh_token);
-            assert.equal(new Set(secrets).size,2);
-            // The short login of the profile is found with the same search, so the search works.
-            const holds = (container, text) => box.docker("exec",container,"sh","-c",'grep -rlF -e "$1" /home/ccc/.codex /home/ccc/.ccc-session-* /dev/shm /tmp /project 2>/dev/null || true',"sh",text);
-            for (const [profile,container] of Object.entries(containers)) {
-                const short = JSON.parse(readFileSync(at(".ccc/server/account/logins",profile,"auth.json"),"utf8")).tokens.access_token;
-                assert.match(holds(container,short),/\/home\/ccc\/\.codex\/auth\.json/); assert.match(holds(container,short),/\/dev\/shm\//);
-                for (const secret of secrets) assert.equal(holds(container,secret),"");
+        await clause("No session reads a login of the other profile, and CCC keeps no copy of one","stand-in",async () => {
+            // What the stand-in notes about itself is left out.
+            const holds = (container, text) => box.docker("exec",container,"sh","-c",'grep -rlF --exclude-dir=stand-in -e "$1" /home/ccc/.codex /home/ccc/.claude /dev/shm /tmp /project 2>/dev/null || true',"sh",text);
+            for (const [profile,mine,other] of [["work","company","private"],["personal","private","company"]]) {
+                // The login of the profile is found with the same search, so the search works.
+                assert.match(holds(containers[profile],"secret of " + mine),/^\/home\/ccc\/\.codex\/auth\.json$/);
+                assert.equal(holds(containers[profile],"secret of " + other),"");
             }
-            const seen = readable((await say(three,everything)).output);
-            assert(seen.length); assert.deepEqual([...new Set(seen.map(s => s.account))],["private"]); assert(seen.every(s => s.refresh === ""));
-            return "a session of personal finds only short logins of its own account 개인. The refresh tokens of both Codex accounts stay on this computer, outside of every mount";
+            const copies = readdirSync(at(".ccc"),{recursive:true,withFileTypes:true}).filter(e => e.isFile() && !e.parentPath.includes("/stand-in")).map(e => join(e.parentPath,e.name))
+                .filter(file => readFileSync(file,"utf8").includes("secret of ")).map(file => file.slice(at(".ccc").length)).sort();
+            assert.deepEqual(copies,["/profiles/personal/codex/auth.json","/profiles/work/codex/auth.json"]);
+            return "each login is only where its CLI keeps it";
         },running);
-        await clause("A session cannot read the login of the other session in the same profile","stand-in",async () => {
-            const seen = readable((await say(one,everything)).output), foreign = [...new Set(seen.map(s => s.account))].filter(a => a !== "company");
+        await clause("A session cannot read the key of the other session in the same profile","stand-in",async () => {
             const names = (await say(one,"!sh for p in /proc/[0-9]*; do { tr '\\0' '\\n' < $p/environ; } 2>/dev/null | grep '^CCC_AGENT_KEY='; done | sort -u | wc -l")).output.trim();
-            assert(!foreign.length,"the session of 회사 read the access token of 개인, which another session of the profile uses, from /dev/shm. It also sees " + names + " different session keys (CCC_AGENT_KEY) in /proc, its own is one of them. All sessions of a profile are one user in one container");
+            assert.equal(names,"1","it sees " + names + " different session keys (CCC_AGENT_KEY) in /proc, its own is one of them. All sessions of a profile are one user in one container");
             return "only its own";
         },running);
-
-        // Two Claude accounts: known to be missing ----------------------------------------------------------------------
-        await clause("Two Claude accounts that are both stored in CCC profiles can be used in one profile","stand-in",async () => {
-            await settings("accounts");
-            await card("work").getByRole("button",{name:"계정 연결"}).click();
-            const all = await dialog.getByLabel("연결할 로그인").locator("option")
-                .evaluateAll(list => list.map(o => ({value:o.value,text:o.textContent,disabled:o.disabled})));
-            await picture("two-claude-accounts");
-            await dialog.getByRole("button",{name:"취소"}).click();
-            await dialog.waitFor({state:"detached"});
-            const options = all.filter(o => !o.disabled).map(o => o.value), reason = all.find(o => o.value === "claude:personal")?.text ?? "it is not listed";
-            assert(options.includes("claude:work"),"the login of the profile itself is offered: " + JSON.stringify(all));
-            // The page has no button for it, so the refusal of the server is asked through the API.
-            const answer = await post("accountPreview",{change:{kind:"connect",profile:"work",runtime:"claude",source:"personal",alias:"Claude 개인"}});
-            assert(options.includes("claude:personal") && answer.stamp,"known unmet part. The page says: \"" + reason + "\" The server refuses with " + answer.code);
-            return "both are offered";
-        },prepared);
 
         // Messages under the hands of the user --------------------------------------------------------------------------
         const messages = () => l(".msgs");
@@ -345,18 +320,14 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             return "32 messages of the sessions and one of the user, each once, in order. Every terminal got exactly the keys of the user, also with an open Korean syllable";
         },running);
 
-        // The login runs out ------------------------------------------------------------------------------------------
-        const renewed = await clause("A login that runs out under two sessions is renewed exactly once, and both get it while they run, with the same account","stand-in",async () => {
-            const old = first[two].token; assert.equal(first[three].token,old);
-            const current = container => inside(container,"sh","-c","cat /dev/shm/ccc-login-*/credential").replaceAll("}{","}\n{").split("\n").filter(Boolean).map(claimsOf).filter(c => c.account === "private").map(c => c.token);
-            await until(() => ["work","personal"].every(p => { const tokens = current(containers[p]); return tokens.length === 1 && tokens[0] !== old; }),"both sessions get the new login",200000);
-            const calls = renewals("private"); assert.deepEqual(calls.map(c => c.accepted),[true]);
+        // The CLI replaces its login ----------------------------------------------------------------------------------
+        const renewed = await clause("A login that the CLI of one session replaces is there for the other session of the profile while it runs, and CCC does not touch it","stand-in",async () => {
+            await say(one,`!sh sed 's/"number":1/"number":2/' ~/.codex/auth.json > ~/.codex/auth.new && mv ~/.codex/auth.new ~/.codex/auth.json`);
             const [a,b,c] = [await say(two,"아직 되나"),await say(three,"아직 되나"),await say(one,"아직 되나")];
-            assert.deepEqual([a.account,b.account,c.account],["private","private","company"]); assert.equal(a.token,b.token); assert.notEqual(a.token,old); assert.equal(c.token,first[one].token);
-            assert(a.left > 3000 && !a.renews,"a fresh login without the means to renew it");
+            assert.deepEqual([a,b,c].map(x => [x.account,x.number]),[["company",2],["private",1],["company",2]]);
             for (const id of [one,two,three]) assert.equal(log(id).filter(e => e.kind === "start").length,1,"no CLI was started again");
-            await usage(two,"Codex · 개인"); await picture("renewed");
-            return "1 call for 개인, 0 for 회사. The CLIs were not restarted";
+            await usage(two,"Codex · 회사"); await picture("renewed");
+            return "both sessions of work use the new one, personal keeps its own. The CLIs were not restarted";
         },running);
 
         // Replace the container ----------------------------------------------------------------------------------------
@@ -388,14 +359,13 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             again = await resume(one); second = await resume(two);
             for (const [id,from] of [[again,one],[second,two]]) {
                 const now = await ready(id), before = first[from], asked = log(from).filter(e => e.kind === "prompt").map(e => e.text);
-                assert.deepEqual([now.resumed,now.conversation,now.account],[true,before.conversation,before.account]); assert.deepEqual(now.turns,asked,"the whole conversation is there"); assert.notEqual(now.folder,before.folder);
+                assert.deepEqual([now.resumed,now.conversation,now.account],[true,before.conversation,before.account]); assert.deepEqual(now.turns,asked,"the whole conversation is there"); assert.equal(now.folder,before.folder);
                 assert.equal((await say(id,"weiter")).account,before.account);
             }
-            await usage(again,"Codex · 회사"); await picture("continued"); await usage(second,"Codex · 개인");
-            const settingsNow = (await say(again,"!sh cat $CODEX_HOME/config.toml $CODEX_HOME/skills/review/SKILL.md")).output;
+            await usage(again,"Codex · 회사"); await picture("continued"); await usage(second,"Codex · 회사");
+            const settingsNow = (await say(again,"!sh cat ~/.codex/config.toml ~/.codex/skills/review/SKILL.md")).output;
             assert(settingsNow.includes("warehouse") && settingsNow.includes("Review the stock"),"the settings of the profile are back");
-            assert.equal(renewals("company").length,0); assert.equal(renewals("private").length,1);
-            return "both conversations of the profile, each with its own account, and the settings of the profile";
+            return "both conversations of the profile, and the settings of the profile";
         },replaced);
 
         // Delegation ---------------------------------------------------------------------------------------------------
@@ -468,18 +438,19 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             assert(!wrong.length,wrong.join("; "));
             return "no false alarm in the tree and the inbox";
         },replaced,survived);
-        await clause("At the end every login is as the user left it, and only the known services were asked","stand-in",async () => {
-            assert.equal(renewals("private").length,1); assert.equal(renewals("company").length,0);
-            await settings("accounts"); await card("work").locator(".acct-item b",{hasText:"회사"}).waitFor(); await picture("accounts-end");
-            const asked = [...new Set(readFileSync(at("asked"),"utf8").trim().split("\n"))].sort(); assert.deepEqual(asked.filter(h => !["api.anthropic.com","chatgpt.com"].includes(h)),[]);
-            return "1 renewal in the whole run. The usage questions to " + asked.join(" and ") + " were answered inside this run";
+        await clause("At the end every login is as its CLI left it, and the server asked nobody outside","stand-in",async () => {
+            assert.deepEqual(["work","personal"].map(p => JSON.parse(readFileSync(at(".ccc/profiles",p,"codex/auth.json"),"utf8"))),
+                [{account:"company",number:2,secret:"secret of company"},{account:"private",number:1,secret:"secret of private"}]);
+            await advanced(); await card("work").locator(".acct-item b",{hasText:"회사"}).waitFor(); await picture("accounts-end");
+            assert.equal(readFileSync(at("asked"),"utf8"),"");
+            return "what is left of the accounts came from the CLIs only";
         },renewed);
         await clause("The pages reported no error","real",() => { const found = t.problems.splice(0); assert.deepEqual(found,[]); return "no exception and no console error"; });
     } finally {
         clearInterval(watch);
         own(child?.pid,t.ownerPid());
         if (child && child.exitCode === null && child.signalCode === null) { const ended = once(child,"exit"); child.kill("SIGTERM"); await ended; }
-        box.clean(); logins.close();
+        box.clean();
         // The processes behind the sessions notice that and still write their last state.
         await until(() => { const owner = t.ownerPid(); return remaining().every(pid => pid === owner); },"end of the session processes",15000).catch(() => undefined);
         kept = {left:box.left,used:box.verbs()};
