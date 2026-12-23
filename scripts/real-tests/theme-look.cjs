@@ -105,7 +105,14 @@ const both = `(() => {
 })()`;
 
 /** Text, marks and edges that are hard to see in one of the themes, now. */
-exports.faint = async page => [...new Set(await page.evaluate(both))];
+exports.faint = async page => {
+    const isEdge = line => line.split(" ")[1] === "edge", usual = await page.evaluate(both);
+    // A quiet ground and one thin line mark fields and buttons. The strong line is for whoever asks the system for more contrast.
+    await page.emulateMedia({contrast:"more"});
+    const strong = await page.evaluate(both);
+    await page.emulateMedia({contrast:null});
+    return [...new Set([...usual.filter(line => !isEdge(line)),...strong.filter(isEdge)])];
+};
 /** Writes what is hard to see in any state of the pages of this context into a file. */
 exports.follow = async (context, file) => {
     const told = new Set();
