@@ -3,7 +3,7 @@
 import { connect } from "net";
 
 const ERROR = 0, REPLY = 1, CONFIGURE_NOTIFY = 22, GENERIC = 35;
-const ZPIXMAP = 2, STRUCTURE_NOTIFY = 1 << 17, EVENT_MASK = 1 << 11, BOUNDING_BOX = 2;
+const ZPIXMAP = 2, STRUCTURE_NOTIFY = 1 << 17, EVENT_MASK = 1 << 11, BOUNDING_BOX = 2, WM_NAME = 39, LATIN = 31;
 const pad = size => (4 - size % 4) % 4;
 
 /** Collects bytes until a wanted number is there, without joining the same bytes again for every chunk. */
@@ -145,6 +145,24 @@ export async function connectX11(display, signals) {
                 [width, height].forEach((value, index) => body.writeUInt16LE(value, 8 + index * 2));
                 body.writeUInt32LE(0xffffffff, 12);
                 return (await ask(73, ZPIXMAP, body)).subarray(32);
+            },
+            /** Names of the windows that a person can see, the front one last. */
+            async windows() {
+                const tree = await ask(15, 0, words(setup.root)), names = [];
+                for (let index = 0; index < tree.readUInt16LE(16); index++) {
+                    const window = tree.readUInt32LE(32 + index * 4);
+                    try {
+                        const shown = await ask(3, 0, words(window));
+                        // Of the class that has pixels, and viewable.
+                        if (shown.readUInt16LE(12) !== 1 || shown[26] !== 2) continue;
+                        const name = await ask(20, 0, words(window, WM_NAME, 0, 0, 64)), text = name.subarray(32, 32 + (name[1] === 8 ? name.readUInt32LE(16) : 0));
+                        names.push(text.toString(name.readUInt32LE(8) === LATIN ? "latin1" : "utf8"));
+                    } catch (error) {
+                        // It was closed meanwhile.
+                        if (!(error instanceof Error && error.message === "x11-error-3")) throw error;
+                    }
+                }
+                return names;
             },
             /** Resolves when the server has handled the input and everything before it. */
             async fake(events) {

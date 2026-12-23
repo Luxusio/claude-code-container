@@ -31,7 +31,7 @@ A further kind, such as a simulator or another computer, adds a `LiveSource` and
 
 ## X display
 
-One connection to display `:99` reads changed areas (DAMAGE) and sends input (XTEST). Text goes through `xdotool`, because letters such as Korean need a change of the keyboard mapping. The display is not started by looking at it, and its size cannot be changed.
+One connection to display `:99` reads changed areas (DAMAGE) and sends input (XTEST). Text goes through `xdotool`, because letters such as Korean need a change of the keyboard mapping. It is listed only while an app shows a window there, because it always runs for the clipboard. It is not started by looking at it, and its size cannot be changed.
 
 ## Web page
 
