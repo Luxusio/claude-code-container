@@ -829,8 +829,9 @@ function nativeContainerToolInstallation() {
         },
         getNpmTools: () => getNpmTools(),
         probeNpmWrapper: (containerName: string, tool: NpmInstallationDefinition) => {
+            // A launcher for an earlier Node version counts as missing, so that containers from before move over.
             const result = runtimeSpawnSync(["exec", containerName, "sh", "-c",
-                `[ -x /home/ccc/.local/bin/${tool.cmd} ] || echo ${tool.cmd}`],
+                `{ [ -x /home/ccc/.local/bin/${tool.cmd} ] && grep -qF ' exec node@24 -- ' /home/ccc/.local/bin/${tool.cmd}; } || echo ${tool.cmd}`],
                 { encoding: "utf-8", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
             );
             if (result.error || result.status !== 0) return failed(result, false);
@@ -842,12 +843,12 @@ function nativeContainerToolInstallation() {
                 `if [ ! -x /usr/bin/timeout ]; then echo "Tool verification requires timeout" >&2; exit 1; fi
 [ -x ~/.local/bin/mise ] || { echo "mise is unavailable for tool verification" >&2; exit 1; }
 node_installed=false
-for node_binary in "\${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/node/22.*/bin/node; do
+for node_binary in "\${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/node/24.*/bin/node; do
     if [ -x "$node_binary" ]; then node_installed=true; break; fi
 done
 if [ "$node_installed" = false ]; then echo MISSING; exit 0; fi
-node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@22) || exit $?
-[ -x "$node_dir/bin/node" ] || { echo "Installed Node 22 binary is unavailable" >&2; exit 1; }
+node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@24) || exit $?
+[ -x "$node_dir/bin/node" ] || { echo "Installed Node 24 binary is unavailable" >&2; exit 1; }
 if [ ! -x "$node_dir/bin/${tool.cmd}" ]; then echo MISSING; exit 0; fi
 PATH="$node_dir/bin:$PATH" /usr/bin/timeout -k 1s 10s "$node_dir/bin/${tool.cmd}" --version >/dev/null
 status=$?
@@ -868,7 +869,7 @@ esac`,
             const cleanupPattern = `"$gdir/${scope}.${name}-"*`;
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedShortContainerMutation(`gdir=$(~/.local/bin/mise exec node@22 -- npm root -g 2>/dev/null) && rm -rf ${cleanupPattern} 2>/dev/null`),
+                    boundedShortContainerMutation(`gdir=$(~/.local/bin/mise exec node@24 -- npm root -g 2>/dev/null) && rm -rf ${cleanupPattern} 2>/dev/null`),
                 ],
                 { stdio: "ignore", timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS },
             );
@@ -883,7 +884,7 @@ esac`,
         installNpm: (containerName: string, tool: NpmInstallationDefinition) => {
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedContainerMutation(`~/.local/bin/mise exec node@22 -- npm install -g ${tool.pkg}`),
+                    boundedContainerMutation(`~/.local/bin/mise exec node@24 -- npm install -g ${tool.pkg}`),
                 ],
                 { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
@@ -898,7 +899,7 @@ esac`,
         writeNpmWrapper: (containerName: string, tool: NpmInstallationDefinition) => {
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedShortContainerMutation(`if cat > /home/ccc/.local/bin/${tool.cmd} << 'WRAPPER'\n#!/bin/sh\nexec ~/.local/bin/mise exec node@22 -- ${tool.cmd} "$@"\nWRAPPER\nthen\n    chmod +x /home/ccc/.local/bin/${tool.cmd} && exit 0\nfi\nrm -f /home/ccc/.local/bin/${tool.cmd}\nexit 1`),
+                    boundedShortContainerMutation(`if cat > /home/ccc/.local/bin/${tool.cmd} << 'WRAPPER'\n#!/bin/sh\nexec ~/.local/bin/mise exec node@24 -- ${tool.cmd} "$@"\nWRAPPER\nthen\n    chmod +x /home/ccc/.local/bin/${tool.cmd} && exit 0\nfi\nrm -f /home/ccc/.local/bin/${tool.cmd}\nexit 1`),
                 ],
                 { stdio: "pipe", timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS },
             );

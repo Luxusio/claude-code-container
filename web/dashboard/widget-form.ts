@@ -21,6 +21,12 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog): Promise<P
         const value = typeof entry.automationId === "string" ? entry.automationId : "";
         fields.push(field("실행할 자동화",select(withValue(value,rules),{value,onchange(v) { next.automationId = v || undefined; }})).root);
     }
+    else if (info && "view" in info.source) {
+        const value = typeof entry.project === "string" ? entry.project : "";
+        const ranges = [{value:"",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];
+        fields.push(field("프로젝트",select(withValue(value,ranges),{value,onchange(v) { next.project = v || undefined; }}),
+            {hint:"이 플러그인을 켠 프로젝트에서만 표시됩니다."}).root);
+    }
     else if (info && "query" in info.source && info.source.query !== "usage") {
         const {query} = info.source, value = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? "*" : "";
         const ranges = [{value:"",label:"모든 프로젝트"},{value:"*",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];

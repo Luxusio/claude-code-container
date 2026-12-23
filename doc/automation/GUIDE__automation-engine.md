@@ -13,11 +13,11 @@ A rule is one JSON document. The form and the code view edit the same document, 
 ## Triggers
 
 - A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
-- Saved secrets of an extension belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
+- Saved secrets of a plugin belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
 - What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl`, `host` or `hostname`, or a value with a scheme. A choice counts like a text, but only one that looks like a host name (`a.example`) needs a confirmation. A number and a switch count only with the mark. `address: false` excludes a setting.
-- Any other text that differs from the settings of the extension may still name a service, for example a site. The user confirms these values, like code, before a rule with such an extension is turned on. If the settings of the extension change afterwards, the trigger waits for a new confirmation.
-- When the settings of an extension change, its triggers end before its process gets the new values, and begin again with them.
-- A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
+- Any other text that differs from the settings of the plugin may still name a service, for example a site. The user confirms these values, like code, before a rule with such a plugin is turned on. If the settings of the plugin change afterwards, the trigger waits for a new confirmation.
+- When the settings of a plugin change, its triggers end before its process gets the new values, and begin again with them.
+- A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing plugin after one minute. The notice closes when the trigger works again or the rule is turned off.
 - The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
 - An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule. The server does not read such a body, so nobody checked who sent it. The notice says that, there is one for each rule, and only an enabled webhook rule with a secret gets it.
 
@@ -60,7 +60,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
 | Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. An error with the code `unconfirmed` does the same, and its text is added to the question. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |
 | Failed step? | The run stops there. Retrying creates a new request ID, after `reconcile` looked for a late result of the old one. |
-| Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
+| Plugin updated meanwhile? | A run notes the copy of each plugin it uses and holds it until it ends. |
 | Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
 | How long is it kept? | The 500 runs that ended last, each one for at least an hour unless more than 2,000 have ended, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
@@ -96,7 +96,7 @@ The server looks at due times every 5 seconds and reads files only. A schedule t
 
 `export default async function (ccc) { ... }` gets `ccc.input`, `ccc.event`, `ccc.now` and `ccc.call(operation, input)`. Each call is stored like a step. After a wait or restart the code runs again from the top and receives the stored results, so it must ask for the same operations in the same order. Use `ccc.now` instead of the current time.
 
-The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time. It needs Node.js 22.13 or later.
+The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time.
 
 This is not a virtual machine:
 

@@ -27,6 +27,8 @@ export interface Delivered { id: string; from: string; text: string; repeated?: 
 
 /** The sender that stands for the user. Session IDs are UUIDs, so no session can be called this. */
 export const operator = "operator";
+/** The user's main agent. What it writes is a task, but not the word of the user. */
+export const mainAgent = "main-agent";
 /** CCC's own notice that a child ended. Its ID is that of the child, so the same end is told once. Senders cannot choose such an ID. */
 export const endOf = (child: string) => "ended:" + child;
 export const isEnd = (id: string) => id.startsWith("ended:");

@@ -223,7 +223,7 @@ try {
     pass("the container stays when a terminal session ends");
 
     // `mise exec` starts CLIs such as Codex and trusts by itself. An agent of the page must not get there.
-    const agent = await ended(session(["sh","-c","pwd; " + mise + " exec node@22 -- node --version; bash -lc 'uv --version'"],container));
+    const agent = await ended(session(["sh","-c","pwd; " + mise + " exec node@24 -- node --version; bash -lc 'uv --version'"],container));
     assert.equal(agent.code,0,agent.text);
     assert.match(agent.text,/v22\./);
     assert.match(agent.text,/not trusted, so this session ignores them/);

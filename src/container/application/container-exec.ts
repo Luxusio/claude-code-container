@@ -324,7 +324,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             }
             // Tool compatibility overrides follow host forwarding; explicit session overrides win last.
             if (commandTool?.needsNodeRuntime) {
-                envEntries.push(["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"]);
+                envEntries.push(["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"]);
             }
             if (commandTool?.name === "claude") {
                 envEntries.push(["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]);

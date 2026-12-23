@@ -11,9 +11,9 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `server/adapters/json-store.ts`, `writeJsonFileAtomically` | `system-requirements` |
 | A state file that others could read or write is not used. | `private-json.ts` | `terminal-recovery`: "tells a missing, unsafe, damaged" |
 | The local socket and the key of the terminals are for this user only. | `terminal/composition/owner-process.ts` | `terminal-owner`: "keeps the socket, key and journal private" |
-| An extension gets only the [documented variables](../extension/GUIDE__extensions.md#rules). | `environment` in `extension/adapters/process.ts` | `system-requirements` |
-| An extension gets data only with the permission for it, and only the documented fields. | `extension/adapters/core-operations.ts` | `extension-lifecycle`, `extension-author` |
-| A widget runs in a closed frame and gets its place, its settings and declared queries, no secret. | `web/extensions/frame.ts`, manifest check | `extension-author`: "refuses a secret as a setting of a widget" |
+| A plugin gets only the [documented variables](../plugin/GUIDE__plugins.md#rules). | `environment` in `plugin/adapters/process.ts` | `system-requirements` |
+| A plugin gets data only with the permission for it, and only the documented fields. | `plugin/adapters/core-operations.ts` | `plugin-lifecycle`, `plugin-author` |
+| A view of a plugin runs in a closed frame under another address. It reaches the tools of its own plugin and the declared addresses, nothing of CCC. | `web/presentation/views.ts`, `web/plugins/view.ts`, `plugin/adapters/views.ts` | `plugin-views`, `scripts/real-tests/plugin-page.mjs` |
 | A code step of an automation gets its input and the offered requests, no environment. | `automation/adapters/sandbox.ts` | `automation-sandbox` |
 | A session on this computer gets the user's environment, without what belongs to another terminal or agent. | `terminalEnvironment` in `terminal/adapters/shell.ts` | `terminal-recovery`: "gives a shell neither" |
 | Answers about sessions have only the [documented fields](../terminal/GUIDE__session-api.md): no command, environment, cleanup, process handle or lease. | `describe` in `terminal/application/sessions.ts` | `system-requirements` |
@@ -23,13 +23,13 @@ What the server must keep, the one place in the code that ensures it, and the te
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
-| The page says where something runs with all rights of the user: new session, extra terminal, execution environments, automation steps, integrations, first start of an extension. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
+| The page says where something runs with all rights of the user: new session, extra terminal, execution environments, automation steps, integrations, first start of a plugin. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
 
 ## Limits
 
 - `ccc` in a terminal is not the page. It can replace an outdated container without a question when no session uses it, see [execution environments](../environment/GUIDE__execution-environments.md).
 - Startup errors and errors about the list of sessions are written with their message, so that the user can correct the cause. They come from CCC or name a file of CCC.
-- What an extension prints is shown on its card without saved secrets. It is not in the log of the server.
+- What a plugin prints is shown on its card without saved secrets. It is not in the log of the server.
 
 ## State files
 
@@ -45,6 +45,10 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `account/logins/<profile>/` | Codex login that an earlier version held, until it is [back in its profile](../account/GUIDE__profiles-and-accounts.md#from-earlier-versions) | Login |
 | `account/sessions.json` | Account of each session | No |
 | `account/usage.json` | What Claude and Codex last said about the limits of an account: percent, reset time and address, by login hash | Address |
+| `assistant/conversation.jsonl` | The conversation of the user with their main agent | Text. [It outlives the CLI that answers, and a restart](../assistant/GUIDE__main-agent.md) |
+| `assistant/folder/` | Working folder of the main agent, which writes no files | No |
+| `assistant/state.json` | Session of the main agent, sessions that got work from it, turns that are left, last entry that the user saw | Result or reason of the last report of each session, as in `tasks/<project>.json` |
+| `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it | No |
 | `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
@@ -52,14 +56,18 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
 | `environment/operations.json` | Preparing, stopping and replacing containers: state, time, code of a failure | No |
 | `environment/settings.json` | Chosen environment and profile of each project | No |
-| `extensions/copies/`, `extensions/data/` | Installed code; the working folder of each extension | What an extension writes there is its own. CCC does not read it |
-| `extensions/secrets.json` | Secrets that the user entered for an extension | Secret. [The extension needs it at its next start](../integration/GUIDE__integrations.md) |
-| `extensions/state.json` | Installed versions, permissions, settings, last problem | No |
+| `plugins/copies/`, `plugins/skills/` | Installed code, and the skills as Claude reads them | No. Skills for a container and for Codex are in the folder of the profile or of Codex |
+| `plugins/data/<space>/`, `plugins/main/` | What the servers of a plugin keep; the working folder of its `main` | What a plugin writes there is its own. CCC does not read it |
+| `plugins/secrets.json` | Secrets that the user entered for a plugin | Secret. [The plugin needs it at its next start](../integration/GUIDE__integrations.md) |
+| `plugins/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
 | `git/trust.json` | Digests of Git commands that the user allowed | No |
 | `images/` | Images pasted into sessions on this computer | The image. [The CLI reads it from there](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `inbox/notices.json` | Open notices and answers that were not delivered | Text. [A question must survive a restart](../dashboard/GUIDE__screens-and-inbox.md) |
 | `inbox/sessions.json` | Sessions that were running, to notice their end | No |
+| `tasks/<project>.json` | Tasks with their steps, results and history | Text that agents and the user wrote for the list. [The tasks outlive their sessions](../task/GUIDE__tasks.md) |
+| `tasks/images/<project>/` | Pictures that an agent put on the page of a task | Copies of files from the folder of the session. [Removed with the last task that shows them](../task/GUIDE__tasks.md) |
+| `board/starts.json` | Which issue was started from a board, with its automation, run and sessions | Address and key of the issue, no title or text |
 | `integration/issues.json` | State of each issue and its session | Key, title and link of the issue. [Assignments go on after a restart](../integration/GUIDE__integrations.md) |
 | `integration/secrets.json` | Tokens of connected services | Secret. [Issues are read while no page is open](../integration/GUIDE__integrations.md) |
 | `integration/settings.json` | Connections and mapping, without tokens | The start command of the user |

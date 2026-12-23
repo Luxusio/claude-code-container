@@ -59,7 +59,7 @@ Known ceiling: portable native-leaf identity-option tests and an actual ordinary
 The Unix launcher uses POSIX `exec` with the installer's absolute Node executable
 and the installed entry point. Both paths are shell-quoted, and arguments and
 terminal streams are forwarded unchanged. Project-local mise/PATH Node versions
-do not select CCC's runtime. Installation/postinstall rejects Node below 20.19.0
+do not select CCC's runtime. Installation/postinstall rejects Node below 24.15.0 and Node 25
 before build or publication; uninstall and importing the installer remain inert
 with respect to that check. Removing the selected Node requires reinstalling CCC;
 there is no fallback to a different PATH executable. See

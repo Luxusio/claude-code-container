@@ -1,4 +1,4 @@
-import { wholeReference, type Test } from "../../src/automation/domain/template.js";
+import { wholeReference, type Comparison, type Test } from "../../src/automation/domain/template.js";
 import type { StepDefinition } from "../../src/automation/domain/rule.js";
 import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
@@ -6,6 +6,15 @@ import { comparisons, compatible, sources, type Catalog, type Choices, type Defi
 import { schedule } from "./schedule";
 import { group, offered, written } from "./values";
 
+const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
+/** A group without tests says nothing, so it goes with its last one. */
+function filled(tests: Test[]) {
+    for (let i = tests.length - 1; i >= 0; i--) if (!("is" in tests[i])) {
+        const [inside] = Object.values(tests[i]) as Test[][];
+        filled(inside);
+        if (!inside.length) tests.splice(i,1);
+    }
+}
 const notJson = "JSON을 확인하세요. 아직 반영하지 않았습니다.";
 /** Fixed values of CCC's own steps, by the name of the field. */
 const words: Record<string,Record<string,string>> = {
@@ -138,30 +147,34 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             h("div",{class:"auto-item"},row.root,button("값 추가",add)),
         ];
     }
+    /** `when` of a rule or a step. Without a condition there is none. */
     function tests(holder: {when?: Test[]}, from: Source[]) {
         const values = "auto-values-" + lists.length;
         lists.push(h("datalist",{id:values},...from.map(s => h("option",{value:"{{" + s.path + "}}"},s.label))));
-        const rows = (holder.when ?? []).map((test,i) => {
+        const first = (): Test => ({value:from[0] ? "{{" + from[0].path + "}}" : "",is:"equals",to:""});
+        const comparison = (test: Comparison) => {
             const left = input({label:"비교할 값",value:written(test.value),oninput:v => { test.value = v; changed(); }});
             left.setAttribute("list",values);
-            const needsOther = test.is !== "exists" && test.is !== "missing";
-            return h("div",{class:"auto-test"},left,
+            return [left,
                 select(comparisons,{label:"비교",value:test.is,onchange(v) {
-                    test.is = v as Test["is"];
+                    test.is = v as Comparison["is"];
                     if (v === "exists" || v === "missing") delete test.to;
                     redraw();
                 }}),
-                needsOther && input({label:"기준 값",value:written(test.to),oninput:v => { test.to = v; changed(); }}),
-                iconButton("close",`조건 ${i + 1} 삭제`,() => {
-                    holder.when!.splice(i,1);
-                    if (!holder.when!.length) delete holder.when;
-                    redraw();
-                }));
+                test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:written(test.to),oninput:v => { test.to = v; changed(); }})];
+        };
+        // Belongs to the holder only once something is in it.
+        const top = holder.when ?? [], put = (list: Test[], test: Test) => { list.push(test); if (list === top) holder.when = top; redraw(); };
+        const rows = (list: Test[], deep: number): HTMLElement[] => list.map((test,i) => {
+            const away = iconButton("close",`조건 ${i + 1} 삭제`,() => { list.splice(i,1); filled(top); if (!top.length) delete holder.when; redraw(); });
+            if ("is" in test) return h("div",{class:"auto-test"},...comparison(test),away);
+            const [how,inside] = Object.entries(test)[0] as [string,Test[]];
+            return h("div",{class:"auto-tests"},h("div",{class:"auto-test"},select(together,{label:"묶음",value:how,onchange(v) { list[i] = {[v]:inside} as unknown as Test; redraw(); }}),away),
+                h("div",{class:"auto-inside"},...rows(inside,deep + 1),h("div",{class:"ui-actions"},...adders(inside,deep + 1))));
         });
-        return [...rows,button("조건 추가",() => {
-            (holder.when ??= []).push({value:from[0] ? "{{" + from[0].path + "}}" : "",is:"equals",to:""});
-            redraw();
-        },{icon:"plus",kind:"quiet"})];
+        const adders = (list: Test[], deep: number) => [button("조건 추가",() => put(list,first()),{icon:"plus",kind:"quiet"}),
+            ...(deep < deepest ? [button("묶음 추가",() => put(list,{any:[first()]}),{icon:"plus",kind:"quiet"})] : [])];
+        return [...rows(top,0),h("div",{class:"ui-actions"},...adders(top,0))];
     }
 
     function trigger() {
@@ -275,6 +288,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             start,
             ...d.steps.map(card),
             h("div",{class:"auto-add"},select(steps,{label:"단계 추가",onchange:add})),
+            ...(d.failed ? [notice({kind:"state",title:`실패하면 실행할 단계가 ${d.failed.length}개 있습니다`,text:"이 화면에서는 고칠 수 없습니다. 자동화 문서에서 확인하세요."})] : []),
             running(),
             ...lists,
         ]);

@@ -107,7 +107,7 @@ function restore(root: LayoutNode, group: Tabs, tabs: string[], saved: LayoutNod
     return tidy({split:"row",sizes:[2,1],children:[root,added]}) ?? root;
 }
 /** Takes an arrangement the user made on the screen into the saved one. Fields and panels the screen
- *  does not know stay: a panel of an extension that is off keeps its group, or its place beside its former neighbours. */
+ *  does not know stay: a panel of a plugin that is off keeps its group, or its place beside its former neighbours. */
 export function adopt(saved: LayoutNode, shown: LayoutNode, known: (panel: string) => boolean): LayoutNode {
     const groups: Tabs[] = [];
     const collect = (node: LayoutNode) => { if (isTabs(node)) groups.push(node); else (node as Split).children.forEach(collect); };

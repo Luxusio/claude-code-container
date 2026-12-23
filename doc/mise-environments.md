@@ -22,7 +22,7 @@ my-project/
 ```toml
 # mise.toml — shared tools, always loaded
 [tools]
-node = "22"
+node = "24"
 ```
 
 ### 2. Environment-specific configs

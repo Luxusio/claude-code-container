@@ -4,7 +4,7 @@ Claude, Codex, Antigravity와 셸을 내 컴퓨터에서 실행하고 Chrome 한
 
 ## 설치
 
-macOS와 Node.js 20.19 이상이 필요합니다. 컨테이너를 쓰려면 Docker 또는 Podman도 설치하세요.
+macOS와 Node.js 24.15 이상이 필요합니다. 25는 지원하지 않습니다. 컨테이너를 쓰려면 Docker 또는 Podman도 설치하세요.
 
 ```bash
 git clone <저장소 주소> ccc
@@ -66,5 +66,5 @@ CCC의 데이터는 `~/.ccc`에 있습니다. 프로젝트 파일은 원래 폴�
 - [프로필과 계정](../account/GUIDE__profiles-and-accounts.md) · [실행 환경](../environment/GUIDE__execution-environments.md)
 - [Git 화면](../git/GUIDE__git-panel.md) · [저장소와 작업 사본](../repository/GUIDE__working-copies.md)
 - [대시보드와 알림](../dashboard/GUIDE__screens-and-inbox.md) · [자동화](../automation/GUIDE__automation-engine.md)
-- [확장](../extension/GUIDE__extensions.md) · [Jira, GitHub, GitLab 연동](../integration/GUIDE__integrations.md)
+- [플러그인](../plugin/GUIDE__plugins.md) · [Jira, GitHub, GitLab 연동](../integration/GUIDE__integrations.md)
 - [서버와 업데이트의 동작](GUIDE__server-lifecycle.md)

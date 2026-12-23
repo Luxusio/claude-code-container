@@ -30,7 +30,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         whereIs:(folder,place) => projects.whereIs(folder,[place]),
         connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
         profiles:listProfiles,
-        extended:id => context.services.extensions?.get("environments",id) !== undefined,
+        extended:id => context.services.contributions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
             const {project,checkout,startFolder} = projects.resolve(id,checkoutId);
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");

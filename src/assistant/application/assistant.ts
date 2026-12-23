@@ -1,0 +1,304 @@
+import { progressOf, type Progress, type SessionWork } from "../../board/domain/index.js";
+import { CccError } from "../../failure/domain/index.js";
+import { automaticTurns, handover, isOfUser, limits, missed, nextPrompt, pageOf, search, type Entry, type Place, type Reach } from "../domain/index.js";
+
+/** `linked`: CCC can wake its CLI. `at`: when the main agent started it. */
+type Work = Place & {linked?: boolean; at?: number; told?: string};
+/** `begun`: its CLI took the first prompt. */
+type Seen = SessionWork & {begun: boolean};
+interface State { agreed?: number; engine?: Place; turns: number; seen?: string; works: Work[]; stopped?: boolean; fresh?: boolean }
+interface Ports {
+    log: {entries(): Entry[]; find(id: string): Entry | undefined; put(entry: Entry): void};
+    state: {read(): State; update<R>(change: (state: State) => R): R};
+    engine: {
+        /** Starts the CLI, with the conversation that `earlier` had if that is possible. */
+        open(earlier: Place | undefined): Promise<{place: Place; continued: boolean}>;
+        /** Undefined: nobody can tell now. */
+        runs(place: Place): Promise<boolean | undefined>;
+    };
+    work(places: Place[]): Promise<Seen[]>;
+    later(ms: number, run: () => void): void;
+    /** The user is asked in the inbox too, and an answer in one place closes the other. */
+    ask(entry: Entry & {kind: "question"}): void;
+    answered(question: string): void;
+    now(): number;
+    id(): string;
+    changed(): void;
+    report(error: unknown): void;
+    /** The failure code of a CLI that did not start. The page has the words for it. */
+    codeOf(error: unknown): string;
+}
+/** What the CLI is asked to do next. */
+export type Order = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"} | {op: "none"};
+/** `setup`: the CLI runs but does not answer CCC, because it asks something in its own terminal: to trust a folder or to sign in. */
+export interface Status { state: "off" | "starting" | "setup" | "idle" | "thinking"; doing?: Doing; session?: Place; turns: number; stopped: boolean }
+export type Doing = "looking" | "starting" | "writing" | "asking";
+export class AssistantError extends CccError {
+    constructor(code: "invalid" | "not-found" | "limit" | "not-agreed" | "conflict", message: string) { super(code,message); this.name = "AssistantError"; }
+}
+
+/** How long a CLI takes to start, and how long it may be silent although it is linked. */
+const patience = 20000, silence = 45000, startup = 30000;
+const maximumWorking = 8, keptWorks = 200, maximumWaiting = 50;
+/** Only the user can end these waits, and the inbox tells them already. A turn of the main agent would change nothing. */
+const forUserOnly = new Set<string | undefined>(["waiting","question","setup"]);
+
+export function createAssistant(ports: Ports) {
+    const {log,state,engine,now,id,changed,report} = ports;
+    /** The CLI as this server sees it. A new server learns it again from the next request of the CLI. */
+    let link: {session: string; heard: number; busy: boolean; doing?: Doing} | undefined;
+    let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, wantsStop = false;
+    const listeners = new Set<() => void>();
+    const wake = () => { for (const l of [...listeners]) l(); };
+    function put(entry: Entry) { log.put(entry); changed(); return entry; }
+    const add = (content: Entry extends infer E ? E extends Entry ? Omit<E,"id" | "at"> : never : never, own = id()) => put({...content,id:own,at:now()} as Entry);
+    const mark = (entry: Entry, reach: Reach) => { if ("reach" in entry && entry.reach !== reach) put({...entry,reach} as Entry); };
+    const linked = () => link && now() - link.heard < silence;
+
+    function ensure() {
+        return opening ??= (async () => {
+            const earlier = state.read().engine;
+            if (linked() || earlier && await engine.runs(earlier) !== false) return;
+            opened = now();
+            link = undefined;
+            changed();
+            const {place,continued} = await engine.open(earlier);
+            state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
+            // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
+            settle();
+            if (!continued && earlier) add({kind:"system",what:"fresh"});
+            changed();
+        })().catch(error => {
+            opened = 0;
+            report(error);
+            add({kind:"system",what:"failed",code:ports.codeOf(error)});
+        }).finally(() => { opening = undefined; });
+    }
+    function settle() { for (const e of log.entries()) if ("reach" in e && e.reach === "handed") mark(e,e.kind === "user" ? "unsure" : "waiting"); }
+
+    /** The next order, if there is one now. */
+    function order(): Order | undefined {
+        if (wantsStop) { wantsStop = false; return {op:"stop"}; }
+        if (link?.busy) return undefined;
+        const entries = log.entries(), prompt = nextPrompt(entries);
+        if (!prompt) return undefined;
+        if (!prompt.asUser) {
+            const {turns,stopped} = state.read();
+            if (stopped) return undefined;
+            if (turns <= 0) {
+                const last = entries.filter(e => e.kind === "system" && e.what === "turns" || isOfUser(e)).at(-1);
+                if (last?.kind !== "system") add({kind:"system",what:"turns"});
+                return undefined;
+            }
+            state.update(s => { s.turns--; });
+        }
+        // Stored before the CLI gets it. Otherwise a crash would hand it over twice without anybody knowing.
+        for (const e of prompt.ids) mark(log.find(e)!,"handed");
+        if (link) link.busy = true;
+        changed();
+        return {op:"prompt",...prompt};
+    }
+    /** Waits for the next order until `signal`. */
+    async function next(signal: AbortSignal): Promise<Order> {
+        for (;;) {
+            const found = signal.aborted ? {op:"none"} as const : order();
+            if (found) return found;
+            await new Promise<void>(done => {
+                const finish = () => { listeners.delete(finish); signal.removeEventListener("abort",finish); done(); };
+                listeners.add(finish);
+                signal.addEventListener("abort",finish);
+            });
+        }
+    }
+    const reached = (ids: string[], reach: Reach) => { for (const e of ids) { const found = log.find(e); if (found && "reach" in found && found.reach === "handed") mark(found,reach); } };
+    /** Requests of the CLI. Only the session that CCC started for it may make them. */
+    const cli = {
+        async next(session: string, busy: boolean, signal: AbortSignal) {
+            const isNew = link?.session !== session || !linked(), own = link?.session === session ? link! : link = {session,heard:0,busy};
+            own.heard = now();
+            own.busy = busy;
+            // An idle CLI has nothing of what was handed over and never entered.
+            if (isNew && !busy) settle();
+            if (isNew) changed();
+            try { return await next(signal); }
+            finally { own.heard = now(); }
+        },
+        entered(ids: string[]) { reached(ids,"read"); },
+        /** It did not enter, so nothing was done with it. */
+        refused(ids: string[]) {
+            for (const e of ids) { const found = log.find(e); if (found) mark(found,found.kind === "user" ? "unsure" : "waiting"); }
+            if (link) link.busy = false;
+            state.update(s => { s.stopped = true; });
+            add({kind:"system",what:"failed"});
+        },
+        ended(answer: string, reason: string) {
+            reached(log.entries().filter(e => "reach" in e && e.reach === "handed").map(e => e.id),"read");
+            if (link) { link.busy = false; delete link.doing; }
+            if (answer.trim()) add({kind:"answer",text:answer.slice(0,limits.answer)});
+            if (reason === "error" || reason === "refusal") {
+                // The same failure would come back with every report.
+                state.update(s => { s.stopped = true; });
+                add({kind:"system",what:"failed"});
+            }
+            changed();
+            wake();
+        },
+    };
+
+    /** The CLI ended in the middle of a turn, so its answer never comes. */
+    async function broke() {
+        const own = state.read().engine;
+        if (!link?.busy || opening || own?.session !== link.session || await engine.runs(own) !== false || !link?.busy) return;
+        link = undefined;
+        opened = 0;
+        settle();
+        state.update(s => { s.stopped = true; });
+        add({kind:"system",what:"failed"});
+    }
+    /** Compares what the sessions do now with what the conversation said last. */
+    async function look() {
+        const works = state.read().works;
+        if (!works.length) return;
+        const seen = await ports.work(works), found = works.map((w,i) => ({work:w,progress:progressNow(w,seen[i],now())}));
+        const news = found.filter(({work,progress}) => meaning(progress) !== work.told);
+        if (!news.length) return;
+        for (const {work:{project,session},progress:{state:now,why,text,evidence}} of news) if (now !== "doing")
+            add({kind:"report",project,session,state:now,...(why ? {why} : {}),...(text ? {text} : {}),...(evidence ? {evidence} : {}),
+                reach:now === "attention" && forUserOnly.has(why) ? "read" : "waiting"});
+        state.update(s => {
+            for (const {work,progress} of news) { const own = s.works.find(w => w.session === work.session); if (own) own.told = meaning(progress); }
+            // The oldest finished ones are forgotten first.
+            const over = new Set(found.filter(f => f.progress.over).map(f => f.work.session));
+            for (let i = 0; s.works.length > keptWorks && i < s.works.length;) if (over.has(s.works[i].session)) s.works.splice(i,1); else i++;
+        });
+        wake();
+    }
+    /** One look at a time. What changes meanwhile leads to another one. */
+    function follow() {
+        if (following) { again = true; return; }
+        following = broke().then(look).catch(report).finally(() => {
+            following = undefined;
+            if (again) { again = false; follow(); }
+        });
+    }
+    function saidByUser() { state.update(s => { s.turns = automaticTurns; delete s.stopped; }); }
+    function noted(work: Work, what: "started" | "asked", text: string, own: string) {
+        const {project,session} = work;
+        state.update(s => { if (!s.works.some(w => w.session === session)) s.works.push(work); });
+        ports.later(startup + 1000,follow);
+        if (!log.find(own)) add({kind:"work",what,text,project,session},own);
+    }
+
+    return {
+        cli,
+        follow,
+        /** Its session is stored only once its process exists, so a CLI that asks earlier waits for that. */
+        async isMain(session: string) {
+            await opening;
+            return state.read().engine?.session === session;
+        },
+        /** For the first prompt of a CLI that does not have the conversation. */
+        context() {
+            if (!state.read().fresh) return "";
+            state.update(s => { delete s.fresh; });
+            return handover(log.entries());
+        },
+        doing(doing: Doing) { if (link && link.doing !== doing) { link.doing = doing; changed(); } },
+        agree() { state.update(s => { s.agreed ??= now(); }); changed(); },
+        /** The same ID is the same message. */
+        say(own: string, text: string) {
+            if (state.read().agreed === undefined) throw new AssistantError("not-agreed","The user has not agreed yet.");
+            const known = log.find(own);
+            if (known && (known.kind !== "user" || known.text !== text)) throw new AssistantError("conflict","This request ID was used for another message.");
+            if (!known && log.entries().filter(e => e.kind === "user" && e.reach === "waiting").length >= maximumWaiting) throw new AssistantError("limit","Too many messages are waiting.");
+            if (!known) add({kind:"user",text,reach:"waiting"},own);
+            else if (known.kind === "user" && known.reach === "unsure") mark(known,"waiting");
+            saidByUser();
+            wake();
+            void ensure();
+        },
+        ask(text: string, choices: string[]) {
+            const open = log.entries().filter(e => e.kind === "question" && e.answer === undefined);
+            const same = open.find(e => e.kind === "question" && e.text === text);
+            if (same) return same.id;
+            if (open.length >= 8) throw new AssistantError("limit","The user has not answered your earlier questions yet.");
+            const entry = add({kind:"question",text,choices});
+            ports.ask(entry as Entry & {kind: "question"});
+            return entry.id;
+        },
+        question(id: string) { const found = log.find(id); return found?.kind === "question" ? found : undefined; },
+        /** False: it was answered before. */
+        answer(question: string, answer: string) {
+            const found = log.find(question);
+            if (found?.kind !== "question") throw new AssistantError("not-found","There is no such question.");
+            if (found.answer !== undefined) return found.answer === answer;
+            put({...found,answer,reach:"waiting"});
+            ports.answered(question);
+            saidByUser();
+            wake();
+            void ensure();
+            return true;
+        },
+        /** The user lets it go on by itself after it stopped. */
+        resume() {
+            // After a failure this asks for the answer that never came. The user knows that, so it is no secret repetition.
+            const all = log.entries(), unanswered = all.slice(all.map(e => e.kind).lastIndexOf("answer") + 1);
+            if (all.at(-1)?.kind === "system") for (const e of unanswered) if (isOfUser(e) || e.kind === "report" && !(e.state === "attention" && forUserOnly.has(e.why))) mark(e,"waiting");
+            saidByUser();
+            changed();
+            wake();
+            if (log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure();
+        },
+        stop() {
+            state.update(s => { s.stopped = true; });
+            if (link?.busy) { wantsStop = true; wake(); }
+            add({kind:"system",what:"stopped"});
+        },
+        async room() {
+            const works = state.read().works, busy = (await ports.work(works)).filter((w,i) => w.runs !== false && progressNow(works[i],w,now()).state !== "done").length;
+            if (busy >= maximumWorking) throw new AssistantError("limit","Already " + maximumWorking + " sessions work for you. Wait until CCC reports that one is done.");
+        },
+        noted,
+        wakes:(session: string) => state.read().works.some(w => w.session === session && w.linked),
+        /** The user looked at the conversation up to this entry. */
+        seen(last: string) {
+            const all = log.entries(), before = all.findIndex(e => e.id === state.read().seen), at = all.findIndex(e => e.id === last);
+            if (at > before) state.update(s => { s.seen = last; });
+        },
+        async status(): Promise<Status> {
+            const {engine:session,turns,stopped = false} = state.read(), rest = {...(session ? {session} : {}),turns,stopped};
+            if (linked()) return {...rest,state:link!.busy ? "thinking" : "idle",...(link!.busy && link!.doing ? {doing:link!.doing} : {})};
+            if (opening || opened && now() - opened < patience) return {...rest,state:"starting"};
+            return {...rest,state:session && await engine.runs(session) !== false ? "setup" : "off"};
+        },
+        agreed:() => state.read().agreed !== undefined,
+        page:(before: string | undefined, size: number) => pageOf(log.entries(),before,size),
+        search:(words: string, size: number) => search(log.entries(),words,size),
+        missed:() => missed(log.entries(),state.read().seen),
+        lastSeen:() => state.read().seen,
+        /** How the work of these sessions goes now. */
+        async progress(places: Place[]) {
+            const works = new Map(state.read().works.map(w => [w.session,w]));
+            return (await ports.work(places)).map((w,i) => progressNow(works.get(places[i].session) ?? places[i],w,now()));
+        },
+        /** How many of its sessions work now. */
+        async working() {
+            const works = state.read().works;
+            return (await ports.work(works)).filter((w,i) => w.runs === true && progressNow(works[i],w,now()).state === "doing").length;
+        },
+        /** Continues after a restart of CCC what was left open. */
+        start() { follow(); ports.later(startup + 1000,follow); if (state.read().agreed !== undefined && !state.read().stopped && log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure(); },
+    };
+}
+export type Assistant = ReturnType<typeof createAssistant>;
+
+type Known = Omit<Progress,"why"> & {why?: Progress["why"] | "setup"; evidence?: string[]};
+function progressNow(place: Work, work: Seen, now: number): Known {
+    const progress = progressOf({item:"",attempt:1,rule:"",sessions:[place],at:0},undefined,[work]);
+    // Before its first prompt a CLI may ask to trust the folder, to sign in or something else that only its own screen shows.
+    if (place.at !== undefined && !work.begun && work.runs && progress.state === "doing" && now - place.at > startup) return {...progress,state:"attention",why:"setup"};
+    const evidence = progress.state === "done" ? work.tasks.find(t => t.id === progress.task)?.evidence : undefined;
+    const reason = progress.why === "blocked" ? work.tasks.find(t => t.id === progress.task)?.reason : undefined;
+    return {...progress,...(reason ? {text:reason} : {}),...(evidence?.length ? {evidence} : {})};
+}
+const meaning = ({state,why,task,text}: Known) => [state,why ?? "",state === "doing" ? "" : task ?? "",state === "done" ? text ?? "" : ""].join("|").slice(0,1000);

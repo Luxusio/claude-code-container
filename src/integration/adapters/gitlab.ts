@@ -1,9 +1,9 @@
-import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
+import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type IntegrationCode, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
 import { httpClient, maxPages, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {username?: unknown}[] }
-interface RawMerge { iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
+interface RawMerge { title?: unknown; author?: {name?: unknown; username?: unknown} | null; references?: {full?: unknown}; changes_count?: unknown; iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
 interface RawProject { id?: unknown; path_with_namespace?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
 const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
@@ -38,12 +38,25 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
         return {id:String(raw.iid),url:baseUrl + "/" + repository + "/-/merge_requests/" + raw.iid,state:raw.state === "merged" ? "merged" : raw.state === "opened" || raw.state === "locked" ? "open" : "closed",
             source:plain(raw.source_branch),target:plain(raw.target_branch)};
     }
+    async function me(signal?: AbortSignal) {
+        const user = (await call({path:"/user",signal})).value as {username?: unknown; name?: unknown};
+        const [id] = texts([user?.username]);
+        if (!id) throw new IntegrationError("refused","GitLab 계정을 확인할 수 없습니다.");
+        return {id,name:plain(user.name,100) || id};
+    }
     return {
-        async me(signal) {
-            const user = (await call({path:"/user",signal})).value as {username?: unknown; name?: unknown};
-            const [id] = texts([user?.username]);
-            if (!id) throw new IntegrationError("refused","GitLab 계정을 확인할 수 없습니다.");
-            return {id,name:plain(user.name,100) || id};
+        me,
+        async reviews(max, signal) {
+            const {value} = await call({path:"/merge_requests",query:{scope:"all",state:"opened",reviewer_username:(await me(signal)).id,per_page:String(max)},signal});
+            return Promise.all(list<RawMerge>(value).slice(0,max).flatMap(raw => {
+                const repository = plain(raw?.references?.full).replace(/!\d+$/,""), {iid} = raw ?? {};
+                return typeof iid === "number" && validRepository("gitlab",repository) ? [{raw,repository,number:iid}] : [];
+            }).map(async ({raw,repository,number}): Promise<ReviewRequest> => {
+                // The list does not tell it. Above a thousand it is a text with a plus.
+                const count = await call({path:"/projects/{0}/merge_requests/{1}",segments:[repository,String(number)],signal}).then(a => Number((a.value as RawMerge)?.changes_count),() => NaN);
+                return {repository,number,title:plain(raw.title),author:plain(raw.author?.name,100) || plain(raw.author?.username,100),url:baseUrl + "/" + repository + "/-/merge_requests/" + number,
+                    ...(Number.isInteger(count) ? {files:count} : {})};
+            }));
         },
         async search(query, _fields, max, signal) {
             const wanted = parse(query), issues = new Map<string,Issue>();

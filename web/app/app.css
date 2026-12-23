@@ -12,7 +12,7 @@ h1,h2,h3,p{margin:0}h2{font-size:var(--size-title)}h3{font-size:var(--size);font
 code{font:var(--size-small) var(--mono);color:var(--text-code)}
 small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .warn{color:var(--yellow)!important}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.plain{border:1px solid var(--edge);background:var(--chip);min-height:var(--target);padding:4px 11px}
+.plain{border:1px solid var(--edge-field);background:var(--bg-field);min-height:var(--target);padding:4px 11px}
 .icon{flex:none;padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(input:not([type=checkbox]),select){border:1px solid var(--edge-field);background-color:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
@@ -40,7 +40,7 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
 .logo.claude:after{content:"C";color:var(--claude);font:650 13px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
-.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.extension:after{content:"◆";color:var(--extension);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
+.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.plugin:after{content:"◆";color:var(--plugin);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
 main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}

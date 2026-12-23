@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
+import { pastEvents } from "../adapters/past-events.js";
 import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
-import { activeVersion, type Rule } from "../domain/rule.js";
-import { status, subject, type Run } from "../domain/run.js";
+import { activeVersion, allSteps, type Rule } from "../domain/rule.js";
+import { lookOf, status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
 /** The user writes the whole document, in the form or as code, so whatever does not fit is theirs to correct. */
@@ -40,15 +41,17 @@ export const createAutomationFeature: FeatureFactory = context => {
     /** Latest first. A run that waited for days is recent when it ends. */
     const recent = (wanted: (run: Run) => boolean, limit: number) => runs.list().filter(wanted).reverse().sort((a,b) => (b.ended?.at ?? b.createdAt) - (a.ended?.at ?? a.createdAt)).slice(0,limit);
     /** Without the ID of the event: its source made it, and the page has no use for it. */
-    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{type:r.event.type},subject:subject(r.event),...status(r),
+    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{type:r.event.type},subject:subject(r.event),sessions:lookOf(r).sessions,...status(r),
         ...(r.ended ? {endedAt:r.ended.at,message:r.ended.message} : {})});
     const full = (r: Run) => ({...brief(r),event:{type:r.event.type,at:r.event.at,data:r.event.data},retried:r.retried,
-        steps:r.definition.steps.flatMap(s => [{id:s.id,type:s.type,title:s.title,activity:r.activities[s.id]},
+        steps:allSteps(r.definition).flatMap(s => [{id:s.id,type:s.type,title:s.title,...(r.definition.failed?.includes(s) ? {after:"failure"} : {}),activity:r.activities[s.id]},
             ...Object.values(r.activities).filter(a => a.path.startsWith(s.id + "/")).map(a => ({id:a.path,type:a.operation,title:undefined,activity:a}))])});
 
     context.services.automations = {
         receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
+        made:(id,requestId) => { const run = rules.runOf(id,"manual:" + requestId); return runs.read(run) ? run : undefined; },
+        look:id => { const found = runs.read(id); return found && lookOf(found); },
         rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
         runs:(limit,project) => recent(r => !project || r.project === project,limit)
             .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),
@@ -60,7 +63,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,
-                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),
@@ -84,6 +87,8 @@ export const createAutomationFeature: FeatureFactory = context => {
                 guarded(input => automations.preview(input.draft,input.project,input.event,input.rule ? rules.read(input.rule).reviewed : []))),
             automationStart:action(z.strictObject({...rule,...request,project:z.uuid().optional(),input:json.optional(),off:z.literal(true).optional()}),
                 guarded(input => automations.start(input.rule,input.requestId,input.input ?? {},input.project,input.off))),
+            automationEvents:reading(z.strictObject(rule),guarded(input => ({events:pastEvents.read(rules.read(input.rule).id).reverse()}))),
+            automationEventsClear:action(z.strictObject(rule),guarded(input => { pastEvents.clear(rules.read(input.rule).id); return {}; })),
             automationWebhook:action(z.strictObject(rule),guarded(input => {
                 if (rules.definitionOf(rules.read(input.rule))?.trigger.type !== "webhook") throw new AutomationError("invalid","Webhook으로 시작하는 자동화가 아닙니다.");
                 return automations.webhook.renew(input.rule);

@@ -5,7 +5,7 @@ under `packages/hyper-v/src/`; compiled entrypoints and the integrity-pinned
 PowerShell assets travel in the root package. The separate npm package and an
 external compatibility promise remain deferred in the source checkout's
 `doc/hyper-v-windows/ADR__library-boundary.md`. The package requires
-Node.js 20.19 or later (`package.json`). Hyper-V execution requires a Windows
+Node.js 24.15 or later, except 25 (`package.json`). Hyper-V execution requires a Windows
 host with the Hyper-V feature and Windows PowerShell; the privileged fixture
 also requires administrator consent.
 

@@ -97,14 +97,14 @@ describe("ensureTools (npm tools)", () => {
 
         expect(spawnSyncMock).toHaveBeenCalledTimes(8);
 
-        // Verify install command uses mise exec node@22 (index 3 after cleanup)
+        // Verify install command uses mise exec node@24 (index 3 after cleanup)
         const installCall = spawnSyncMock.mock.calls[4];
         expect(installCall[0]).toBe("docker");
         const installArgs = installCall[1] as string[];
         expect(installArgs).toContain("exec");
         expect(installArgs).toContain(container);
         const shCmd = installArgs[installArgs.length - 1];
-        expect(shCmd).toContain("mise exec node@22");
+        expect(shCmd).toContain("mise exec node@24");
         expect(shCmd).toContain("fixture-cli");
         expect(shCmd).not.toContain("@openai/codex");
         expect(shCmd).not.toContain("opencode-ai");
@@ -113,7 +113,7 @@ describe("ensureTools (npm tools)", () => {
         const wrapperCall = spawnSyncMock.mock.calls[6];
         const wrapperArgs = wrapperCall[1] as string[];
         const wrapperCmd = wrapperArgs[wrapperArgs.length - 1];
-        expect(wrapperCmd).toContain("mise exec node@22 -- fixturecli");
+        expect(wrapperCmd).toContain("mise exec node@24 -- fixturecli");
         expect(wrapperCmd).toContain("chmod +x");
 
         expect(console.log).toHaveBeenCalledWith("Installing fixturecli...");
@@ -210,7 +210,7 @@ describe("ensureTools (npm tools)", () => {
             const script = (spawnSyncMock.mock.calls[1][1] as string[]).at(-1)!;
             const { spawnSync: actualSpawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
             const directory = mkdtempSync(join(tmpdir(), "ccc-persisted-tool-"));
-            const bin = join(directory, ".local", "share", "mise", "installs", "node", "22.0.0", "bin");
+            const bin = join(directory, ".local", "share", "mise", "installs", "node", "24.0.0", "bin");
             const localBin = join(directory, ".local", "bin");
             const decoy = join(directory, "decoy");
             const marker = join(directory, "executed");
@@ -218,11 +218,11 @@ describe("ensureTools (npm tools)", () => {
             mkdirSync(localBin, { recursive: true });
             mkdirSync(decoy);
             writeFileSync(join(localBin, "mise"), `#!/bin/sh
-if [ "$1 $2 $3" = 'exec node@22 --' ]; then
+if [ "$1 $2 $3" = 'exec node@24 --' ]; then
     shift 3
     PATH="$CCC_TEST_NODE_DIR/bin:$PATH" exec "$@"
 fi
-[ "$MISE_OFFLINE" = 1 ] && [ "$*" = 'where node@22' ] || exit 92
+[ "$MISE_OFFLINE" = 1 ] && [ "$*" = 'where node@24' ] || exit 92
 if [ "$CCC_TEST_OUTCOME" = resolver-failure ]; then echo 'mise resolution failed' >&2; exit 7; fi
 printf '%s\\n' "$CCC_TEST_NODE_DIR"
 `, { mode: 0o755 });
@@ -278,6 +278,25 @@ printf '1.0.0\\n'
         expect(spawnSyncMock).toHaveBeenCalledTimes(3);
         expect((spawnSyncMock.mock.calls[0][1] as string[]).at(-1)).toContain("dir=/home/ccc/.local/share/opencode");
         expect((spawnSyncMock.mock.calls[1][1] as string[]).at(-1)).toContain("[ -x /home/ccc/.local/bin/opencode ]");
+    });
+
+    it.each([["22", "codex"], ["24", ""]])("replaces a launcher only if it names another Node version: %s", async (version, answer) => {
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "codex\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n"));
+        spawnSyncMock.mockReturnValue(makeResult(0));
+        ensureTools(container, getToolByName("codex")!);
+        const probe = (spawnSyncMock.mock.calls[0][1] as string[]).at(-1)!;
+        const write = (spawnSyncMock.mock.calls[2][1] as string[]).at(-1)!;
+        expect(write).toContain("mise exec node@24 -- codex");
+        const { spawnSync: actualSpawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
+        const directory = mkdtempSync(join(tmpdir(), "ccc-launcher-"));
+        try {
+            writeFileSync(join(directory, "codex"), `#!/bin/sh\nexec ~/.local/bin/mise exec node@${version} -- codex "$@"\n`, { mode: 0o755 });
+            const result = actualSpawnSync("/bin/sh", ["-c", probe.replaceAll("/home/ccc/.local/bin", directory)], { encoding: "utf-8" });
+            expect(result.stdout.trim()).toBe(answer);
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
     });
 
     it("stops selected OpenCode setup when data access cannot be checked", () => {

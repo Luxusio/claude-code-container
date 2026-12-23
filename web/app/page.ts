@@ -1,11 +1,12 @@
 import type { Connection } from "./connection";
-import { RequestError } from "./contract";
+import { RequestError, type App } from "./contract";
 import { textOf } from "./errors";
 import type { Session, Store } from "./store";
 import type { TerminalPorts } from "../terminal/terminal";
 
 /** Parts of the page that belong to the session screen itself. Other panels use only `App`. */
 export interface Page {
+    app: App;
     store: Store;
     connection: Connection;
     terminal: TerminalPorts;

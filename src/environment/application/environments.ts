@@ -6,7 +6,7 @@ import type { EnvironmentPorts } from "../ports/environments.js";
 export interface Target { project: string; checkout?: string; profile?: string }
 export interface Consent { container: string; accepted: string[] }
 
-/** Built-in environments. Extensions may add more, so nothing may assume that these are all. */
+/** Built-in environments. Plugins may add more, so nothing may assume that these are all. */
 const builtin = [{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}];
 const follow = 1000, silent = 30000;
 

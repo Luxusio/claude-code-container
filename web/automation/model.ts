@@ -19,7 +19,9 @@ export interface RuleSummary { id: string; name: string; project?: string; enabl
     /** Why it cannot start by itself now. */
     trouble?: string;
     /** A step needs a project, and only the user can name it at the start. */
-    needsProject?: boolean }
+    needsProject?: boolean;
+    /** Only a list of issues can start it. */
+    needsIssue?: boolean }
 export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: (Review & {hash: string})[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> {
@@ -29,7 +31,8 @@ export interface RunDetail extends Omit<RunSummary,"event"> {
 }
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
-const isTests = (v: unknown) => v === undefined || Array.isArray(v) && v.every(isObject);
+const isTest = (v: unknown): boolean => isObject(v) && (typeof v.is === "string" || Object.keys(v).length === 1 && ["all","any","not"].some(k => { const inside = v[k]; return Array.isArray(inside) && inside.every(isTest); }));
+const isTests = (v: unknown) => v === undefined || Array.isArray(v) && v.every(isTest);
 function isStep(s: unknown) {
     if (!isObject(s) || typeof s.id !== "string" || typeof s.type !== "string" || !isObject(s.input)) return false;
     const {code,grants,output,when} = s;
@@ -41,7 +44,7 @@ export function parsed(source: string): Definition | undefined {
     let value: unknown;
     try { value = JSON.parse(source); } catch { return undefined; }
     if (!isObject(value) || !isObject(value.trigger) || !isObject(value.trigger.settings) || typeof value.trigger.type !== "string") return undefined;
-    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when);
+    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when) && (value.failed === undefined || Array.isArray(value.failed) && value.failed.every(isStep));
     return fits ? value as unknown as Definition : undefined;
 }
 

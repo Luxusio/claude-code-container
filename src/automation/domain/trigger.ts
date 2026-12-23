@@ -1,23 +1,23 @@
 import { differences, written, type Placed } from "./address.js";
 
-/** A setting as an extension declares it. */
+/** A setting as a plugin declares it. */
 export interface Declared extends Placed {
     title: string;
     choices?: string[];
 }
 type Values = Readonly<Record<string,unknown>>;
 type Kept = string | number | boolean;
-/** A value of a rule that goes to an extension with secrets, and of which nobody knows whether it names another service. */
+/** A value of a rule that goes to a plugin with secrets, and of which nobody knows whether it names another service. */
 export interface Sent {
     title: string;
     value: string;
-    /** What the settings of the extension say instead. */
+    /** What the settings of the plugin say instead. */
     usual: string;
-    /** The extension has the same setting itself, so its secrets were saved next to another value. */
+    /** The plugin has the same setting itself, so its secrets were saved next to another value. */
     kept: boolean;
 }
 
-/** What the user confirms: exactly these values next to exactly these settings of the extension. */
+/** What the user confirms: exactly these values next to exactly these settings of the plugin. */
 export const sentText = (trigger: string, sent: Sent[]) => JSON.stringify(["trigger",trigger,sent.map(s => [s.title,s.value,s.usual])]);
 
 function usable({type,choices}: Declared, value: unknown): Kept | undefined {
@@ -50,11 +50,11 @@ export function triggerValues(declared: Declared[], shared: Declared[], saved: V
         else own[key] = kept;
     }
     const secrets = [...declared,...shared].filter(s => s.type === "secret"), secret = secrets.some(s => !!saved[s.key]);
-    // The extension may say only once what its setting means.
+    // The plugin may say only once what its setting means.
     const known = declared.map(s => ({...s,address:s.address ?? shared.find(o => o.key === s.key)?.address}));
     const {elsewhere,unsure} = differences(known,saved,own);
     if (secret && elsewhere.length)
-        problems.push("규칙의 주소가 확장 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 확장 설정에서 정하세요.");
+        problems.push("규칙의 주소가 플러그인 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 플러그인 설정에서 정하세요.");
     // Also without a saved secret, because the user may save one later.
     const sent = !secrets.length ? [] : unsure.map(({key,title}): Sent =>
         ({title,value:written(own[key]),usual:written(saved[key]),kept:shared.some(s => s.key === key)}));

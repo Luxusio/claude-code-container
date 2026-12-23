@@ -463,9 +463,9 @@ it("never calls a start ready that is always refused", async () => {
     container({state:"running",id,claims:[]});
     expect(await refused({environment:"dokcer"})).toBe("invalid");
     expect(await refused({environment:"local",profile:"work"})).toBe("unsupported");
-    // Only an extension that is switched on can start something in its environment.
+    // Only a plugin that is switched on can start something in its environment.
     expect(await refused({environment:"kit/box"})).toBe("invalid");
-    services.extensions = {get:(kind: string, name: string) => kind === "environments" && name === "kit/box" ? {} : undefined} as never;
+    services.contributions = {get:(kind: string, name: string) => kind === "environments" && name === "kit/box" ? {} : undefined} as never;
     expect(await refused({environment:"kit/box"})).toBe("ready");
     await ask("environmentChoose",{project,choice:{environment:"local",profile:"default"}});
     expect(await refused({profile:"work"})).toBe("unsupported");

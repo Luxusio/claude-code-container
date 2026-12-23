@@ -30,14 +30,16 @@ const resultOf = (fields: Field[]) => ({
     ...(fields.length ? {fields: z.strictObject(Object.fromEntries(fields.map(field => [field.name,typeOf(field).describe(field.title)])))} : {}),
 });
 
-/** `save` stores what changed before the agent hears that it happened. */
-export async function agentTools(registry: Registry, caller: string, req: IncomingMessage, res: ServerResponse, body: unknown, save: () => void) {
+/** `save` stores what changed before the agent hears that it happened. `more` adds the tools of other parts of CCC. `only`: there are no others. */
+export async function agentTools(registry: Registry, caller: string, req: IncomingMessage, res: ServerResponse, body: unknown, save: () => void, more?: (server: McpServer) => void, only = false) {
     const server = new McpServer({name: "ccc-agent", version: "1.0.0"});
     const transport = new StreamableHTTPServerTransport({sessionIdGenerator: undefined, enableJsonResponse: true});
     const text = (data: unknown) => { save(); return {content: [{type: "text" as const, text: JSON.stringify(data)}]}; };
     const id = z.string().uuid();
     const messageId = z.string().min(1).max(128);
     const message = z.string().min(1).max(8192);
+    if (!only) registerSessionTools();
+    function registerSessionTools() {
     server.registerTool("spawn_agent", {
         description: "Delegate one task in this same project, within the limits the user set for this session (see list_child_agents). Child sessions share the working tree and keep running if this session ends.",
         inputSchema: {provider: z.enum(["claude","codex","antigravity"]), task: message,
@@ -46,11 +48,13 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             request_id: id.optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     }, async ({provider, task, mode, environment, request_id}) => text({id: await registry.delegate(caller, {provider, task, mode, environment, request: request_id})}));
     const expected = registry.expected(caller);
-    if (expected) server.registerTool(askTool, {
-        description: "Ask the user for a decision that the task leaves to them. End your turn after this call: the answer comes by itself and you go on in this session. Ask one question at a time, in the language of the user. Decide small things yourself and name them in your result.",
+    const comes = expected ? "End your turn after this call: the answer comes by itself and you go on in this session."
+        : "The answer comes from \"operator\" via read_agent_inbox or the next prompt hook.";
+    server.registerTool(askTool, {
+        description: "Ask the user for a decision that the task leaves to them, with ready answers if there are a few. " + comes + " Ask one question at a time, in the language of the user. Omit secrets. Decide small things yourself and name them in your result.",
         inputSchema: {question: z.string().trim().min(1).max(1000), choices: z.array(z.string().trim().min(1).max(120)).max(4).default([]).describe("Two to four answers to choose from. Empty: the user writes the answer."),
             recommended: z.number().int().min(0).max(3).optional().describe("Position of the answer you recommend, from 0."), why: z.string().trim().max(1000).optional().describe("Why you recommend it, in one or two sentences.")},
-    }, asked => text({id: registry.attention(caller, "input", ...asking(asked)), next: "End your turn now. The answer comes by itself."}));
+    }, asked => text({id: registry.attention(caller, "input", ...asking(asked)), ...(expected ? {next: "End your turn now. The answer comes by itself."} : {})}));
     if (expected) server.registerTool(reportTool, {
         description: "Report that the task of this session is done, or why it cannot be done. Call it once, at the end. The automation of the user goes on with this result.",
         inputSchema: resultOf(expected),
@@ -67,7 +71,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
         return text({state: "cancelling"});
     });
     server.registerTool("notify_operator", {
-        description: "Request human input, report a conflict or a quota limit. Specify one decision and options. Omit secrets. The user's reply comes from \"operator\" via read_agent_inbox or the next prompt hook.",
+        description: "Request human input, report a conflict or a quota limit. Specify one decision. To offer ready answers, use " + askTool + " instead. Omit secrets. The user's reply comes from \"operator\" via read_agent_inbox or the next prompt hook.",
         inputSchema: { kind: z.enum(["input","conflict","limit"]), text: z.string().trim().min(1).max(1000) },
     }, ({kind, text: question}) => text({id: registry.attention(caller, kind, question)}));
     server.registerTool("send_agent_message", {
@@ -90,6 +94,8 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
     }, ({message_id, outcome}) => text(registry.report(caller, message_id, outcome)));
     server.registerTool("get_message_states", {description: "How far the messages you sent got. queued: not read yet. received: its CLI took it. processed or failed: the receiver said so. undeliverable: it will not arrive. unconfirmed: its CLI fetched it, but it is not known whether it was read. Do not assume either."},
         () => text(registry.messages(caller).filter(m => m.from === caller).map(({id, to, state, reason, at, changed}) => ({id, to, state, reason, at, changed}))));
+    }
+    more?.(server);
     res.once("close", () => { void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, body);

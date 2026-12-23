@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AutomationStep } from "@ccc/extension-sdk";
+import type { AutomationStep } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition } from "../automation/domain/rule.js";
@@ -21,11 +20,11 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
     servers = [];
     write.mockClear();
-    const extensions = localRegistry(), fail = (error: unknown) => { throw error; };
-    extensions.registerBuiltin("fake","1",{steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object"},output:{type:"object"},
+    const plugins = localRegistry(), fail = (error: unknown) => { throw error; };
+    plugins.registerBuiltin("fake","1",{steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object"},output:{type:"object"},
         execute:(...args) => write(...args)}]});
     context = {projects:nativeProjects(),events:createEvents(Date.now,fail),origin:() => "",report:fail,
-        sessions:{list:async () => ({sessions:[]})},services:{extensions}} as unknown as FeatureContext;
+        sessions:{list:async () => ({sessions:[]})},services:{contributions:plugins}} as unknown as FeatureContext;
 });
 afterEach(async () => {
     for (const s of servers) {
@@ -54,7 +53,7 @@ async function begin(s: Server, code: string) {
 }
 
 const kinds = ["input","operation"] as const;
-it.skipIf(!codeSupported()).each(kinds)("fails once when code asks for another %s than before, instead of giving it the earlier answer", async what => {
+it.each(kinds)("fails once when code asks for another %s than before, instead of giving it the earlier answer", async what => {
     const first = await serve();
     const run = await begin(first,`export default async function (ccc: any) {
         await ccc.call("fake/write",{text:${what === "input" ? "String(Math.random())" : '"same"'}});
@@ -82,7 +81,7 @@ it.skipIf(!codeSupported()).each(kinds)("fails once when code asks for another %
     expect(write).toHaveBeenCalledTimes(1);
 });
 
-it.skipIf(!codeSupported())("ends code that never stops asking for writes", async () => {
+it("ends code that never stops asking for writes", async () => {
     const s = await serve();
     const run = await begin(s,`export default async function (ccc: any) { for (let n = 0;; n++) await ccc.call("fake/write",{n}); }`);
     expect(s.run(run).activities.code.error).toMatchObject({code:"limit"});

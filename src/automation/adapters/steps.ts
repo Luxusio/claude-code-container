@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/extension-sdk";
+import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
 import { maximumFields, type Field } from "../../agent/domain/assignment.js";
 import { hasChannel, isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import type { ExtensionService } from "../../server/presentation/services.js";
+import type { ContributionService } from "../../server/presentation/services.js";
 import { refusal, retryPause } from "../domain/refusal.js";
 import type { Operation, StepOutcome } from "../ports/engine.js";
 
@@ -257,17 +257,17 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     return [start,delegate,wait,prepare,git] as AutomationStep[];
 }
 
-/** Same interface as the extension service, for a server without one. */
-export function localRegistry(): ExtensionService {
-    const added = new Set<{extension: {id: string; version: string}; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>(), listeners = new Set<() => void>();
+/** Same interface as the plugin service, for a server without one. */
+export function localRegistry(): ContributionService {
+    const added = new Set<{plugin: {id: string; version: string}; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>(), listeners = new Set<() => void>();
     const notify = () => { for (const listener of listeners) listener(); };
-    const list = <K extends keyof Contributions>(kind: K) => [...added].flatMap(({extension,contributions}) =>
-        ((contributions[kind] ?? []) as Contributions[K][]).map(c => ({...c,extension}) as Contributed<Contributions[K]>));
+    const list = <K extends keyof Contributions>(kind: K) => [...added].flatMap(({plugin,contributions}) =>
+        ((contributions[kind] ?? []) as Contributions[K][]).map(c => ({...c,plugin}) as Contributed<Contributions[K]>));
     return {
         list,
         get:(kind,id) => list(kind).find(c => c.id === id),
         registerBuiltin(id,version,contributions) {
-            const entry = {extension:{id,version},contributions};
+            const entry = {plugin:{id,version},contributions};
             added.add(entry); notify();
             return () => { added.delete(entry); notify(); };
         },

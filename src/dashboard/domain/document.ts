@@ -3,7 +3,7 @@ export type Kind = "dashboard" | "layout";
 export type Rect = [column: number, row: number, columns: number, rows: number];
 export interface WidgetEntry { id: string; type: string; rect: Rect; [setting: string]: unknown }
 export interface DashboardDocument { schemaVersion: 1; id: string; title?: string; columns: number; widgets: WidgetEntry[]; [setting: string]: unknown }
-/** `missing` values may come from another computer or a removed extension. They are kept and only switched off. */
+/** `missing` values may come from another computer or a removed plugin. They are kept and only switched off. */
 export interface Problem { level: "error" | "warning"; path: string; message: string; missing?: string }
 /** What exists here now. An absent list means that nobody can tell. */
 export interface Known {

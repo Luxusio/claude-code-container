@@ -39,7 +39,7 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
         if (path[0] === "steps" && outputs.has(path[1]) && outputs.get(path[1]) === undefined) throw new Unknown();
         return scope(event,project,step => outputs.get(step),d)(path);
     };
-    const context = (operation: Operation, step: string, signal: AbortSignal) => ({run:"preview",...(ports.rule ? {automation:ports.rule} : {}),at:event.at,step,requestId:"preview",project,settings:ports.settings(operation.id),signal,
+    const context = (operation: Operation, step: string, signal: AbortSignal) => ({run:"preview",...(ports.rule ? {automation:ports.rule} : {}),event:{id:event.id,at:event.at},step,requestId:"preview",project,settings:ports.settings(operation.id),signal,
         call:() => Promise.reject(new AutomationError("not-allowed","미리보기에서는 실행하지 않습니다."))});
     async function show(operation: Operation, input: Json, step: string): Promise<Json | undefined> {
         if (!operation.preview) return undefined;

@@ -7,7 +7,7 @@ import { moveFocus } from "./keys";
 /** Always in view, in this order. The other tools are one step away. */
 const always = ["git","files","terminal"];
 
-/** The tools of the session screen. Panels of extensions stand with the rarely used ones, so installing some does not crowd the bar. */
+/** The tools of the session screen. Panels of plugins stand with the rarely used ones, so installing some does not crowd the bar. */
 export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session itself. */ session(): MenuItem[]}) {
     function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
         const made = button(label,run,{icon:name,kind:"quiet",data});
@@ -55,7 +55,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     let front = "";
     function press() {
         for (const [id,own] of buttons) own.setAttribute("aria-pressed",String(id === front));
-        for (const other of external.querySelectorAll("button")) other.setAttribute("aria-pressed",String(other.dataset.extension === front));
+        for (const other of external.querySelectorAll("button")) other.setAttribute("aria-pressed",String(other.dataset.plugin === front));
         more.setAttribute("aria-pressed",String(!!front && menu.querySelector("[aria-pressed=true]") !== null));
     }
     return {
@@ -75,8 +75,8 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         },
         /** Whether the tool can be opened now. The command list offers the same. */
         offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true" && !buttons.get(id)?.hidden,
-        extensions(entries: PanelEntry[]) {
-            external.replaceChildren(...entries.map(p => make("extension",p.title,pick(() => actions.open(p.id)),{extension:p.id})));
+        plugins(entries: PanelEntry[]) {
+            external.replaceChildren(...entries.map(p => make("plugin",p.title,pick(() => actions.open(p.id)),{plugin:p.id})));
             press();
         },
         /** "failed": the number could not be read. It must not look like no changes. Without a repository there is nothing to open. */

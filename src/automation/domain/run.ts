@@ -36,6 +36,14 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
     return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
 }
 
+/** Steps that begin work on the issue of their run. */
+export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
+/** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
+export function trackedIssue(data: Json): {connection: string; key: string; url?: string} | undefined {
+    const key = subject({data})?.key, {connection,issue} = isObject(data) ? data : {}, url = isObject(issue) ? issue.url : undefined;
+    return key && typeof connection === "string" ? {connection,key,...(typeof url === "string" && /^https?:\/\//i.test(url) ? {url} : {})} : undefined;
+}
+
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
     | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions: Record<string,string>}
@@ -113,7 +121,7 @@ export interface Run {
     definition: Definition;
     /** Rules whose sessions led to this event, so that rules cannot start each other forever. */
     chain: string[];
-    /** Exact copy of each extension whose steps this run uses, also after an update. */
+    /** Exact copy of each plugin whose steps this run uses, also after an update. */
     revisions: Record<string,string>;
     createdAt: number;
     admitted: boolean;
@@ -245,6 +253,17 @@ export function status(run: Run): {status: Status; step?: string; wait?: Wait} {
     if (waiting) return {status:waiting.wait!.reason,step:waiting.path,wait:waiting.wait};
     if (!run.admitted) return {status:"queued"};
     return {status:run.retried ? "resumed" : "running",step:all.find(a => a.state === "started" || a.state === "ready")?.path};
+}
+/** For whoever started the run: how it goes, and the sessions that its steps opened, oldest first. */
+export function lookOf(run: Run) {
+    const {status:now,step,wait} = status(run), all = Object.values(run.activities), sessions: {project: string; session: string}[] = [];
+    for (const {output,session} of all) {
+        const made = isObject(output) ? output : {}, id = typeof made.session === "string" ? made.session : session;
+        const project = typeof made.project === "string" ? made.project : run.project;
+        if (id && project && !sessions.some(s => s.session === id)) sessions.push({project,session:id});
+    }
+    const text = wait?.question ?? (step ? run.activities[step]?.error?.message : undefined) ?? run.ended?.message;
+    return {status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);

@@ -7,6 +7,6 @@
 .msgs-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .msgs-name{flex:1;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msgs-list{display:grid;gap:6px;outline:none}
-.msgs-item{border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);padding:10px 12px;display:grid;gap:5px;min-width:0}
+.msgs-item{border:1px solid var(--edge-field);border-radius:var(--radius-group);background:var(--bg-field);padding:10px 12px;display:grid;gap:5px;min-width:0}
 .msgs-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .msgs-number{display:inline-flex;align-items:center;gap:5px}.msgs-number .ui-input{width:60px}

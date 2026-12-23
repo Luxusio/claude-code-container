@@ -6,7 +6,7 @@ export const queries = ["recentSessions","graph","usage","changedRepositories","
 export type Query = typeof queries[number];
 /** Never a secret: the layout can be exported. */
 type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice"; choices?: string[]; default?: string | number | boolean; description?: string};
-export interface WidgetInfo { id: string; title: string; minimum: [number, number]; settings: Setting[]; source: {query: string} | {page: string} | {automation: true} }
+export interface WidgetInfo { id: string; title: string; minimum: [number, number]; settings: Setting[]; source: {query: string} | {view: string} | {automation: true} }
 
 export const builtinWidgets: WidgetInfo[] = [
     {id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"}},

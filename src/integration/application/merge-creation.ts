@@ -21,7 +21,7 @@ export interface Batch {
 export interface CreationPorts {
     connection(id: string): Connection;
     forge(connection: Connection, signal?: AbortSignal): MergeRequests;
-    /** Where the connection leads now. The user may correct it, also in the settings of its extension. A list from one place says nothing about another one. */
+    /** Where the connection leads now. The user may correct it, also in the settings of its plugin. A list from one place says nothing about another one. */
     place(connection: Connection): string;
     /** The service itself refuses a second open request for the same branches. */
     refusesSecond(connection: Connection): boolean;
@@ -78,7 +78,7 @@ export function createMergeCreation(ports: CreationPorts) {
             forget(u,asker);
         }
     }
-    /** GitHub and GitLab refuse a second open request themselves, so after a restart theirs may be sent again. Nobody knows that of an extension. */
+    /** GitHub and GitLab refuse a second open request themselves, so after a restart theirs may be sent again. Nobody knows that of a plugin. */
     async function created(c: Connection, request: NewMergeRequest, known: Unclear | undefined): Promise<Found> {
         const here = known?.place === place(c) ? known : undefined;
         if (here?.found) return {result:here.found};
@@ -114,7 +114,7 @@ export function createMergeCreation(ports: CreationPorts) {
         let begun: {before?: string[]} | undefined;
         const guarded: MergeRequests = {create:service.create,async list(...asked) {
             const all = await service.list(...asked);
-            // The settings of an extension may change while the answer is awaited. A closed one at the new place may be an old one.
+            // The settings of a plugin may change while the answer is awaited. A closed one at the new place may be an old one.
             return place(c) === from ? all : all.filter(m => m.state === "open");
         }};
         try {

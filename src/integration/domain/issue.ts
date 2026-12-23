@@ -2,26 +2,26 @@ import type { BlockedReason } from "../../account/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
-/** `<extension>/<id>` of an issue tracker or repository provider that an installed extension adds. */
-export type ExtensionKind = `${string}/${string}`;
-export type ConnectionKind = BuiltinKind | ExtensionKind;
-export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
+/** `<plugin>/<id>` of an issue tracker or repository provider that an installed plugin adds. */
+export type PluginKind = `${string}/${string}`;
+export type ConnectionKind = BuiltinKind | PluginKind;
+export const isPlugin = (kind: ConnectionKind): kind is PluginKind => kind.includes("/");
 type Value = string | number | boolean;
-/** The values of a connection to an extension. `source` is what its assignments are named after. */
+/** The values of a connection to a plugin. `source` is what its assignments are named after. */
 export interface Source { source: string; settings: Record<string, Value> }
-/** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
+/** Never holds the token. `settings` and the addresses in `baseUrl` of a plugin come from what the plugin asks for, without its secrets. */
 export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, Value>;
-    /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
+    /** The other settings of a plugin that decide where the service is. The secrets are bound to them and to `baseUrl`. */
     place?: string;
-    /** Hash of what certainly names the service of an extension: its addresses and, for example, a marked tenant. Follows what the extension
+    /** Hash of what certainly names the service of a plugin: its addresses and, for example, a marked tenant. Follows what the plugin
      *  declares now. Absent when nothing names it. */
     service?: string;
-    /** Names the events of an extension. Unlike `service` it stays while the user leads the connection nowhere else, also when an update
-     *  of the extension declares other settings. So an update runs no automation again. */
+    /** Names the events of a plugin. Unlike `service` it stays while the user leads the connection nowhere else, also when an update
+     *  of the plugin declares other settings. So an update runs no automation again. */
     source?: string;
     /** Where the user led it before. Going back there is no new assignment either. */
     past?: Source[];
-    /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
+    /** Whether its plugin offered repositories when it was on. Absent when nobody knows. */
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
 export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, string[]>;
@@ -49,31 +49,31 @@ const keys: Record<BuiltinKind, RegExp> = {
     github:/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/(?!\.{1,2}#)[\w.-]{1,100}#\d{1,12}$/,
     gitlab:/^[A-Za-z0-9_][\w.-]{0,100}(\/[A-Za-z0-9_][\w.-]{0,100}){1,12}#\d{1,12}$/,
 };
-/** Whatever an extension calls its issues: it must be harmless as an argument, a branch name and a path. */
+/** Whatever a plugin calls its issues: it must be harmless as an argument, a branch name and a path. */
 const foreignKey = /^(?=.{1,200}$)(?!.*\.lock(?:[/#]|$))[A-Za-z0-9](?:[\w-]|[./#](?=\w))*$/i;
 /** Only a key of this exact form is ever passed on to a CLI, a branch name or an address. */
 export function issueKey(kind: ConnectionKind, value: unknown) {
     const key = typeof value === "string" ? kind.startsWith("jira") ? value.trim().toUpperCase() : value.trim() : "";
-    if (!(isExtension(kind) ? foreignKey : keys[kind]).test(key)) throw new IntegrationError("invalid","이슈 키 형식이 올바르지 않습니다.");
+    if (!(isPlugin(kind) ? foreignKey : keys[kind]).test(key)) throw new IntegrationError("invalid","이슈 키 형식이 올바르지 않습니다.");
     return key;
 }
-/** Built from the configured address. An address in an answer could lead anywhere. Only an extension knows its own addresses. */
+/** Built from the configured address. An address in an answer could lead anywhere. Only a plugin knows its own addresses. */
 export function issueUrl(connection: Connection, key: string) {
-    if (isExtension(connection.kind)) return "";
+    if (isPlugin(connection.kind)) return "";
     if (connection.kind.startsWith("jira")) return connection.baseUrl + "/browse/" + key;
     const [project,number] = key.split("#");
     return connection.baseUrl + "/" + project + (connection.kind === "gitlab" ? "/-/issues/" : "/issues/") + number;
 }
-/** The service of a connection. An extension whose settings name none tells nothing, so there each connection counts for itself. */
+/** The service of a connection. A plugin whose settings name none tells nothing, so there each connection counts for itself. */
 export const serviceOf = ({id,kind,baseUrl,service}: Pick<Connection,"id" | "kind" | "baseUrl" | "service">) =>
-    isExtension(kind) ? kind + " " + (service ?? id) : baseUrl;
+    isPlugin(kind) ? kind + " " + (service ?? id) : baseUrl;
 /** The same issue seen through two connections of one service stays one issue, also after its connection was removed and added again. */
 export const issueId = (connection: Connection, key: string) =>
     serviceOf(connection) + " " + (connection.kind === "github" || connection.kind === "gitlab" ? key.toLowerCase() : key);
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {
-    const {kind,id,source = id} = connection, named = isExtension(kind) ? [kind,source,issue.key].join(" ") : issueId(connection,issue.key);
+    const {kind,id,source = id} = connection, named = isPlugin(kind) ? [kind,source,issue.key].join(" ") : issueId(connection,issue.key);
     return "issue-assigned:" + named + ":" + assignee(issue,me);
 }
 function assignee(issue: Issue, me: string | undefined) {
@@ -117,7 +117,7 @@ export interface IssueRecord {
     watch?: string;
     /** `left`: it left the queue by itself, but folders were made for it. A watch may take it up again. */
     state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left";
-    /** Address of an issue of an extension. Others are built from the connection. */
+    /** Address of an issue of a plugin. Others are built from the connection. */
     url?: string;
     /** Place in the queue. An issue that was withdrawn gets it back. */
     at: number;

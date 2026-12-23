@@ -1,21 +1,23 @@
 import { RequestError, type PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
+import { homes as shared } from "./homes";
 import type { RuleSummary } from "../automation/model";
 import { button } from "../ui/atoms/button";
+import { toggle } from "../ui/atoms/toggle";
 import { timeText } from "../ui/atoms/time";
 import { h } from "../ui/element";
 import { row } from "../ui/molecules/layout";
 
 const shown = 8;
-/** Every rule that is on: what starts by the clock, the next one first, and then the others by name. */
-export const activeRules = (rules: RuleSummary[]) => rules.filter(r => r.enabled)
-    .sort((a,b) => (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
+/** Every rule that can be on, without those behind the button of an issue list. First what is on: what starts by the clock, the next one first, and then the others by name. */
+export const activeRules = (rules: RuleSummary[]) => rules.filter(r => (r.enabled || r.active !== undefined) && !r.needsIssue)
+    .sort((a,b) => Number(b.enabled) - Number(a.enabled) || (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
 /** What starts by an event needs what the event says, so it is not started here. */
 export const startable = (r: RuleSummary) => r.enabled && (r.trigger === "manual" || r.trigger === "schedule");
 export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.next) : r.trigger === "manual" ? "직접 시작" : r.trigger === "schedule" ? "" : "이벤트로 시작";
 
 export const mount: PanelModule["mount"] = (root, app) => {
-    const problem = h("div"), list = h("div"), reading = createReading(app);
+    const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
     /** Requests without a certain answer. Pressing again then asks for the same run, not for a second one. */
     const requests = new Map<string,string>();
     async function start(r: RuleSummary) {
@@ -34,23 +36,31 @@ export const mount: PanelModule["mount"] = (root, app) => {
             app.failed(error,{check:() => app.open("automation",{automation:r.id})});
         }
     }
+    function enabling(r: RuleSummary) {
+        const made = toggle("",{checked:r.enabled,async onchange(on) {
+            try {
+                await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
+            } catch (error) { app.failed(error,{check:found.refresh}); void found.refresh(); }
+        }});
+        made.querySelector("input")!.ariaLabel = r.name + " 켜기";
+        return made;
+    }
     root.replaceChildren(h("header",{},h("h2",{},"자동화"),button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
         button("모두 보기",() => app.open("automation",{}),{kind:"quiet"})),problem,list);
-    reading.reader({of:() => "all",place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
+    const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
                 app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
-            return {rules:activeRules(rules),off:rules.filter(r => !r.enabled).length,names:projects.map(p => [p.id,p.name] as const)};
+            return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {
             if (!now) return list.replaceChildren();
             const names = new Map(now.names), more = now.rules.length - shown;
-            const rows = now.rules.slice(0,shown).map(r => row({title:r.name,tone:r.trouble ? "wait" : "off",
+            const rows = now.rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.enabled ? "good" : "off",
                 detail:[startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
                 data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
-                actions:startable(r) ? [button("실행",() => start(r),{kind:"quiet"})] : []}));
-            const none = now.off ? `켜진 자동화가 없습니다. 꺼진 자동화 ${now.off}개는 모두 보기에 있습니다.` : "아직 자동화가 없습니다.";
-            list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},none)]),
+                actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
+            list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});

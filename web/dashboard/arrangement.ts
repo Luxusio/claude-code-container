@@ -16,7 +16,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false;
     /** A change that was not sent, because there was no connection. */
     let waiting = false;
-    /** Panels of the saved arrangement that the screen could not show, because their extension was off or not known yet. */
+    /** Panels of the saved arrangement that the screen could not show, because their plugin was off or not known yet. */
     let absent = new Set<string>();
     const away = () => panelsOf(current!.doc.root).filter(id => !dock.titles().has(id));
     async function latest(): Promise<Item> {
@@ -112,7 +112,7 @@ export function connectArrangement(app: App, dock: DockPort) {
             clearTimeout(timer);
             timer = window.setTimeout(save,600);
         },
-        /** Extensions came or went. A panel that is back takes its former place. */
+        /** Plugins came or went. A panel that is back takes its former place. */
         entries() {
             if (!current) return;
             for (const id of away()) absent.add(id);

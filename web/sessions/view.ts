@@ -2,7 +2,7 @@ import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { rename as askName } from "../app/questions";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
@@ -74,11 +74,26 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const surface = createSurface(app);
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
-    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app);
-    const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
+    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app), taskPlace = h("div");
+    const terminal = h("div",{class:"term"},path,bar,taskPlace,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
 
+    let tasks: ReturnType<typeof import("../tasks/line").createTaskLine> | undefined, asked = false, gone = false;
+    /** The line about the tasks of an agent. A shell has none, so its screen does not load this. */
+    function showTasks(s?: Session) {
+        const at = s && s.source === "ccc" && s.refs.runtime !== "shell" ? {project:s.project,session:s.id} : undefined;
+        if (tasks) return tasks.show(at);
+        if (!at || asked) return;
+        asked = true;
+        load(() => import("../tasks/line")).then(({createTaskLine}) => {
+            if (gone) return;
+            tasks = createTaskLine(app);
+            taskPlace.append(tasks.root);
+            tasks.setVisible(visible);
+            draw();
+        }).catch(app.failed);
+    }
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
@@ -119,6 +134,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             path.hidden = true;
             work.show();
+            showTasks();
             bar.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
@@ -127,6 +143,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
+        showTasks(s);
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
@@ -136,8 +153,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw);
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); if (next) draw(); },
+        setVisible(next) { visible = next; surface.setVisible(next); tasks?.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { off(); work.dispose(); past.dispose(); surface.dispose(); },
+        dispose() { gone = true; off(); work.dispose(); past.dispose(); tasks?.dispose(); surface.dispose(); },
     };
 };

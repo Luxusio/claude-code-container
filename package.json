@@ -27,12 +27,13 @@
     "scripts/ccc-entrypoint.sh",
     "scripts/clipboard-shims/",
     "scripts/ccc-x11-bridge",
+    "scripts/claude-link/",
     "scripts/lib/clipboard-x11-sync.sh",
     "scripts/clipboard-helper-darwin.m",
     "README.md",
     "doc/hyper-v-windows/GUIDE__typed-library-support.md",
     "doc/system/",
-    "doc/extension/GUIDE__extensions.md",
+    "doc/plugin/GUIDE__plugins.md",
     "scripts/workspace-build.mjs",
     "scripts/windows-lx-workspace-link.mjs",
     "packages/device-lab/providers/state/windows-system-powershell.mjs"
@@ -40,9 +41,9 @@
   "scripts": {
     "build": "node scripts/workspace-build.mjs all",
     "build:hyper-v:windows:library": "npm run build --workspace @ccc/hyper-v && npm run bundle:hyper-v:windows:library-test && npm run bundle:hyper-v:windows:library-privileged-test && npm run bundle:hyper-v:windows:network-host-test",
-    "bundle:hyper-v:windows:library-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/real-tests/hyper-v-windows-library.mjs",
-    "bundle:hyper-v:windows:library-privileged-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library-privileged.ts --bundle --platform=node --format=esm --target=node20 --loader:.ps1=text --outfile=dist/real-tests/hyper-v-windows-library-privileged.mjs",
-    "bundle:hyper-v:windows:network-host-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-network-host.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/real-tests/hyper-v-windows-network-host.mjs",
+    "bundle:hyper-v:windows:library-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/real-tests/hyper-v-windows-library.mjs",
+    "bundle:hyper-v:windows:library-privileged-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library-privileged.ts --bundle --platform=node --format=esm --target=node24 --loader:.ps1=text --outfile=dist/real-tests/hyper-v-windows-library-privileged.mjs",
+    "bundle:hyper-v:windows:network-host-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-network-host.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/real-tests/hyper-v-windows-network-host.mjs",
     "build:device-lab-mcp": "node device-lab-mcp/scripts/build.mjs --outfile dist/device-lab-mcp/server.mjs",
     "test": "node scripts/test.mjs",
     "test:scripts": "node --test scripts/tests/set-release-version.test.mjs scripts/tests/workspace-windows-lx-links.test.mjs scripts/tests/test-runner.test.mjs",
@@ -81,7 +82,7 @@
     "test:packages": "npm run test --workspace @ccc/hyper-v && npm run test --workspace @ccc/device-lab && npm run test --workspace @ccc/device-lab-mcp && node scripts/test-workspace-packages.mjs"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "keywords": [
     "claude",
@@ -98,14 +99,14 @@
   "devDependencies": {
     "@ccc/device-lab": "1.1.90",
     "@ccc/environment-local": "1.1.90",
-    "@ccc/extension-sdk": "1.1.90",
     "@ccc/hyper-v": "1.1.90",
+    "@ccc/plugin-sdk": "1.1.90",
     "@ccc/runtime-shell": "1.1.90",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/theme-one-dark": "^6.1.3",
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.0.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
@@ -133,10 +134,11 @@
   },
   "dependencies": {
     "@a2a-js/sdk": "^1.3.0",
-    "@modelcontextprotocol/sdk": "^1.31.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {

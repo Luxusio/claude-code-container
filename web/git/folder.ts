@@ -4,8 +4,8 @@ import type { Choices } from "./choices";
 import type { Git } from "./git";
 import { requests } from "./words";
 
-/** A command that an extension adds. */
-export interface ExtensionAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
+/** A command that a plugin adds. */
+export interface PluginAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; plugin: {id: string} }
 /** Requests that only read. They end with the panel, so nothing that changes something may be sent like this. */
 type Question = "gitStatus" | "gitRepositories" | "gitReferences" | "gitGraph" | "gitSearch" | "gitCommitDetail" | "gitCompare" | "gitCommitDiff" | "gitDiff"
     | "gitConflict" | "gitReflog" | "gitLost" | "gitPointList";
@@ -37,7 +37,7 @@ export class Folder {
     repositories: RepositorySummary[] = [];
     status: Status | undefined;
     refs: References | undefined;
-    actions: ExtensionAction[] = [];
+    actions: PluginAction[] = [];
     visible = false;
     /** Running fetches: request ID and remote. */
     readonly fetches = new Map<string,string>();
@@ -225,8 +225,8 @@ export class Folder {
         this.missed = false;
         const read = await this.host.attempt("branches",async current => {
             const refs = await this.read<References>("gitReferences");
-            // Without the extension area there are simply no extra commands.
-            const {contributions} = await this.app.request<{contributions: {gitActions?: ExtensionAction[]}}>("extensionContributed",{kinds:["gitActions"]},
+            // Without the plugin area there are simply no extra commands.
+            const {contributions} = await this.app.request<{contributions: {gitActions?: PluginAction[]}}>("pluginContributed",{kinds:["gitActions"]},
                 signal).catch(error => {
                 if (signal.aborted) throw error;
                 return {contributions:{gitActions:[]}};

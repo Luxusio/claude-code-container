@@ -22,7 +22,7 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 .auto-switch{display:grid;margin:10px 0}
 .auto-item{display:flex;align-items:flex-start;gap:6px;padding-left:12px}.auto-item>:first-child{flex:1;min-width:0}.auto-item>.ui-button{margin-top:33px}
 .auto-link{display:flex;align-items:center;gap:6px;padding:0 0 0 9px;border:1px solid var(--edge-field);border-radius:var(--radius);background:var(--active);overflow-wrap:anywhere}.auto-link>span{flex:1;min-width:0}
-.auto-test{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.auto-test>input{flex:1 1 120px}
+.auto-test{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.auto-test>input{flex:1 1 120px}.auto-inside{margin-left:8px;padding-left:12px;border-left:1px solid var(--edge)}
 .auto-days{display:flex;flex-wrap:wrap;gap:2px 16px}.auto-grants{display:grid;padding:2px 0 8px}
 .auto-add>select{width:min(100%,260px)}
 .auto :is(pre,.auto-code),.auto-review{border:1px solid var(--border-faint);border-radius:var(--radius);background:var(--bg-code)}

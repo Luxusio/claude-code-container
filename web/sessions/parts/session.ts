@@ -5,7 +5,7 @@ import { nameOf, runtimes, sessionState, workTexts, type ShownSession, type Work
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
-export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "extension"),attrs:{"aria-hidden":"true"}});
+export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "plugin"),attrs:{"aria-hidden":"true"}});
 
 /** One quiet line about the work below a session. */
 export const workWords = (work: Work): Child[] => {

@@ -7,8 +7,8 @@ export interface StepCall {
     run: string;
     /** The rule of the run. A preview of an unsaved one has none. */
     automation?: string;
-    /** When the event of the run came. */
-    at: number;
+    /** What started the run, and when it came. */
+    event: {id: string; at: number};
     step: string;
     requestId: string;
     project?: string;
@@ -22,11 +22,11 @@ export interface StepCall {
     call(operation: string, input: unknown): Promise<unknown>;
 }
 export type StepOutcome = {output: unknown} | {wait: Omit<Wait,"id" | "reason"> & {reason: Exclude<Wait["reason"],"unconfirmed">}};
-/** A step of an extension or of CCC itself, as the engine sees it. */
+/** A step of a plugin or of CCC itself, as the engine sees it. */
 export interface Operation extends OperationInfo {
     version: string;
-    /** Installed extension that provides it. Built-in steps have no copies. */
-    source?: {extension: string; revision: string};
+    /** Installed plugin that provides it. Built-in steps have no copies. */
+    source?: {plugin: string; revision: string};
     preview?(input: unknown, context: StepCall): Promise<unknown>;
     execute(input: unknown, context: StepCall): Promise<StepOutcome>;
     reconcile?(input: unknown, context: StepCall): Promise<StepOutcome | "not-done" | undefined>;

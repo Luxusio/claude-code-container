@@ -1,11 +1,14 @@
+import type { RunState, SessionWork } from "../../board/domain/index.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Field, FieldValue } from "../../agent/domain/assignment.js";
-import type { Contributions, Contributed } from "@ccc/extension-sdk";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
 export interface Services {
-    extensions?: ExtensionService;
+    contributions?: ContributionService;
     accounts?: AccountService;
     repositories?: RepositoryService;
     git?: GitService;
@@ -13,6 +16,67 @@ export interface Services {
     automations?: AutomationService;
     delegation?: DelegationService;
     environments?: EnvironmentService;
+    plugins?: PluginService;
+    tasks?: TaskService;
+    issues?: IssueService;
+    board?: BoardService;
+    assistant?: AssistantService;
+}
+
+/** src/task. The tasks that sessions report and the user follows. */
+export interface TaskService {
+    /** Offers a session its tools for tasks. The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
+    /** What the session hears with its next prompt: how to report, if its conversation has not heard it, and its open tasks. "" if there is nothing to say. */
+    briefing(project: string, session: string, first: boolean): string;
+    /** What these sessions do now and the tasks that they reported, in the same order. A session that was opened again is given with its new ID. */
+    work(project: string, sessions: string[]): Promise<SessionWork[]>;
+}
+/** src/assistant. The main agent of the user, as the coordinator of its session meets it. */
+export interface AssistantService {
+    is(session: string): Promise<boolean>;
+    /** Instead of those that other sessions get. */
+    tools(server: McpServer): void;
+    /** For its next prompt: the conversation so far, if its CLI does not have it. */
+    context(): string;
+    link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+}
+/** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
+export interface IssueService {
+    search(connection: string, query: string): Promise<{connection: string; complete: boolean; issues: TrackedIssue[]}>;
+    /** Read from the service now. `data` is what an automation gets about it. */
+    get(connection: string, key: string): Promise<TrackedIssue & {data: unknown}>;
+    /** Open merge requests that wait for the user, of every connection that can tell. One that gives no answer is listed with the failure. */
+    reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]>;
+    /** The `item` of an issue. Asks nobody. */
+    item(connection: string, key: string): Promise<string>;
+}
+/** `item`: the same for the same issue, also through another connection. */
+export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
+
+/** `mark`: how its service writes the number. `project`: a project with a folder of this repository. */
+export interface WaitingReview { item: string; repository: string; mark: string; title: string; author: string; url: string; files?: number; project?: string }
+
+/** src/board. What was started for the items of the lists. */
+export interface BoardService {
+    /** An automation wants to start work on this issue by itself. `start` is not called if the user has already pressed its button.
+     *  The run that it returns is then what the lists show for the issue, unless there is one already. */
+    automatic(rule: string, issue: {connection: string; key: string; url?: string}, start: () => string | undefined): Promise<void>;
+}
+
+/** Connects agents to the servers of the plugins that are on in their project. */
+export interface PluginService {
+    /** Names under which a new agent of this project finds them. */
+    names(project: string): string[];
+    /** False if the project has no plugin server of this name. The caller has checked who asks. */
+    answer(name: string, caller: {session: string; project: string}, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    /** Puts the skills of the plugins where this CLI finds them, and returns how to name them to it. Their files stay until the session ends or `release`. */
+    skills(project: string, session: string, place: {provider: "claude" | "codex"; environment: "local" | "docker"; profile: string}): Promise<string[]>;
+    /** The skills that a session of this project gets. `skill` names one in what CCC keeps, `command` is its name after `<plugin>:` in a CLI. */
+    skillList(project: string): Promise<{plugin: string; skill: string; command: string; description: string; hint?: string; callable: boolean; automatic: boolean}[]>;
+    release(session: string): void;
+    /** All views of the plugins that are on, whatever the project. */
+    views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]}[];
 }
 
 /** Work of a feature: one task with an answer. Claude and Codex do it in an ordinary terminal that the user can open, and report the answer to CCC.
@@ -72,17 +136,17 @@ export interface EnvironmentService {
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
 }
 
-/** src/extension */
-export interface ExtensionService {
+/** src/plugin */
+export interface ContributionService {
     /** Active contributions of one kind, built-in and external alike. */
     list<K extends keyof Contributions>(kind: K): Contributed<Contributions[K]>[];
-    /** With the `revision` of an earlier answer: that exact copy, also after the extension was updated. Undefined once it is disabled or removed. */
+    /** With the `revision` of an earlier answer: that exact copy, also after the plugin was updated. Undefined once it is disabled or removed. */
     get<K extends keyof Contributions>(kind: K, id: string, revision?: string): Contributed<Contributions[K]> | undefined;
-    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and extension. Survives a restart. */
-    hold(holder: string, extension: string, revision: string): void;
+    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and plugin. Survives a restart. */
+    hold(holder: string, plugin: string, revision: string): void;
     release(holder: string): void;
-    /** Saved settings of one extension or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
-    settings(extension: string): Readonly<Record<string, unknown>>;
+    /** Saved settings of one plugin or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
+    settings(plugin: string): Readonly<Record<string, unknown>>;
     /** Built-in modules use the same registration as external ones. Returns the removal. */
     registerBuiltin(id: string, version: string, contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>): () => void;
     changed(listener: () => void): () => void;
@@ -174,6 +238,10 @@ export interface AutomationService {
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
     start(rule: string, requestId: string, input?: unknown): Promise<{run: string}>;
+    /** The run that this request already led to. */
+    made?(rule: string, requestId: string): string | undefined;
+    /** How a run goes and the sessions it opened. Undefined if it is not known any more. */
+    look?(run: string): RunState | undefined;
     /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */

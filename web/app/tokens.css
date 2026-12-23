@@ -4,43 +4,44 @@
    `.theme-dark` keeps a panel dark that still has colors of its own, see web/app/theme.ts. */
 :root,.theme-dark{
 color-scheme:dark;
---bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#2e2e31;--bg-filter:#303032;--bg-code:#111113;
+--bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#1e1e20;--bg-filter:#303032;--bg-code:#111113;
 --hover:#ffffff0e;--active:#ffffff17;--chip:#ffffff14;
---border:#323234;--border-side:#343436;--border-faint:#ffffff12;--border-field:#7e7e85;--border-strong:#454548;
+--border:#323234;--border-faint:#ffffff12;--border-field:#7e7e85;--border-strong:#454548;
 --text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#b0b0b5;
 --focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#88888e;
---yellow-soft:#e6be6126;--yellow-line:#6a5c35;
+--yellow-soft:#e6be6126;
 --main:#e4e4e6;--main-hover:#fff;--on-main:#151515;
 --danger:#ff9d92;--danger-hover:#ffb5ac;--on-danger:#1c0c0a;
 --alert:#3a2624;--on-alert:#ffc9c2;--alert-line:#573a36;
 --meter:#353538;--meter-fill:#9dc7b1;
---folder:#cab47a;--claude:#eba68b;--codex:#c6dce9;--antigravity:#a6affb;--extension:#8fc7b8;--shell:#b9b9c0;
+--folder:#cab47a;--claude:#eba68b;--codex:#c6dce9;--antigravity:#a6affb;--plugin:#8fc7b8;--shell:#b9b9c0;
 --tab:#181819;--tab-shown:#181819;--group:#19191a;--divider:#323234;
 --backdrop:#0008;--shadow:0 20px 70px #000a;--shadow-small:0 10px 34px #0006;--shadow-side:20px 0 80px #0009;--shadow-thumb:0 1px 3px #0006;
 --font:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--mono:ui-monospace,monospace;
 --size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
 --radius-small:6px;--radius:8px;--radius-card:10px;--radius-dialog:14px;
 --target:28px;--radius-group:12px;
-/* The side of a button, a field and a group. Their ground already tells them apart; whoever asks the system for more contrast sees the line. */
---edge:transparent;--edge-field:transparent;
---bg-group:#202022;--bg-field-in:#303034;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
+/* `--edge-field` is the one thin line, for what is typed in, pressed or stands apart. A section, a list and a box inside a box have a ground or only room,
+   with `--edge`. Whoever asks the system for more contrast sees both. */
+--edge:transparent;--edge-field:#ffffff24;
+--bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }
-@media(prefers-contrast:more){:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
+@media(prefers-contrast:more){:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
 .theme-dark{background:var(--bg);color:var(--text)}
 :root[data-theme=light]{
 color-scheme:light;
---bg:#fdfdfe;--bg-side:#f5f5f7;--bg-bar:#fafafb;--bg-raised:#fff;--bg-field:#ececf0;--bg-filter:#fff;--bg-code:#f3f3f6;
+--bg:#fdfdfe;--bg-side:#f5f5f7;--bg-bar:#fafafb;--bg-raised:#fff;--bg-field:#fff;--bg-filter:#fff;--bg-code:#f3f3f6;
 --hover:#0000000a;--active:#00000014;--chip:#0000000f;
---border:#e9e9ed;--border-side:#e6e6ea;--border-faint:#0000001a;--border-field:#85858d;--border-strong:#c9c9d0;
+--border:#e9e9ed;--border-faint:#0000001a;--border-field:#85858d;--border-strong:#c9c9d0;
 --text:#26262b;--text-strong:#0c0c0f;--text-side:#3a3a41;--text-soft:#48484f;--text-code:#4b4b54;--muted:#5d5d66;
 --focus:#1a5abd;--green:#17693c;--yellow:#7d5200;--red:#b3261e;--off:#77777f;
---yellow-soft:#f0b40026;--yellow-line:#d6b25a;
+--yellow-soft:#f0b40026;
 --main:#28282d;--main-hover:#000;--on-main:#fff;
 --danger:#b3261e;--danger-hover:#8f1c15;--on-danger:#fff;
 --alert:#fdeceb;--on-alert:#8a1f16;--alert-line:#efbab4;
 --meter:#dedee3;--meter-fill:#3b7d5c;
---folder:#73560f;--claude:#9b4120;--codex:#35657f;--antigravity:#474bae;--extension:#1d6353;--shell:#5a5a63;
+--folder:#73560f;--claude:#9b4120;--codex:#35657f;--antigravity:#474bae;--plugin:#1d6353;--shell:#5a5a63;
 --tab:#fdfdfe;--tab-shown:#fdfdfe;--group:#fbfbfc;--divider:#e6e6ea;
 --backdrop:#0006;--shadow:0 20px 70px #0004;--shadow-small:0 10px 34px #0003;--shadow-side:20px 0 80px #0004;--shadow-thumb:0 1px 3px #0002;
---bg-group:#f4f4f7;--bg-field-in:#fff;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
+--bg-group:#f4f4f7;--edge-field:#00000021;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
 }

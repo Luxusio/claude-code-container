@@ -1,7 +1,7 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { assigned as assignment, maximumAnswer, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
-import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
+import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
@@ -127,8 +127,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         sessions.push(session);
         return session;
     }
-    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false) {
-        const from = caller ?? operator;
+    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false, from = caller ?? operator) {
         // A repetition is answered with what became of the first one, even if the way is closed by now.
         const repeated = messages.known(messageId,from,id,text);
         if (repeated && repeated.state !== "undeliverable" && !(insist && repeated.state === "unconfirmed")) return repeated;
@@ -589,6 +588,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));
         },
+        /** When the user last gave this session a prompt. */
+        prompted:(id: string) => find(id)?.prompted,
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
             const a = find(id), b = find(other);
@@ -632,6 +633,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             s.subagents = list.filter(helper => !surplus.has(helper));
             host.fact?.({kind:"session",id:s.id});
         },
+        /** The user's main agent gives a session more work. */
+        instruct: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,mainAgent).state,
         send: (caller: string | undefined, id: string, text: string, messageId?: string) => {
             if (messageId && isReserved(messageId))
                 throw new AgentError("invalid","Message IDs that start with ended: or answer: belong to CCC. Use another one.");
@@ -645,7 +648,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** `confirm`: the runtime will name what it really took, see `received`. `fits` bounds one delivery, `left` counts what stays behind. */
         inbox(id: string, confirm = false, fits: (messages: Delivered[], provider: Provider) => boolean = () => true) {
             const {provider} = lookup(undefined, id), given = messages.take(id,confirm,list => fits(list,provider));
-            return {messages:given,left:messages.waiting(id).length - (confirm ? given.length : 0)};
+            return {messages:given,provider,left:messages.waiting(id).length - (confirm ? given.length : 0)};
         },
         received(id: string, ids: string[]) { lookup(undefined, id); messages.received(id,ids); },
         report(caller: string, id: string, outcome: "processed" | "failed") { const m = messages.report(caller,id,outcome); return {id:m.id,state:m.state}; },

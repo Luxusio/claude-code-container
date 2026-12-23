@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sessionWords } from "../../agent/domain/index.js";
+import { isMainAgent, sessionWords } from "../../agent/domain/index.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -29,12 +29,12 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
         const key = endKey(id);
         if (!inbox.list().some(n => n.key === key)) inbox.raise({key,kind,...(project ? {project} : {}),session:id,title,source:{feature:"session",id}});
     }
-    const lost = (project: string | undefined, id: string, s?: Hosted) =>
-        tell("unknown",project,id,(s?.title ?? "세션") + " · " + (s ? wordsOf(s) : sessionWords({state:"unknown"})).label);
+    const lost = (project: string | undefined, id: string, s?: Hosted) => s && isMainAgent(s) ? undefined
+        : tell("unknown",project,id,(s?.title ?? "세션") + " · " + (s ? wordsOf(s) : sessionWords({state:"unknown"})).label);
     /** A job has its own notice. */
     function broken(project: string, s: Hosted) {
         const {mark,label} = wordsOf(s);
-        if (mark === "failed" && s.mode !== "pipe") tell("failed",project,s.id,s.title + " · " + label);
+        if (mark === "failed" && s.mode !== "pipe" && !isMainAgent(s)) tell("failed",project,s.id,s.title + " · " + label);
     }
     /** The session stays in the saved list until its notice is stored or not needed. If this server ends before, the next one compares it. */
     async function ended(project: string | undefined, id: string, known: boolean, failed: boolean) {

@@ -162,7 +162,7 @@ it("settings travel in one file: v1 is still read, a review changes nothing and 
     mkdirSync(join(home,".ccc"),{recursive:true}); writeFileSync(join(home,".ccc/config.json"),JSON.stringify({defaultTool:"codex",remote:{key:"private"},inbox:{showRead:true}}));
     const doc = {...JSON.parse(written),folder:"/Users/me/app",nested:{token:"abc"}};
     const start = vi.fn(), register = vi.fn(() => () => {});
-    const one = feature({automations:{start,receive:start} as never,extensions:{registerBuiltin:register,list:() => [],get:() => undefined,hold:vi.fn(),release:vi.fn(),settings:() => ({}),changed:() => () => {}}});
+    const one = feature({automations:{start,receive:start} as never,contributions:{registerBuiltin:register,list:() => [],get:() => undefined,hold:vi.fn(),release:vi.fn(),settings:() => ({}),changed:() => () => {}}});
     await one.call("dashboardSave",save(doc));
     const {file,omitted} = await one.call("settingsExport");
     expect(file).toMatchObject({version:2,defaultTool:"codex",inbox:{showRead:true},usage:{warningPercent:20},layouts:[]});
@@ -187,20 +187,14 @@ it("settings travel in one file: v1 is still read, a review changes nothing and 
     await expect(one.call("settingsReview",{file:{version:2,remote:{}}})).rejects.toMatchObject({code:"invalid"});
 });
 
-it("a query of an extension widget is never a request of the dashboard, and the issue widget needs a tracker", async () => {
-    const added = [{id:"acme.a",title:"A",minimum:[1,1],settings:[],source:{query:"usage"},extension:{id:"acme",version:"1"}},{id:"acme.b",title:"B",minimum:[1,1],settings:[],source:{query:"sessionStop"},extension:{id:"acme",version:"1"}}];
-    const {call} = feature({extensions:{registerBuiltin:() => () => {},list:(kind: string) => kind === "widgets" ? added : []} as never});
-    const {widgets} = await call("dashboardCatalog");
-    const available = Object.fromEntries(widgets.map((w: any) => [w.id,w.available]));
-    expect(available).toMatchObject({"acme.a":true,"acme.b":true,"ccc.issues":false,"ccc.action":false,"ccc.usage":true});
-    await expect(call("dashboardQuery",{query:"sessionStop"})).rejects.toThrow();
-});
-
-it("the editor of the arrangement hears about panels of running extensions only", async () => {
-    const panel = (id: string, revision?: string) => ({id:id + "/board",title:"판 " + id,place:"right",page:"index.html",extension:{id,version:"1",...(revision ? {revision} : {})}});
-    const {call} = feature({extensions:{registerBuiltin:() => () => {},list:(kind: string) => kind === "panels" ? [panel("acme","r1"),panel("pending")] : []} as never});
-    expect((await call("dashboardCatalog")).panels).toEqual([{id:"acme/board",title:"판 acme"}]);
+it("offers the views of running plugins as widgets and panels, and the issue widget needs a tracker", async () => {
+    const views = [{plugin:"acme",id:"board",title:"판",place:["panel"]},{plugin:"acme",id:"tile",title:"타일",place:["widget"]}];
+    const {call} = feature({plugins:{views:() => views} as never}), {widgets,panels} = await call("dashboardCatalog");
+    expect(Object.fromEntries(widgets.map((w: any) => [w.id,w.available]))).toMatchObject({"acme/tile":true,"ccc.issues":false,"ccc.action":false,"ccc.usage":true});
+    expect(widgets.filter((w: any) => w.plugin)).toEqual([{id:"acme/tile",title:"타일",minimum:[3,2],settings:[],source:{view:"tile"},plugin:"acme",available:true}]);
+    expect(panels).toEqual([{id:"plugin:acme/board",title:"판"}]);
     expect((await feature().call("dashboardCatalog")).panels).toEqual([]);
+    await expect(call("dashboardQuery",{query:"sessionStop"})).rejects.toThrow();
 });
 
 it("a hostile file is refused with a short answer", async () => {

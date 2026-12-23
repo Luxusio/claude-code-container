@@ -114,7 +114,7 @@ export function ruleActions(ports: ActionPorts) {
             if (onScreen(w) && !refused(w)) ports.showProblems(w,rule.problems,free(w));
             return {there:"고칠 문제가 있어 적용하지 않았습니다."};
         }
-        // The settings of an extension may have changed since the form was opened.
+        // The settings of a plugin may have changed since the form was opened.
         const latest = await send<RuleDetail>("automationRead",{rule:rule.id});
         if (latest.revision === rule.revision) rule = latest;
         for (const {step,sent:values,hash} of rule.unread) {

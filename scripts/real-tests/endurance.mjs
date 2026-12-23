@@ -1,7 +1,7 @@
 // Repeats what a user does all day against the built server and looks for what grows with every repetition.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/endurance.mjs [rounds, 8 by default] [steps, all by default]
 // To find what leaks, name one or more steps: endurance.mjs 40 panels,connection
-// Real: server, terminal owner, PTYs, extension host, Chromium. Stand-ins: the provider CLIs. Temporary HOME, no logins.
+// Real: server, terminal owner, PTYs, plugin host, Chromium. Stand-ins: the provider CLIs. Temporary HOME, no logins.
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const {sandbox,center} = createRequire(import.meta.url)("./web-support.cjs");
 const rounds = Number(process.argv[2] ?? 8);
@@ -69,24 +70,18 @@ await sandbox(async t => {
     writeFileSync(join(one,"note.txt"),"hello\n");
     execFileSync("/usr/bin/git",["init","-q",one],{env:{HOME:t.home,PATH:"/usr/bin:/bin"}});
     const publish = version => {
-        writeFileSync(join(source,"main.mjs"),`export function activate(c) {
-            c.register("settings",{key:"a",title:"A ${version}",type:"text"});
-            c.register("sessionListeners",{id:"ended",events:["session.started","session.ended"],handle() {}});
-            c.register("panels",{id:"notes",title:"기록",place:"right",page:"notes.html"}); }`);
-        writeFileSync(join(source,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.probe",name:"탐침",version,sdk:"1.0",main:"main.mjs",
-            capabilities:["settings","sessionListeners","panels"],permissions:["session.events"]}));
+        writeKit(source,{name:"probe",title:"탐침",version,provides:["sessionListeners"],permissions:["session.events"],
+            views:[{id:"notes",title:"기록 " + version,html:"<!doctype html><p>notes</p>"}],
+            main:'export function activate(c) { c.register("sessionListeners",{id:"ended",events:["session.started","session.ended"],handle() {}}); }'});
     };
-    writeFileSync(join(source,"notes.html"),"<!doctype html><title>notes</title><p>notes</p>");
     publish("1.0.0");
     const server = await t.serve(one,{NODE_OPTIONS:"--import=" + probe}), {api} = server;
-    const project = (await api("projectList")).projects[0].id, extension = "test.probe", client = randomUUID();
+    const project = (await api("projectList")).projects[0].id, plugin = "probe", client = randomUUID();
     const start = (more = {}) => api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24,...more});
     const listed = async () => (await api("sessionList",{project})).sessions;
     const ended = id => t.until(async () => (await listed()).find(s => s.id === id)?.state !== "running","the session ends");
-    const current = async () => (await api("extensionList")).extensions[0];
-    await api("extensionConnect",{path:source});
-    const {waiting:{revision,permissions}} = await current();
-    await api("extensionApprove",{extension,revision,permissions});
+    const current = async () => (await api("pluginList")).plugins[0];
+    await turnOn(api,source);
 
     // These stay open the whole time, as with a user.
     const first = await start(), second = await start(), {browser} = await t.browser();
@@ -106,7 +101,7 @@ await sandbox(async t => {
         await t.until(async () => (await api("delegateResult",{project,session:id})).phase === "completed","the task ends");
         await ended(id);
     };
-    const pages = ["inbox","graph","dashboard","automation","extensions","accounts","integrations","settings-file","environments","system","settings"];
+    const pages = ["inbox","graph","dashboard","automation","plugins","accounts","integrations","settings-file","environments","system","settings"];
     let version = 0, terminalsEnded = 0;
     const steps = {
         async pages() {
@@ -137,7 +132,7 @@ await sandbox(async t => {
         async tasks() {
             for (const runtime of ["claude","codex"]) await task(runtime);
         },
-        async extension() {
+        async plugin() {
             const next = `1.0.${++version}`;
             publish(next);
             await t.until(async () => { const e = await current(); return e.versions.find(v => v.revision === e.active)?.version === next; },"the new version runs").catch(async error => {
@@ -145,7 +140,7 @@ await sandbox(async t => {
                 const seen = versions.slice(0,3).map(v => v.version + (v.revision === active ? " active" : ""));
                 throw new Error(error.message + " " + JSON.stringify({next,state,problem:problem?.code,waiting:!!waiting,seen}),{cause:error});
             });
-            for (const enabled of [false,true]) await api("extensionEnable",{extension,enabled});
+            for (const enabled of [false,true]) await api("pluginEnable",{plugin,enabled});
         },
         async panels() {
             for (const name of pages) {
@@ -154,7 +149,7 @@ await sandbox(async t => {
                 await t.delay(60);
             }
             await show(first.id);
-            for (const name of ["files","git","repositories","messages","terminal","editor",extension + "/notes"]) {
+            for (const name of ["files","git","repositories","messages","terminal","editor","plugin:probe/notes"]) {
                 await t.tool(page,name);
                 await t.delay(60);
             }

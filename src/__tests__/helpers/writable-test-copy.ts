@@ -1,4 +1,3 @@
-// eslint-disable-next-line n/no-unsupported-features/node-builtins -- The existing fixture copy API is available, experimentally, on supported Node 20.19.
 import { chmodSync, cpSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 

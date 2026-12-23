@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
@@ -173,15 +174,14 @@ const steps = {
         rmSync(join(copy,"unsaved")); await tree(); await sheet().getByRole("button",{name:"제거"}).click(); await until(() => !existsSync(copy),"removed");
         console.log("  worktree created and connected, removal refused with a new file, then removed");
 
-        // A command of an extension, for two commits that were selected in the graph.
-        const tools = folder("tools"); writeFileSync(join(tools,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.git",name:"Git tools",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["gitActions"],permissions:[]}));
-        writeFileSync(join(tools,"main.mjs"),`export function activate(c) { c.register("gitActions",{id:"list",title:"커밋 검사",target:"commit",effect:"write",run:async t => ({text:"검사:" + t.commits.join(",") + ":" + t.path})}); }`);
-        await api("extensionConnect",{path:tools}); const offered = JSON.stringify(await api("extensionList",{})), revision = /"revision":"([^"]+)"/.exec(offered)?.[1]; assert(revision,offered);
-        await api("extensionApprove",{extension:"test.git",revision,permissions:[]}); await until(async () => (await api("extensionContributed",{kinds:["gitActions"]})).contributions.gitActions.length,"extension command");
+        // A command of a plugin, for two commits that were selected in the graph.
+        const tools = folder("tools");
+        writeKit(tools,{name:"test.git",title:"Git tools",provides:["gitActions"],main:`export function activate(c) { c.register("gitActions",{id:"list",title:"커밋 검사",target:"commit",effect:"write",run:async t => ({text:"검사:" + t.commits.join(",") + ":" + t.path})}); }`});
+        await turnOn(api,tools); await until(async () => (await api("pluginContributed",{kinds:["gitActions"]})).contributions.gitActions.length,"plugin command");
         const [upper,lower] = [page.locator(".git-graph .git-row",{hasText:"늦은 커밋"}),page.locator(".git-graph .git-row",{hasText:"나머지"})]; await delay(500); await upper.click(); await lower.click({modifiers:["ControlOrMeta"]});
         await page.getByText(/^비교 /).waitFor(); await lower.click({button:"right"}); await page.getByRole("menuitem",{name:"커밋 검사 (커밋 2개)"}).click();
         await page.locator(".git-notice pre",{hasText:"검사:" + git("rev-parse","HEAD") + "," + git("log","-1","--format=%H","--grep=나머지","main")}).waitFor();
-        console.log("  two commits compared and handed to a real extension command");
+        console.log("  two commits compared and handed to a real plugin command");
 
         // Keyboard only, in a narrow side panel.
         put("late.txt","y\n"); await open({project},380,760);

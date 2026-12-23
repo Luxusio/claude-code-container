@@ -150,11 +150,11 @@ export class History {
         this.git.commit.draw();
     }
     private commitMenu(row: GraphRow, at: HTMLElement) {
-        const {folder,branchActions,extensions,message} = this.git;
+        const {folder,branchActions,plugins,message} = this.git;
         if (!folder.status) return;
         const copy = {label:"커밋 ID 복사",run:() => navigator.clipboard.writeText(row.sha).catch(() => message.say(row.sha))};
         // What changes the history belongs to all of Git.
-        if (!this.git.full) return this.git.menu(at,[copy,...extensions.items("commit",[row.sha])]);
+        if (!this.git.full) return this.git.menu(at,[copy,...plugins.items("commit",[row.sha])]);
         // The menu of one of two compared commits is about both, in the order they were selected.
         const stash = row.refs.find(r => r.kind === "stash"), kept = stash && folder.refs?.stashes.find(s => s.sha === row.sha);
         if (kept) return this.git.menu(at,this.git.stashes.items(kept));
@@ -167,7 +167,7 @@ export class History {
                 : [...branchActions.integrate(row.sha,short(row.sha)),{label:"이 커밋만 가져오기 (cherry-pick)",run:() => branchActions.pick("cherry-pick",row.sha)}]),
             {label:"이 커밋 되돌리기 (revert)",run:() => branchActions.pick("revert",row.sha)},
             copy,
-            ...extensions.items("commit",commits),
+            ...plugins.items("commit",commits),
         ]);
     }
     /** Another folder is shown. */

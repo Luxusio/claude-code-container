@@ -208,7 +208,7 @@ describe("buildMcpConfig", () => {
         expect(servers["chrome-devtools"]).toBeDefined();
         const entry = servers["chrome-devtools"] as { command: string; args: string[] };
         expect(entry.command).toBe("mise");
-        expect(entry.args.slice(0, 3)).toEqual(["--no-config", "exec", "node@22"]);
+        expect(entry.args.slice(0, 3)).toEqual(["--no-config", "exec", "node@24"]);
         expect(entry.args).toContain("--executablePath=/usr/bin/chromium");
         expect(entry.args).toContain("--chromeArg=--no-sandbox");
         expect(entry.args).toContain("--chromeArg=--disable-setuid-sandbox");
@@ -230,7 +230,7 @@ describe("buildMcpConfig", () => {
         const servers = config.mcpServers as Record<string, unknown>;
         expect(servers["device-lab"]).toEqual({
             command: "mise",
-            args: ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"],
+            args: ["--no-config", "exec", "node@24", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"],
             env: { CCC_DEVICE_BROKER_AUTH_FILE: "/run/ccc-device-broker-auth/owner.json" },
         });
     });
@@ -333,10 +333,10 @@ describe("buildMcpConfig", () => {
         buildMcpConfig();
         const codexConfig = getWrittenCodexConfig();
         expect(codexConfig).toContain(
-            'args = ["--no-config", "exec", "node@22", "--", "npx", "-y", "chrome-devtools-mcp"',
+            'args = ["--no-config", "exec", "node@24", "--", "npx", "-y", "chrome-devtools-mcp"',
         );
         expect(codexConfig).toContain(
-            'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"]',
+            'args = ["--no-config", "exec", "node@24", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"]',
         );
         expect(codexConfig).not.toContain("/opt/ccc/x11-mcp/server.mjs");
         expect(codexConfig).not.toContain("/dist/lab-mcp/server.mjs");

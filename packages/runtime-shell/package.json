@@ -5,6 +5,6 @@
   "private": true,
   "exports": "./dist/index.js",
   "devDependencies": {
-    "@ccc/extension-sdk": "1.1.90"
+    "@ccc/plugin-sdk": "1.1.90"
   }
 }

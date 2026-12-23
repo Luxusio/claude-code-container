@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger } from "@ccc/plugin-sdk";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { createIntegrationFeature, type IntegrationFeatureOptions } from "../integration/presentation/feature.js";
 import { localRegistry } from "../integration/presentation/contributions.js";
@@ -51,7 +51,7 @@ function world(services: Services = {}) {
         return made;
     });
     const context = {projects:nativeProjects(),owner:{},sessions:{list:async () => ({sessions:list}),start},events,operations:nativeOperations(),report,origin:() => "",
-        services:{extensions:registry,...services}} as unknown as FeatureContext;
+        services:{contributions:registry,...services}} as unknown as FeatureContext;
     const create = (more: IntegrationFeatureOptions = {}) => {
         const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:waitLimit,tickMs:50,answerMs:2 * waitLimit,...more});
         cleanup.push(() => feature.stop!());

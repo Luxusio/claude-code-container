@@ -1,6 +1,6 @@
 /** The only rules that tell what an address is and whether it holds a login: for rules, connections and built-in services. */
 
-/** What an extension says about a setting. */
+/** What a plugin says about a setting. */
 export interface Placed {
     key: string;
     type: "text" | "number" | "boolean" | "choice" | "secret";
@@ -48,7 +48,7 @@ function cleaned(value: unknown) {
 }
 const isHost = (value: unknown) => hostName.test(cleaned(value));
 
-/** A number or a switch says nothing by itself. Texts and choices may name a service unless the extension denies it. */
+/** A number or a switch says nothing by itself. Texts and choices may name a service unless the plugin denies it. */
 const matters = ({type,address}: Placed) => type === "text" || type === "choice" ? address !== false : address === true;
 /** Marked, named like an address, or written like one. `certain` leaves out what only looks like a host name, because it may
  *  as well be the name of a user. */
@@ -58,7 +58,7 @@ const isAddress = ({key,address}: Placed, value: unknown, certain: boolean) =>
 /** A setting that is no secret, without the login of its address. `undefined`: it holds none. */
 export function withoutLogin(setting: Placed, value: unknown): string | undefined {
     if (typeof value !== "string" || setting.type === "secret") return undefined;
-    // With a scheme it is an address, whatever the extension says about the setting.
+    // With a scheme it is an address, whatever the plugin says about the setting.
     if (!scheme.test(written(value)) && !(matters(setting) && isAddress(setting,value,false))) return undefined;
     const text = cleaned(value);
     return text === written(value) ? undefined : text;
@@ -70,13 +70,13 @@ export function webAddress(setting: Placed, value: unknown): string | undefined 
 }
 
 /** The settings in which `given` differs from what the saved secrets were entered for.
- *  `elsewhere`: they lead to another service. `unsure`: only the extension knows what they mean. */
+ *  `elsewhere`: they lead to another service. `unsure`: only the plugin knows what they mean. */
 export function differences<T extends Placed>(declared: T[], saved: Values, given: Values) {
     const elsewhere: T[] = [], unsure: T[] = [];
     for (const setting of declared) {
         const value = given[setting.key], usual = saved[setting.key] ?? setting.default;
         if (!matters(setting) || !written(value) || place(value) === place(usual)) continue;
-        // The extension lists its choices itself. Most of them, such as a board, name no service.
+        // The plugin lists its choices itself. Most of them, such as a board, name no service.
         const harmless = setting.type === "choice" && !isHost(value) && !isHost(usual);
         if (isAddress(setting,value,true) || isAddress(setting,usual,true)) elsewhere.push(setting);
         else if (!harmless) unsure.push(setting);

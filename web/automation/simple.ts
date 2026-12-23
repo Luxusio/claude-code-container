@@ -8,9 +8,9 @@ const aboutIssue = (d: Definition) => d.trigger.type === "issue.assigned";
 const chooses = (step: StepDefinition) => step.type === byMapping && step.input.issue === "{{issue.key}}" && Object.keys(step.input).every(k => k === "issue" || k === "connection");
 
 /** One job without conditions, so three lines say all of it. Anything else is shown step by step. */
-export function isSimple({when,steps}: Definition) {
+export function isSimple({when,steps,failed,settings,profile}: Definition) {
     const [step] = steps;
-    return !when && steps.length === 1 && !step.when && (chooses(step) || step.type === job
+    return !when && !failed && !settings && !profile && steps.length === 1 && !step.when && (chooses(step) || step.type === job
         && Object.entries(step.input).every(([key,value]) => key === "minutes" || key === "checkouts" || typeof value === "string"));
 }
 export function taskOf(d: Definition, project: string | undefined): Task {

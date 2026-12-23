@@ -43,7 +43,7 @@ function edge({kind,from,to,silent}: Drawing["edges"][number]) {
 }
 function box(item: Placed, own: boolean) {
     const {session,checkout} = item, state = session && stateOf(session);
-    // A tool of an extension is known here only by its internal ID. Its session is named after it.
+    // A tool of a plugin is known here only by its internal ID. Its session is named after it.
     const tool = session && runtimes[session.runtime];
     const title = session ? session.title : checkout!.name;
     const named = tool && !session!.title.includes(tool) ? tool : session?.id.slice(0,7);

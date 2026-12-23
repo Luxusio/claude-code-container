@@ -113,7 +113,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:name.value.trim() ? "" : "이름을 입력하세요."}); };
         const change = () => ({kind:"create",profile:name.value.trim()}), signal = question.next();
-        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 Plugin, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
+        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 플러그인, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().profile + " 프로필 만들기","만들기",false,signal);
     }
@@ -254,7 +254,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const uses = [...accounts.map(account => accountItem(data,profile,account)),
             ...all.filter(runtime => !accounts.some(a => a.runtime === runtime)).map(runtime => ownLogin(data,profile,runtime))].filter(e => !!e);
         return section(profileName(profile.name),[...uses,!uses.length && h("p",{class:"ui-quiet"},"아직 로그인하지 않았습니다."),
-        ],{...(profile.separate ? {hint:"Plugin, Skill, MCP 설정을 따로 씁니다."} : {}),actions:[
+        ],{...(profile.separate ? {hint:"플러그인, Skill, MCP 설정을 따로 씁니다."} : {}),actions:[
             button("계정 연결",() => void connect(data,profile),{blocked,data:{key:"connect:" + profile.name}}),
             more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [{label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
     }

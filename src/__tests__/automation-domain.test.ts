@@ -9,14 +9,14 @@ import { holds, resolve } from "../automation/domain/template.js";
 import { z } from "zod";
 
 const at = (text: string) => Date.parse(text);
-const lookup = scope({id:"e1",type:"issue.assigned",at:1,data:{issue:{key:"ABC-1",title:"첫 {{issue.key}} 줄\n둘째",count:3,tags:["a"]}}},"p",() => ({head:"abc"}));
+const lookup = scope({id:"e1",type:"issue.assigned",at:1,data:{issue:{key:"ABC-1",title:"첫 {{issue.key}} 줄\n둘째",count:3,tags:["a"]}}},"p",() => ({head:"abc"}),{});
 
 it("inserts event values as one argument or as plain text, once", () => {
     expect(resolve("/talos:develop {{issue.key}}",lookup)).toBe("/talos:develop ABC-1");
     expect(resolve({a:"{{issue}}",b:["{{ issue.count }}"],c:"{{steps.git.head}}"},lookup)).toMatchObject({a:{key:"ABC-1"},b:[3],c:"abc"});
     // Text of an event is not read as a template again.
     expect(resolve("제목: {{issue.title}}",lookup)).toBe("제목: 첫 {{issue.key}} 줄\n둘째");
-    const evil = (key: string) => scope({id:"e",type:"t",at:1,data:{key}},undefined,() => undefined);
+    const evil = (key: string) => scope({id:"e",type:"t",at:1,data:{key}},undefined,() => undefined,{});
     for (const key of ["A-1 --force","A\n/clear","-rf","$(id)","`id`",""]) expect(() => resolve("/develop {{key}}",evil(key)),key).toThrow(/명령/);
     expect(() => resolve("본문 {{key}}",evil("a\u001b[2Jb"))).toThrow(/제어/);
     for (const path of ["constructor","issue.__proto__.x","issue.toString","nothing"]) expect(() => resolve("{{" + path + "}}",lookup),path).toThrow(/값이 없습니다/);
@@ -66,7 +66,7 @@ it("checks typed connections before anything runs", () => {
     expect(problems({id:"a",type:"transform",input:{v:"{{steps.b.session}}"}},{id:"b",type:"x/start",input:{runtime:"shell"}})[0]).toContain("앞 단계");
     expect(problems({id:"a",type:"transform",input:{v:1}},{id:"b",type:"x/start",input:{runtime:"{{steps.a.v}}"}})[0]).toContain("runtime: 필요한 형식은 글, 지금 값은 정수");
     expect(problems({id:"a",type:"code",input:{},code:"bad",grants:["y/z"]})).toEqual(["a 나쁜 코드","a 허용한 작업을 찾을 수 없습니다: y/z"]);
-    expect(problems({id:"a",type:"gone/step",input:{}})[0]).toContain("확장");
+    expect(problems({id:"a",type:"gone/step",input:{}})[0]).toContain("플러그인");
 });
 
 it("gives stable IDs and validates with the full schema of a step", () => {

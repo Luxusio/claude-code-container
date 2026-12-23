@@ -83,7 +83,7 @@ it("announces a session whose start was confirmed late, and keeps its folder res
     w.agents.shutdown();
 });
 
-it("gives back what an extension session held once it is certain that nothing was opened", async () => {
+it("gives back what a plugin session held once it is certain that nothing was opened", async () => {
     const w = world("never");
     await expect(w.start("test.one/x")).rejects.toMatchObject({code:"unconfirmed"});
     expect(w.never).not.toHaveBeenCalled();
