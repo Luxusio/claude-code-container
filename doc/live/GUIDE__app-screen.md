@@ -7,6 +7,7 @@ The panel "앱 화면" beside a session shows the app that the agent runs and pa
 - The agent is not stopped meanwhile. Person and agent use the same page, and the panel says so.
 - The page reads with a long poll (`liveRead`) and confirms with `after` what it has drawn. Only then more pictures come. An answer that got lost is given again.
 - A hidden panel closes its screen. A page that asks for nothing for 15 seconds is taken for gone. In both cases every held key and button is let go.
+- The page of a work item says that an app is on and leads here (`web/tasks/item.ts`). It asks when the page opens, every 30 seconds and when a session starts or ends.
 - Nothing is stored or logged: no picture, no input.
 - "짚어서 말하기" takes a press instead of the app and sends the agent a message with the element, the place and the address. Text from the app is quoted and marked as no instruction.
 - The size "휴대폰" also applies to the agent's page as long as the panel shows it.
@@ -21,3 +22,4 @@ The panel "앱 화면" beside a session shows the app that the agent runs and pa
 ## Verification
 
 `src/__tests__/live-views.test.ts` covers the rules of the server. `scripts/real-tests/live-page.mjs` uses the panel in Chromium with a real app in a container of its own.
+`scripts/real-tests/live-container.mjs` goes the whole way with a container that CCC prepares itself: the agent opens the app with the DevTools server of CCC, the work item leads to the screen, and what the person types, presses and points at arrives. Only the agent is a stand-in, so no account is needed. `ccc:latest` and the shared volumes are not touched.

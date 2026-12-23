@@ -85,9 +85,11 @@ try {
 
     docker("exec", "-d", name, "Xvfb", ":99", "-screen", "0", "1024x768x24", "-nolisten", "tcp");
     await pause(1500);
+    // Without an app there is nothing to look at.
+    assert.deepEqual(list(), []);
     docker("exec", "-d", "-e", "DISPLAY=:99", name, "chromium", "--no-sandbox", "--test-type", "--no-first-run", "--user-data-dir=/tmp/x11", "--window-position=0,0", "--window-size=1024,768", "--app=file:///tmp/page.html");
     await pause(5000);
-    assert.deepEqual(list().map(screen => screen.id), ["x11"]);
+    assert.deepEqual(list().map(screen => [screen.id, !!screen.title]), [["x11", true]]);
     // Chrome for Testing shows a bar of 56 pixels above the page.
     await (await use("x11", 56, () => docker("exec", "-e", "DISPLAY=:99", name, "sh", "-c", "xdotool search --name '^\\[' getwindowname"))).close();
 

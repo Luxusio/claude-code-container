@@ -24,10 +24,15 @@ function keysym(key) {
     return code < 0x20 || (code >= 0x7f && code < 0xa0) ? null : code < 0x100 ? code : 0x1000000 + code;
 }
 
-/** The display of this container, if it runs. */
+/** The display of this container, if an app shows something there. It always runs for the clipboard, and is empty then. */
 export async function listX11Screens(display = DISPLAY) {
     try { await access(`/tmp/.X11-unix/X${display.slice(1)}`); } catch { return []; }
-    return [{ id: "x11", kind: "x11", title: "", address: "", session: "" }];
+    let client;
+    try {
+        client = await connectX11(display, { damaged() {}, resized() {}, closed() {} });
+        const names = await client.windows();
+        return names.length ? [{ id: "x11", kind: "x11", title: names.findLast(Boolean) ?? "", address: "", session: "" }] : [];
+    } catch { return []; } finally { client?.close(); }
 }
 
 /** The display of a Linux desktop, such as the one of a CCC container. @param {string} [display] */
