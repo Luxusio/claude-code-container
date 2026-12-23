@@ -27,8 +27,10 @@ export interface Row<S> { session: S | undefined; id: string; depth: number; wor
 /** The user ended the program in its own terminal, for example with `exit`. A shell passes on the result of its last command. */
 const left = (s: TreeSession) => s.state === "exited" && s.mode === "pty" && s.origin === "user" && !s.agent?.job
     && (!s.exitCode || s.exitCode === 130 || s.refs?.runtime === "shell");
-/** Nothing more to do in it: closed or archived by the user, or ended by them. */
-export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || (s.source === "external" && s.state === "exited");
+/** A task of an automation is over. Its run tells what came of it, so the list on the left does not fill up with them. */
+const handed = (s: TreeSession) => s.origin === "automation" && s.state === "exited" && s.agent?.job === true;
+/** Nothing more to do in it: closed or archived by the user, ended by them, or a task that is over. */
+export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || handed(s) || (s.source === "external" && s.state === "exited");
 const live = (s: TreeSession) => s.state === "running" || s.state === "unknown";
 /** Archiving a session says that the user does not want to be asked. */
 export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";

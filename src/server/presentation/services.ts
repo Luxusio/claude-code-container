@@ -2,6 +2,7 @@ import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
+import type { Field, FieldValue } from "../../agent/domain/assignment.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
@@ -78,7 +79,8 @@ export interface PluginService {
     views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]}[];
 }
 
-/** Work of a feature. It runs one task without a terminal and ends with an answer. */
+/** Work of a feature: one task with an answer. Claude and Codex do it in an ordinary terminal that the user can open, and report the answer to CCC.
+ *  Antigravity runs without a terminal and ends with its answer. */
 export interface Work {
     /** A UUID. The same request never starts a second job, also after a server change. */
     requestId: string;
@@ -94,24 +96,29 @@ export interface Work {
     /** Docker only, like `account`. Default there: the profile of the server. */
     profile?: string;
     account?: string;
-    /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
+    /** Reaches the CLI as one argument, with a line behind it that says how to report. Neither stored nor logged. */
     prompt: string;
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
+    /** Values that the agent has to report besides its answer. Not for Antigravity. */
+    fields?: Field[];
 }
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
- *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; reason?: string }
+ *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
+ *  `waiting`: it needs the user, who can answer in its terminal. */
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
     registry(project: string): Registry | undefined;
-    /** Starts a job that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
+    /** Starts work that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
      *  started and the same request may try again. A repetition of a started request returns the same session. */
     start(work: Work): Promise<{session: string}>;
     /** The session that a request started. For finding out what became of it after a crash. */
     find(project: string, requestId: string): Promise<string | undefined>;
     outcome(project: string, session: string): Promise<WorkOutcome>;
+    /** The user's own answer to a yes or no that the agent reported as `unknown`. */
+    decide(project: string, session: string, field: string, value: boolean): Promise<void>;
     /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
     /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
@@ -150,28 +157,30 @@ export interface ContributionService {
 /** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias.
  *  `blocked`: why a session cannot use that account now, whatever the numbers say. */
 export interface UsageRow { provider: string; profile: string; state: string; account?: string; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
-export interface AccountAssignment { account: string; label: string; env: Record<string, string>; started(pid: number): void; failed(): void }
+export interface AccountAssignment { account: string; label: string; env: Record<string, string>; failed(): void }
 /** src/account */
 export interface AccountService {
     profiles(): {id: string; name: string}[];
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
-    /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
-     *  Give `env` to its process, then report the process or the failure. Refuses with `account-<reason>` and the rest of `Blocked` in the details. `resumeOf` keeps the account of the conversation. */
+    /** Checks and notes the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
+     *  Give `env` to its process, then report a failure. Refuses with `account-<reason>` and the rest of `Blocked` in the details. `resumeOf` keeps the account of the conversation. */
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
     /** A CLI reported the conversation it shows now. `place` says whose login may be in use: of a profile in Docker, or without one of this computer. */
     conversation?(session: string, id: string, place?: {profile?: string; runtime: string}): void;
+    /** A CLI told in a session what is left of the account it uses there, and Codex also its address. */
+    reported?(place: {profile?: string; runtime: string}, windows: UsageRow["windows"], email?: string): void;
+    /** What is known about the account that is signed in at such a place, with its name for the user. Undefined if CCC cannot tell which one it is. */
+    usageAt?(place: {profile?: string; runtime: string}): Promise<Pick<UsageRow, "state" | "windows"> & {label: string} | undefined>;
     /** Before a conversation continues directly on this computer. Refuses with `other-account` if the login there is known to have changed since. */
     checkComputer?(resumeOf: string, runtime: string): void;
-    /** Before a Docker shell of this profile opens. Renews the access that Codex inside it uses. Takes a few seconds at most and never fails. */
-    freshen?(profile: string): Promise<void>;
     /** The conversation each session showed last. Sessions whose CLI never reported one are missing. */
     conversationsOf?(sessions: string[]): Map<string, string>;
     /** Room for one more session, or why work has to wait. Never calls a model. */
     capacity(profile: string, runtime: string): Promise<{available: true} | ({available: false} & Blocked)>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
     usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
-    /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */
+    /** Remaining limits for the usage widget. Never calls a model. Without it the widget has none. */
     usage?(): Promise<UsageRow[]>;
 }
 
@@ -234,7 +243,7 @@ export interface AutomationService {
     /** The run that this request already led to. */
     made?(rule: string, requestId: string): string | undefined;
     /** How a run goes and the sessions it opened. Undefined if it is not known any more. */
-    look?(run: string): RunState | undefined;
+    look?(run: string): RunState & {/** The automation it belongs to. */ rule?: string} | undefined;
     /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */

@@ -5,6 +5,10 @@ import type { Answer, Fact, NewFact, Run, Target, Wait } from "../domain/run.js"
 
 export interface StepCall {
     run: string;
+    /** The rule of the run. A preview of an unsaved one has none. */
+    automation?: string;
+    /** What started the run, and when it came. */
+    event: {id: string; at: number};
     step: string;
     requestId: string;
     project?: string;

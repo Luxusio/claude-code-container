@@ -58,7 +58,7 @@ Container name is fixed per project path hash, ensuring `Codex --continue` and `
 
 ## Technology Stack
 
-- **Runtime**: Node.js 22+
+- **Runtime**: Node.js 24.15+ or 26+
 - **Language**: TypeScript (ES2022 target)
 - **Container**: Docker (per-project containers)
 - **Base Image**: ubuntu:24.04

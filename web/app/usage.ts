@@ -3,11 +3,11 @@ import { button, h, setButton, timeText } from "../ui";
 import { runtimes } from "./labels";
 
 interface Window { label: string; remaining: number; reset?: number }
-interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "failed" | "login" | "limited" }
+interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "login" | "waiting" }
 interface Answer { runtime: string; at: number; warningPercent: number; 
-    /** Only the own account if it is known. Otherwise every account of the runtime. */
+    /** The own account, if it is known. */
     accounts: Quota[]; account?: string }
-const unread = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["limited","조회가 잠시 제한됨"]]);
+const unread = new Map([["login","로그인을 확인하세요"],["unsupported","이 도구는 사용량을 CCC에 알려 주지 않습니다. 도구 화면에서 확인하세요."],["waiting","첫 답을 받은 뒤에 나타납니다."]]);
 
 /** The short text of the bar, or nothing if it would not help the user. Numbers appear only for an account that is known to serve this session. */
 export function usageSummary(usage: Answer) {
@@ -15,11 +15,11 @@ export function usageSummary(usage: Answer) {
     const own = usage.account === undefined ? undefined : usage.accounts[0];
     if (own) {
         const lowest = own.windows.reduce<Window | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
-        const problem = own.state === "login" || own.state === "limited" ? unread.get(own.state) : undefined;
+        const problem = own.state === "login" ? unread.get(own.state) : undefined;
         const said = lowest ? lowest.label + " " + lowest.remaining + "% 남음" : problem;
         return said && name + " · " + (usage.account ?? own.profile) + " · " + said;
     }
-    return usage.accounts.some(a => a.windows.length) ? name + " · 계정별 잔여량" : undefined;
+    return undefined;
 }
 
 export function createUsage(app: App) {
@@ -38,14 +38,14 @@ export function createUsage(app: App) {
         opener.hidden = !text;
         details.replaceChildren(h("h2",{},(runtimes[usage.runtime] ?? usage.runtime) + " 계정별 잔여량"),
             h("p",{class:"ui-quiet"},usage.account ? "이 세션은 " + usage.account + " 계정을 사용합니다." + (usage.accounts.length ? "" : " 이 계정의 잔여량은 지금 조회할 수 없습니다.")
-                : "이 세션에 배정된 계정을 확인할 수 없습니다. 아래 수치를 이 세션의 잔여량으로 보지 마세요."),
+                : "이 세션이 어느 계정을 쓰는지 확인할 수 없습니다."),
             ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),
                 ...(a.windows.length ? a.windows.map(w => h("div",{class:"window"},h("span",{},w.label),
                     h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < usage.warningPercent ? "low" : ""}),h("b",{},w.remaining + "%"),
                     h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : []),
-                // Older numbers stay on the screen, so what became of the last lookup stands below them.
+                // Nothing was told yet, or never will be.
                 ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []))),
-            usage.accounts.length || usage.account ? "" : h("p",{},"조회할 계정이 없습니다."),h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
+            h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
     }
     async function read(project: string, session: string) {
         const key = target;

@@ -4,13 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { WaitingReview } from "../../server/presentation/services.js";
-import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
+import { assignments, createMergeCreation, createRoom, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
 import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
-import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
+import { recordStore, roomStore, secretStore, settingsStore } from "../adapters/store.js";
 import { checkMapping, decide, fieldsOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
     type Repair, type StartPlan, type Watch } from "../domain/index.js";
@@ -37,7 +37,7 @@ const mostReviews = 20;
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
-export interface IssueWatch { connection(): Connection; query: string; everySeconds: number }
+export interface IssueWatch { connection(): Connection; /** In the language of the service. */ query: string | ((at: Connection) => string); everySeconds: number }
 
 /** Connects trackers, mapping and the services of this server. Idle until the user configures something. */
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
@@ -236,6 +236,30 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed:notify,ended:() => ending.signal.aborted,report,now:Date.now,id:randomUUID,
     });
 
+    /** Who is asked to look at it. The merge request exists already, so a refusal is told and does not fail the step. */
+    async function askReviewers(c: Connection, repository: string, {id}: {id: string}, people: string[] | undefined, signal?: AbortSignal): Promise<{note?: string}> {
+        if (!people?.length) return {};
+        const none = (why: string) => ({note:"리뷰어를 지정하지 못했습니다: " + why});
+        try {
+            const service = forge(c,signal);
+            if (!service.review) return none(c.name + "에서는 지정할 수 없습니다.");
+            await service.review(repository,id,people);
+            return {};
+        } catch (error) {
+            if (!(error instanceof IntegrationError)) throw error;
+            return none(error.message);
+        }
+    }
+    const rooms = roomStore(), room = createRoom({read:() => rooms.read(),update:change => rooms.update(change),
+        async state({connection:at,repository,id,source,target}) {
+            try { return (await forge(connection(at)).list(repository,source,target)).find(m => m.id === id)?.state ?? "gone"; }
+            catch (error) {
+                if (!(error instanceof IntegrationError)) report(error);
+                return undefined;
+            }
+        },
+        working(run) { const now = services.automations?.look?.(run); return !!now && !now.ended && now.status !== "failed"; }});
+
     /** The only watch of issues, for the page and for the trigger of automations. */
     function watchIssues(watch: IssueWatch, signal: AbortSignal, found: (at: Connection, page: IssuePage) => Promise<void>, told: (state: WatchState) => void) {
         let current = signal;
@@ -247,7 +271,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 current = AbortSignal.any([signal,life(at.id)]);
                 return at;
             },
-            search:at => open(at).search(watch.query,wanted(at.id),shown,signal),
+            search:at => open(at).search(typeof watch.query === "string" ? watch.query : watch.query(at),wanted(at.id),shown,signal),
             wait:milliseconds => pause(milliseconds,current),ended:() => signal.aborted,
             retryAt:error => error instanceof IntegrationError ? error.retryAt : undefined,now:Date.now,random:Math.random});
     }
@@ -413,7 +437,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,reviews,starter,watchIssues,mergeRequest,forge,
-        creation,beforeLook,
+        creation,beforeLook,room,askReviewers,ruleOf:(run: string) => services.automations?.look?.(run)?.rule,
         config:() => settings.read(),
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),

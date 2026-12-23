@@ -53,7 +53,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
         const words = sessionWords({state:unknown && !job.over ? "unknown" : "exited",job:true,phase:unknown ? "unknown" : n.kind});
         const title = labels[n.provider] + (asks(n.kind) ? titles[n.kind] : " 작업 · " + words.label);
         const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:unknown ? "unknown" : kinds[n.kind],project,session:n.session,title,
-            ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true,...(n.choices?.length ? {choices:[...new Set(n.choices)].map(label => ({id:label,label}))} : {})} : {}),source:{feature,id:n.id},...(origin ? {origin} : {})};
+            ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" && !n.own ? {reply:true,...(n.choices ? {choices:n.choices} : {})} : {}),source:{feature,id:n.id},...(origin ? {origin} : {})};
         inbox.raise(incoming);
     }
     function poll() {
@@ -117,10 +117,9 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (
         try {
             // Known again after a restart. An open question is left as it is.
             registry.restore([{id:answer.id,session,kind:kindOf(notice.kind),text:"",at:notice.at}]);
-            // The choice is its own words.
-            registry.respond(answer.id,answer.text ?? answer.choice ?? "",() => { confirm(); waiting.delete(answer.notice); done(); });
+            registry.respond(answer.id,[answer.choice,answer.text].filter(Boolean).join("\n"),() => { confirm(); waiting.delete(answer.notice); done(); });
             waiting.set(answer.notice,{project,session,id:answer.id,fail});
-        } catch (error) { fail(error as Error); }
+        } catch (error) { fail((error as {code?: string}).code === "ended" ? new ServerError("gone",(error as Error).message) : error as Error); }
     // A pickup is stored before it counts. The coordinator recognises an answer that it still holds.
     }),answer => {
         const state = at(inbox.list().find(n => n.id === answer.notice)?.project)?.delivery(answer.id);

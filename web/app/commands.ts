@@ -25,7 +25,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
     const named = projects.filter(p => !p.loose);
     const sessions = projects.flatMap(p => store.rows(p.id).active.flatMap(({session:s}) => {
         if (!s) return [];
-        const name = s.source === "external" ? (runtimes[s.refs.runtime] ?? s.refs.runtime) + " · 외부 터미널" : s.title;
+        const name = s.source === "external" ? (runtimes[s.refs.runtime] ?? s.refs.runtime) + " · 다른 터미널" : s.title;
         const {life,label} = sessionState(s);
         const logo = Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "plugin";
         return [{label:name,hint:(p.loose ? "최근" : p.name) + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
@@ -43,7 +42,8 @@ beforeEach(() => {
             context.events.publish({type:"session.started",project,session:job.id,data:{runtime:work.runtime,checkouts:[work.checkout ?? checkout],requestId:work.requestId}});
             return {session:job.id};
         },
-        find:async (_p,requestId) => jobs.find(j => j.work.requestId === requestId)?.id,outcome:(...args) => lookup(...args),wait:() => Promise.reject(new Error("A run must not hold a wait.")),
+        find:async (_p,requestId) => jobs.find(j => j.work.requestId === requestId)?.id,outcome:(...args) => lookup(...args),
+        async decide(_p,id,field,value) { const {fields} = jobs.find(j => j.id === id)!.outcome; fields![field] = value; },wait:() => Promise.reject(new Error("A run must not hold a wait.")),
         async cancel(_p,id) { cancelled.push(id); const job = jobs.find(j => j.id === id)!; if (job.outcome.state === "running") end(job,{state:"cancelled"}); }};
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,...(j.outcome.state === "running" ? {state:"running",createdAt:j.at} : {state:"exited"}),refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,
@@ -214,7 +214,7 @@ it("waits with the reason while there is no container, login, limit or room, for
     used = 50;
     refusal = {code:"replace-needed"};
     expect((await tried()).wait).toMatchObject({cause:"container",question:expect.stringContaining("교체하세요")});
-    for (const [code,cause] of [["account-renewal","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
+    for (const [code,cause] of [["account-login","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
     refusal = {code:"limit"};
     expect((await tried()).wait).toMatchObject({key:"delegate.changed:" + project,question:expect.stringContaining("가득 찼습니다")});
     expect(jobs).toEqual([]);
@@ -263,7 +263,7 @@ it("does not start a rule again through any event of its own job", async () => {
     expect(s.runs.list().every(r => new Set(r.chain).size === r.chain.length)).toBe(true);
 });
 
-it.skipIf(!codeSupported())("lets code delegate a job under the same rules", async () => {
+it("lets code delegate a job under the same rules", async () => {
     const s = await serve(), code = "export default async (ccc: any) => { const {answer} = await ccc.call('session.delegate',{runtime:'codex',environment:'local',prompt:'코드'}); return {answer}; }";
     const run = await start(s,manual([step("code","code",{},{code,grants:["session.delegate"]})]));
     expect(state(s,run)).toMatchObject({status:"event",step:"code/0",wait:{session:jobs[0].id}});
@@ -295,4 +295,24 @@ it("notices the end of a job that comes during its second look as well", async (
     expect([looks,state(s,run).status]).toEqual([2,"event"]);
     await later(s,1000);
     expect(state(s,run)).toMatchObject({status:"failed"});
+});
+
+it("asks the user what the agent could not find out, one by one, and never takes it for a no", async () => {
+    const boolean = (name: string, title: string) => ({name,title,type:"boolean"});
+    const s = await serve(), run = await start(s,manual([job({fields:[boolean("severe","심각한 문제인가"),boolean("fixable","고칠 수 있나")]}),
+        step("no","transform",{is:"아님"},{when:[{value:"{{steps.job.fields.severe}}",is:"equals",to:false}]}),step("yes","transform",{is:"맞음"},{when:[{value:"{{steps.job.fields.severe}}",is:"equals",to:true}]})]));
+    end(jobs[0],{state:"completed",answer:"기록이 모자랍니다",fields:{severe:"unknown",fixable:"unknown"}});
+    await s.engine.idle();
+    const first = state(s,run).wait!;
+    expect(first).toMatchObject({reason:"answer",session:jobs[0].id,question:expect.stringMatching(/심각한 문제인가[^]*기록이 모자랍니다/),choices:[{id:"severe=yes",label:"예"},{id:"severe=no",label:"아니요"}]});
+    expect([...notices.values()].at(-1)).toMatchObject({kind:"question",reply:false});
+    expect(() => s.engine.answer(run,first.id,{text:"글쎄"})).toThrow(/고르세요/);
+    s.engine.answer(run,first.id,{choice:"severe=yes"});
+    await s.engine.idle();
+    const second = state(s,run).wait!;
+    expect(second.question).toContain("고칠 수 있나");
+    s.engine.answer(run,second.id,{choice:"fixable=no"});
+    await s.engine.idle();
+    expect(s.run(run)).toMatchObject({ended:{outcome:"done"},activities:{job:{output:{fields:{severe:true,fixable:false}}},no:{state:"skipped"},yes:{output:{is:"맞음"}}}});
+    expect(jobs).toHaveLength(1);
 });

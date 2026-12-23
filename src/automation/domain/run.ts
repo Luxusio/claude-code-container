@@ -1,6 +1,6 @@
 import type { BlockedReason } from "../../account/domain/index.js";
 import { canonical, isObject, type Json, type JsonObject } from "./json.js";
-import type { Definition, StepDefinition } from "./rule.js";
+import { allSteps, type Definition, type Failure, type StepDefinition } from "./rule.js";
 
 export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
 /** What is missing. `setup`: a setting that the user has to change for this run alone. `container`: nobody prepared it. `job`: the end of delegated work. */
@@ -13,6 +13,8 @@ export interface Wait {
     key: string;
     question?: string;
     choices?: {id: string; label: string}[];
+    /** Only one of the choices is an answer. */
+    fixed?: boolean;
     until?: number;
     cause?: Cause;
     /** Why the account cannot be used, if that is what is missing. */
@@ -199,37 +201,55 @@ function apply(run: Run, fact: Fact) {
     }
 }
 
+export const stepOf = (run: Run, id: string) => allSteps(run.definition).find(s => s.id === id);
+/** It belongs to the steps that run after a failure. */
+export const isAfter = ({definition:{failed = []}}: Run, {path}: Pick<Activity,"path">) => failed.some(s => s.id === path.split("/")[0]);
+const mainOf = (run: Run) => Object.values(run.activities).filter(a => !isAfter(run,a));
+export function failureOf(run: Run): Failure | undefined {
+    const found = mainOf(run).find(a => a.state === "failed"), step = found && stepOf(run,found.path.split("/")[0]);
+    return step && {step:step.id,title:step.title ?? step.id,message:found.error?.message ?? ""};
+}
 export const nested = (run: Run, step: string) => Object.values(run.activities).filter(a => a.path.startsWith(step + "/"));
 export type Move = {type: "rest" | "admit" | "end"} | {type: "begin"; step: StepDefinition} | {type: "recover" | "run"; path: string} | {type: "wake"; path: string};
 
-/** The only place that decides what a run does next. */
-export function next(run: Run, now: number): Move {
-    if (run.ended || run.paused) return {type:"rest"};
-    if (!run.admitted) return {type:"admit"};
-    for (const step of run.definition.steps) {
+/** What comes next among these steps. Nothing when all of them are done. */
+function follow(run: Run, steps: StepDefinition[], now: number): Move | "failed" | undefined {
+    for (const step of steps) {
         const a = run.activities[step.id];
         if (!a) return {type:"begin",step};
         if (a.state === "done" || a.state === "skipped") continue;
         // A code step that failed stays so until the user continues it, also with a request that could go on. Otherwise it runs again at once, forever.
-        if (a.state === "failed") return {type:"rest"};
+        if (a.state === "failed") return "failed";
         // The requests of a code step come first: the code itself only reads their recorded results.
         for (const item of [...nested(run,step.id),a]) {
             if (item.state === "done") continue;
-            if (item.state === "failed") return {type:"rest"};
+            if (item.state === "failed") return "failed";
             if (item.state === "waiting") return item.wait?.until !== undefined && item.wait.until <= now ? {type:"wake",path:item.path} : {type:"rest"};
             if (item !== a && item.state === "ready") break;
             return {type:item.state === "ready" ? "run" : "recover",path:item.path};
         }
         return {type:"run",path:a.path};
     }
-    return {type:"end"};
+    return undefined;
+}
+/** The only place that decides what a run does next. */
+export function next(run: Run, now: number): Move {
+    if (run.ended || run.paused) return {type:"rest"};
+    if (!run.admitted) return {type:"admit"};
+    const {steps,failed = []} = run.definition, main = follow(run,steps,now);
+    if (main && main !== "failed") return main;
+    // Each of them runs once, also if the run fails again. What began before the user continued the run is finished before its end.
+    const after = follow(run,main ? failed : failed.filter(s => run.activities[s.id]),now);
+    return after && after !== "failed" ? after : {type:main ? "rest" : "end"};
 }
 
 export type Status = "queued" | "running" | "resumed" | "paused" | "failed" | "done" | "stopped" | "cancelled" | Reason;
 export function status(run: Run): {status: Status; step?: string; wait?: Wait} {
     if (run.ended) return {status:run.ended.outcome};
-    const all = Object.values(run.activities);
-    const failed = all.find(a => a.state === "failed"), waiting = all.find(a => a.state === "waiting");
+    const main = mainOf(run), failed = main.find(a => a.state === "failed");
+    // What followed a failure counts only while nothing else is left to do.
+    const over = run.definition.steps.every(s => ["done","skipped"].includes(run.activities[s.id]?.state ?? ""));
+    const all = over ? Object.values(run.activities) : main, waiting = all.find(a => a.state === "waiting");
     if (run.paused) return {status:"paused",...(waiting ? {step:waiting.path,wait:waiting.wait} : {})};
     if (failed) return {status:"failed",step:failed.path};
     if (waiting) return {status:waiting.wait!.reason,step:waiting.path,wait:waiting.wait};
@@ -245,10 +265,10 @@ export function lookOf(run: Run) {
         if (id && project && !sessions.some(s => s.session === id)) sessions.push({project,session:id});
     }
     const text = wait?.question ?? (step ? run.activities[step]?.error?.message : undefined) ?? run.ended?.message;
-    return {status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
+    return {rule:run.rule,status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
-export const occupies = (run: Run) => !run.ended && run.admitted && !Object.values(run.activities).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
+export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
 /** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */
 export function admissible(runs: Run[], limit: number): Run[] {
     const free = limit - runs.filter(occupies).length;

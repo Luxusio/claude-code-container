@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { received, reply } from "../../web/presentation/server.js";
+import { typedSession, type TypedSession } from "../adapters/state.js";
 import type { Feature } from "../presentation/feature.js";
 
 const largestHook = 262144;
@@ -10,13 +11,15 @@ interface Ports {
     features: Feature[];
     /** Connects a folder. */
     open(path: string): Promise<void>;
+    /** Opens what somebody typed as `ccc` in a terminal. */
+    start(session: TypedSession): Promise<{id: string; project: string}>;
     /** Puts files of the server back that were deleted. */
     repair(): void;
     report(error: unknown): void;
 }
 
 /** Requests that do not come from the page: of another `ccc agent serve`, and hooks of outside services. */
-export function outsideRequests({server:{id,key},features,open,repair,report}: Ports) {
+export function outsideRequests({server:{id,key},features,open,start,repair,report}: Ports) {
     const expected = Buffer.from("Bearer " + key);
     /** Another `ccc agent serve` of this user. */
     async function control(req: IncomingMessage, res: ServerResponse) {
@@ -24,12 +27,17 @@ export function outsideRequests({server:{id,key},features,open,repair,report}: P
         const isAllowed = req.headers["content-type"] === "application/json" && given.length === expected.length && timingSafeEqual(given,expected);
         if (!isAllowed) return void res.writeHead(403).end();
         try {
-            const {action,path} = JSON.parse((await received(req,131072)).toString("utf8")) as {action?: string; path?: unknown};
+            // The environment of a terminal can be large.
+            const {action,path,session} = JSON.parse((await received(req,2097152)).toString("utf8")) as {action?: string; path?: unknown; session?: unknown};
+            if (action === "start") {
+                const {id,project} = await start(typedSession.parse(session));
+                return reply(res,200,{id,project});
+            }
             if (action === "open" && typeof path === "string") await open(path);
             else if (action === "hello") repair();
             else throw new Error("Unknown request");
             reply(res,200,{id});
-        } catch (error) { reply(res,409,{message:(error as Error).message}); }
+        } catch (error) { reply(res,409,{message:(error as Error).message,code:(error as {code?: string}).code}); }
     }
 
     const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));

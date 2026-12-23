@@ -58,7 +58,7 @@ function prepareSourceCheckout() {
         "--bundle",
         "--platform=node",
         "--format=esm",
-        "--target=node20",
+        "--target=node24",
         "--loader:.ps1=text",
         `--outfile=${privilegedBundlePath}`,
     ], "bundle the privileged Hyper-V Windows library scenario");

@@ -326,15 +326,6 @@ it("waits for an account that the start itself refused", async () => {
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",until:w.state.now + 9e6});
     w.open.mockRejectedValueOnce(refused("account-login"));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",account:"login",text:expect.stringContaining("다시 로그인하세요")});
-    // Only the renewal failed. Nobody has to log in again.
-    w.open.mockRejectedValueOnce(refused("account-renewal",{retryAt:w.state.now + 90000}));
-    const renewal = {state:"waiting",reason:"account",account:"renewal",text:expect.stringContaining("갱신하지 못했습니다")};
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 90000});
-    w.state.room = {available:false,reason:"renewal",retryAt:w.state.now + 30000};
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 30000});
-    // The network is fine. The user has to bring the folder back, so its name is needed.
-    w.state.room = {available:false,reason:"missing",profiles:["work"],retryAt:w.state.now + 30000};
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({reason:"account",account:"missing",text:expect.stringMatching(/프로필 work의 폴더.*ccc profile rm work/)});
 });
 it("no longer names the account once an issue waits only for its turn", async () => {
     const w = world();

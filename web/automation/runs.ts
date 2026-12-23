@@ -60,7 +60,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     function answers(wait: NonNullable<Activity["wait"]>): Child[] {
         const key = r.id + " " + wait.id, reply = replies.get(key) ?? "", missing = "답변을 입력하세요.";
         const choices = (wait.choices ?? []).map(c => button(c.label,() => act("automationAnswer",{wait:wait.id,choice:c.id})));
-        if (wait.reason !== "answer") return [h("div",{class:"ui-actions"},...choices)];
+        if (wait.reason !== "answer" || wait.fixed) return [h("div",{class:"ui-actions"},...choices)];
         async function answer() {
             await act("automationAnswer",{wait:wait.id,text:replies.get(key) ?? ""});
         }

@@ -1,12 +1,12 @@
 import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting, StepContext } from "@ccc/plugin-sdk";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { translated } from "../adapters/errors.js";
-import { silence, type Batch } from "../application/index.js";
+import { silence, type Batch, type Proposal } from "../application/index.js";
 import type { Service } from "../adapters/service.js";
 import type { Integration } from "../composition/integration.js";
-import { assignmentId, IntegrationError, isPlugin, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
-    type IssueRecord, type Repair } from "../domain/index.js";
-import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
+import { assignmentId, createdQuery, creationId, IntegrationError, isPlugin, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
+    type IssueRecord, type MergeRequest, type Repair } from "../domain/index.js";
+import { assignInput, commentInput, createdInput, issueMergeInput, mergeInput, roomInput, statusInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
 /** After these nobody knows yet what is true, neither at the service nor about open sessions (`in-use`). */
@@ -15,8 +15,9 @@ const connection: Setting = {key:"connection",title:"연결 이름",type:"text",
 /** Every field has a title, because the editor shows it to the user. */
 const text = (title: string, more: object = {}) => ({type:"string",title,...more});
 const issueSchema = {type:"object",title:"이슈",required:["key","title","url","status","fields"],properties:{key:text("이슈 키"),title:text("제목"),url:text("주소"),status:text("상태"),fields:{type:"object",title:"필드"}}};
-const branches = {source:text("작업 브랜치"),target:text("대상 브랜치")}, checkout = text("작업 폴더");
-const mergeSchema = {type:"object",title:"병합 요청",required:["id","url","state","source","target"],properties:{id:text("번호"),url:text("주소"),state:{enum:["open","merged","closed"],title:"상태"},...branches}};
+const branches = {source:text("작업 브랜치"),target:text("대상 브랜치")}, checkout = text("작업 폴더"),
+    reviewers = {type:"array",title:"리뷰어",description:"GitHub나 GitLab의 사용자 이름입니다.",maxItems:20,items:{type:"string",minLength:1,maxLength:200}}, noted = {note:text("알릴 점")};
+const mergeSchema = {type:"object",title:"병합 요청",required:["id","url","state","source","target"],properties:{id:text("번호"),url:text("주소"),state:{enum:["open","merged","closed"],title:"상태"},...branches,...noted}};
 const issueInput = text("이슈 키",{description:"예: {{issue.key}}"}), connectionInput = text("연결 이름",{description:"비워 두면 하나뿐인 연결을 사용합니다."}), written = {title:text("제목"),body:text("본문")};
 
 /** Keeps the feature usable when no plugin service exists. Offers the same removal. */
@@ -87,6 +88,22 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
                 told?.(error === undefined ? undefined : {message,user:needsRepair(error)});
             }).catch(integration.report);
         }};
+    const created: AutomationTrigger = {id:"issue.created",title:"새 이슈 등록",
+        settings:[connection,{key:"place",title:"프로젝트 또는 저장소",type:"text",description:"Jira는 프로젝트 키, GitHub와 GitLab은 저장소 이름입니다."},
+            {key:"query",title:"추가 조건",type:"text",description:"비워 두면 새 이슈 모두에서 시작합니다. Jira는 JQL 조건만, GitHub는 검색식, GitLab은 labels=bug 같은 필터를 적으세요."},{key:"everySeconds",title:"확인 간격 (초)",type:"number",default:300}],
+        output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
+        watch(settings,emit,signal,told) {
+            const given = createdInput.safeParse(settings);
+            if (!given.success) throw new IntegrationError("invalid","시작 조건의 설정을 확인하세요. 확인 간격은 30초부터 86400초까지입니다.");
+            const {connection:name,place,query,everySeconds} = given.data, fresh = integration.assignments();
+            void integration.watchIssues({connection:() => choose(name,tracks),query:at => createdQuery(at,place,query,integration.now()),everySeconds},signal,async (at,page) => {
+                // The first of several should also start first.
+                for (const {id,issue} of fresh(page,issue => creationId(at,issue)).reverse()) emit({id,data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})});
+            },({error}) => {
+                if (error !== undefined && !(error instanceof IntegrationError)) integration.report(error);
+                told?.(error === undefined ? undefined : {message:error instanceof IntegrationError ? error.message : "새 이슈를 확인하지 못했습니다.",user:needsRepair(error)});
+            }).catch(integration.report);
+        }};
     /** Without a clear answer of the service nothing is decided, and trying again adds nothing twice. So the run looks again instead of ending. */
     function later(error: unknown, run: string, c: Connection) {
         if (!(error instanceof IntegrationError) || !undecided.has(error.code)) throw error;
@@ -139,41 +156,108 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         }};
     const started = (r: IssueRecord) => ({issue:r.key,state:"started",project:r.plan!.project,session:r.session!,
         checkouts:(r.checkouts ?? []).map(({checkout,branch,base}) => ({checkout,...(branch ? {branch} : {}),...(base ? {base} : {})}))});
+    function changing(input: {issue: string; connection?: string}, signal?: AbortSignal) {
+        const c = choose(input.connection,tracks), key = issueKey(c.kind,input.issue), changes = open(c).changes?.(signal);
+        if (!changes) throw new IntegrationError("unsupported",c.name + "의 이슈는 CCC에서 바꿀 수 없습니다.");
+        return {c,key,changes};
+    }
+    /** A service that asks for patience did nothing yet. */
+    async function patient(run: string, c: Connection, work: () => Promise<unknown>) {
+        try { return {output:await work()}; }
+        catch (error) { return error instanceof IntegrationError && (error.code === "limited" || error.code === "login" || error.code === "not-configured") ? later(error,run,c) : Promise.reject(error); }
+    }
+    const setStatus: AutomationStep = {id:"issue.status",title:"이슈 상태 바꾸기",effect:"write",
+        input:{type:"object",additionalProperties:false,required:["issue","status"],properties:{issue:issueInput,status:text("상태",{description:"진행 중은 progress, 완료는 done, 열림은 open입니다. 서비스에 있는 상태 이름도 쓸 수 있습니다. GitHub와 GitLab에서 다른 이름은 라벨이 됩니다."}),connection:connectionInput}},
+        output:{type:"object",required:["issue","status"],properties:{issue:text("이슈 키"),status:text("바뀐 상태")}},
+        async preview(input) { const {status,...given} = statusInput.parse(input); return {issue:changing(given).key,status}; },
+        async execute(input,{run,signal}) {
+            const {status,...given} = statusInput.parse(input), {c,key,changes} = changing(given,signal);
+            return patient(run,c,async () => ({issue:key,status:await changes.status(key,status)}));
+        },
+        // It looks first and says the same thing twice at most.
+        reconcile:async () => "not-done"};
+    const assign: AutomationStep = {id:"issue.assign",title:"이슈 담당자 정하기",effect:"write",
+        input:{type:"object",additionalProperties:false,required:["issue"],properties:{issue:issueInput,person:text("담당자",{description:"비워 두면 연결한 계정입니다."}),connection:connectionInput}},
+        output:{type:"object",required:["issue","person"],properties:{issue:text("이슈 키"),person:text("담당자")}},
+        async preview(input) { const {person,...given} = assignInput.parse(input); return {issue:changing(given).key,person:person || "연결한 계정"}; },
+        async execute(input,{run,signal}) {
+            const {person,...given} = assignInput.parse(input), {c,key,changes} = changing(given,signal);
+            return patient(run,c,async () => ({issue:key,person:await changes.assign(key,person || undefined)}));
+        },
+        reconcile:async () => "not-done"};
+    /** A clock of a service may be behind this one. */
+    const skew = 5 * 60000;
+    const comment: AutomationStep = {id:"issue.comment",title:"이슈에 댓글 쓰기",effect:"write",
+        input:{type:"object",additionalProperties:false,required:["issue","text"],properties:{issue:issueInput,text:text("댓글"),connection:connectionInput}},
+        output:{type:"object",required:["issue"],properties:{issue:text("이슈 키")}},
+        async preview(input) { const {text:body,...given} = commentInput.parse(input); return {issue:changing(given).key,text:body}; },
+        async execute(input,{run,signal}) {
+            const {text:body,...given} = commentInput.parse(input), {c,key,changes} = changing(given,signal);
+            return patient(run,c,async () => { await changes.comment(key,body); return {issue:key}; });
+        },
+        /** Never sent again by itself: a second comment is worse than a question. */
+        async reconcile(input,context) {
+            const {text:body,...given} = commentInput.parse(input), {key,changes} = changing(given,context.signal);
+            const {event} = context as StepContext & {event?: {at: number}};
+            return await changes.commented(key,body,(event?.at ?? 0) - skew) ? {output:{issue:key}} : undefined;
+        }};
+    const wait: AutomationStep = {id:"merge-request.room",title:"열린 병합 요청이 줄 때까지 기다리기",effect:"read",
+        input:{type:"object",additionalProperties:false,required:["most"],properties:{most:{type:"integer",title:"한꺼번에 둘 병합 요청 수",description:"이 자동화가 만들어 리뷰를 기다리는 병합 요청이 이보다 적을 때 다음으로 갑니다.",minimum:1,maximum:100}}},
+        output:{type:"object",required:["open"],properties:{open:{type:"integer",title:"기다리는 병합 요청 수"}}},
+        async execute(input,{run}) {
+            const {most} = roomInput.parse(input), rule = integration.ruleOf(run);
+            if (rule === undefined) throw new IntegrationError("refused","자동화 실행에서만 쓸 수 있습니다.");
+            const {open:now,entered} = await integration.room.enter(rule,run,most);
+            return entered ? {output:{open:now}} : {wait:{reason:"time" as const,cause:"places" as const,key:"merge-request.room:" + rule,question:`리뷰를 기다리는 병합 요청이 ${now}개라 다음 작업을 잠시 멈췄습니다.`,until:integration.now() + 300000}};
+        }};
     const asker = ({run,step,requestId}: StepContext) => ({by:run + "|" + step,requestId});
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
-        input:{type:"object",required:["repository","source","target","title"],properties:{repository:text("저장소",{description:"예: 그룹/이름"}),...branches,...written,connection:connectionInput}},output:mergeSchema,
+        input:{type:"object",required:["repository","source","target","title"],properties:{repository:text("저장소",{description:"예: 그룹/이름"}),...branches,...written,reviewers,connection:connectionInput}},output:mergeSchema,
         async execute(input,context) {
-            const {connection:name,...request} = mergeInput.parse(input);
-            return {output:await integration.mergeRequest(asker(context),choose(name,hosts),request)};
+            const {connection:name,reviewers:people,...request} = mergeInput.parse(input), c = choose(name,hosts);
+            return {output:await finished(context,c,request.repository,await integration.mergeRequest(asker(context),c,request),people)};
         },
         async reconcile(input,context) {
-            const {connection:name,...request} = mergeInput.parse(input);
-            const found = await creation.find(choose(name,hosts),request,asker(context));
-            return typeof found === "object" ? {output:found.result} : found;
+            const {connection:name,reviewers:people,...request} = mergeInput.parse(input), c = choose(name,hosts);
+            const found = await creation.find(c,request,asker(context));
+            return typeof found === "object" ? {output:await finished(context,c,request.repository,found.result,people)} : found;
         }};
+    /** What follows once a merge request exists. */
+    async function finished<T extends MergeRequest>({run,signal}: StepContext, c: Connection, repository: string, made: T, people: string[] | undefined): Promise<T & {note?: string}> {
+        integration.room.made(run,[{connection:c.id,repository,id:made.id,source:made.source,target:made.target}]);
+        return made.state === "open" ? {...made,...await integration.askReviewers(c,repository,made,people,signal)} : made;
+    }
     const proposed = (input: unknown) => {
         const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name,tracks), key = issueKey(c.kind,issue);
-        return {c,title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
+        return {c,title:rest.title ?? key,body:rest.body,people:rest.reviewers,all:() => integration.proposals(c,key)};
     };
+    async function followed(context: StepContext, proposals: Proposal[], requests: Batch["requests"], people: string[] | undefined) {
+        const all: Batch["requests"] = [];
+        for (const r of requests) {
+            const from = proposals.find(p => p.checkout === r.checkout);
+            all.push(from && "connection" in from ? await finished(context,from.connection,r.repository,r,people) : r);
+        }
+        return all;
+    }
     /** Repositories and branches come from the start of the issue, so a rule does not repeat the mapping. */
     const mergeAll: AutomationStep = {id:"issue.merge-requests",title:"이슈의 병합 요청 만들기",effect:"write",
-        input:{type:"object",required:["issue"],properties:{issue:issueInput,...written,connection:connectionInput}},
+        input:{type:"object",required:["issue"],properties:{issue:issueInput,...written,reviewers,connection:connectionInput}},
         output:{type:"object",required:["requests","skipped"],properties:{requests:{type:"array",title:"병합 요청",items:mergeSchema},skipped:{type:"array",title:"건너뛴 폴더",items:{type:"object",required:["checkout","note"],properties:{checkout,note:text("이유")}}}}},
         preview:async input => ({repositories:(await proposed(input).all()).map(({checkout,...p}) => "note" in p ? {checkout,note:p.note} : {checkout,repository:p.repository,source:p.source,target:p.target})}),
         // An open request for the same branches is looked up first, so a repetition adds nothing.
         async execute(input,context) {
-            const {c,title,body,all} = proposed(input), {run,signal} = context;
-            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},beforeLook(signal),signal);
+            const {c,title,body,people,all} = proposed(input), {run,signal} = context, proposals = await all();
+            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),proposals,{title,body},beforeLook(signal),signal);
             if (held) return later(held.error,run,held.at ?? c);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);
             if (!requests.length) throw new IntegrationError("refused","병합 요청을 만들지 못했습니다. " + [...new Set(skipped.map(s => s.note))].join(" "));
-            return {output:{requests,skipped}};
+            return {output:{requests:await followed(context,proposals,requests,people),skipped}};
         },
         async reconcile(input,context) {
-            const {title,body,all} = proposed(input);
-            const found = await creation.findAll(asker(context),await all(),{title,body});
-            return found === "not-done" ? found : {output:found};
+            const {title,body,people,all} = proposed(input), proposals = await all();
+            const found = await creation.findAll(asker(context),proposals,{title,body});
+            return found === "not-done" ? found : {output:{...found,requests:await followed(context,proposals,found.requests,people)}};
         }};
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();
@@ -201,7 +285,7 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     integration.onConnections(offer);
     const removals = [
         registry.registerBuiltin("jira",version,{issueTrackers:[tracker("jira","Jira",["jira-cloud","jira-server"])]}),
-        registry.registerBuiltin("issue-work",version,{triggers:[trigger],steps:[start,mergeAll,merge]}),
+        registry.registerBuiltin("issue-work",version,{triggers:[trigger,created],steps:[start,setStatus,assign,comment,wait,mergeAll,merge]}),
     ];
     return () => { for (const {remove} of offered.values()) remove(); for (const remove of removals) remove(); };
 }

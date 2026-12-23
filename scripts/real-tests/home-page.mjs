@@ -86,6 +86,7 @@ sandbox(async t => {
     await l("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
     await t.until(async () => await runs() === 2,"one more run");
     await part("plan").getByRole("button",{name:"새 자동화"}).click();
+    await l(".auto-main").getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await t.until(() => l(".auto-main input").evaluateAll(all => all.some(e => e.value === "새 자동화")),"a new rule");
     await home();
     await part("plan").getByRole("button",{name:"모두 보기"}).click();

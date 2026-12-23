@@ -47,7 +47,7 @@ it("still calls a request that the page built wrongly an error of CCC", async ()
 
 it("marks exactly the requests that change nothing", () => {
     const reads = Object.entries(feature.actions!).filter(([,a]) => a.reads).map(([name]) => name.replace("automation","")).sort();
-    expect(reads).toEqual(["Catalog","Check","Choices","List","Preview","Read","Run","Runs"]);
+    expect(reads).toEqual(["Catalog","Check","Choices","Events","List","Preview","Read","Run","Runs"]);
 });
 
 it("calls for the user only where a run cannot go on without them", () => {
@@ -58,8 +58,19 @@ it("calls for the user only where a run cannot go on without them", () => {
     expect([runText(of("event","job")),runTone(of("event","job"))]).toEqual(["맡긴 작업 대기","off"]);
     // The cause belongs to the wait, not to what came after it.
     expect(runText(of("done","login"))).toBe("완료");
-    const lacks = (account: "missing" | "limit") => ({status:"limit",wait:{reason:"limit" as const,cause:"login" as const,account}});
-    expect([runText(lacks("missing")),runTone(lacks("missing"))]).toEqual(["프로필 폴더 없음","wait"]);
+    const lacks = (account: "login" | "limit") => ({status:"limit",wait:{reason:"limit" as const,cause:"login" as const,account}});
+    expect([runText(lacks("login")),runTone(lacks("login"))]).toEqual(["로그인 필요","wait"]);
     expect([runText(lacks("limit")),runTone(lacks("limit"))]).toEqual(["한도 도달","off"]);
     expect([runText(of("toString")),runTone(of("toString"))]).toEqual(["toString","off"]);
+});
+
+it("lets the user try a rule that is off, and does not turn it on by that", async () => {
+    const made = (await create(draft({steps:[{id:"note",type:"transform",input:{text:"a"}}]}))).body as {id: string; revision: number};
+    const start = (more = {}) => call("automationStart",{rule:made.id,requestId:randomUUID(),...more});
+    expect(await start({off:true})).toMatchObject({status:400,body:{message:expect.stringContaining("먼저 내용을 적용")}});
+    const ready = await call("automationActivate",{rule:made.id,revision:made.revision,enabled:false});
+    expect(ready.body).toMatchObject({enabled:false,active:1});
+    expect((await start()).body).toMatchObject({code:"disabled"});
+    expect(await start({off:true})).toMatchObject({status:200,body:{run:expect.any(String)}});
+    expect((await call("automationRead",{rule:made.id})).body).toMatchObject({enabled:false,active:1});
 });

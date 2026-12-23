@@ -23,6 +23,8 @@ const sessions = z.strictObject({
     restore: z.boolean().optional(),
     /** Agents commit each finished piece of their work, on this computer only. Missing: yes. */
     commit: z.boolean().optional(),
+    /** `ccc` in a terminal opens its session where the page sees it too. Missing: yes. */
+    terminal: z.boolean().optional(),
 });
 const fileSchema = z.strictObject({
     version: z.literal(1),
@@ -108,6 +110,8 @@ const general = ({defaultTool, inbox, usage, sessions}: General): General => ({d
 export const generalSettings = () => general(portableSettings());
 export const namesFromPrompt = () => portableSettings().sessions?.nameFromPrompt ?? true;
 
+/** Whether `ccc` in a terminal opens its session where the page sees it too. */
+export const sharesTerminal = () => portableSettings().sessions?.terminal ?? true;
 /** Whether agents are told to commit each finished piece of their work. */
 export const agentsCommit = () => portableSettings().sessions?.commit ?? true;
 export const restoresSessions = () => portableSettings().sessions?.restore ?? true;

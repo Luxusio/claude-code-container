@@ -9,14 +9,14 @@ import { holds, resolve } from "../automation/domain/template.js";
 import { z } from "zod";
 
 const at = (text: string) => Date.parse(text);
-const lookup = scope({id:"e1",type:"issue.assigned",at:1,data:{issue:{key:"ABC-1",title:"첫 {{issue.key}} 줄\n둘째",count:3,tags:["a"]}}},"p",() => ({head:"abc"}));
+const lookup = scope({id:"e1",type:"issue.assigned",at:1,data:{issue:{key:"ABC-1",title:"첫 {{issue.key}} 줄\n둘째",count:3,tags:["a"]}}},"p",() => ({head:"abc"}),{});
 
 it("inserts event values as one argument or as plain text, once", () => {
     expect(resolve("/talos:develop {{issue.key}}",lookup)).toBe("/talos:develop ABC-1");
     expect(resolve({a:"{{issue}}",b:["{{ issue.count }}"],c:"{{steps.git.head}}"},lookup)).toMatchObject({a:{key:"ABC-1"},b:[3],c:"abc"});
     // Text of an event is not read as a template again.
     expect(resolve("제목: {{issue.title}}",lookup)).toBe("제목: 첫 {{issue.key}} 줄\n둘째");
-    const evil = (key: string) => scope({id:"e",type:"t",at:1,data:{key}},undefined,() => undefined);
+    const evil = (key: string) => scope({id:"e",type:"t",at:1,data:{key}},undefined,() => undefined,{});
     for (const key of ["A-1 --force","A\n/clear","-rf","$(id)","`id`",""]) expect(() => resolve("/develop {{key}}",evil(key)),key).toThrow(/명령/);
     expect(() => resolve("본문 {{key}}",evil("a\u001b[2Jb"))).toThrow(/제어/);
     for (const path of ["constructor","issue.__proto__.x","issue.toString","nothing"]) expect(() => resolve("{{" + path + "}}",lookup),path).toThrow(/값이 없습니다/);

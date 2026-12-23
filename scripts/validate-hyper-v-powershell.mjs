@@ -268,8 +268,7 @@ async function elevatedChildSources() {
 // walker above can find, and PSScriptAnalyzer's directory walk misses them for the same reason.
 // Until this they were checked only by string-containment assertions, which cannot see an
 // unterminated string or an unbalanced brace. Loaded through the installed TypeScript transformer
-// because the module imports further TypeScript by `.js` specifier and the supported Node 20 range
-// has no native TypeScript stripping.
+// because the module imports further TypeScript by `.js` specifier, which Node itself does not resolve.
 async function setupDiagnosticsSources() {
     const module = pathToFileURL(join(repoRoot, "scripts", "real-tests", "hyper-v-windows-setup-diagnostics.ts")).href;
     const probe = spawnSync(process.execPath, [

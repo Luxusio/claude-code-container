@@ -71,7 +71,8 @@ export function createRules(ports: RulePorts) {
                 return rule;
             });
         },
-        activate(id: string, revision: number) {
+        /** `on`: false leaves the switch as it is, for a rule that the user only wants to try. */
+        activate(id: string, revision: number, on = true) {
             return store.update(rules => {
                 const rule = known(rules,id);
                 same(rule,revision);
@@ -88,8 +89,12 @@ export function createRules(ports: RulePorts) {
                     rule.active = version;
                 }
                 rule.draft = undefined;
-                rule.enabled = true;
-                rule.since = now();
+                if (on) {
+                    const start = (of: Definition | undefined) => canonical((of?.trigger ?? null) as unknown as Json);
+                    if (!rule.enabled || start(current?.definition) !== start(d)) rule.on = now();
+                    rule.enabled = true;
+                    rule.since = now();
+                }
                 rule.revision++;
                 return rule;
             });
@@ -103,7 +108,7 @@ export function createRules(ports: RulePorts) {
                 // The project may have changed since the version was applied.
                 const problems = enabled && !rule.enabled ? check(active!.definition,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning) : [];
                 if (problems.length) throw new AutomationError("invalid",problems[0].text,{problems});
-                if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = now(); rule.revision++; }
+                if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = rule.on = now(); rule.revision++; }
                 return rule;
             });
         },
@@ -117,13 +122,15 @@ export function createRules(ports: RulePorts) {
             });
         },
         /** Rules an event starts, and the run each one gets. The run ID follows from rule and event, so it exists once.
-         *  `full`: rules that cannot take it, because too many of their runs wait already. */
-        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string) {
+         *  `full`: rules that cannot take it, because too many of their runs wait already. `off`: the user starts a rule that is not turned on. */
+        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string, off = false,
+            /** Told about each rule that waits for such events, before its conditions are looked at. */
+            heard: (rule: string, project: string | undefined) => void = () => undefined) {
             const matched: {rule: Rule; run: string; version: number; definition: Definition; project?: string}[] = [], full: Rule[] = [];
             let chain: string[] | undefined;
             for (const rule of list()) {
                 const active = activeVersion(rule);
-                if (!rule.enabled || !active || only !== undefined && rule.id !== only) continue;
+                if (!rule.enabled && !off || !active || only !== undefined && rule.id !== only) continue;
                 const {trigger,when} = active.definition;
                 const wanted = only !== undefined || trigger.type === "event" && trigger.settings.event === event.type;
                 if (!wanted || rule.project && event.project && rule.project !== event.project) continue;
@@ -131,7 +138,8 @@ export function createRules(ports: RulePorts) {
                 chain ??= chainOf();
                 if (chain.includes(rule.id) || chain.length >= maxChain) continue;
                 const project = event.project ?? rule.project;
-                try { if (!holds(when ?? [],scope({...event,at:now()},project,() => undefined))) continue; }
+                if (rule.enabled) heard(rule.id,project);
+                try { if (!holds(when ?? [],scope({...event,at:now()},project,() => undefined,active.definition))) continue; }
                 catch (error) { if (error instanceof AutomationError) continue; throw error; }
                 const run = runOf(rule.id,event.id);
                 if (waiting(rule.id,run) >= maxQueued) full.push(rule);

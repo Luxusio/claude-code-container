@@ -1025,7 +1025,7 @@ describe("container exec semantic workflow", () => {
     it("preserves original Claude argument intent and requests its Node environment", async () => {
         const f = fixture(), args = ["literal with spaces", "$(never executed)"];
         await f.exec("/repo", ["claude", ...args]);
-        expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual([...f.entries, ["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"], ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]]);
+        expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual([...f.entries, ["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"], ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]]);
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].command).toEqual({kind: "claude", arguments: args});
         expect(f.ports.prepareCodexCommand).not.toHaveBeenCalled();
     });
@@ -1054,7 +1054,7 @@ describe("container exec semantic workflow", () => {
         expect(environment).toEqual([
             ["container", "docker"], ["BROWSER", "/host/browser"], ["MISE_TRUSTED_CONFIG_PATHS", "/project/repo-id"], ["TZ", "Host/Zone"],
             ["CCC_CLIPBOARD_URL", connection.url], ["CCC_CLIPBOARD_TOKEN", connection.token], ["CCC_CLIPBOARD_GENERATION", connection.generation],
-            ...(tool === "claude" ? [["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
+            ...(tool === "claude" ? [["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
                 ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]] : []),
             ["BROWSER", "/usr/local/bin/ccc-open-url"], ["BROWSER", "/session/custom-browser"],
         ]);
@@ -1467,29 +1467,4 @@ describe("native clipboard session handoff", () => {
         expect(calls[0][1]).toEqual(["exec", "-d", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
         expect(calls[1][1]).toEqual(["exec", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
-});
-
-it("keeps the profile prepared when only the login of the session is separate", async () => {
-    const f = fixture();
-    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
-    const macLogin = {tool: "codex" as const, identity: "fixture", sources: ["mac"], shared: true, profile: "work"};
-    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "work")).resolves.toBe(0);
-    expect(f.ports.prepareContainer).toHaveBeenCalledWith();
-    expect(f.ports.buildMcpConfig).toHaveBeenCalledWith("work", expect.any(Function));
-    expect(f.ports.prepareCodexConfig).toHaveBeenCalled();
-    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({routed: true, macLogin}));
-});
-
-it("pins Mac credentials to the final container and bypasses host profile preparation", async () => {
-    const f = fixture({replace: true});
-    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
-    const macLogin = {tool: "codex" as const, identity: "fixture"};
-    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "mac-codex-fixture")).resolves.toBe(0);
-    expect(f.ports.prepareContainer).toHaveBeenCalledWith({omitProfiles: true});
-    expect(f.ports.ensureDirectories).not.toHaveBeenCalled();
-    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({target: "final-id", macLogin}));
-    expect(f.ports.restoreConfig).not.toHaveBeenCalled();
-    expect(f.ports.buildMcpConfig).not.toHaveBeenCalled();
-    expect(f.ports.prepareCodexConfig).not.toHaveBeenCalled();
-    expect(f.ports.disposeCommand).toHaveBeenCalledOnce();
 });

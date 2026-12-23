@@ -4,8 +4,7 @@ import { common, steps, titlesByCode, type Next } from "./errors";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
-    "conversation-gone":"컨테이너가 교체되어 이 대화를 이어갈 수 없습니다. 새 세션을 여세요.",
-    "conversation-unverified":"이 대화가 남아 있는지 확인할 기록이 없습니다. 컨테이너가 교체되었다면 대화도 함께 삭제되었습니다.",
+    "conversation-gone":"이 대화는 이전 버전의 CCC가 컨테이너 안에 보관해 이어갈 수 없습니다. 새 세션을 여세요.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
@@ -83,7 +82,7 @@ titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-"
     ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["plugin-","플러그인이 요청을 끝내지 못했습니다"]);
 
 for (const code of blockedReasons.map(reason => "account-" + reason)) {
-    common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text + " 이 프로필에 다른 계정을 연결해도 됩니다.";
+    common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text;
     steps[code] = accountsNext;
 }
 const environments: Next = {label:"실행 환경 열기",panel:"environments"};

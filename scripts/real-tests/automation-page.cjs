@@ -5,14 +5,14 @@ const { createServer } = require("node:net");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
-const { sandbox } = require("./web-support.cjs");
+const { reporter, sandbox } = require("./web-support.cjs");
 const { turnOn, writeKit } = require("./plugin-kit.cjs");
 
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more});
 sandbox(async t => {
     const root = t.folder("app");
     // Stand-in for the CLI that takes the job. It answers as soon as the file exists.
-    t.program("codex",'const fs=require("node:fs");const w=setInterval(()=>{if(!fs.existsSync(process.env.HOME+"/go"))return;clearInterval(w);console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"답: "+process.argv.at(-1)}}));},50);');
+    t.program("codex",reporter('while(!require("node:fs").existsSync(process.env.HOME+"/go"))await new Promise(r=>setTimeout(r,50));'));
     let server = await t.serve(root);
     const project = (await server.api("projectList")).projects[0].id;
     const make = async (name, draft) => { const {id,revision} = await server.api("automationCreate",{requestId:crypto.randomUUID(),name,project,draft}); return {id,revision}; };
@@ -124,7 +124,7 @@ sandbox(async t => {
     await shot("code"); await fits("code");
 
     // The code to review is readable before it is allowed.
-    await page.getByRole("button",{name:"새 자동화"}).click();
+    await page.getByRole("button",{name:"새 자동화"}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await page.getByLabel("단계 추가").selectOption("code");
     await page.locator(".auto-code .cm-content").click();
     await page.keyboard.press("ControlOrMeta+a");
@@ -137,7 +137,7 @@ sandbox(async t => {
     await main.getByText("적용한 버전 1").waitFor();
 
     // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
-    await page.getByRole("button",{name:"새 자동화",exact:true}).click();
+    await page.getByRole("button",{name:"새 자동화",exact:true}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await main.getByText("적용한 버전",{exact:false}).waitFor({state:"detached"});
     await page.getByLabel("자동화 이름").fill("작업 맡기기");
     await main.getByLabel("프로젝트",{exact:true}).selectOption({index:1});
@@ -145,7 +145,7 @@ sandbox(async t => {
     await main.getByText("에이전트의 답변은 다음 단계로 넘어가지 않습니다",{exact:false}).waitFor();
     await page.getByRole("button",{name:"session-start 삭제"}).click();
     await page.getByLabel("단계 추가").selectOption("session.delegate");
-    await main.getByText("도중에 사용자가 대화할 수 없습니다",{exact:false}).waitFor();
+    await main.getByText("도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다",{exact:false}).waitFor();
     await page.getByLabel("도구 *",{exact:true}).selectOption("codex");
     await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
     await page.getByLabel("맡길 작업 *",{exact:true}).fill("정리해 주세요 <img src=x onerror=alert(1)>");
@@ -185,7 +185,7 @@ sandbox(async t => {
     require("node:fs").rmSync(join(t.home,"go"));
     await server.api("automationStart",{rule:timed.id,requestId:crypto.randomUUID()});
     await rule("시간 제한");
-    await tab("실행 기록");
+    await main.getByRole("button",{name:"실행 기록",exact:true}).click();
     await page.locator(".auto-runs button").first().click();
     await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
     await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});

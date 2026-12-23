@@ -30,7 +30,7 @@ export const createTaskFeature: FeatureFactory = context => {
         const refs = (await sessions.list(project)).sessions.find(s => s.id === session)?.refs, own = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
         if (!refs || !("cwdRef" in refs)) return [];
         const at = (id: string, below?: string) => own.filter(c => c.id === id).map(c => ({root:c.path,below}));
-        return [...at(refs.cwdRef,refs.folder),...(refs.checkouts ?? []).flatMap(id => at(id))];
+        return [...at(refs.cwdRef,"folder" in refs ? refs.folder : undefined),...(refs.checkouts ?? []).flatMap(id => at(id))];
     }
     const tasks = createTasks({store:taskStore,now:Date.now,id:randomUUID,
         look:project => lookAt(context,project).catch(error => { report(error); return undefined; }),

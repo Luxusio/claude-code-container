@@ -171,14 +171,14 @@ lines(pipe,value => {
                 told.add(message);
                 send({t:"problem",message:"시작 조건 " + id + ": " + message});
             };
-            type Emit = (event: {id: string; data: unknown}) => void;
+            type Emit = (event: {id: string; data: unknown; at?: number}) => void;
             const emitUntil = (signal: AbortSignal): Emit => event => {
                 if (signal.aborted) return;
                 // One unusable event is skipped and reported. Throwing here would usually end the whole process.
                 try {
                     const own = String(event.id ?? "");
                     if (!own || own.length > eventIdLimit) throw new Error("이벤트 ID는 1자부터 " + eventIdLimit + "자까지 쓸 수 있습니다. 이 이벤트를 건너뛰었습니다.");
-                    send({t:"emit",n,event:{id:own,data:event.data}});
+                    send({t:"emit",n,event:{id:own,data:event.data,...(Number.isSafeInteger(event.at) ? {at:event.at} : {})}});
                 } catch (error) { problem(error); }
             };
             const begin = () => {

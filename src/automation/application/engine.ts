@@ -1,8 +1,8 @@
 import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
-import { scope, type StepDefinition } from "../domain/rule.js";
-import { admissible, asks, causes, next, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
+import { scope, withProfile, type StepDefinition } from "../domain/rule.js";
+import { admissible, asks, causes, failureOf, isAfter, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 
@@ -55,14 +55,19 @@ export function createEngine(ports: EnginePorts) {
         if (changed) ports.changed(run);
         return run;
     }
-    const lookup = (run: Run) => scope(run.event,run.project,step => run.activities[step]?.state === "done" ? run.activities[step].output : undefined);
+    const lookup = (run: Run) => scope(run.event,run.project,step => run.activities[step]?.state === "done" ? run.activities[step].output : undefined,run.definition,failureOf(run));
+    /** The Inbox has one notice for a failed run. */
+    const failureText = (run: Run) => {
+        const after = Object.values(run.activities).find(a => a.state === "failed" && isAfter(run,a))?.error?.message, first = failureOf(run)?.message;
+        return [first,after && "실패하면 실행할 단계도 실패했습니다: " + after].filter(Boolean).join("\n");
+    };
     const noticeKey = (run: string, wait: string) => "automation:" + run + ":" + wait;
 
     /** Puts a question or a failure into the Inbox and remembers that it is there. */
     function announce(run: Run, a: Activity) {
-        const {wait} = a, notice = a.state === "failed" ? {key:noticeKey(run.id,"failed"),id:run.id + "|failed",kind:"failed" as const,title:run.name,text:a.error?.message}
+        const {wait} = a, notice = a.state === "failed" ? {key:noticeKey(run.id,"failed"),id:run.id + "|failed",kind:"failed" as const,title:run.name,text:failureText(run)}
             : a.state === "waiting" && wait && asks(wait) ? {key:noticeKey(run.id,wait.id),id:run.id + "|" + wait.id,kind:wait.reason === "approval" ? "approval" as const : "question" as const,
-                title:run.name,text:wait.question,choices:wait.choices,reply:wait.reason === "answer"} : undefined;
+                title:run.name,text:wait.question,choices:wait.choices,reply:wait.reason === "answer" && !wait.fixed} : undefined;
         if (!notice) return;
         if (ports.raise(run,notice)) change(run.id,r => r.activities[a.path]?.state === a.state && r.activities[a.path].wait?.id === wait?.id && !r.activities[a.path].raised ? [{type:"raised",wait:wait?.id ?? "failed"}] : undefined);
         else noticesAt ??= ports.now() + noticeAgain;
@@ -103,7 +108,7 @@ export function createEngine(ports: EnginePorts) {
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
             ...(cause ? {cause} : {}),...(account ? {account} : {}),
-            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),
+            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),...(given.fixed === true ? {fixed:true} : {}),
             ...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
@@ -159,7 +164,7 @@ export function createEngine(ports: EnginePorts) {
     }
     function call(run: Run, path: string, operation: Operation, requestId: string, signal: AbortSignal, answer?: Activity["answer"]): StepCall {
         const {session,late,requestId:current} = run.activities[path] ?? {}, same = current === requestId;
-        return {run:run.id,step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(same && session ? {session} : {}),...(same && late ? {late} : {}),
+        return {run:run.id,automation:run.rule,event:{id:run.event.id,at:run.event.at},step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(same && session ? {session} : {}),...(same && late ? {late} : {}),
             // A step works alone. Combining operations is what rules and code steps are for.
             call:() => Promise.reject(new AutomationError("not-allowed","이 단계는 다른 작업을 실행할 수 없습니다."))};
     }
@@ -183,7 +188,7 @@ export function createEngine(ports: EnginePorts) {
         let a = run.activities[path];
         if (isControl(a.operation)) {
             if (how === "ready") change(id,() => [{type:"again",path}]);
-            const step = run.definition.steps.find(s => s.id === path);
+            const step = stepOf(run,path);
             return settle(id,path,control(a.operation,a.input,{startedAt:a.startedAt,now:ports.now(),answer:a.answer,passed:holds(step?.when ?? [],lookup(run))}) as StepOutcome,"executed");
         }
         const operation = ports.operation(a.operation,run.revisions);
@@ -270,10 +275,10 @@ export function createEngine(ports: EnginePorts) {
         if (!isObject(input)) throw new AutomationError("input","입력은 이름과 값의 묶음이어야 합니다.");
         const info = ports.operation(operation,run.revisions);
         if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + operation);
-        const problem = ports.invalid(info.input,input);
+        const whole = withProfile(run.definition,input,info), problem = ports.invalid(info.input,whole);
         if (problem) throw new AutomationError("input",problem);
-        if (JSON.stringify(input).length > largest) throw new AutomationError("too-large","단계 입력이 너무 큽니다.");
-        return input;
+        if (JSON.stringify(whole).length > largest) throw new AutomationError("too-large","단계 입력이 너무 큽니다.");
+        return whole;
     }
 
     /** Runs the code from its beginning. Requests that already have a result get the recorded one. */
@@ -327,7 +332,7 @@ export function createEngine(ports: EnginePorts) {
     /** One move. False: nothing more to do now. */
     async function carry(run: Run, signal: AbortSignal): Promise<boolean> {
         const move = next(run,ports.now()), {id} = run;
-        const codeOf = (path: string) => run.definition.steps.find(s => s.id === path && s.type === "code");
+        const codeOf = (path: string) => { const step = stepOf(run,path); return step?.type === "code" ? step : undefined; };
         switch (move.type) {
             case "rest": return false;
             case "admit": return false; // decided for all runs of the rule together
@@ -474,9 +479,9 @@ export function createEngine(ports: EnginePorts) {
                     if (again?.type === "answered" && again.choice === answer.choice && again.text === answer.text) return undefined;
                     throw closed();
                 }
-                const {reason,choices} = a.wait!;
+                const {reason,choices,fixed} = a.wait!;
                 if (!asks(a.wait)) throw closed();
-                if (answer.choice !== undefined ? !choices?.some(c => c.id === answer.choice) : reason !== "answer" || !answer.text?.trim())
+                if (answer.choice !== undefined ? !choices?.some(c => c.id === answer.choice) : reason !== "answer" || fixed || !answer.text?.trim())
                     throw new AutomationError("invalid","제시된 답 가운데 하나를 고르세요.");
                 result = "accepted";
                 const facts: NewFact[] = [{type:"answered",path:a.path,wait,...answer}];

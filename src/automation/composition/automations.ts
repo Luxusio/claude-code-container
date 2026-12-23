@@ -2,6 +2,8 @@ import type { AutomationStep, AutomationTrigger, Contributed, StepContext } from
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext, HookRequest } from "../../server/presentation/feature.js";
 import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platform.js";
+import { pastEvents } from "../adapters/past-events.js";
+import { pastSteps } from "../adapters/past-steps.js";
 import { fileRuns, type Kept } from "../adapters/run-store.js";
 import { sandbox } from "../adapters/sandbox.js";
 import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
@@ -12,7 +14,7 @@ import { preview } from "../application/preview.js";
 import { createRules, type Incoming } from "../application/rules.js";
 import { controls, isControl } from "../domain/control.js";
 import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
+import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
 import { opensWork, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
@@ -48,7 +50,7 @@ const triggers: TriggerInfo[] = [
 export function createAutomations(context: FeatureContext, now: () => number = Date.now, {maxQueued = 500,kept}: {maxQueued?: number; kept?: Kept} = {}) {
     const {services,events,report} = context;
     const registry = services.contributions ?? localRegistry();
-    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); },now)});
+    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:[...builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); },now),...pastSteps as AutomationStep[]]});
 
     const pluginOf = (id: string) => registry.get("steps",id)?.plugin.id;
     const settings = (operation: string) => { const plugin = pluginOf(operation); return plugin ? registry.settings(plugin) : {}; };
@@ -60,9 +62,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const s = found as AutomationStep, {revision} = found.plugin;
         const names = Object.hasOwn((s.input as Schema).properties ?? {},"checkout");
         return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.plugin.version,...(revision ? {source:{plugin:found.plugin.id,revision}} : {}),
-            ...(s.preview ? {preview:s.preview.bind(s)} : {}),
-            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
-            ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
+            ...(s.preview ? {preview:(input: unknown, call: StepCall) => s.preview!(input,call as StepContext)} : {}),
+            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : (input,call) => s.execute(input,call as StepContext),...(s.reconcile ? {reconcile:(input: unknown, call: StepCall) => s.reconcile!(input,call as StepContext)} : {}),
+            ...(s.cancel ? {cancel:(input: unknown, call: StepCall) => s.cancel!(input,call as StepContext)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
             async target(input,{project}) {
                 const {checkout} = input as {checkout?: unknown};
                 // Without a `checkout` in its form, nobody knows where the step works until it says so.
@@ -96,7 +98,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         return triggerValues(trigger.settings,shared,registry.settings(id),settings);
     }
     /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
-    const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.plugin,source.revision]] : []; }));
+    const revisionsOf = (d: Definition) => Object.fromEntries(allSteps(d).flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.plugin,source.revision]] : []; }));
     const holder = (run: Run) => "automation:" + run.id;
     const hold = (run: Run) => { for (const [plugin,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),plugin,revision); } catch (error) { report(error); } };
     const release = (run: Run) => { if (Object.keys(run.revisions).length) try { registry.release(holder(run)); } catch (error) { report(error); } };
@@ -152,13 +154,18 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "") => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
-    function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string) {
+    function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
         if (Buffer.byteLength(text) > maxEvent) throw new AutomationError("too-large",`이벤트는 ${maxEvent / 1024}KB까지 받을 수 있습니다.`);
         const given = {...event,data:JSON.parse(text) as Json}, at = now();
         // Two processes may count the open runs at the same time. The storage still decides who creates a run.
-        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only);
+        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only,off,(rule,project) => {
+            // Times of a clock and what the user starts by hand tell nothing about how often something happens.
+            if (event.type === "schedule" || event.type === "manual") return;
+            // A memory that cannot be written must not hold up the run.
+            try { pastEvents.keep(rule,{id:event.id,type:event.type,at,data:given.data,...(project ? {project} : {})}); } catch (error) { report(error); }
+        });
         for (const rule of full) drop(rule,event.type);
         if (only !== undefined && full.length) throw new AutomationError("busy","기다리는 실행이 너무 많습니다: " + full[0].name);
         for (const m of matched) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
@@ -257,7 +264,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         let heard = false;
         try {
             trigger.watch(values.values,event => {
-                reported.push(() => { if (current()) offer(rule,{id:type + ":" + event.id,type,data:event.data as Json}); });
+                reported.push(() => {
+                    // What was there before the user turned the rule on is not new.
+                    const from = current() ? rules.list().find(r => r.id === id) : undefined;
+                    if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    offer(rule,{id:type + ":" + event.id,type,data:event.data as Json});
+                });
                 void feed();
             },signal,problem => {
                 if (!current()) return;
@@ -498,11 +510,13 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const trigger = activeVersion(rule)?.definition.trigger;
             return rule.enabled && trigger?.type === "schedule" ? nextDue(schedule(trigger.settings),now(),zoned) : undefined;
         },
-        start(rule: string, requestId: string, data: Json, project?: string) {
+        /** `off`: the user tries a rule that is not turned on. */
+        start(rule: string, requestId: string, data: Json, project?: string, off = false) {
             const found = rules.read(rule);
-            if (!found.enabled) throw new AutomationError("disabled","자동화가 꺼져 있습니다.");
+            if (!activeVersion(found)) throw new AutomationError("invalid","먼저 내용을 적용하세요.");
+            if (!found.enabled && !off) throw new AutomationError("disabled","자동화가 꺼져 있습니다.");
             if (!project && !found.project && rules.needsProject(activeVersion(found)!.definition)) throw new AutomationError("project-needed","프로젝트가 정해지지 않은 자동화입니다. 자동화 화면에서 프로젝트를 고른 뒤 시작하세요.");
-            const {runs:[run]} = begin({id:"manual:" + requestId,type:"manual",data,...(project ? {project} : {})},undefined,rule);
+            const {runs:[run]} = begin({id:"manual:" + requestId,type:"manual",data,...(project ? {project} : {})},undefined,rule,off);
             if (!run) throw new AutomationError("no-match","이 입력은 자동화의 조건에 맞지 않습니다.");
             return {run};
         },
@@ -541,7 +555,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 }
             },
         },
-        remove(rule: string) { rules.remove(rule); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
+        remove(rule: string) { rules.remove(rule); pastEvents.clear(rule); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
         async open() {
             services.inbox?.onAnswer("automation",({id,choice,text}) => {
                 const at = id.indexOf("|"), run = id.slice(0,at), wait = id.slice(at + 1);

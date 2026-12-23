@@ -28,15 +28,15 @@ export interface SkillEntry {
     automatic: boolean;
 }
 const words = (value: unknown, most: number) => typeof value === "string" ? value.replace(/\s+/g," ").trim().slice(0,most) : "";
-/** Reads the head of a SKILL.md as Claude Code does: every field may be missing. */
-export function describeSkill(plugin: string, skill: string, text: string, yaml: (text: string) => unknown): SkillEntry {
+/** The head of a SKILL.md and what follows it. */
+export function skillParts(text: string) {
     const [,head,body] = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(text) ?? [undefined,"",text];
-    let fields: Record<string,unknown> = {}, isRead = true;
-    try {
-        const value = yaml(head);
-        if (typeof value === "object" && value !== null && !Array.isArray(value)) fields = value as Record<string,unknown>;
-        else isRead = value === null || value === undefined;
-    } catch { isRead = false; }
+    return {head,body};
+}
+/** Understands a SKILL.md as Claude Code does: every field may be missing. `value`: what its head says, unless it cannot be read. */
+export function describeSkill(plugin: string, skill: string, body: string | undefined, head: {value: unknown} | undefined): SkillEntry {
+    const value = head?.value, given = typeof value === "object" && value !== null && !Array.isArray(value);
+    const fields = given ? value as Record<string,unknown> : {}, isRead = !!head && (given || value === null || value === undefined);
     const name = fields.name === undefined || fields.name === null ? skill : String(fields.name), isNamed = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u.test(name);
     const first = body?.split("\n").map(line => line.replace(/^#+\s*/,"").trim()).find(Boolean);
     const hint = Array.isArray(fields["argument-hint"]) ? "[" + fields["argument-hint"].join(", ") + "]" : fields["argument-hint"];

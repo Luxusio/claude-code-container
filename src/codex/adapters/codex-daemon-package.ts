@@ -7,10 +7,10 @@ root = '/home/ccc/.codex/packages/app-server-daemon'
 current = root + '/current'
 if os.path.isfile(current + '/bin/codex') and os.access(current + '/bin/codex', os.X_OK):
     raise SystemExit(0)
-help = subprocess.run(['/home/ccc/.local/bin/mise', 'exec', 'node@22', '--', 'codex', 'app-server', 'daemon', 'start', '--help'], capture_output=True, text=True, timeout=10)
+help = subprocess.run(['/home/ccc/.local/bin/mise', 'exec', 'node@24', '--', 'codex', 'app-server', 'daemon', 'start', '--help'], capture_output=True, text=True, timeout=10)
 if help.returncode != 0 or 'app-server daemon start' not in help.stdout:
     raise SystemExit(0)
-node = subprocess.check_output(['/home/ccc/.local/bin/mise', 'exec', 'node@22', '--', 'node', '-p', 'process.execPath'], text=True).strip()
+node = subprocess.check_output(['/home/ccc/.local/bin/mise', 'exec', 'node@24', '--', 'node', '-p', 'process.execPath'], text=True).strip()
 launcher = os.path.dirname(node) + '/codex'
 package = os.path.dirname(os.path.dirname(os.path.realpath(launcher)))
 with open(package + '/package.json') as metadata:

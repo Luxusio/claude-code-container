@@ -40,4 +40,16 @@ export interface MergeRequests {
     /** Newest first, all states. A service that can only tell the latest one of a branch may name another target. */
     list(repository: string, source: string, target?: string): Promise<MergeRequest[]>;
     create(request: NewMergeRequest): Promise<MergeRequest>;
+    /** Asks these people for a review. Safe to repeat. */
+    review?(repository: string, id: string, people: string[]): Promise<void>;
+}
+/** `status` and `assign` tell what is true afterwards, and change nothing if it is so already. */
+export interface IssueChanges {
+    /** The name of a status of the service, or `progress`, `done` or `open` for whatever the service calls that. */
+    status(key: string, wanted: string): Promise<string>;
+    /** Without a person it is the account of the connection. */
+    assign(key: string, person?: string): Promise<string>;
+    comment(key: string, body: string): Promise<void>;
+    /** Whether the account of the connection wrote exactly this after `since`. */
+    commented(key: string, body: string, since: number): Promise<boolean>;
 }

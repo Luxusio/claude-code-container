@@ -500,12 +500,12 @@ shows the affected sessions and the files that get lost. [Execution environments
 
 ### Accounts
 
-A profile is a folder with settings and logins, see [Profiles](#profiles). On the page several accounts can be
-connected to one profile, and each session gets one of them. [Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
+A profile is a folder with settings and logins, see [Profiles](#profiles). Each tool signs in once per profile, on its
+own screen, and choosing the profile of a session chooses the account. CCC never reads or renews a login.
+[Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
 
-The bottom bar shows the **remaining allowance** when the account of the session is known.
-Claude and Codex are asked with existing access tokens at internal endpoints that may
-change. Antigravity uses its native `agy usage --json` command. No prompts are sent.
+The bottom bar shows the **remaining allowance** once Claude or Codex told it in a session, usually after the first
+answer. Antigravity shows it only on its own screen.
 
 ### What happens to sessions
 
@@ -573,32 +573,20 @@ ccc profile rm work        # Remove profile (default cannot be removed)
 CCC_PROFILE=work ccc       # Run with profile
 ```
 
-### Optional account routing
+### A profile for one tool
 
 ```bash
-export CCC_CLAUDE_ACCOUNTS=mac,work
-export CCC_CODEX_ACCOUNTS=mac,work
-export CCC_AGY_ACCOUNTS=mac
-ccc agy
-ccc claude
-ccc codex
+export CCC_CLAUDE_ACCOUNTS=work
+export CCC_CODEX_ACCOUNTS=team
+export CCC_AGY_ACCOUNTS=work
+ccc codex                  # uses the profile team
 ```
 
-Use `mac` alone for the default macOS login, or list existing CCC profiles such as
-`default` and `work`. Each new launch chooses the eligible account with the fewest
-active routed sessions for that tool. Order breaks ties. Explicit `CCC_PROFILE`
-wins. The pool does not measure remaining quota or move running sessions.
-Use `CCC_PROFILE=work` for account administration or to resume a specific profile.
-
-The Mac route reads the Claude Code or Antigravity Keychain login, or Codex's default
-ChatGPT file login. The host CLI handles renewal. Only short-lived access
-credentials and required account metadata enter container shared memory.
-Use only trusted projects and runtimes. Antigravity supports the Mac account only in this pool. Mac sessions omit the Claude, Antigravity and Codex
-profile binds and use separate container-local settings and history. Replacing
-that container can discard those settings and history. Host profile MCP
-forwarding and Codex harness setup are skipped in this mode. For those features
-use an ordinary CCC profile, which retains its existing mounts and CLI renewal.
-Changing the Mac account while a session is running stops renewal for that session.
+Each variable names the one profile that this tool uses. `CCC_PROFILE` wins over all of them.
+Every tool signs in once per profile, on its own screen. CCC never reads, copies or renews a login
+and never chooses among accounts: with several names the command stops and lists them. `mac`, from earlier
+versions, now means the profile `default`, where the tool asks for its own sign-in if it has none.
+[Details](doc/account/GUIDE__profiles-and-accounts.md)
 
 ### Files on the host
 

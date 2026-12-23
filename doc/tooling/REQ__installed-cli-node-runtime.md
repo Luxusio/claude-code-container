@@ -4,7 +4,7 @@ The Unix global CCC installation uses the absolute Node executable that ran its
 installer. A project's PATH, mise configuration or older Node version must not
 silently change the installed CCC runtime. Project tool versions stay unchanged.
 
-The installer requires Node >=20.19.0 before building source or publishing a
+The installer requires Node `^24.15.0 || >=26.0.0` before building source or publishing a
 launcher. Unsupported Node reports its version and the required minimum.
 The launcher executes the installed entry point with literal arguments and
 inherited terminal streams; exit status and process signals are preserved.

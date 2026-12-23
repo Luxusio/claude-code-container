@@ -1,6 +1,7 @@
 import type { Definition, Json, Problem, RuleDetail, StepDefinition } from "./model";
 
-export type View = "edit" | "code" | "preview" | "runs";
+/** `simple`: the three lines of a rule with one job. */
+export type View = "simple" | "edit" | "code" | "preview" | "runs";
 /** One rule as the user edits it. What they type goes into the draft and nowhere else. The draft began from `rule`, the version
  *  of the server, and an answer of the server moves only `rule`, `saved` and `problems` on. To give the draft up, open a new Work. */
 export interface Work {
@@ -18,6 +19,10 @@ export interface Work {
     formats: Map<StepDefinition,string>;
     sample?: string;
     startIn?: string;
+    /** The sentence it was made from, until it is left. */
+    said?: string;
+    /** The sentence did not say when it starts. */
+    unclear?: true;
     /** What the server was asked to create, while nobody knows whether it did. It answers the same request again with the rule of the first one. */
     asked?: Asked;
     /** Of the webhook. The server says it only once, so it stays until the rule is left. */
@@ -27,7 +32,7 @@ export interface Work {
 export interface Snapshot { value: Pick<Work,"name" | "project" | "draft">; text: string }
 /** The first attempt to create a rule, with the rules that the list had before it. The new one is none of `others`. */
 export interface Asked extends Snapshot { others: string[] }
-export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[] }
+export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]; said?: string; unclear?: true }
 
 export const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
@@ -58,7 +63,7 @@ export function unreadIn(w: Work) {
  *  Among the runs it waits. */
 export function leftBehind(w: Work, next: View) {
     const lost = (where: string) => where + "의 JSON이 올바르지 않아 마지막에 고친 내용을 반영하지 못했습니다. 그 내용을 버릴까요?";
-    if (w.unread !== undefined) return next === "edit" || next === "preview" ? lost("전체 코드") : undefined;
+    if (w.unread !== undefined) return next !== "code" && next !== "runs" ? lost("전체 코드") : undefined;
     const steps = unreadSteps(w);
     return steps && next === "code" ? lost("단계 " + steps + "의 출력 형식") : undefined;
 }

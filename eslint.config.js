@@ -19,7 +19,7 @@ export default tseslint.config(
             "@typescript-eslint/no-floating-promises": "error",
             "n/no-unsupported-features/node-builtins": [
                 "error",
-                { version: ">=20.19.0" },
+                { version: "^24.15.0 || >=26.0.0" },
             ],
         },
     },

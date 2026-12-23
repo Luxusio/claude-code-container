@@ -1,10 +1,11 @@
 import { claudeLink } from "../../agent/adapters/claude-link.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
+import { longestAssigned } from "../../agent/domain/assignment.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
-import { accountEnvironment, sessionPool } from "../../credentials/domain/session-account.js";
+import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { preparedContainerVariable } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
@@ -30,7 +31,8 @@ export const agentProfile = (profile: string | undefined, environment: string) =
 
 /** What `ccc` in this session uses must be what the session says. */
 export function withProfile(env: Record<string,string>, profile: string) {
-    const {CCC_PROFILE:_server, ...rest} = env;
+    // The user chose the profile of a session here, so those named for terminals do not count.
+    const {CCC_PROFILE:_server, CCC_CLAUDE_ACCOUNTS:_claude, CCC_CODEX_ACCOUNTS:_codex, CCC_AGY_ACCOUNTS:_antigravity, ...rest} = env;
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 
@@ -53,26 +55,14 @@ function resumeArguments(provider: Provider, id: string, fork: boolean) {
     return [provider === "claude" ? "--resume" : "resume",id];
 }
 
-/** In place of a container ID: `ccc` itself chooses the account and with it the container. */
-const routed = "routed";
-/** The container that an agent joins. Undefined if `ccc` chooses it, so nobody here knows it. */
-export function joinedContainer({env}: Command) {
-    const container = env[preparedContainerVariable];
-    return container === routed ? undefined : container;
-}
-
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
-export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: FindContainer = preparedContainer) {
-    const {provider,cwd,profile,account} = request;
-    const named = profile === "default" ? undefined : profile;
-    const choosesItself = !account && !named && sessionPool(runtimeFacts[provider].tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
-    return choosesItself ? routed : find(cwd,cwd,named).containerId;
-}
-function checkPrompt(provider: Provider, {text,mode}: Prompt) {
+export const agentContainer = (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
+    find(cwd,cwd,profile === "default" ? undefined : profile).containerId;
+function checkPrompt(provider: Provider, {text,mode,reports}: Prompt) {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
     const looksLikeOption = text.startsWith("-") || text.includes("\0");
-    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt)
+    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
 }
 
@@ -178,7 +168,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         await requireHelper("session");
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
-    const prepared = docker && joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
+    const prepared = docker && joins ? agentContainer(cwd,profile,ports.container) : undefined;
     // Asked before anything is registered, because two plugins may claim one name.
     const plugins = main === undefined ? ports.plugins?.()?.names(work.project) ?? [] : [];
     const refs = referencesOf(work,{...work,runtime:provider});
@@ -186,15 +176,14 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
-        if (account) hold.take({opened:({pid}) => account.started(pid),never:() => account.failed()});
-        const container = prepared === routed && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
+        if (account) hold.take({never:() => account.failed()});
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
         if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         const skills = provider === "antigravity" || main !== undefined ? [] : await ports.plugins?.()?.skills(work.project,session,{provider,environment:docker ? "docker" : "local",profile}) ?? [];
         if (skills.length) hold.take({never:() => ports.plugins?.()?.release(session)});
         return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),plugins,main,
             skills:provider === "claude" && !docker && work.linked ? [...skills,claudeLink()] : skills,
-            entry:ports.entry,account,container});
+            entry:ports.entry,account,container:prepared});
     }
     return {refs,begin};
 }

@@ -10,6 +10,33 @@ A program in a shell can say its state with OSC 7501 (`ESC ] 7501 ; state=workin
 States: `idle`, `working`, `done`, `blocked`, `error`, `clear`. Parts of a program use `id=a/b`. The answer to `?` names the states.
 The terminal owner keeps this in memory only. The page learns of it with its next reading of the list. `msg` and `progress` are not shown.
 
+## `ccc` in a terminal
+
+A tool or a shell that the user opens with `ccc` in a terminal is a session like one of the page. Both show it, and whoever types has the input and decides the size.
+
+- `ccc` asks the server to open the session. Without a server it opens it at the terminal owner itself, and a server that starts later lists it. Only with a server is the agent linked, so only then does CCC know what it does and which conversation it shows.
+- Inside, the same command runs again with `CCC_HELD=1` and then works as before: container, account, questions. A `ccc` that somebody types in a session is no session of its own.
+- The window ends with the exit code of the program. If the window is closed, the session goes on while a server runs, where the user finds it. Without a server it ends, because nobody could see it. A window that is killed cannot do that, so its session goes on.
+- An answer of the terminal itself, such as the place of its cursor, never takes the input from the page (`src/terminal/domain/automatic.ts`).
+- As before, without a session: anything whose input or output is no terminal, options that print and end (`-p`, `--version`, `codex exec`), other commands, `ccc labs shell`, the home folder, Windows, and every start that the server or the owner refuses, for example at the limit of open sessions. `ccc` then says why.
+- Setting: "터미널에서 연 ccc 세션을 여기에서도 보고 입력하기", `sessions.terminal`, on if missing.
+
+## Commands of other terminals
+
+A `ccc` that is no session, for example one that an earlier version started, is listed as "다른 터미널" while it runs. CCC reads it from the claim of the container that every `ccc` command writes (`src/server/adapters/other-terminals.ts`), compares the start of its process once, and changes nothing. The page shows neither its screen nor takes input. `claude` or `codex` started without `ccc` leave no claim, so CCC does not know of them.
+
+## Conversations from before
+
+The page of a project lists under "지난 대화" what Claude and Codex kept for its folders: on this computer (`~/.claude`, `~/.codex`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME` of the server) and in every profile for the container. One click continues it in a new session.
+
+- `src/agent/adapters/past.ts` reads the files when the page is open and keeps nothing but what it found in memory. It never writes to them.
+- `conversationList` names tool, place, profile, folder, time and title. The title is that of the CLI, else the first line of the first prompt, and none if that line could hold a secret.
+- Conversations of listed sessions are left out: they go on there. So are those of `claude -p`, `codex exec` and agents inside of Codex.
+- `sessionStart` with `conversation` looks for the ID in the files of that folder, tool and profile again, and refuses with `conversation-gone`, or with `conversation-open` while another session has it.
+- If a `ccc` of another terminal runs the same tool in the same place, the page asks first. It cannot know which conversation that one shows.
+- Limits: the newest 2,000 files of Codex per profile, 200 conversations per project, only those started in the connected folder itself. Antigravity names no conversations.
+- The form of these files is not documented by either tool. It was read from the files of Claude Code and Codex on 2026-12-23. A file of another form is left out.
+
 ## Closing
 
 - "닫기" asks only while something works, waits or has just finished. An agent and a shell are treated the same.
@@ -27,4 +54,4 @@ The terminal owner keeps this in memory only. The page learns of it with its nex
 - No prompt is sent. The output of before is not kept.
 - Setting: "다시 시작한 뒤 열려 있던 세션 복원", `sessions.restore`, on if missing.
 
-Checks: `program-status.test.ts`, `session-lifecycle.test.ts` (real owner and shells), `scripts/real-tests/session-close.mjs` (real page; the restart is a stopped server and owner, not a real one).
+Checks: `past-talks.test.ts`, `scripts/real-tests/past-talks.cjs` (files written as the tools write them, stand-ins for the tools), `program-status.test.ts`, `session-lifecycle.test.ts` (real owner and shells), `terminal-attached.test.ts`, `scripts/real-tests/terminal-session.cjs` (a real terminal, page and owner; what `ccc` runs inside is a stand-in), `scripts/real-tests/session-close.mjs` (real page; the restart is a stopped server and owner, not a real one).

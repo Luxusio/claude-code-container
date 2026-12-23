@@ -22,7 +22,7 @@ color-scheme:dark;
 --radius-small:6px;--radius:8px;--radius-card:10px;--radius-dialog:14px;
 --target:28px;--radius-group:12px;
 /* `--edge-field` is the one thin line, for what is typed in, pressed or stands apart. A section, a list and a box inside a box have a ground or only room,
-   with `--edge`. Whoever asks the system for more contrast sees both. */
+   with `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
 --edge:transparent;--edge-field:#ffffff24;
 --bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }

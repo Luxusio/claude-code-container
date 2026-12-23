@@ -23,7 +23,7 @@ export interface Helper { id: string; type: string; state: "running" | "ended" }
 /** Sessions and helpers below a session, at any depth, that still run, and how many of them wait for the user. */
 export interface Work { running: number; waiting: number }
 
-export const runtimes: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+export const runtimes: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity",gemini:"Gemini",opencode:"OpenCode"};
 /** A finished job is still listed after the terminal owner dropped it, but then without a mode. */
 export const isJob = (s: ShownSession) => s.agent?.job ?? s.mode === "pipe";
 /** Its words, wherever it is shown. */

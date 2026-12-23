@@ -25,7 +25,7 @@ describe("container VM image prerequisites", () => {
     it.each(["Dockerfile", "Containerfile"])("%s bakes bundled CCC MCP servers into /opt/ccc/dist", (path) => {
         const content = readRepoFile(path);
 
-        expect(content).toContain("FROM node:22-slim AS mcp-builder");
+        expect(content).toContain("FROM node:24-slim AS mcp-builder");
         expect(content).toContain("npm run build:device-lab-mcp");
         expect(content).toContain("COPY --from=mcp-builder --chown=ccc:ccc /build/dist/device-lab-mcp /opt/ccc/dist/device-lab-mcp");
         expect(content).not.toContain("x11-mcp");

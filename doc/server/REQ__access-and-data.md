@@ -39,11 +39,12 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 
 | File | Holds | Login or text, and why |
 | --- | --- | --- |
-| `account/connections.json` | Accounts of each profile, order, own settings | No. Names and hashes |
+| `account/connections.json` | Accounts of each profile, own settings | No. Names and hashes |
 | `account/conversations.json` | ID of the conversation of a session, hash of its login | No |
 | `account/copied-servers.json` | Names of copied MCP servers | No |
-| `account/logins/<profile>/` | Codex login of a connected profile, with its refresh token | Login. [Containers must not reach it, and only the host renews it](../account/GUIDE__profiles-and-accounts.md#who-renews) |
+| `account/logins/<profile>/` | Codex login that an earlier version held, until it is [back in its profile](../account/GUIDE__profiles-and-accounts.md#from-earlier-versions) | Login |
 | `account/sessions.json` | Account of each session | No |
+| `account/usage.json` | What Claude and Codex last said about the limits of an account: percent, reset time and address, by login hash | Address |
 | `assistant/conversation.jsonl` | The conversation of the user with their main agent | Text. [It outlives the CLI that answers, and a restart](../assistant/GUIDE__main-agent.md) |
 | `assistant/folder/` | Working folder of the main agent, which writes no files | No |
 | `assistant/state.json` | Session of the main agent, sessions that got work from it, turns that are left, last entry that the user saw | Result or reason of the last report of each session, as in `tasks/<project>.json` |
@@ -79,7 +80,6 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `repositories/git-<hash>.run.json` | Folder and process of a Git command that changes a repository now | No |
 | `repositories/records.json` | Repositories and working copies | No |
 | `sessions/closed.json` | Sessions that the user closed: ID, project and time | No |
-| `sessions/containers.json` | Container of each Docker session | No |
 | `sessions/names.json` | Name of each session | First line of a prompt, at most 60 characters. [It can be turned off](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `sessions/restored.json` | Sessions that ended with the computer and were opened again once: ID, project, time and the new session | No |
 | `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
@@ -87,3 +87,4 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `system/login.log` | Errors of a server that started at login | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
+| `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |

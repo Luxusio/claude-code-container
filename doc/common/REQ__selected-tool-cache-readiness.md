@@ -1,6 +1,6 @@
 # Recover a selected npm tool's missing launcher
 
-When the selected tool's launcher is absent, check the persisted Node 22
+When the selected tool's launcher is absent, check the persisted Node 24
 installation and invoke its actual tool executable with `--version`, bypassing
 mise shims and unrelated PATH entries. Resolve Node offline with a bounded
 lookup; bound tool verification and the outer runtime command.

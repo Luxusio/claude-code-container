@@ -2,11 +2,14 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
-import { coordinator, parseCoordinator, type Continuity, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
+import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
 import { startsManyProcesses } from "./helpers/limits.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
 
 startsManyProcesses();
 
@@ -123,6 +126,69 @@ it("sends event names only, in the background, and gives up without a word", asy
          expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(host.registry.list()[0].activity).toBeUndefined();
     for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
+});
+
+it("learns what is left of a Claude account from the status line only, and shows the one of the user", async () => {
+    const heard: [string,LimitWindow[]][] = [], {host,url} = await serve({limits:(session,windows) => void heard.push([session,windows])});
+    const {id,key} = host.open("claude"), args = nativeArguments("claude",url);
+    const {type,command} = JSON.parse(args[args.indexOf("--settings") + 1]).statusLine as {type: string; command: string};
+    expect(type).toBe("command");
+    const root = temporaryHome(), project = join(root,"project"), config = join(root,"config"), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,CLAUDE_CONFIG_DIR:config};
+    try {
+        const save = (file: string, line: unknown) => { mkdirSync(join(file,".."),{recursive:true}); writeFileSync(file,JSON.stringify(line ? {statusLine:line} : {})); };
+        const resets_at = 1798016107, input = {workspace:{project_dir:project},transcript_path:"/SECRET",
+            rate_limits:{five_hour:{used_percentage:23.5,resets_at},seven_day:{used_percentage:41.2},other:{used_percentage:1}}};
+        expect(await run(command,input,env)).toEqual({out:"",code:0});
+        expect(heard).toEqual([[id,[{label:"5시간",remaining:76.5,reset:resets_at * 1000},{label:"주간",remaining:58.8}]]]);
+        // Before the first answer, and with an API key, Claude names no limits.
+        for (const none of [{},{rate_limits:null},{rate_limits:{}},"not json"]) expect(await run(command,none,env)).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(1);
+        // The same order as Claude: the user's own settings, then those of the project, then the local ones.
+        save(join(config,"settings.json"),{type:"command",command:"cat >/dev/null; echo mine"});
+        expect((await run(command,input,env)).out).toBe("mine\n");
+        save(join(project,".claude/settings.json"),{type:"command",command:"grep -c rate_limits"});
+        expect((await run(command,input,env)).out).toBe("1\n");
+        save(join(project,".claude/settings.local.json"),undefined);
+        expect((await run(command,input,env)).out).toBe("1\n");
+        save(join(project,".claude/settings.local.json"),{type:"command",command:"echo local"});
+        // Also when CCC does not answer any more.
+        expect((await run(command,input,{...env,CCC_AGENT_URL:"http://127.0.0.1:1"})).out).toBe("local\n");
+        const strange = await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({five_hour:{used_percentage:101}})});
+        expect(strange.ok).toBe(false);
+    } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it("asks the installed Codex itself what is left, after an answer and not too often, and never for its login", async () => {
+    const heard: [string,LimitWindow[],string?][] = [], {host,url} = await serve({limits:(...told) => void heard.push(told)});
+    const {id,key} = host.open("codex"), root = temporaryHome(), asked = join(root,"asked");
+    const setting = nativeArguments("codex",url).find(a => a.startsWith("hooks.Stop="))!;
+    const command = [...setting.matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m => JSON.parse(m[1]) as string)[1];
+    // Answers as the documentation of `codex app-server` says, with a message of its own in between.
+    const program = (answer: string) => writeFileSync(join(root,"codex"),`#!/usr/bin/env node
+const fs=require("node:fs"),say=m=>console.log(JSON.stringify(m));fs.appendFileSync(${JSON.stringify(asked)},process.argv.slice(2).join(" ")+"\\n");
+require("node:readline").createInterface({input:process.stdin}).on("line",l=>{const {id,method,params}=JSON.parse(l);fs.appendFileSync(${JSON.stringify(asked)},method+" "+JSON.stringify(params)+"\\n");
+if(method==="initialize"){say({method:"configWarning",params:{}});say({id,result:{userAgent:"x"}})}
+if(method==="account/read")say({id,result:{account:{type:"chatgpt",email:"team@example.com",planType:"pro"},requiresOpenaiAuth:true}});
+if(method==="account/rateLimits/read")say(${answer})});`,{mode:0o700});
+    const env = {PATH:root + ":" + process.env.PATH!,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}, resetsAt = 1798016107;
+    const stop = () => run(command,{hook_event_name:"Stop"},env);
+    vi.useFakeTimers({toFake:["Date"]});
+    try {
+        program(`{id,result:{rateLimits:{limitId:"codex",primary:{usedPercent:28,windowDurationMins:300,resetsAt:${resetsAt}},secondary:{usedPercent:59,windowDurationMins:10080,resetsAt:null},credits:null}}}`);
+        expect(await Promise.all([stop(),stop()])).toEqual(Array(2).fill({out:"",code:0}));
+        expect(heard).toEqual([[id,[{label:"5시간",remaining:72,reset:resetsAt * 1000},{label:"주간",remaining:41}],"team@example.com"]]);
+        expect(readFileSync(asked,"utf8").trim().split("\n")).toEqual(["app-server",'initialize {"clientInfo":{"name":"ccc","title":"CCC","version":"1.0.0"}}',
+            "initialized undefined",'account/read {"refreshToken":false}',"account/rateLimits/read null"]);
+        // With an API key, or without the program, there is nothing to tell.
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        program('{id,error:{code:-32600,message:"chatgpt authentication required"}}');
+        expect(await stop()).toEqual({out:"",code:0});
+        vi.setSystemTime(Date.now() + 3 * 60_000);
+        rmSync(join(root,"codex"));
+        env.PATH = "/usr/bin:/bin";
+        expect(await stop()).toEqual({out:"",code:0});
+        expect(heard).toHaveLength(1);
+    } finally { vi.useRealTimers(); rmSync(root,{recursive:true,force:true}); }
 });
 
 it("waits for the user while a question is open, whatever the CLI does meanwhile", async () => {

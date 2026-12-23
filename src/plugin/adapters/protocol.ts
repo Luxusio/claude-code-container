@@ -45,7 +45,7 @@ export const fromPlugin = z.discriminatedUnion("t",[
     /** `finished` with an error: the code did its work, only its result could not be sent. */
     z.strictObject({t:z.literal("done"),n,ok:z.boolean(),value:z.unknown().optional(),error:failure.optional(),finished:z.literal(true).optional()}),
     z.strictObject({t:z.literal("call"),n,operation:z.string().max(nameLimit),input:z.unknown().optional()}),
-    z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(eventIdLimit),data:z.unknown().optional()})}),
+    z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(eventIdLimit),data:z.unknown().optional(),at:z.int().optional()})}),
     z.strictObject({t:z.literal("pong")}),
 ]);
 export type FromPlugin = z.infer<typeof fromPlugin>;

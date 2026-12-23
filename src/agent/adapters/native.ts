@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { askTool, reportServer, reportTool } from "../domain/assignment.js";
 import type { Delivered } from "../domain/message.js";
 import { waitingNotifications } from "../domain/activity.js";
 import { delegatedLine } from "../domain/name.js";
@@ -56,6 +57,88 @@ try:
   if lines: tell("/name",{"line":lines[0][:200]})
 except Exception: pass'`;
 
+/** Claude tells a status line, and nothing else, what is left of its account. This one passes only that on. Then it shows the status line that
+ *  the user has set up, which the one of CCC takes the place of: the same settings files in the same order as in the documentation. */
+const statusLine = `/usr/bin/python3 -I -c 'import os,sys,json,subprocess,threading,urllib.request as u
+raw=sys.stdin.buffer.read()
+def report():
+ try:
+  limits=json.loads(raw).get("rate_limits") or {}
+  data={k:limits[k] for k in ("five_hour","seven_day") if limits.get(k)}
+  if data: u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/limits",data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2).read()
+ except Exception: pass
+t=threading.Thread(target=report)
+t.start()
+def own():
+ try: root=json.loads(raw)["workspace"]["project_dir"]
+ except Exception: root=os.getcwd()
+ home=os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+ for f in (root+"/.claude/settings.local.json",root+"/.claude/settings.json",home+"/settings.json"):
+  try:
+   with open(f) as s: line=json.load(s).get("statusLine")
+   if line: return line.get("command")
+  except Exception: pass
+command=own()
+if command: subprocess.run(["/bin/sh","-c",command],input=raw)
+t.join()'`;
+
+/** Codex tells its own app server, and nothing else, what is left of its account. This asks the installed program after an answer, as its
+ *  documentation describes, and only when CCC wants to know. CCC itself never sees the login. No real CLI was used to check it. */
+const codexLimitsHook = `/usr/bin/python3 -I -c 'import os,json,subprocess,threading,urllib.request as u
+def tell(data):
+ return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/limits",data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2))
+try:
+ if tell({}).get("wanted"):
+  p=subprocess.Popen(["codex","app-server"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+  t=threading.Timer(20,p.kill)
+  t.start()
+  try:
+   def ask(n,method,params):
+    p.stdin.write((json.dumps({"id":n,"method":method,"params":params})+chr(10)).encode())
+    p.stdin.flush()
+    for line in p.stdout:
+     r=json.loads(line)
+     if r.get("id")==n and "method" not in r: return r.get("result") or {}
+    return {}
+   ask(1,"initialize",{"clientInfo":{"name":"ccc","title":"CCC","version":"1.0.0"}})
+   p.stdin.write((json.dumps({"method":"initialized"})+chr(10)).encode())
+   a=ask(2,"account/read",{"refreshToken":False}).get("account") or {}
+   r=ask(3,"account/rateLimits/read",None).get("rateLimits") or {}
+   data={"windows":[{k:w[k] for k in ("usedPercent","windowDurationMins","resetsAt") if w.get(k) is not None} for w in (r.get("primary"),r.get("secondary")) if w]}
+   if a.get("email"): data["email"]=a["email"]
+   tell(data)
+  finally:
+   t.cancel()
+   p.kill()
+except Exception: pass'`;
+
+/** Asks CCC whether the agent of a task may stop. Both CLIs document this answer, which sends the agent back to work with the reason.
+ *  While a question to the user is open it waits for the answer, also through a restart of the server, and hands it over as that reason.
+ *  Claude also says what still runs in the background and may wake it. No real CLI was used to check it. */
+const stoppingHook = `/usr/bin/python3 -I -c 'import os,sys,json,time,urllib.request as u
+def ask(path,data):
+ return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+path,data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=5))
+def first(data):
+ for _ in range(20):
+  try: return ask("/stopping",data)
+  except OSError: time.sleep(1)
+ return {}
+try:
+ e=json.load(sys.stdin)
+ data={"busy":bool(e.get("background_tasks") or e.get("session_crons"))}
+ r=first(data)
+ while r.get("wait"):
+  time.sleep(1)
+  if os.getppid()==1: sys.exit()
+  try: r=ask("/stopping",{"waiting":r["wait"]})
+  except OSError: pass
+ if r.get("reason"):
+  print(json.dumps({"decision":"block","reason":r["reason"]}),flush=True)
+  if r.get("ids"): ask("/received",{"ids":r["ids"]})
+except Exception: pass'`;
+/** While the user thinks about a question. The longest time that nobody has to look after. */
+const stoppingLimit = 7 * 24 * 3600;
+
 interface Hook { command: string; timeout?: number; async?: boolean }
 interface HookGroup { matcher?: string; hook: Hook }
 /** In the background, so that no CLI waits for CCC. */
@@ -79,13 +162,18 @@ const codexHooks: Record<string, HookGroup[]> = {
     UserPromptSubmit: [{hook: {command: hook}}, {hook: {command: conversationHook}}, {hook: background}],
     PostToolUse: activityOnly,
     PermissionRequest: activityOnly,
-    Stop: activityOnly,
+    Stop: [{hook: background}, {hook: {command: codexLimitsHook, timeout: 30, async: true}}],
     Interrupt: [{hook: interrupt}],
 };
+const stopping: HookGroup = {hook: {command: stoppingHook, timeout: stoppingLimit}};
+/** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
+const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
 const unasked = ["task_list","task_add","task_update"];
-const claudeSettings = {permissions: {allow: unasked.map(name => "mcp__ccc_agent__" + name)}, hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
-    [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))};
+const claudeSettings = (reports: boolean) => ({statusLine: {type: "command", command: statusLine},
+    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool)},
+    hooks: Object.fromEntries(Object.entries(withTask(claudeHooks,reports)).map(([event,groups]) =>
+        [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))});
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
 /** Codex runs a hook only if its hash is trusted: SHA-256 of the settings it applies, as JSON with sorted keys, a missing timeout as 600.
@@ -97,15 +185,15 @@ const trust = (event: string, {command,timeout = 600,async = false}: Hook) => "s
 })).digest("hex");
 const codexHook = ({command,timeout,async}: Hook) => '{hooks=[{type="command",command=' + JSON.stringify(command)
     + (timeout ? ",timeout=" + timeout : "") + (async ? ",async=true" : "") + "}]}";
-const codexSettings = [
-    ...Object.entries(codexHooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
-    "hooks.state={" + Object.entries(codexHooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
+const codexSettings = (hooks: Record<string, HookGroup[]>) => [
+    ...Object.entries(hooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
+    "hooks.state={" + Object.entries(hooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
         `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,hook)}"}`)).join(",") + "}",
     ...unasked.map(name => `mcp_servers.ccc_agent.tools.${name}.approval_mode="approve"`),
 ].flatMap(setting => ["-c",setting]);
 
 /** Text that CCC or the user wrote. `terminal` opens the usual screen with it, `job` ends with the answer. */
-export interface Prompt { text: string; mode: "terminal" | "job" }
+export interface Prompt { text: string; mode: "terminal" | "job"; /** The session has a task and reports its result with a tool of CCC. */ reports?: boolean }
 
 /** `main`: what the main agent is told. It gets no tools but those of CCC, so it cannot touch a file. Claude only. */
 export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string }
@@ -116,12 +204,13 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
     const job = prompt !== undefined && prompt !== "" && given?.mode !== "terminal";
+    const reports = given?.reports === true;
     const opening = prompt && !job ? [prompt] : [];
     if (provider === "claude") {
         const server = (path: string) => ({type: "http", url: url + path, headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}});
         const mcpServers = {ccc_agent: server("/mcp"), ...Object.fromEntries(plugins.map(name => [name, server("/plugin/" + name)]))};
         // The user agreed to what it does through CCC, and it can do nothing else.
-        const settings = main === undefined ? claudeSettings : {...claudeSettings, permissions: {allow: ["mcp__ccc_agent"]}};
+        const settings = main === undefined ? claudeSettings(reports) : {...claudeSettings(reports), permissions: {allow: ["mcp__ccc_agent"]}};
         const limits = main === undefined ? [] : ["--tools=", "--strict-mcp-config", "--no-chrome", "--append-system-prompt=" + main];
         return ["claude", ...more, ...limits, ...skills.map(folder => "--plugin-dir=" + folder), "--mcp-config", JSON.stringify({mcpServers}),
             "--settings", JSON.stringify(settings), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
@@ -130,10 +219,11 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
+            ...(reports ? [reportTool,askTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
             ...plugins.flatMap(name => ["-c", `mcp_servers.${name}.url="${url}/plugin/${name}"`, "-c", `mcp_servers.${name}.bearer_token_env_var="CCC_AGENT_KEY"`]),
             // A dotted key would break at a dot in the name of a plugin. Several of these tables add up.
             ...skills.flatMap(name => ["-c", `plugins={${JSON.stringify(name)}={enabled=true}}`]),
-            ...codexSettings,
+            ...codexSettings(withTask(codexHooks,reports)),
             ...(prompt ? [prompt] : [])];
     }
     return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : [])];

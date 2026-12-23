@@ -77,7 +77,7 @@ function writeMiseShim(path: string, version = "2.1.261"): void {
     mkdirSync(join(path, ".."), { recursive: true })
     writeFileSync(
         path,
-        `#!/bin/sh\n# exec ~/.local/bin/mise exec node@22 -- claude "$@"\n[ "$1" = "--version" ] && echo "${version} (Claude Code)"\nexit 0\n`,
+        `#!/bin/sh\n# exec ~/.local/bin/mise exec node@24 -- claude "$@"\n[ "$1" = "--version" ] && echo "${version} (Claude Code)"\nexit 0\n`,
     )
     chmodSync(path, 0o755)
 }

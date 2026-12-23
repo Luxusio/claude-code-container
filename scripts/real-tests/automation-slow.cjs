@@ -252,7 +252,7 @@ sandbox(async t => {
             await t.until(async () => (await read(first)).name === "첫째","the old name");
         },
         "a new rule that is named during its first save gets its menu": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await name.waitFor();
             await next("automationCreate",late(1000));
             await press("저장");
@@ -440,7 +440,7 @@ sandbox(async t => {
             assert.equal(await limit.inputValue(),"150");
         },
         "a new webhook gets its address without a new form": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await page.getByLabel("시작 조건").selectOption("webhook");
             await name.fill("주소");
             await limit.click();
@@ -481,7 +481,7 @@ sandbox(async t => {
             assert.equal(await dialog.count(),0);
         },
         "a click on a new rule that is still being applied shows it as it is afterwards": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await name.fill("처음 적용");
             await page.getByLabel("단계 추가").selectOption("transform");
             await next("automationCreate",lateAnswer(2500));
@@ -498,7 +498,7 @@ sandbox(async t => {
             await t.until(async () => (await byName("처음 적용")).definition.limit === 8,"a save afterwards");
         },
         "another rule opens at once while a new one is being created": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await name.fill("느린 새 규칙");
             await next("automationCreate",lateAnswer(3000));
             await press("저장");
@@ -509,7 +509,7 @@ sandbox(async t => {
             assert.equal(await name.inputValue(),"둘째");
         },
         "a new rule whose first answer was lost is saved as it is now": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await name.fill("잃은 답");
             await next("automationCreate",lostAnswer);
             await press("저장");
@@ -523,7 +523,7 @@ sandbox(async t => {
             assert.equal((await server.api("automationList")).rules.filter(r => r.name === "잃은 답").length,1);
         },
         "a new rule whose first answer was lost can be opened from the list during the second attempt": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await name.fill("두 번째 시도");
             await page.getByLabel("단계 추가").selectOption("transform");
             await next("automationCreate",lostAnswer);
@@ -698,7 +698,7 @@ sandbox(async t => {
             await main.getByRole("button",{name:"계속",exact:true}).waitFor();
         },
         "the number of permissions follows the boxes": async () => {
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await page.getByLabel("단계 추가").selectOption("code");
             const allowed = page.locator("summary",{hasText:"허용한 작업"});
             await allowed.click();

@@ -225,64 +225,35 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.evaluate(() => localStorage.removeItem("ccc-last-start"));
     await open("two");
     assert.equal(await chosen(page,"runtime"),"codex");
-    assert.deepEqual(await l("dialog select[name=profile] option").allTextContents(),["default","work"]);
-    // Two accounts of one profile. Only a Docker agent can choose one.
-    const account = (alias,runtime,blocked) => ({id:crypto.randomUUID(),alias,runtime,...(blocked ? {blocked} : {})});
-    const accounts = [account("개인","codex"),account("회사","codex",{reason:"limit"}),account("만료","codex",{reason:"login"}),account("분리","codex",{reason:"missing",profiles:["gone"]}),
-        account("다른 도구","claude"),account("갱신","codex",{reason:"renewal"})];
+    // Nobody is signed in with Codex in either.
+    await page.locator("dialog select[name=profile] option",{hasText:"work · 로그인 전"}).waitFor({state:"attached"});
+    assert.deepEqual(await l("dialog select[name=profile] option").allTextContents(),["default · 로그인 전","work · 로그인 전"]);
+    // The profile decides which account it is. Only a Docker agent uses the login of a profile.
+    const connected = {id:crypto.randomUUID(),alias:"회사",runtime:"codex"};
     await page.keyboard.press("Escape");
     const answers = {};
     await page.route("**/api",async route => { const {action} = route.request().postDataJSON(); if (answers[action]) await answers[action](route); else await route.continue(); });
     const json = (route, body, status = 200) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
-    answers.accountList = route => json(route,{accounts,logins:[],resume:{},profiles:[{name:"work",accounts:accounts.map(a => a.id)},{name:"default",accounts:[]}]});
-    await open("two");
-    const choice = l("dialog select[name=account]");
-    assert.equal(await choice.isVisible(),false);
-    await choose(page,{environment:"docker"});
-    await unfold(page);
-    await choose(page,{profile:"work"});
-    await choice.waitFor();
-    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)","분리 (프로필 폴더 없음)","갱신 (로그인 갱신 실패)"]);
-    assert.deepEqual(await choice.locator("option:disabled").allTextContents(),["만료 (로그인 필요)","분리 (프로필 폴더 없음)"]);
-    // None that can be used is left: the form says why before the start.
-    const listed = answers.accountList;
-    answers.accountList = route => json(route,{accounts:[accounts[3]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[3].id]}]});
+    let blocked = {reason:"login"};
+    answers.accountList = route => json(route,{accounts:[{...connected,blocked}],logins:[],real:[],profiles:[{name:"work",accounts:[connected.id]},{name:"default",accounts:[]}]});
+    const inWork = async () => { await open("two"); await choose(page,{environment:"docker"}); await unfold(page); await choose(page,{profile:"work"}); };
+    await inWork();
+    // The form says why before the start.
+    await l("dialog").getByText(/회사 계정/).waitFor();
+    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-login.png"});
+    blocked = {reason:"limit"};
     await page.keyboard.press("Escape");
-    await open("two");
-    await choose(page,{environment:"docker"});
-    await unfold(page);
-    await choose(page,{profile:"work"});
-    await l("dialog").getByText(/프로필 gone의 폴더를 찾을 수 없습니다/).waitFor();
-    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","분리 (프로필 폴더 없음)"]);
-    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-missing.png"});
-    // Only a start tries a failed renewal again, so the form neither refuses the account nor says that none is left.
-    answers.accountList = route => json(route,{accounts:[accounts[5]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[5].id]}]});
-    await page.keyboard.press("Escape");
-    await open("two");
-    await choose(page,{environment:"docker"});
-    await unfold(page);
-    await choose(page,{profile:"work"});
-    await choice.selectOption(accounts[5].id);
-    assert.equal(await l("dialog").getByText(/갱신하지 못했습니다/).count(),0);
-    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-renewal.png"});
-    answers.accountList = listed;
-    await page.keyboard.press("Escape");
-    await open("two");
-    await choose(page,{environment:"docker"});
-    await unfold(page);
-    await choose(page,{profile:"work"});
-    await choice.selectOption(accounts[1].id);
+    await inWork();
     let asked;
     // A container that was there when the dialog looked.
     answers.environmentReady = route => json(route,{environment:"docker",profile:"work",ready:true});
     await choose(page,{profile:"default"});
     await choose(page,{profile:"work"});
-    await choice.selectOption(accounts[1].id);
     await l("dialog button[type=submit]:not([aria-disabled=true])").waitFor();
     answers.sessionStart = route => { asked = route.request().postDataJSON(); return json(route,{code:"account-limit",message:"limit",details:{retryAt:new Date(2027,0,2,15,30).getTime()}},409); };
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/1월 2일/).waitFor();
-    assert.deepEqual([asked.account,asked.profile,asked.environment],[accounts[1].id,"work","docker"]);
+    assert.deepEqual([asked.account,asked.profile,asked.environment],[connected.id,"work","docker"]);
     // Really asked: there is no container, so nothing is started for an agent either.
     delete answers.sessionStart;
     delete answers.environmentReady;

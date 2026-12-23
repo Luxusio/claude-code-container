@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resumeRanges } from "../account/domain/index.js";
 import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
@@ -59,7 +58,7 @@ function server(services: object = {}) {
 
 it("combines claims with page sessions and says what stays of each", () => {
     const rows = affected([{key:"1",session:"s1"},{key:"2",pid:7,tool:"codex"},{key:"2s",session:"s2",pid:7},{key:"3",tool:"command"},{key:"4"}],
-        [{id:"s1",title:"Shell",runtime:"shell"},{id:"s2",title:"Codex",runtime:"codex",pid:7},{id:"s3",title:"Shell",runtime:"shell",pid:9}],"stop");
+        [{id:"s1",title:"Shell",runtime:"shell"},{id:"s2",title:"Codex",runtime:"codex",pid:7},{id:"s3",title:"Shell",runtime:"shell",pid:9}]);
     expect(rows.map(r => [r.key,r.session,r.from,r.conversation])).toEqual([["s1","s1","page","lost"],["s2","s2","page","kept"],["s3","s3","page","lost"],
         ["3",undefined,"terminal","lost"],["4",undefined,"terminal","unknown"]]);
     // A session of the page stays one row, even with a claim that an earlier server added to that of its process.
@@ -68,27 +67,10 @@ it("combines claims with page sessions and says what stays of each", () => {
     expect(unseen(rows.slice(0,1),["s1","gone"])).toEqual([]);
 });
 
-it("promises after a replacement only conversations that outlive the container", () => {
-    const claims = [{key:"1",tool:"agy"},{key:"2",tool:"claude"},{key:"3",tool:"opencode"}];
-    const session = (runtime: string, account: boolean) => ({id:runtime + account,title:runtime,runtime,account});
-    const sessions = [session("antigravity",true),session("antigravity",false),session("codex",true)];
-    const kept = (action: "stop" | "replace") => affected(claims,sessions,action).map(r => r.conversation);
-    expect(kept("stop")).toEqual(["kept","kept","kept","kept","kept","kept"]);
-    // Without a connected account CCC does not know which folder the CLI uses.
-    expect(kept("replace")).toEqual(["lost","unknown","kept","unknown","kept","kept"]);
-    // The account page says the same, from the same facts.
-    expect(Object.entries(resumeRanges).filter(([,range]) => !range.survivesContainer).map(([runtime]) => runtime)).toEqual(["antigravity"]);
-});
-
-it("asks the accounts where an Antigravity session of the page keeps its conversation", async () => {
-    const page = (session: string) => ({id:session,title:session,source:"ccc",state:"running",pid:1,cwd:nativeProjects().list()[0].checkouts[0].path,
-        refs:{environment:"docker",runtime:"antigravity",cwdRef:nativeProjects().list()[0].checkouts[0].id,profile:"default"}});
-    pageSessions = [page("connected"),page("own")];
-    container({state:"running",id,claims:[]});
-    const {ask} = server({accounts:{accountOf:(session: string) => session === "connected" ? {} : undefined}});
-    const kept = async (purpose: string) => (await ask("environmentReview",{project,purpose})).sessions.map((s: {conversation: string}) => s.conversation);
-    expect(await kept("stop")).toEqual(["kept","kept"]);
-    expect(await kept("replace")).toEqual(["lost","unknown"]);
+it("says that every CLI keeps its conversation on this computer, whatever happens to the container", () => {
+    const rows = affected([{key:"1",tool:"agy"},{key:"2",tool:"claude"},{key:"3",tool:"opencode"},{key:"4",tool:"command"}],["antigravity","codex","claude","shell"].map(runtime => ({id:runtime,title:runtime,runtime})));
+    expect(rows.filter(r => r.conversation === "lost").map(r => r.key)).toEqual(["shell","4"]);
+    expect(rows.filter(r => r.conversation === "unknown")).toEqual([]);
 });
 
 it("counts files that a replacement loses, without folders, mounts and files CCC writes again", () => {

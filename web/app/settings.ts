@@ -150,7 +150,7 @@ function general(root: HTMLElement, app: App): Panel {
         void queue(() => save(name,before,true));
     }
     const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","새 세션에서 쓸 도구"),
-        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작하면 열려 있던 세션 되살리기"),onOff("commit","에이전트가 작업한 내용을 단위마다 저장 (이 컴퓨터에만 커밋)"),
+        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작하면 열려 있던 세션 되살리기"),onOff("terminal","터미널에서 연 ccc 세션을 여기에서도 보고 입력하기"),onOff("commit","에이전트가 작업한 내용을 단위마다 저장 (이 컴퓨터에만 커밋)"),
         details("고급",[h("div",{class:"controls"},onOff("showRead","확인한 알림도 목록에 표시"),number("warning","남은 사용량이 이보다 적으면 알림 (%)"),
             number("seconds","목록을 새로 읽는 간격 (초)"))]));
     root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 저장됩니다."),

@@ -1,8 +1,8 @@
-import { AutomationError, type Json, type JsonObject } from "./json.js";
+import { AutomationError, isObject, type Json, type JsonObject } from "./json.js";
 import { inferred, mismatches, schemaAt, type Schema } from "./schema.js";
 import { schedule } from "./schedule.js";
 import { sentText, type Sent } from "./trigger.js";
-import { pick, references, validReference, type Test } from "./template.js";
+import { compared, pick, references, validReference, type Test } from "./template.js";
 
 export interface Trigger { type: string; settings: JsonObject }
 export interface StepDefinition {
@@ -13,6 +13,8 @@ export interface StepDefinition {
     input: JsonObject;
     /** Otherwise the step is skipped. */
     when?: Test[];
+    /** Steps that are shown together under one condition. Each of them has that condition in its own `when`. */
+    group?: {id: string; title: string};
     /** `code` steps only. Kept exactly as written. */
     code?: string;
     /** Operations this code may ask for. */
@@ -20,11 +22,18 @@ export interface StepDefinition {
     /** Declared output of a `code` step. */
     output?: Schema;
 }
+/** A value that the user may want to change without changing the rule. Texts and tests name it as `{{settings.<name>}}`. */
+export interface NamedSetting { name: string; title: string; value: string | number | boolean }
 /** One document for the visual editor and the code view. */
 export interface Definition {
     trigger: Trigger;
     when?: Test[];
     steps: StepDefinition[];
+    /** Run once when a step has failed. They can name the failure as `{{failure.message}}`. A failure among them starts nothing. */
+    failed?: StepDefinition[];
+    settings?: NamedSetting[];
+    /** Used by steps that need an account in a container and name no profile themselves. */
+    profile?: string;
     /** Runs of this rule that may be open at the same time. */
     limit: number;
     /** Tells the Inbox when a run is done. */
@@ -46,10 +55,13 @@ export interface Rule {
     reviewed: string[];
     /** Events before this time do not count. */
     since: number;
+    /** Since when it has been on with its present start condition. Saving another step does not change it. */
+    on?: number;
     deleted?: boolean;
 }
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
-export const codeSteps = (d: Definition) => d.steps.filter(s => s.type === "code");
+export const allSteps = (d: Definition) => [...d.steps,...d.failed ?? []];
+export const codeSteps = (d: Definition) => allSteps(d).filter(s => s.type === "code");
 
 export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema; /** It works in the project of the run. */ project?: boolean }
 export interface TriggerInfo {
@@ -72,7 +84,25 @@ export interface Problem { step?: string; text: string; warning?: boolean }
 const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{type:"string"},at:{type:"integer"},data:{}}};
 
 /** Steps that cannot work in a rule for every project unless its event names one. */
-export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => d.steps.filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
+export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => allSteps(d).filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
+
+const failureSchema: Schema = {type:"object",properties:{step:{type:"string",title:"실패한 단계"},title:{type:"string",title:"실패한 단계의 이름"},message:{type:"string",title:"실패한 이유"}}};
+/** An agent on this computer has the login of the computer, whatever the profile. */
+export const withProfile = ({profile}: Pick<Definition,"profile">, input: JsonObject, {input:{properties}}: OperationInfo): JsonObject =>
+    profile !== undefined && properties?.profile && input.profile === undefined && input.account === undefined && input.environment === "docker" ? {...input,profile} : input;
+
+const valueTypes: Record<string,Schema> = {text:{type:"string"},number:{type:"number"},boolean:{type:"boolean"}};
+/** What a step gives to later ones. One that asks for named values gives exactly those. */
+function outputOf({input}: StepDefinition, {output}: OperationInfo): Schema {
+    if (!output.properties?.fields) return output;
+    const wanted = Array.isArray(input.fields) ? input.fields.filter(isObject) : [];
+    const properties = Object.fromEntries(wanted.map(({name,title,type,choices}) => [String(name),
+        {...(valueTypes[String(type)] ?? {type:"string",...(Array.isArray(choices) ? {enum:choices} : {})}),title:String(title)}]));
+    return {...output,properties:{...output.properties,fields:{...output.properties.fields,properties,additionalProperties:false}}};
+}
+
+/** They can end the whole run, which has failed already and may still go on. */
+const stops = new Set(["condition","approve"]);
 
 /** Finds everything that would stop this rule, without running any of it. */
 export function check(d: Definition, catalog: Catalog, codeError: (source: string) => string | undefined, project?: string): Problem[] {
@@ -84,9 +114,13 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
     for (const text of trigger?.problems ?? []) problems.push({text});
     if (d.trigger.type === "schedule") try { schedule(d.trigger.settings); }
     catch (error) { if (!(error instanceof AutomationError)) throw error; problems.push({text:error.message}); }
+    /** The steps after a failure are checked now. */
+    let after = false;
     const at = (path: string[]): Schema | undefined => {
         if (path[0] === "event") return path[1] === "data" ? schemaAt(trigger?.output ?? {},path.slice(2)) : schemaAt(eventSchema,path.slice(1));
         if (path[0] === "project") return {type:"string"};
+        if (path[0] === "settings" && d.settings) return schemaAt({type:"object",properties:Object.fromEntries(d.settings.map(s => [s.name,{type:typeof s.value}]))},path.slice(1));
+        if (path[0] === "failure" && after) return schemaAt(failureSchema,path.slice(1));
         if (path[0] !== "steps") return schemaAt(trigger?.output ?? {},path);
         const output = outputs.get(path[1] ?? "");
         return output && schemaAt(output,path.slice(2));
@@ -97,10 +131,14 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
             else if (!at(name.split("."))) problems.push({step,text:"앞 단계나 이벤트에 없는 값입니다: " + name});
         }
     };
-    const tests = (list: Test[] = [], step?: string) => { for (const t of list) { connections(t.value,step); connections(t.to ?? null,step); } };
+    const tests = (list: Test[] = [], step?: string) => { for (const t of compared(list)) { connections(t.value,step); connections(t.to ?? null,step); } };
     tests(d.when);
     if (!d.steps.length) problems.push({text:"단계를 하나 이상 추가하세요."});
-    for (const step of d.steps) {
+    if (new Set(d.settings?.map(s => s.name)).size < (d.settings?.length ?? 0)) problems.push({text:"설정의 이름이 겹칩니다."});
+    if (d.profile !== undefined && !allSteps(d).some(s => { const info = catalog.operation(s.type); return info && withProfile(d,{...s.input,profile:undefined!,account:undefined!},info).profile; }))
+        problems.push({text:"이 자동화의 계정을 쓰는 단계가 없습니다. 이 컴퓨터에서 실행하는 에이전트는 이 컴퓨터의 로그인을 씁니다.",warning:true});
+    for (const step of allSteps(d)) {
+        after = !d.steps.includes(step);
         const add = (text: string) => problems.push({step:step.id,text});
         if (outputs.has(step.id)) add("단계 ID가 겹칩니다.");
         tests(step.when,step.id);
@@ -114,9 +152,10 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
             continue;
         }
         if (step.code !== undefined || step.grants) add("코드는 코드 단계에만 둘 수 있습니다.");
+        if (after && stops.has(step.type)) add("실패하면 실행할 단계에는 둘 수 없습니다: " + (info?.title ?? step.type));
         if (!info) { add("단계를 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + step.type); outputs.set(step.id,{}); continue; }
         for (const text of mismatches(step.input,info.input,at)) add(text);
-        outputs.set(step.id,step.type === "transform" ? inferred(step.input,at) : info.output);
+        outputs.set(step.id,step.type === "transform" ? inferred(step.input,at) : outputOf(step,info));
     }
     return problems;
 }
@@ -132,12 +171,16 @@ export function reviews(d: Definition, catalog: Pick<Catalog,"trigger">): {of: R
     return sent.length ? [...code,{of:{sent},text:sentText(d.trigger.type,sent)}] : code;
 }
 
-/** `event` and `steps` are reserved. Other names read the event data, so `{{issue.key}}` works. */
-export function scope(event: {id: string; type: string; at: number; data: Json}, project: string | undefined, output: (step: string) => Json | undefined) {
+export type Failure = {step: string; title: string; message: string};
+/** `event` and `steps` are reserved, and `settings` in a rule that has some. Other names read the event data, so `{{issue.key}}` works. */
+export function scope(event: {id: string; type: string; at: number; data: Json}, project: string | undefined, output: (step: string) => Json | undefined,
+    {settings}: Pick<Definition,"settings">, failure?: Failure) {
     return (path: string[]): Json | undefined => {
         if (path[0] === "steps") return pick(output(path[1] ?? ""),path.slice(2));
         if (path[0] === "event") return pick({id:event.id,type:event.type,at:event.at,data:event.data},path.slice(1));
         if (path[0] === "project" && path.length === 1) return project;
+        if (path[0] === "settings" && settings) return pick(settings.find(s => s.name === path[1])?.value,path.slice(2));
+        if (path[0] === "failure" && failure) return pick(failure,path.slice(1));
         return pick(event.data,path);
     };
 }
