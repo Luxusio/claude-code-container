@@ -76,7 +76,8 @@ sandbox(async t => {
         await t.line(page,"exit");
         // Nothing was asked in this session, and still it can be continued.
         await l("[data-action=resume]").waitFor();
-        assert.equal(await l(".tree .archive").count(),0,"a refused start leaves no entry");
+        const [,project] = /#p\/([^/]+)/.exec(page.url());
+        assert.deepEqual((await server.api("sessionList",{project})).sessions.filter(s => s.source === "external"),[],"a refused start leaves no entry");
         console.log("ok " + runtime + ": continues exactly the reported conversation with " + option + ", once at a time");
     }
 

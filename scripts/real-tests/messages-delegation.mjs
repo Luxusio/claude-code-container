@@ -252,6 +252,11 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     await until(() => runs().filter(r => r.last.endsWith("설치 뒤 시작")).length === 1,"the task runs after all");
     assert.equal((await parent.tool("spawn_agent",ask)).id,child);
 
+    // The next server would open the creator again under a new ID. Here the same creator repeats its request.
+    const current = await api("pageSettings");
+    delete current.problem;
+    await api("pageSettingsApply",{expected:current,candidate:{...current,sessions:{nameFromPrompt:true,...current.sessions,restore:false}}});
+
     // The server dies after it registered the child and before a terminal existed. Without an owner that window is wide.
     const owner = JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid;
     process.kill(owner,"SIGTERM");

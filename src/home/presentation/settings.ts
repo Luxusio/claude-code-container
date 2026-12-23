@@ -19,6 +19,10 @@ const usage = z.strictObject({
 const sessions = z.strictObject({
     /** Names a session after the first line of its first prompt. */
     nameFromPrompt: z.boolean().default(true),
+    /** Opens again what ran when the computer or CCC stopped. Missing: yes. */
+    restore: z.boolean().optional(),
+    /** Agents commit each finished piece of their work, on this computer only. Missing: yes. */
+    commit: z.boolean().optional(),
 });
 const fileSchema = z.strictObject({
     version: z.literal(1),
@@ -103,6 +107,10 @@ export function applySettings(candidate: unknown, expected: unknown) {
 const general = ({defaultTool, inbox, usage, sessions}: General): General => ({defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
 export const generalSettings = () => general(portableSettings());
 export const namesFromPrompt = () => portableSettings().sessions?.nameFromPrompt ?? true;
+
+/** Whether agents are told to commit each finished piece of their work. */
+export const agentsCommit = () => portableSettings().sessions?.commit ?? true;
+export const restoresSessions = () => portableSettings().sessions?.restore ?? true;
 
 /** Reads both versions. Throws for anything else, before any part of it is used. */
 export function readSettingsFile(candidate: unknown): SettingsFile {

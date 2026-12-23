@@ -80,7 +80,7 @@ async function call(name,input){const r=await fetch(url+"/mcp",{method:"POST",he
  fs.mkdirSync(place,{recursive:true});fs.writeFileSync(place+"/"+self+".raw","");
  const log=(kind,data)=>fs.appendFileSync(place+"/"+self+".jsonl",JSON.stringify({kind,...data})+"\n");
  async function prompt(text){
-  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext}
+  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext.replace(/^.*automatic commits.*\\n?/,"")}
   fs.appendFileSync(talk,JSON.stringify({text})+"\n");const now=login();
   log("prompt",{text,context,...now});out("["+now.account+"] "+text+(context?"\r\n  + "+(context.match(/"from":/g)||[]).length+" messages":""));
  }
@@ -424,8 +424,10 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const survived = await clause("The parent ends and the child goes on with the same process","real",async () => {
             const pid = log(helper).find(e => e.kind === "start").pid, up = () => inside(containers.work,"sh","-c","test -d /proc/" + pid + " && tr '\\0' ' ' < /proc/" + pid + "/cmdline | grep -c codex");
             assert.equal(up(),"1");
-            await show(again); await t.inMenu(page,"stop").click(); await picture("end-parent"); await dialog.getByRole("button",{name:"종료",exact:true}).click(); await dialog.waitFor({state:"detached"});
-            await until(async () => { const list = (await post("sessionList",{project:(await post("projectList")).projects[0].id})).sessions, parent = list.find(s => s.id === again); return !parent || parent.state !== "running"; },"end of the parent");
+            await show(again); await t.inMenu(page,"close").click();
+            // It asks only if there is something to lose.
+            const sure = dialog.getByRole("button",{name:"닫기",exact:true}); await sure.or(l("[data-action=reopen]").first()).first().waitFor(); await picture("end-parent"); if (await sure.isVisible()) await sure.click();
+            await until(async () => { const list = (await post("sessionList",{project:(await post("projectList")).projects[0].id})).sessions, parent = list.find(s => s.id === again); return !parent || parent.state !== "running"; },"end of the parent",60000);
             const before = ticks(); await until(() => ticks() > before + 5,"the child works on"); assert.equal(up(),"1");
             await show(helper); await picture("orphan");
             assert.equal(log(helper).filter(e => e.kind === "start").length,1);

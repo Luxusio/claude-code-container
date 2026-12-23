@@ -54,7 +54,7 @@ The user looks at how the agent worked, chooses a commit and says what to change
   panel is offered first. CCC does not know which session made a commit, so the page does not claim it.
 - It is a message, not input of the terminal. A session that is idle reads it with its next input, and the page says so.
 - A lost answer keeps the comments and the ID of the message, so sending again does not deliver it twice.
-- CCC never commits by itself. Saving stays an action of the user until they decide otherwise.
+- CCC itself never commits. Agents do, after each finished unit of their work, see [automatic commits](../agent/GUIDE__automatic-commits.md). The user can still save what is left.
 
 ## Parts of the page
 

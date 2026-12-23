@@ -9,7 +9,7 @@ export interface GraphSession {
     job?: boolean;
     exitCode?: number;
     /** What the agent itself reported last. */
-    activity?: {state: "working" | "waiting" | "ready" | "idle"; since: number};
+    activity?: {state: "working" | "waiting" | "ready" | "idle" | "failed"; since: number};
     /** Marked by the user. */
     completed: boolean;
     external: boolean;

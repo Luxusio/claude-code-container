@@ -1,4 +1,4 @@
-// 종료 keeps the output and the conversation of a session, 제거 deletes it, and a long text arrives whole.
+// An ended session keeps its output and its conversation, 제거 deletes it, and a long text arrives whole.
 // Real server, page, terminal owner and shells of a built checkout. The Codex CLI is a stand-in.
 // PW=/path/to/playwright-core BIN=/path/to/chromium node scripts/real-tests/web-ending.cjs
 const assert = require("node:assert/strict");
@@ -49,9 +49,8 @@ sandbox(async t => {
     assert.equal(t.content("app/pasted"),text);
     console.log("PASS " + text.length + " pasted characters arrive whole");
 
-    await stop.click();
-    await dialog.getByText(/목록에 남아 출력을 다시 볼 수 있습니다/).waitFor();
-    await dialog.getByRole("button",{name:"종료",exact:true}).click();
+    await t.endNow(server,project.id,(await list())[0].id);
+    await page.locator(center + " .note").getByText(/종료됨/).waitFor();
     await t.until(async () => await stop.textContent() === "제거","the button removes now");
     await t.sees(page,"all-42");
     await whole();
@@ -105,14 +104,13 @@ sandbox(async t => {
         await server.api("sessionStop",{project:project.id,id,client});
         shells.push(id);
     }
-    await stop.click();
-    await dialog.getByText(/16개까지.*끝난 지 가장 오래된 것이 제거됩니다/).waitFor();
-    if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/end.png"});
-    await dialog.getByRole("button",{name:"종료",exact:true}).click();
+    await t.endNow(server,project.id,agent.id);
+    await page.locator(center + " .note").getByText(/종료됨/).waitFor();
     await t.until(async () => await stop.textContent() === "제거","the agent has ended");
     await t.start(page,"app");
     const ids = (await list()).map(s => s.id);
     assert.deepEqual(ids.slice(0,-1),[agent.id,...shells.slice(1)]);
+    await t.past(page);
     await told(page,agent.id,"종료됨");
     console.log("PASS a full list gives up the session that ended longest ago");
 
@@ -138,7 +136,7 @@ sandbox(async t => {
     await t.until(async () => !(await list()).some(s => s.id === agent.id),"the agent is no longer listed");
     await t.delay(1500);
     assert(!(await list()).some(s => s.source === "external"));
-    assert.equal(await page.locator(".tree .archive").count(),0);
+    assert.equal(await page.locator(`.tree [data-key="s:${agent.id}"]`).count(),0);
     assert.deepEqual((await page.evaluate(() => window.notices)).filter(text => /할 수 없습니다|찾을 수 없습니다/.test(text)),[]);
     await beside.waitFor({state:"detached"});
     console.log("PASS a removed agent does not come back as an archived session");
@@ -161,6 +159,7 @@ sandbox(async t => {
     const unlisted = async (api, where) => {
         assert.deepEqual((await api("sessionList",{project:project.id})).sessions.filter(s => s.source === "external" || s.id === lost.id),[]);
         assert.deepEqual((await api("gitRepositories",{project:project.id})).repositories.map(r => r.sessions),[0]);
+        await t.past(where);
         await t.until(async () => await where.locator(".tree [data-key^='s:']").count() === 16,"the tree shows the kept sessions only");
         assert.equal(await where.locator(`.tree [data-key="s:${lost.id}"]`).count(),0);
     };
@@ -212,6 +211,7 @@ sandbox(async t => {
     await old.locator(`.tree [data-key="s:${stubborn.id}"]`).click();
     await t.inMenu(old,"stop").click();
     await ask.getByRole("button",{name:"종료",exact:true}).click();
+    await t.until(() => !alive(stubborn.pid),"the end of the CLI");
     await state.getByText("종료됨",{exact:true}).waitFor();
     assert(!alive(stubborn.pid));
     await told(old,stubborn.id,"종료됨");

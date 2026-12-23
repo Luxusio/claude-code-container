@@ -208,7 +208,7 @@ sandbox(async t => {
                 const {action} = route.request().postDataJSON() ?? {};
                 if (action === "sessionList") {
                     const response = await route.fetch(), list = await response.json();
-                    return route.fulfill({response,json:{...list,sessions:list.sessions.map(s => ({...s,resumable:true}))}});
+                    return route.fulfill({response,json:{...list,sessions:list.sessions.map(s => ({...s,state:"lost",resumable:true}))}});
                 }
                 if (action !== "sessionStart") return route.fallback();
                 await new Promise(done => { refuse = done; });

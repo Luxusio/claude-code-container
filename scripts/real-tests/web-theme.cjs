@@ -298,12 +298,10 @@ sandbox(async t => {
     await visible("button in the terminal note",l(center + " .note [data-action=claim]"),"edge");
     await watcher.locator(center + " .xterm-helper-textarea").focus();
     await t.line(watcher,"exit");
-    await watcher.locator("body>aside .session .dot.ended").waitFor();
+    // What the user has done with goes to the earlier sessions. It has no mark there.
+    await t.past(watcher);
+    assert.equal(await watcher.locator("body>aside .session .dot.ended").first().evaluate(e => getComputedStyle(e).backgroundColor),"rgba(0, 0, 0, 0)");
     await watcher.close();
-    const dot = l("body>aside .session[aria-current] .dot.ended");
-    await dot.waitFor();
-    await page.mouse.move(700,500);
-    await visible("dot of an ended session",dot,"edge");
     console.log("PASS edges, rings and dots:",measured.join(", "));
 
     // An extension page follows and keeps what was typed into it.

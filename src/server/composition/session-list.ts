@@ -4,6 +4,8 @@ import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { listSessions, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
+import { activityOf } from "../../agent/domain/shown.js";
+import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import { forks, livesInContainer, reports, type Conversations } from "./conversations.js";
 import { labels } from "./session-title.js";
@@ -16,12 +18,20 @@ interface Ports {
     agentsOf(project: string): Coordinator["registry"] | undefined;
     conversations: Pick<Conversations,"of" | "replacedContainers">;
     names?: SessionNames;
+    closed?: Pick<ClosedSessions,"of">;
+    restored?: Pick<RestoredSessions,"followed">;
+    report?(error: unknown): void;
 }
 const hasEnded = ({state}: Terminal) => state === "exited" || state === "lost";
 const showsAgent = ({refs,mode}: Terminal) => isProvider(refs.runtime) && mode === "pty";
 
 /** One list of the terminals that CCC opened and of the agents that run elsewhere. */
-export function sessionList({projects,owner,agentsOf,conversations,names}: Ports) {
+export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,report}: Ports) {
+    /** What cannot be read must not hide the sessions. */
+    function known<T>(read: () => Map<string,T> | undefined): Map<string,T> {
+        try { return read() ?? new Map<string,T>(); }
+        catch (error) { report?.(error); return new Map<string,T>(); }
+    }
     /** The owner may give up an ended session at the next start, so its end is noted whenever it is seen. */
     async function terminals(project: string) {
         const all = await listSessions(owner,project), registry = agentsOf(project);
@@ -68,6 +78,10 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         const listed = agentsOf(project) && new Set([...hosted,...elsewhere].map(s => s.id));
         const given = names?.read(project,listed) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
+        const shut = known(() => closed?.of(project,listed || undefined)), next = known(() => restored?.followed(project));
+        const before = new Map([...next].map(([earlier,id]) => [id,earlier]));
+        /** The session that goes on with one that the user knew. */
+        const now = (id?: string) => id === undefined ? undefined : next.get(id) ?? id;
         const beginnings = names?.beginnings(project) ?? new Map<string,LaterReferences>();
 
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
@@ -78,7 +92,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */
         function relations(id: string, refs?: Terminal["refs"]) {
             const agent = about.get(id), kept = beginnings.get(id);
-            const origin = refs?.origin ?? agent?.origin ?? kept?.origin, forkOf = refs?.forkOf ?? agent?.forkOf ?? kept?.forkOf;
+            const origin = refs?.origin ?? agent?.origin ?? kept?.origin, forkOf = now(refs?.forkOf ?? agent?.forkOf ?? kept?.forkOf);
             return {
                 ...(origin ? {origin} : {}),
                 ...(forkOf ? {forkOf} : {}),
@@ -89,17 +103,22 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
         const link = ({phase,mode,peers,queued,lost = 0}: Agent) => ({phase,job:mode === "job",peers,queued,lost});
 
         const shown = hosted.map(s => {
-            const agent = about.get(s.id), related = relations(s.id,s.refs);
+            const agent = about.get(s.id), related = relations(s.id,s.refs), {program,...terminal} = s;
+            const worded = wording(s.id,s.title,s.state === "running");
             return {
-                ...s,
+                ...terminal,
                 refs:{
                     ...s.refs,
                     startFolder:s.refs.startFolder ?? beginnings.get(s.id)?.startFolder,
                     otherFolders:s.refs.otherFolders ?? beginnings.get(s.id)?.otherFolders,
                 },
-                ...wording(s.id,s.title,s.state === "running"),
+                ...worded,
+                // The hooks of a CLI know more than what its program shows.
+                ...(program && !worded.activity ? {activity:{state:activityOf[program.state],since:program.since}} : {}),
+                ...(shut.has(s.id) ? {closed:shut.get(s.id)!} : {}),
+                ...(before.has(s.id) ? {restored:before.get(s.id)!} : {}),
                 source:"ccc" as const,
-                parent:s.refs.parent,
+                parent:now(s.refs.parent),
                 ...related,
                 ...offered(s,related.origin),
                 ...(agent ? {agent:link(agent)} : {}),
@@ -111,7 +130,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
             source:"external" as const,
             ...wording(a.id,labels[a.provider],true),
             refs:{runtime:a.provider,parent:a.parent},
-            parent:a.parent,
+            parent:now(a.parent),
             ...relations(a.id),
             state:stateOf(a),
             agent:link(a),

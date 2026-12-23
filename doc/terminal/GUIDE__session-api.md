@@ -16,6 +16,8 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
 | `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | -. A stopped session stays listed as `exited` with its output. |
 | `sessionForget` | `project, id` | Removes a session without a running program for good, with its output. Ends nothing: a running one is refused with `invalid`. Its agent leaves `sessionList` too, but can still be named as a parent and asked for its result. Also removes an `external` entry whose agent is not active; without such an entry the answer is `not-found` or `owner-absent`. |
+| `sessionClose` | `project, id` | The user is done with it. It leaves the open sessions at once (`closed`, a time), its program ends after 30 seconds |
+| `sessionReopen` | `project, id` | Takes that back while the program still runs. Later the answer is `exited` |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `sessionSeen` | `project, session` | The user looks at it: `ready` becomes `idle` |
 | `sessionRename` | `project, session, title` | The user's name. Empty returns to the automatic one. |
@@ -25,7 +27,7 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 
 `resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. If either container is not known, for example because the record is missing or was pushed out by 256 later ones, the answer is `conversation-unverified`: the CLI names no conversation, so CCC cannot ask the container for it. The page asks the user and repeats the request with `evenIfGone`, because the CLI begins an empty conversation if the old one is gone.
 
-`activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, `session.renamed` and `session.pinned`.
+`activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md), or from what a program in a shell says about itself; that can also be `failed`. See [the life of a session](GUIDE__session-life.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, `session.renamed` and `session.pinned`.
 
 `sessionStart` also takes `account?` (a connected account, otherwise the profile chooses), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
 

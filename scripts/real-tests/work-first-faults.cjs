@@ -17,7 +17,7 @@ sandbox(async t => {
     let server = await t.serve(t.home);
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1440,height:900}});
-    await context.addInitScript(() => { if (window.top === window && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
+    await context.addInitScript(() => { if (window.top === window && location.protocol === "http:" && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
     const failed = [], extra = new Set();
     /** Goes on after a failure, so that one run shows everything that is wrong. */
     async function check(name, run) {
@@ -217,7 +217,7 @@ sandbox(async t => {
     });
     await clear();
 
-    const end = page => t.inMenu(page,"stop").entry, menu = page => page.locator(".tools > [data-action=more]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
+    const end = page => t.inMenu(page,"close").entry, menu = page => page.locator(".tools > [data-action=more]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
     /** Another page of the same session. */
     const another = async () => {
         const other = await context.newPage();
@@ -227,6 +227,13 @@ sandbox(async t => {
         await menu(other).waitFor();
         return other;
     };
+    // Closing asks only while a program works.
+    {
+        const [,project,id] = /#p\/([^/]+)\/([^/]+)/.exec(page.url()), client = require("node:crypto").randomUUID();
+        await server.api("sessionClaim",{project,id,client});
+        await server.api("sessionInput",{project,id,client,data:"printf '\\033]7501;state=working\\007'\r"});
+        await t.until(async () => (await server.api("sessionList",{project})).sessions.find(s => s.id === id).activity,"the shell says that it works");
+    }
     await check("a double click asks one question, also right after the page was opened",async () => {
         for (const [name,button] of [["end",end],["pencil",pencil]]) {
             const other = await another();

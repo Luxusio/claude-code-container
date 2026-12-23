@@ -31,6 +31,8 @@ interface DelegationPorts {
     started(session: OwnerReplies["start"]): void;
     report(error: unknown): void;
     names?: SessionNames;
+    /** Whether agents commit each finished piece of their work. */
+    commits?(): boolean;
     container?: SessionPorts["container"];
 }
 interface Beginning { task: Promise<void>; done(): void; fail(reason: unknown): void }
@@ -48,7 +50,7 @@ type Launch = Parameters<typeof coordinator>[0];
 
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
-    const {projects,events,client,report,names} = ports;
+    const {projects,events,client,report,names,commits} = ports;
     /** Work of `start` below whose process does not exist yet. */
     const beginnings = new Map<string,Beginning>();
     /** By project. */
@@ -168,6 +170,7 @@ export function delegation(ports: DelegationPorts) {
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
             fact:fact => publish(project,fact),
+            commits,
         });
         coordinators.set(project,{agents,jobs});
         return agents;

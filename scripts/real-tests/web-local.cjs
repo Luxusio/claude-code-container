@@ -171,6 +171,8 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     assert(Number(await page.locator(center + " .term-screen:not([hidden])").getAttribute("data-missing")) > 100000);
     // Everything that a terminal keeps is there: the oldest rows follow each other, and nothing on the screen speaks of a gap.
     assert.equal(await page.locator(center + " .note",{hasText:"보관 한도"}).count(),0);
+    // The other window typed last, and its terminal is higher than this one. The window that types has the whole of it on screen.
+    await t.claim(page,center);
     await t.toTop(page,center);
     const oldest = await t.until(async () => { const found = (await t.screen(page)).split("\n").map(line => line.trim()).filter(line => /^8\d{4}$/.test(line)).map(Number); // While the bar is dragged the screen can still show a place on the way.
         return found.length > 10 && found[0] < 85200 && found; },"the oldest rows");
@@ -209,10 +211,8 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
 
     // Stop with a question, archive, and children that stay in place.
     await show(page,s1);
-    await t.inMenu(page,"stop").click();
-    await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
-    await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
-    // It stays listed until it is removed.
+    await t.endNow(server,s1.project,s1.id);
+    // It is kept until it is removed.
     const remove = t.inMenu(page,"stop");
     await t.until(async () => await remove.textContent() === "제거","the menu removes now");
     await remove.click();
@@ -222,7 +222,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
     await t.inMenu(page,"archive").click();
-    await page.locator(".tree .archive").getByText("보관한 세션 1").waitFor();
+    await page.locator(".tree .archive").getByText("지난 세션 1").waitFor();
     assert(alive(s2.pid),"archiving ends nothing");
 
     // The process that holds the terminals dies.

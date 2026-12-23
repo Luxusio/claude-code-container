@@ -5,6 +5,7 @@ import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
+import { commitRule, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -72,12 +73,14 @@ export interface Surroundings {
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
     naming?: Naming;
+    /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
+    commits?(): boolean;
 }
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,...around}: Surroundings = {}) {
-    const admin = secret();
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,commits = () => false,...around}: Surroundings = {}) {
+    const admin = secret(), saving = commitRule(commits);
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
@@ -197,9 +200,10 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return save();
             }
             if (caller && req.url === "/inbox") {
-                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99)));
+                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
                 // The hook of an agent that an earlier version started expects only the messages.
-                return reply(data?.confirm === true ? {context: promptContext(messages, left), ids: messages.map(m => m.id)} : messages);
+                if (data?.confirm !== true) return reply(messages);
+                return reply({context: [saving.text(caller),promptContext(messages, left)].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
             }
             if (caller && req.url === "/received") {
                 registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
@@ -221,7 +225,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return reply({});
             }
             if (caller && req.url === "/conversation") {
-                conversation?.(caller, conversationEvent.parse(data).id);
+                const {id} = conversationEvent.parse(data);
+                saving.conversation(caller, id);
+                conversation?.(caller, id);
                 return reply({});
             }
             if (caller && req.url === "/notify") {

@@ -11,6 +11,11 @@ export interface TreeSession {
     state: string;
     source: "ccc" | "external";
     completed?: boolean;
+    /** The user closed it. */
+    closed?: number;
+    mode?: string;
+    exitCode?: number;
+    agent?: {job?: boolean};
     activity?: {state: string};
     refs?: {runtime: string};
     subagents?: Helper[];
@@ -18,11 +23,14 @@ export interface TreeSession {
 /** Without a session: work whose creator is no longer listed follows, one step deeper. */
 export interface Row<S> { session: S | undefined; id: string; depth: number; work: Work }
 
-/** Archived by the user, or an external session that has ended and cannot be opened any more. */
-export const archived = (s: TreeSession) => s.completed === true || (s.source === "external" && s.state === "exited");
+/** The user ended the program in its own terminal, for example with `exit`. A shell passes on the result of its last command. */
+const left = (s: TreeSession) => s.state === "exited" && s.mode === "pty" && s.origin === "user" && !s.agent?.job
+    && (!s.exitCode || s.exitCode === 130 || s.refs?.runtime === "shell");
+/** Nothing more to do in it: closed or archived by the user, or ended by them. */
+export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || (s.source === "external" && s.state === "exited");
 const live = (s: TreeSession) => s.state === "running" || s.state === "unknown";
 /** Archiving a session says that the user does not want to be asked. */
-export const waits = (s: TreeSession) => s.state === "running" && !s.completed && s.activity?.state === "waiting";
+export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";
 const helpers = (s: TreeSession) => s.state === "running" ? s.subagents?.filter(a => a.state === "running").length ?? 0 : 0;
 
 /** Sessions whose list of work the user opened or closed. */
@@ -36,7 +44,7 @@ export function relations<S extends TreeSession>(sessions: S[]) {
     const known = new Map(sessions.map(s => [s.id,s])), children = new Map<string,S[]>();
     for (const s of known.values()) if (s.parent !== undefined && s.parent !== s.id) children.set(s.parent,[...children.get(s.parent) ?? [],s]);
     /** An extra shell of the user is in the terminal tool of its session. One that has sessions below it would hide them there. */
-    const inTool = (s: S) => s.origin === "user" && s.refs?.runtime === "shell" && !s.completed && !children.has(s.id)
+    const inTool = (s: S) => s.origin === "user" && s.refs?.runtime === "shell" && !archived(s) && !children.has(s.id)
         && s.parent !== undefined && s.parent !== s.id && known.has(s.parent);
     const listed = (s: S) => s.pinned === true || s.origin !== "agent" && !inTool(s);
     /** Everything below, each once, also if a damaged relation leads back. */

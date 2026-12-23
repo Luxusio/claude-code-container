@@ -1,9 +1,8 @@
-.dot.working{background:var(--green);animation:working 1.4s ease-in-out infinite}
+.dot.working{box-sizing:border-box;width:9px;height:9px;margin:-1px;border:1.5px solid var(--green);border-top-color:transparent;animation:working .9s linear infinite}
 .dot.waiting{background:var(--yellow);box-shadow:0 0 0 3px color-mix(in srgb,var(--yellow) 25%,transparent)}
 .dot.ready{background:var(--blue)}
-.dot.idle{background:var(--off)}
-@keyframes working{50%{transform:scale(.65);opacity:.7}}
-@media(prefers-reduced-motion:reduce){.dot.working{animation:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--green) 25%,transparent)}}
+@keyframes working{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.dot.working{animation:none;border-top-color:var(--green)}}
 .session-row{position:relative;display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
 .tree .session small{font-size:12px;flex:none}.tree .session small.waiting{color:var(--yellow)}.tree .session small.ready{color:var(--blue)}
 /* The name takes the room it needs. A second part that does not fit goes to a second line, which is not shown. */

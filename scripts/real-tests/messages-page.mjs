@@ -89,7 +89,8 @@ await sandbox(async ({serve,root,runs}) => {
         await shot("messages-page");
         // Every other panel, so that all styles are loaded.
         const tools = await page.locator("[data-tool]").evaluateAll(list => list.map(b => b.dataset.tool));
-        for (const tool of tools.filter(t => t !== "messages")) { await open(tool); await page.waitForTimeout(400); }
+        // Without a repository there is no button for changes.
+        for (const tool of tools.filter(t => t !== "messages" && t !== "git")) { await open(tool); await page.waitForTimeout(400); }
         await page.locator("#settings").click();
         await page.waitForTimeout(500);
         await select(claude.id);

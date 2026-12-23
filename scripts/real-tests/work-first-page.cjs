@@ -90,9 +90,9 @@ sandbox(async t => {
     assert.deepEqual(await l(".tools > .tool .ui-label").allTextContents(),["변경","파일","터미널","더보기"]);
     await l(".tools > button").last().focus();
     await press("Enter");
-    await t.until(async () => await focused() === "저장소","the first tool of the menu");
+    await t.until(async () => await focused() === "보관","what can be done with the session comes first");
     await press("ArrowDown");
-    assert.equal(await focused(),"메시지");
+    assert.equal(await focused(),"저장소");
     await press("Escape");
     await t.until(async () => await focused() === "더보기","the focus comes back");
     // Only icons in a narrow window, all large enough and inside it.

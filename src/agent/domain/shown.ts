@@ -1,6 +1,11 @@
-import type { TerminalState } from "../../terminal/domain/index.js";
+import type { ProgramState, TerminalState } from "../../terminal/domain/index.js";
 import type { ActivityState } from "./activity.js";
 import type { Phase, Subagent } from "./session.js";
+
+/** What a running program does. A program without hooks can also say that it failed and goes on. */
+export type ShownActivity = ActivityState | "failed";
+/** The same words for a program that reports by itself, whatever it is. */
+export const activityOf: Record<ProgramState,ShownActivity> = {working:"working",blocked:"waiting",done:"ready",error:"failed",idle:"idle"};
 
 /** All that CCC knows about the state of a session. Nothing else decides about its words. */
 export interface SessionFacts {
@@ -15,7 +20,7 @@ export interface SessionFacts {
     /** Marked by the user. */
     completed?: boolean;
     /** What the CLI itself reported last. It counts only while the process runs. */
-    activity?: ActivityState;
+    activity?: ShownActivity;
     /** CCC has neither a terminal nor output of it. */
     outside?: boolean;
 }
@@ -37,11 +42,12 @@ const words = (life: Life, mark: SessionMark, label: string, text: string): Sess
 
 const running = words("running","running","실행 중","프로그램이 실행 중입니다.");
 const busy = words("running","working","작업 중","에이전트가 작업하고 있습니다.");
-const activities: Record<ActivityState,SessionWords> = {
+const activities: Record<ShownActivity,SessionWords> = {
     working:busy,
     waiting:words("running","waiting","답변 필요","에이전트가 답변을 기다립니다."),
     ready:words("running","ready","확인하세요","에이전트가 답변을 마쳤습니다."),
     idle:words("running","idle","대기","에이전트가 다음 지시를 기다립니다."),
+    failed:words("running","failed","오류 발생","프로그램이 오류를 알렸습니다."),
 };
 const cancelling = words("running","running","취소하는 중","작업을 취소하고 있습니다.");
 const outcomes: Partial<Record<Phase,SessionWords>> = {
@@ -53,7 +59,7 @@ const noResult = words("ended","ended","종료됨 · 결과 미확인","프로�
 const readingResult = words("ended","ended","종료됨 · 결과 확인 중","프로그램이 끝났고 CCC가 작업의 결과를 읽고 있습니다.");
 /** Phases of a task whose result the coordinator has not told yet. It reads the result only after the end of the process. */
 const undecided: Phase[] = ["open","running","cancelling"];
-const lost = words("ended","failed","연결 유실","터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다. 자동으로 다시 시작하지 않습니다.");
+const lost = words("ended","failed","연결 유실","터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다.");
 const unknown = words("unknown","unknown","상태 미확인","프로세스가 아직 실행 중일 수 있지만 화면에 다시 연결할 수 없습니다. 자동으로 다시 시작하지 않습니다.");
 const marked = words("ended","ended","완료로 표시함","사용자가 완료로 표시한 세션입니다.");
 /** The sentence for a session without a terminal here. */
@@ -71,13 +77,15 @@ function closed({exitCode,runtime}: SessionFacts) {
     if (exitCode === interrupted || runtime === "shell") return words("ended","ended","종료됨 (코드 " + exitCode + ")","프로그램이 끝났습니다 (종료 코드 " + exitCode + ").");
     return words("ended","failed","오류로 종료됨 (코드 " + exitCode + ")","프로그램이 오류로 끝났습니다 (종료 코드 " + exitCode + ").");
 }
+/** Whoever reports in a shell is no agent. */
+const ofProgram = (found: SessionWords, runtime?: string) => runtime === "shell" ? {...found,text:found.text.replace("에이전트가","프로그램이")} : found;
 /** The process decides first. The agent only says what a running one does and what came of a task. */
 function known(facts: SessionFacts): SessionWords {
     const {state,phase,job,activity,completed} = facts;
     if (state === "unknown") return unknown;
     if (state === "running") {
         if (phase === "cancelling") return cancelling;
-        if (activity && Object.hasOwn(activities,activity)) return activities[activity];
+        if (activity && Object.hasOwn(activities,activity)) return ofProgram(activities[activity],facts.runtime);
         return job && phase === "running" ? busy : running;
     }
     const outcome = job && phase !== undefined && Object.hasOwn(outcomes,phase) ? outcomes[phase as Phase] : undefined;

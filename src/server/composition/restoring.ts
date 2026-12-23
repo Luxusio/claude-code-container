@@ -1,0 +1,54 @@
+import type { RestoredSessions } from "../adapters/closed.js";
+import type { SessionNames } from "../adapters/names.js";
+import type { Sessions, StartSession } from "./sessions.js";
+
+type Listed = Extract<Awaited<ReturnType<Sessions["list"]>>["sessions"][number],{source: "ccc"}>;
+interface Ports {
+    projects(): string[];
+    sessions: Pick<Sessions,"list" | "start" | "remove">;
+    restored: RestoredSessions;
+    names?: Pick<SessionNames,"expect" | "pin">;
+    client: string;
+    enabled(): boolean;
+    /** Whether this server ends. */
+    closing(): boolean;
+    report(error: unknown): void;
+    now?(): number;
+}
+const reported = ["claude","codex"];
+/** A terminal of the user on this computer whose place is known, or whose CLI told its conversation. Work that an agent gave away
+ *  is not repeated, and nothing is started in a container. */
+const canReturn = (s: Listed) => s.state === "lost" && s.mode === "pty" && s.refs.environment === "local" && !s.completed && !s.closed && s.origin !== "agent"
+    && (s.refs.runtime === "shell" || reported.includes(s.refs.runtime) && "resumable" in s && s.resumable === true);
+
+/** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
+ *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
+export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,now = Date.now}: Ports) {
+    const fresh = restored.fresh(), wanted = !fresh && enabled();
+    for (const project of projects()) try {
+        const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.all();
+        restored.prune(project,listed,now());
+        const lost = own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !Object.hasOwn(known,s.id));
+        // Without a record nobody can tell for how long an earlier version has shown them as lost.
+        restored.note(lost.map(({id}) => ({id,project})),now());
+        if (!wanted) continue;
+        const next = new Map(restored.followed(project));
+        // Whoever started another one comes first.
+        for (const s of lost.filter(canReturn).sort((a,b) => a.createdAt - b.createdAt)) {
+            if (closing()) return;
+            const {refs} = s, others = refs.checkouts.filter(c => c !== refs.cwdRef), above = s.parent && (next.get(s.parent) ?? s.parent);
+            try {
+                const opened = await sessions.start({project,checkout:refs.cwdRef,...(others.length ? {checkouts:others} : {}),...(refs.folder ? {folder:refs.folder} : {}),
+                    environment:"local",runtime:refs.runtime as StartSession["runtime"],profile:refs.profile,...(above && (listed.has(above) || next.has(s.parent!)) ? {parent:above} : {}),
+                    ...(refs.runtime === "shell" ? {} : {resumeOf:s.id}),origin:s.origin ?? "user",client,cols:s.cols,rows:s.rows,
+                    // The same for every attempt, so that a repeated one finds the first.
+                    requestId:s.id});
+                next.set(s.id,opened.id);
+                restored.by(s.id,opened.id);
+                if (refs.runtime === "shell") names?.expect(project,opened.id,s.id,true);
+                if ("pinned" in s && s.pinned) names?.pin(project,opened.id,true);
+                await sessions.remove({project,id:s.id});
+            } catch (error) { report(error); }
+        }
+    } catch (error) { report(error); }
+}

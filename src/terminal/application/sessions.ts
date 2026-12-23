@@ -1,3 +1,4 @@
+import { ProgramStatus, reportAnswer, type ProgramState } from "../domain/program-status.js";
 import { TerminalReplay } from "../domain/replay.js";
 import { recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
@@ -28,6 +29,9 @@ interface Session {
     lease: number;
     sequence: number;
     replay: TerminalReplay;
+    status: ProgramStatus;
+    /** What its program says now, and since when. Kept in memory only: it ends with the program. */
+    program?: {state: ProgramState; since: number};
     /** An earlier owner held it. Output is kept in memory only, so it ended with that owner. */
     outputLost?: boolean;
     readers: Set<() => void>;
@@ -40,7 +44,7 @@ function wake(s: Session) {
 }
 function describe(s: Session) {
     const {cleanup: _cleanup, started: _started, ...record} = s.record;
-    return {...record, exited:record.state !== "running", ...(s.ending ? {ending:true} : {})};
+    return {...record, exited:record.state !== "running", ...(s.ending ? {ending:true} : {}), ...(s.shell && s.program ? {program:s.program} : {})};
 }
 function hear(s: Session, client: string, now: number) {
     if (s.owner === client) s.heard = now;
@@ -69,11 +73,15 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     let disposed = false;
 
     for (const record of earlier) sessions.set(record.id,{record, owner:"", heard:0, lease:0, sequence:0,
-        replay:new TerminalReplay(), outputLost:true, readers:new Set()});
+        replay:new TerminalReplay(), status:new ProgramStatus(), outputLost:true, readers:new Set()});
 
     function markEnded(record: SessionRecord, state: "exited" | "lost") {
         record.state = state;
         record.endedAt = host.now();
+    }
+    function follow(s: Session) {
+        const {state} = s.status;
+        if (state !== s.program?.state) s.program = state && {state,since:host.now()};
     }
     /** Before its session is removed. Repeating the request must not open another one, however late it comes. */
     function useUp({record}: Session) {
@@ -170,15 +178,17 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const evicted = own.length >= maxRetained ? longestEnded : undefined;
             if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
-            const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), readers:new Set(),
+            const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};
             if (evicted) useUp(evicted);
             const shell = host.open(command, size, chunk => {
                 const full = s.replay.append(chunk);
+                const {asked} = s.status.read(chunk), {shell} = s;
+                follow(s);
                 wake(s);
-                const {shell} = s;
+                if (asked && !s.ending) shell?.write(reportAnswer);
                 if (!full || !shell || s.ending) return;
                 shell.pause();
                 void full.then(() => shell.resume());
@@ -285,6 +295,12 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             remove(s);
             wake(s);
             host.changed();
+        },
+        /** The user looked at it, so how its program ended is no longer news. */
+        seen(project: string, id: string) {
+            const s = get(project,id);
+            s.status.seen();
+            follow(s);
         },
         /** The user's judgement about the work. Independent of the process. */
         complete(project: string, id: string, completed: boolean) {

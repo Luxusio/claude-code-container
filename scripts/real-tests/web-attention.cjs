@@ -16,7 +16,7 @@ const codex=()=>Object.fromEntries(args.flatMap(arg=>{
 }));
 const hooks=${JSON.stringify(name)}==="claude"?JSON.parse(args[args.indexOf("--settings")+1]).hooks:codex();
 const run=(command,input)=>new Promise(done=>{
- const child=execFile("/bin/sh",["-c",command],(_error,out)=>{if(out)console.log("HOOK SAID "+out);done()});
+ const child=execFile("/bin/sh",["-c",command],(_error,out)=>{if(out&&!out.includes("automatic commits"))console.log("HOOK SAID "+out);done()});
  child.stdin.end(JSON.stringify(input));
 });
 const send=async(event,more={})=>{
@@ -147,7 +147,7 @@ sandbox(async t => {
     assert.match(await page.title(),/^\(1\) CCC/);
     for (const id of [first,second,third]) {
         const {data} = await server.api("sessionRead",{project,id,client:randomUUID(),after:0});
-        assert(!data.includes("HOOK SAID"),"the hooks print nothing");
+        assert(!data.includes("HOOK SAID"),"the hooks print nothing but the rule about commits");
     }
     console.log("PASS working, waiting, ready and idle, in the tree and the title");
 
