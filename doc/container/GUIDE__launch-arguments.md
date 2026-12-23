@@ -29,6 +29,10 @@ named volumes do not relabel. Relabel off/force short circuits remain distinct
 from auto Podman observation. Runtime extra arguments observe facts before the
 unconditional cgroups override and the conditional nested-container marker.
 
+The network is part of the plan: the isolated network when the caller gives one,
+otherwise the host network. See
+[REQ — container isolation](REQ__container-isolation.md).
+
 Verification uses `container-launch-arguments-core.test.ts` for ordered plan
 behavior, `container-launch-arguments-facade.test.ts` and `docker-args.test.ts`
 for native argument compilation, and the runtime and endpoint tests for captured

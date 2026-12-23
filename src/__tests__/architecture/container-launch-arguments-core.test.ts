@@ -35,6 +35,10 @@ describe("semantic launch plan", () => {
         expect(plan.operations).not.toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
     });
+    it("joins the isolated network when one is given", () => {
+        const f = fixture(); f.options.isolatedNetwork = "ccc-isolated";
+        expect(f.app.buildPlan(f.options).network).toBe("ccc-isolated");
+    });
     it("propagates worktree protection and writable index overlays", () => {
         const f = fixture();
         f.options.extraMounts = [

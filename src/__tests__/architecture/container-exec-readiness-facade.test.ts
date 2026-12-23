@@ -10,6 +10,7 @@ const native = vi.hoisted(() => ({
     chmod: vi.fn(), readdir: vi.fn(), unlink: vi.fn(), rename: vi.fn(), readSync: vi.fn(),
     root: process.platform === "win32" ? "C:\\ccc-exec-readiness-fixture" : "/ccc-exec-readiness-fixture",
 }));
+vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));

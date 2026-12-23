@@ -8,6 +8,7 @@ import { createEnvironmentFeature } from "../../environment/presentation/feature
 import { createGitFeature } from "../../git/presentation/feature.js";
 import { createInboxFeature } from "../../inbox/presentation/feature.js";
 import { createIntegrationFeature } from "../../integration/presentation/feature.js";
+import { createLiveFeature } from "../../live/presentation/feature.js";
 import { createPluginFeature } from "../../plugin/presentation/feature.js";
 import { createRepositoryFeature } from "../../repository/presentation/feature.js";
 import { createSystemFeature } from "../../system/presentation/feature.js";
@@ -17,4 +18,4 @@ import type { FeatureFactory } from "../presentation/feature.js";
 /** Created in this order, so a feature may look up the services of an earlier one at once. */
 export const features: FeatureFactory[] = [createPluginFeature,createInboxFeature,createTaskFeature,createAccountFeature,createRepositoryFeature,
     createGitFeature,createAutomationFeature,createIntegrationFeature,createBoardFeature,createAssistantFeature,createDashboardFeature,
-    createEnvironmentFeature,createMessageFeature,createSystemFeature];
+    createEnvironmentFeature,createLiveFeature,createMessageFeature,createSystemFeature];

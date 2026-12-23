@@ -56,6 +56,7 @@ vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
         },
     };
 });
+vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));

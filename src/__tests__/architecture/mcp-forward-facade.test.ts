@@ -49,7 +49,7 @@ describe("private native facade, real lock and direct filesystem publication", (
         api.buildMcpConfig();
         const servers = JSON.parse(readFileSync(claude, "utf8")).mcpServers;
         expect(servers["chrome-devtools"].command).toBe("mise");
-        expect(servers["chrome-devtools"].args.slice(0, 7)).toEqual(["--no-config", "exec", "node@24", "--", "npx", "-y", "chrome-devtools-mcp"]);
+        expect(servers["chrome-devtools"].args.slice(0, 7)).toEqual(["--no-config", "exec", "node@24", "--", "sh", "-c", expect.stringContaining("exec npx -y chrome-devtools-mcp")]);
         expect(servers["chrome-devtools"].args).toContain("--executablePath=/usr/bin/chromium");
         expect(servers["chrome-devtools"].args).not.toContain("--fixture-stale-argument");
         expect(servers["device-lab"]).toEqual({
