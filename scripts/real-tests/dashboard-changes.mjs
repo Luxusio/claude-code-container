@@ -35,7 +35,7 @@ await sandbox(async t => {
             await t.delay(400);
         };
         try {
-            await run({page,l,fakes,again,open:id => l(`[data-key="v:${id}"]`).click()});
+            await run({page,l,fakes,again,open:id => page.evaluate(to => { location.hash = to; },"#v/" + id)});
             console.log("PASS " + name);
         } catch (error) {
             failures.push(name);
