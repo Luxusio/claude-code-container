@@ -108,7 +108,8 @@ export type StatusKind = typeof statusKinds[number];
 export const isStatusKind = (text: string): text is StatusKind => statusKinds.some(k => k === text);
 /** Whether two texts say the same, however a service changed the spaces and line ends. */
 export const sameText = (a: string, b: string) => a.replace(/\s+/g," ").trim() === b.replace(/\s+/g," ").trim();
-export type WaitReason = "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed";
+/** `trust`: automations may not work in the project yet. */
+export type WaitReason = "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed";
 export type CopyChoice = "keep" | "new";
 /** The lasting link between an issue and its only main session. Written before anything is started. */
 export interface IssueRecord {

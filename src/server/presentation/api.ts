@@ -32,6 +32,7 @@ const schemas = {
     /** A folder for a session without a project. */
     projectLoose:z.strictObject({}),
     projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
+    projectTrust:z.strictObject({...project,trusted:z.boolean()}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
     checkoutConnect:z.strictObject({...project,...path}),
     checkoutRelink:z.strictObject({...checkout,...path}),
@@ -141,6 +142,7 @@ export function sessionApi(ports: {
             return published(projects.loose());
         },
         projectRename:({project,name}) => projects.rename(project,name),
+        projectTrust:({project,trusted}) => published(projects.trust(project,trusted)),
         projectArchive:({project,archived}) => published(projects.archive(project,archived)),
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
         checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),

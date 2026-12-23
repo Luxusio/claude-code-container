@@ -32,7 +32,7 @@ export interface StepContext {
 /** `wait` ends the attempt without failing. The run continues when the wait is answered or due.
  *  `cause` names what is missing: an account, a login, a free place, or a setting that the user has to change for this
  *  run alone (`setup`). With `setup`, a run that has changed nothing yet lets others go first. */
-export type StepResult = {output: unknown} | {wait: {reason: "answer" | "approval" | "limit" | "time" | "event"; key: string; question?: string; choices?: {id: string; label: string}[]; until?: number; cause?: "account" | "login" | "places" | "setup"}};
+export type StepResult = {output: unknown} | {wait: {reason: "answer" | "approval" | "limit" | "time" | "event"; key: string; question?: string; choices?: {id: string; label: string}[]; until?: number; cause?: "account" | "login" | "places" | "setup" | "trust"}};
 export interface AutomationStep {
     id: string;
     title: string;

@@ -7,7 +7,7 @@ import type { ShownActivity } from "../../src/agent/domain/index.js";
 import type { Origin } from "../../src/terminal/domain/index.js";
 
 export interface Checkout { id: string; path: string; state: "ready" | "missing" | "replaced" }
-export interface Project { id: string; name: string; archived: boolean; /** Made for a session without a project. */ loose?: true; checkouts: Checkout[] }
+export interface Project { id: string; name: string; archived: boolean; /** Made for a session without a project. */ loose?: true; /** Automations may work in it. */ trusted?: true; checkouts: Checkout[] }
 export interface Session {
     id: string;
     project: string;

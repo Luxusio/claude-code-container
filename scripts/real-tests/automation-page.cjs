@@ -15,6 +15,7 @@ sandbox(async t => {
     t.program("codex",reporter('while(!require("node:fs").existsSync(process.env.HOME+"/go"))await new Promise(r=>setTimeout(r,50));'));
     let server = await t.serve(root);
     const project = (await server.api("projectList")).projects[0].id;
+    await server.api("projectTrust",{project,trusted:true});
     const make = async (name, draft) => { const {id,revision} = await server.api("automationCreate",{requestId:crypto.randomUUID(),name,project,draft}); return {id,revision}; };
     const ask = {trigger:{type:"manual",settings:{}},limit:1,steps:[step("ask","ask",{question:"배포할까요?",choices:[{id:"yes",label:"예"},{id:"no",label:"아니요"}]}),step("shell","session.start",{runtime:"shell",environment:"local"},{when:[{value:"{{steps.ask.choice}}",is:"exists"}]})]};
     const asking = await make("배포 확인",ask);

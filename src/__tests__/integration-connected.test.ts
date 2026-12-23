@@ -83,6 +83,7 @@ const connections = () => JSON.parse(readFileSync(settingsFile(),"utf8")).conten
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
 async function serve(sessions: Session[], starts: StartSession[] = []) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
+    projects.trust(project,true);
     const refusal: {code?: string} = {};
     const context = {projects,events,operations:nativeOperations(),services:{},report,origin:() => "http://127.0.0.1:1",owner:{call:async () => undefined},
         sessions:{list:async () => ({sessions}),start:async (request: StartSession) => {
@@ -1207,4 +1208,26 @@ it("creates one merge request when two rules reach the same issue at once", asyn
     const [one,two] = await Promise.all([activated(w),activated(w)]);
     await until(async () => (await one())[0]?.status === "done" && (await two())[0]?.status === "done","both runs");
     expect([sent(),stored().merges.length]).toEqual([1,1]);
+});
+
+it("starts an issue by itself only in a project that the user trusts, and goes on when they do", async () => {
+    const w = await serve([]), trust = (on: boolean) => { nativeProjects().trust(w.project,on); w.context.events.publish({type:"project.changed"}); };
+    change(s => { s.issues.splice(1); });
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:rule});
+    trust(false);
+    // Only the mapping says which project an issue belongs to, so the run finds out.
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs as any[];
+    await until(async () => (await runs())[0]?.status === "limit","a run that waits for the permission");
+    expect([(await runs())[0].wait?.cause ?? (await w.call("automationRun",{run:(await runs())[0].id})).wait.cause,w.sessions.length]).toEqual(["trust",0]);
+    expect((await w.call("integrationState")).records).toMatchObject([{state:"waiting",reason:"trust",text:expect.stringContaining("신뢰")}]);
+    trust(true);
+    await until(async () => w.sessions.length === 1,"session after the permission");
+    // The user may start one by hand anywhere.
+    trust(false);
+    change(s => { s.issues.push(issue(2)); });
+    expect(await startIssue(w,{connection,key:"team/app#2"})).not.toMatchObject({reason:"trust"});
 });

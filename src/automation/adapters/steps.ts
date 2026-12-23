@@ -8,6 +8,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { refusal, retryPause } from "../domain/refusal.js";
+import { trustText } from "../domain/rule.js";
 import type { Operation, StepOutcome } from "../ports/engine.js";
 
 export const builtin = "automation";
@@ -68,8 +69,16 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (input.environment === "local" || input.profile) return input;
         return {...input,profile:services.environments?.standard(project).profile ?? "default"};
     }
+    /** Looked up at every step, because the user may take the trust back while a run goes on. */
+    function untrusted(project: string): Waiting | undefined {
+        if (projects.trusts(project)) return undefined;
+        const {name = ""} = projects.list(true).find(p => p.id === project) ?? {};
+        return limited({cause:"trust",key:"project.changed",question:trustText(name) + " 프로젝트 화면에서 허용하면 이어서 진행합니다."});
+    }
     /** What a new session would have to wait for. Starts and prepares nothing. */
     async function obstacle(project: string, {checkout,environment,profile = "default",account:chosen,runtime}: Start): Promise<Waiting | undefined> {
+        const trust = untrusted(project);
+        if (trust) return trust;
         // An agent on this computer uses the login of the computer. No CCC profile tells its limit.
         if (environment === "local") return undefined;
         const at = await services.environments?.ready({project,environment,profile,...(checkout ? {checkout} : {})});
@@ -243,7 +252,8 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         },
         async execute(value,context) {
             const {repositories:wanted} = value as {repositories: Parameters<ReturnType<typeof repositories>["prepare"]>[0]["repositories"]};
-            const service = repositories(), project = projectOf(context);
+            const service = repositories(), project = projectOf(context), trust = untrusted(project);
+            if (trust) return trust;
             try {
                 const {checkouts} = await service.prepare({requestId:context.requestId,project,repositories:wanted});
                 return {output:{checkouts,folders:checkouts.map(c => c.checkout)}};

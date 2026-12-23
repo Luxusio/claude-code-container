@@ -96,7 +96,7 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
             const given = createdInput.safeParse(settings);
             if (!given.success) throw new IntegrationError("invalid","시작 조건의 설정을 확인하세요. 확인 간격은 30초부터 86400초까지입니다.");
             const {connection:name,place,query,everySeconds} = given.data, fresh = integration.assignments();
-            void integration.watchIssues({connection:() => choose(name,tracks),query:at => createdQuery(at,place,query,integration.now()),everySeconds},signal,async (at,page) => {
+            void integration.watchIssues({connection:() => choose(name,tracks),query:at => createdQuery(at,place,query,integration.now(),ms => new Date(ms).toISOString()),everySeconds},signal,async (at,page) => {
                 // The first of several should also start first.
                 for (const {id,issue} of fresh(page,issue => creationId(at,issue)).reverse()) emit({id,data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})});
             },({error}) => {
@@ -132,9 +132,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
             if (record.withdrawn) return {wait:{reason:"time" as const,key:eventKey(record),question:"이슈를 다시 준비합니다.",until:integration.now() + 1000}};
             if (record.repair) return repair(eventKey(record),record.text ?? "",record.repair,record.until);
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
-            const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
+            const reason = record.reason === "limit" || record.reason === "account" || record.reason === "trust" ? "limit" as const : "time" as const;
             const lacks = record.account === undefined || record.account === "limit" ? "account" as const : "login" as const;
-            const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? lacks
+            const cause = record.reason === "limit" ? "places" as const : record.reason === "trust" ? "trust" as const : record.reason === "account" ? lacks
                 : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
             const question = (record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : "");
             return {wait:{reason,...(cause ? {cause} : {}),...(record.account ? {account:record.account} : {}),key:eventKey(record),question,

@@ -11,6 +11,7 @@ const scenario = (name,run) => async () => {
     await sandbox(async box => {
         let server = await box.serve();
         const project = (await server.api("projectList")).projects[0].id;
+        await server.api("projectTrust",{project,trusted:true});
         const replace = async (signal,between) => { await server.end(signal); between?.(); server = await box.serve(); };
         const view = session => server.api("messageList",{project,session});
         const code = async (action,params) => (await server.post(action,{project,...params})).value.code;

@@ -23,7 +23,7 @@ function world() {
     const continued = vi.fn(async (_plan: unknown, _branch: string) => ({checkouts:[] as PreparedCheckout[],existing:[] as string[]}));
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
-        config:() => ({connections:state.connections,mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,connected:(_p,c) => state.connected.has(c),continued,
+        config:() => ({connections:state.connections,mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,untrusted:() => undefined,connected:(_p,c) => state.connected.has(c),continued,
         prepare:prepare as StartPorts["prepare"],open,capacity:async () => state.room,
         describe:e => ({code:(e as {code?: string}).code,message:(e as Error).message,details:(e as {details?: unknown}).details}),
         changed:c => { state.changes.push(...c); },ended:() => state.ended,report:error => { throw error; },now:() => state.now,id:() => "id-" + ++count});

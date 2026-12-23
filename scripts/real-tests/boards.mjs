@@ -19,6 +19,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
     const token = "tok-SECRET-boards", tracker = await jira(token,[{key:"AB-1",title:"로그인 버튼이 눌리지 않음"},{key:"AB-2",title},{key:"AB-3",title:"목록 정렬"}]);
     let server = await serve();
     const project = (await server.api("projectList")).projects[0].id, runs = async () => (await server.api("automationRuns")).runs;
+    await server.api("projectTrust",{project,trusted:true});
     await server.api("environmentChoose",{project,choice:{environment:"local",profile:"default"}});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     let page;

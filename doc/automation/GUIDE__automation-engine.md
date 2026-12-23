@@ -8,6 +8,10 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - Code runs only after its source and its granted operations were reviewed. Any change to either needs a new review. Imported rules start as drafts without a review.
 - `{{issue.key}}` reads the event data, `{{steps.<id>.<name>}}` an earlier result, `{{event.id}}` the event. Values are inserted once. In a text that starts with `/`, a value must be a single word, and the whole name of the command must be written before the first value.
 - A step that works in a project cannot be used in a rule for every project if its trigger names none (schedule, webhook, issues). A start by hand asks for the project.
+- **Projects the user allows.** `session.start`, `session.delegate`, `repository.prepare` and `issue.start` open sessions and run commands, so they only work in a project with `trusted` in `projects.json`. The page asks once when a rule for such a project is turned on (`trust-needed`, `web/automation/trust.ts`), and the project page shows the switch. A rule for every project is asked about when it gets to one: its run waits with `cause: "trust"`. Taking it back stops a run before its next such step, not a job that works already. Only the request `projectTrust` of the page sets it: no step, plugin or agent has a way to it.
+- Conditions may be nested (`all`, `any`, `not`). `not` holds if its tests do not all hold.
+- `failed` is a second list of steps. It runs once after the run failed, with `{{failure.step}}`, `{{failure.title}}` and `{{failure.message}}`. If it fails itself, nothing follows.
+- `events.count` tells how many events of the rule came lately, `time.check` whether it is a certain time of day or week. Both read `automation-events/<rule>.json`, or the clock.
 - An event that no part of this CCC publishes gives a warning, not an error, because outside programs may send their own.
 
 ## Triggers
@@ -19,6 +23,8 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - When the settings of a plugin change, its triggers end before its process gets the new values, and begin again with them.
 - A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing plugin after one minute. The notice closes when the trigger works again or the rule is turned off.
 - The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
+- An event may say when it happened (`at`). One from before the rule was turned on starts nothing, so a service may be asked for what came while CCC was off.
+- `issue.created` starts for each new issue of one project or repository, the oldest first, and looks back a week.
 - An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule. The server does not read such a body, so nobody checked who sent it. The notice says that, there is one for each rule, and only an enabled webhook rule with a secret gets it.
 
 ## Refused starts
@@ -37,7 +43,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 `session.delegate` uses `context.services.delegation`, so it has no mechanism of its own.
 
 - Claude and Codex work in an ordinary terminal session. The text is the opening argument of the CLI, with one line behind it that names the tool `finish_task`. Text that starts with `/` gets no such line, because the command would take it as an argument. The answer is what the agent reports with that tool. Nothing is read from its output, and `claude -p` is not used.
-- `fields` names further values (text, number, yes or no, one of several). The tool then demands exactly these. A wrong value is refused and the agent can correct it. Later steps and conditions use them as `{{steps.<id>.fields.<name>}}`, and the check of the rule knows their types.
+- `fields` names further values (text, number, yes or no, one of several). The tool then demands exactly these. A wrong value is refused and the agent can correct it. After five wrong reports the user is asked to look. An agent may report a yes or no as `unknown`. The run then asks the user, and the condition sees their answer, never a no. Later steps and conditions use them as `{{steps.<id>.fields.<name>}}`, and the check of the rule knows their types.
 - Such an agent also has the tool `ask_user`: a question, up to four choices, the recommended one and the reason. It ends its turn after that. Its Stop hook waits without using the model, also through a restart of the server, and hands the answer over as the reason to go on, in the same session. The user answers in the Inbox, or opens the session and writes there. Once something was sent in the terminal, the question can only be answered there. What deserves a question belongs in the text of the step.
 - An agent that stops without a report is told once to report, through the answer of its Stop hook. If it stops again, the user gets a question in the Inbox. The same happens when the CLI does not take its first message within a minute, as while it asks whether to trust the folder, when it reports an error, and after ten silent minutes of work in the background.
 - After the report CCC ends the session when the agent stops, unless the user has written something in it since then. It is listed with the earlier sessions and its conversation can be continued.

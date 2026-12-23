@@ -22,7 +22,7 @@ export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation
 export interface Issue { record?: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
 export interface Found { issues: Issue[]; complete: boolean }
 export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
-    reason?: "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
+    reason?: "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
 export interface State { connections: Connection[]; kinds: AddedKind[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
 export interface Project { id: string; name: string; loose?: true; checkouts?: {id: string; path: string}[] }
 export interface Repositories { fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[] }
@@ -47,7 +47,7 @@ export function describe(r: IssueRecord): {text: string; tone: Tone} {
     if (r.state === "failed") return {text:"시작 실패",tone:"bad"};
     if (r.state === "left") return {text:"대기 끝남",tone:"off"};
     if (r.state === "dismissed") return {text:"취소함",tone:"off"};
-    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"wait"};
+    return {text:{mapping:"매핑 필요",trust:"프로젝트 허용 대기",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"wait"};
 }
 /** A value that no longer exists stays visible instead of silently becoming the first one. */
 export const withValue = (options: Option[], value: string) => options.some(o => o.value === value) ? options : [{value,label:"없어진 항목"},...options];

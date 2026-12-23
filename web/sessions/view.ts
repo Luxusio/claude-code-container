@@ -9,7 +9,9 @@ import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
+import { trustMeaning } from "../automation/trust";
 import { button, empty, h } from "../ui";
+import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
 import { createPast } from "./past";
@@ -63,6 +65,9 @@ function overview(app: App, project: Project, past: HTMLElement, shown: () => bo
             button("이름 변경",() => void rename()),button(project.archived ? "복원" : "보관",() => void archive())),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
         button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}),
+        h("h2",{},"자동화"),toggle("이 프로젝트에서 자동화 허용",{checked:!!project.trusted,onchange:trusted =>
+            run("자동화 허용",trusted ? "허용했습니다." : "거두었습니다. 실행 중인 자동화는 다음 AI 블록 앞에서 기다립니다.","projectTrust",{trusted})}),
+        h("p",{class:"ui-quiet"},trustMeaning),
         // Last, because it comes later than the rest and may turn out to be empty.
         past);
 }

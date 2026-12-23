@@ -83,6 +83,11 @@ export interface Problem { step?: string; text: string; warning?: boolean }
 
 const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{type:"string"},at:{type:"integer"},data:{}}};
 
+/** Steps that open sessions or run commands in a project, so the user has to trust it first. */
+const working = new Set(["session.start","session.delegate","repository.prepare"]);
+export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
+export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
+
 /** Steps that cannot work in a rule for every project unless its event names one. */
 export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => allSteps(d).filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
 

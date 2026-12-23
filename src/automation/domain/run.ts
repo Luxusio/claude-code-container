@@ -3,8 +3,8 @@ import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import { allSteps, type Definition, type Failure, type StepDefinition } from "./rule.js";
 
 export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
-/** What is missing. `setup`: a setting that the user has to change for this run alone. `container`: nobody prepared it. `job`: the end of delegated work. */
-export const causes = ["account","login","places","setup","container","job"] as const;
+/** What is missing. `setup`: a setting that the user has to change for this run alone. `trust`: the user has not let automations work in the project. `container`: nobody prepared it. `job`: the end of delegated work. */
+export const causes = ["account","login","places","setup","trust","container","job"] as const;
 export type Cause = typeof causes[number];
 export interface Wait {
     /** One attempt to wait. An answer for an earlier one is refused. */
