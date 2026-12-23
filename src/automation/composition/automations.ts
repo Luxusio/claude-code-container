@@ -61,7 +61,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const names = Object.hasOwn((s.input as Schema).properties ?? {},"checkout");
         return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
             ...(s.preview ? {preview:s.preview.bind(s)} : {}),
-            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
+            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : (input,call) => s.execute(input,call as StepContext),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
             ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
             async target(input,{project}) {
                 const {checkout} = input as {checkout?: unknown};
@@ -96,7 +96,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         return triggerValues(trigger.settings,shared,registry.settings(id),settings);
     }
     /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
-    const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.extension,source.revision]] : []; }));
+    const revisionsOf = (d: Definition) => Object.fromEntries(allSteps(d).flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.extension,source.revision]] : []; }));
     const holder = (run: Run) => "automation:" + run.id;
     const hold = (run: Run) => { for (const [extension,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),extension,revision); } catch (error) { report(error); } };
     const release = (run: Run) => { if (Object.keys(run.revisions).length) try { registry.release(holder(run)); } catch (error) { report(error); } };

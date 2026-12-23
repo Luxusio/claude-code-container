@@ -52,10 +52,19 @@ export function resolve(value: Json, lookup: Lookup): Json {
 }
 
 export const comparisons = ["equals","not-equals","contains","one-of","exists","missing","above","below"] as const;
-export interface Test { value: Json; is: typeof comparisons[number]; to?: Json }
-/** All tests must hold. A missing value fails every test except `missing`. */
+export interface Comparison { value: Json; is: typeof comparisons[number]; to?: Json }
+/** `not` holds if its tests do not all hold, so `not` of the tests of one group is "otherwise". */
+export type Test = Comparison | {all: Test[]} | {any: Test[]} | {not: Test[]};
+export const isComparison = (test: Test): test is Comparison => "is" in test;
+/** Every comparison, however deep it is. */
+export const compared = (tests: Test[]): Comparison[] => tests.flatMap(t => isComparison(t) ? [t] : compared("all" in t ? t.all : "any" in t ? t.any : t.not));
+/** All tests must hold. A missing value fails every comparison except `missing`. */
 export function holds(tests: Test[], lookup: Lookup): boolean {
-    return tests.every(({value,is,to}) => {
+    const one = (test: Test): boolean => {
+        if ("all" in test) return test.all.every(one);
+        if ("any" in test) return test.any.some(one);
+        if ("not" in test) return !test.not.every(one);
+        const {value,is,to} = test;
         const whole = typeof value === "string" ? wholeReference(value) : undefined;
         const left = whole ? lookup(whole.split(".")) : resolve(value,lookup);
         const present = left !== undefined && left !== null && left !== "";
@@ -75,5 +84,6 @@ export function holds(tests: Test[], lookup: Lookup): boolean {
                 return is === "above" ? a > b : a < b;
             }
         }
-    });
+    };
+    return tests.every(one);
 }
