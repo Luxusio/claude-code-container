@@ -185,7 +185,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마|세션 복원|커밋/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
