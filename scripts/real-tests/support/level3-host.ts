@@ -91,7 +91,7 @@ export function buildLevel3Artifacts(repoRoot, options: any = {}) {
             "--bundle",
             "--platform=node",
             "--format=esm",
-            "--target=node20",
+            "--target=node24",
             "--outfile=dist/real-tests/hyper-v-windows-setup-diagnostics-privileged.mjs",
         ], { cwd: repoRoot, env, encoding: "utf-8", windowsHide: true });
         if (privileged.status !== 0) {

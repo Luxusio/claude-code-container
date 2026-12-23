@@ -54,7 +54,7 @@ describe("requested tool setup production facade", () => {
             expect(spawn.mock.calls[0][0]).toBe("podman");
             expect(spawn.mock.calls[0][1]).toEqual(name === "claude"
                 ? ["exec", target, "sh", "-c", expect.stringContaining(setup.CLAUDE_BIN_PATH)]
-                : ["exec", target, "sh", "-c", "[ -x /home/ccc/.local/bin/codex ] || echo codex"]);
+                : ["exec", target, "sh", "-c", "{ [ -x /home/ccc/.local/bin/codex ] && grep -qF ' exec node@24 -- ' /home/ccc/.local/bin/codex; } || echo codex"]);
             const launcherPath = name === "claude" ? setup.CLAUDE_BIN_PATH : "/home/ccc/.local/bin/codex";
             expect(spawn).toHaveBeenCalledWith("podman", ["exec", target, "test", "-x", launcherPath],
                 { stdio: "ignore", timeout: 15000 });

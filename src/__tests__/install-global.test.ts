@@ -614,7 +614,7 @@ describe.skipIf(process.platform === "win32")("source global installer", () => {
         expect(existsSync(join(f.installDir, "ccc-dist/dist/index.js"))).toBe(true);
     });
 
-    it.each(["16.20.2", "20.18.9"].flatMap(version => ["--skip-image", "--postinstall"].map(operation => ({ version, operation }))))("refuses Node $version before build or publication for $operation", ({ version, operation }) => {
+    it.each(["16.20.2", "22.24.0", "24.14.9", "25.9.0"].flatMap(version => ["--skip-image", "--postinstall"].map(operation => ({ version, operation }))))("refuses Node $version before build or publication for $operation", ({ version, operation }) => {
         const f = fixture();
         writeFileSync(join(f.installDir, "ccc"), "previous CLI");
         mkdirSync(join(f.installDir, "ccc-dist"));
@@ -625,7 +625,7 @@ describe.skipIf(process.platform === "win32")("source global installer", () => {
         const result = f.run([operation], {}, ["--import", pathToFileURL(preload).href]);
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(version);
-        expect(result.stderr).toContain("20.19.0");
+        expect(result.stderr).toContain("24.15.0");
         expect(result.stdout).not.toContain("Building...");
         expect(f.calls()).toBe("");
         expect(readFileSync(join(f.installDir, "ccc"), "utf8")).toBe("previous CLI");
@@ -634,10 +634,10 @@ describe.skipIf(process.platform === "win32")("source global installer", () => {
         expect(existsSync(join(f.installDir, "ccc-dist/dist"))).toBe(false);
     });
 
-    it("accepts the declared Node 20.19.0 installer boundary", () => {
+    it("accepts the declared Node 24.15.0 installer boundary", () => {
         const f = fixture();
         const preload = join(f.root, "node-version.mjs");
-        writeFileSync(preload, 'Object.defineProperty(process.versions, "node", { value: "20.19.0" });');
+        writeFileSync(preload, 'Object.defineProperty(process.versions, "node", { value: "24.15.0" });');
         const result = f.run(["--skip-image"], {}, ["--import", pathToFileURL(preload).href]);
         expect(result.status, result.stderr).toBe(0);
         expect(f.calls()).toBe("npm run build\n");

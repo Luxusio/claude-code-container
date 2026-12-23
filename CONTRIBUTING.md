@@ -6,7 +6,7 @@ Development guide for claude-code-container (ccc).
 
 ### Requirements
 
-- Node.js 20.19 or newer. Releases are built with Node.js 24.
+- Node.js 24.15 or newer, but not 25, which gets no more updates and which Appium refuses. Releases are built with Node.js 24.
 - Either **Docker** or **Podman** (Podman is preferred when both are installed)
 - npm
 

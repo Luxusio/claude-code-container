@@ -137,7 +137,7 @@ describe("mise creation prompt preference", () => {
         vi.mocked(spawnSync).mockReturnValueOnce({status: 127} as ReturnType<typeof spawnSync>);
         await expect(ensureMiseConfig(project)).resolves.toBeUndefined();
         expect(readFileSync(join(project, "mise.toml"), "utf-8")).toBe(
-            '[tools]\n# No tools detected - add your tools here\n# node = "22"\n',
+            '[tools]\n# No tools detected - add your tools here\n# node = "24"\n',
         );
         expect(spawnSync).toHaveBeenCalledOnce();
         expect(existsSync(marker(project))).toBe(false);

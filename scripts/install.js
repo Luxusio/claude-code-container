@@ -573,8 +573,8 @@ if (directEntry) {
         installerApplication().uninstall();
     } else {
         const [major, minor] = process.versions.node.split(".").map(Number);
-        if (major < 20 || (major === 20 && minor < 19)) {
-            throw new Error(`CCC installation requires Node.js >=20.19.0 (current: ${process.versions.node}). Run the installer with a supported Node.js version, for example: mise exec node@22 -- npm run install:global.`);
+        if (major < 24 || major === 25 || (major === 24 && minor < 15)) {
+            throw new Error(`CCC installation requires Node.js ^24.15.0 || >=26.0.0 (current: ${process.versions.node}). Run the installer with a supported Node.js version, for example: mise exec node@24 -- npm run install:global.`);
         }
         if (args.includes("--postinstall")) {
             installerApplication().postinstall();

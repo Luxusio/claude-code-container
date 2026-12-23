@@ -6,8 +6,8 @@
   "main": "server.mjs",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "appium": "^3.5.2",
-    "appium-uiautomator2-driver": "^8.1.0",
-    "appium-xcuitest-driver": "^12.22.8"
+    "appium": "^4.1.0",
+    "appium-uiautomator2-driver": "^10.8.8",
+    "appium-xcuitest-driver": "^13.11.2"
   }
 }

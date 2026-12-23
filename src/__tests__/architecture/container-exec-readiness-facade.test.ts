@@ -131,7 +131,7 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
     native.lstat.mockImplementation(stat);
     native.stat.mockImplementation(stat);
     native.fstat.mockImplementation((descriptor: number, options?: { bigint?: boolean }) => lockDescriptors.has(descriptor) ? actualFs.fstatSync(descriptor, options) : stat(path.join(native.root, "owner.json")));
-    native.read.mockImplementation((selected: string, encoding: BufferEncoding | undefined) => { fakePath(selected); if (ownedStatePath(selected)) return actualFs.readFileSync(selected, encoding); return encoding ? "fixture" : Buffer.from("fixture"); });
+    native.read.mockImplementation((selected: string, encoding: BufferEncoding | undefined) => { fakePath(selected); if (ownedStatePath(selected)) return actualFs.readFileSync(selected, { encoding: encoding ?? null }); return encoding ? "fixture" : Buffer.from("fixture"); });
     native.readdir.mockImplementation((selected: string) => {
         fakePath(selected);
         return selected === authorityDirectory ? actualFs.readdirSync(selected)

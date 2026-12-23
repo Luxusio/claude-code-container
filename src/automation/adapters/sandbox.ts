@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import * as nodeModule from "node:module";
+// eslint-disable-next-line n/no-unsupported-features/node-builtins -- every supported version has it, and nothing else removes types without a dependency
+import { stripTypeScriptTypes } from "node:module";
 import { AutomationError, type Json } from "../domain/json.js";
 import type { CodeRequest, CodeRunner } from "../ports/engine.js";
 
@@ -53,15 +54,8 @@ process.stdin.on("data",async chunk => {
 });
 `;
 
-type Strip = (source: string) => string;
-// Older Node versions neither remove types nor restrict a process, so code steps stay off there.
-// eslint-disable-next-line n/no-unsupported-features/node-builtins -- checked before every use
-const strip = (nodeModule as unknown as Record<string,Strip | undefined>)["stripTypeScriptTypes"];
-export const codeSupported = () => !!strip && process.allowedNodeEnvironmentFlags.has("--permission");
-const unsupported = "코드 단계에는 Node.js 22.13 이상이 필요합니다.";
 function compile(source: string) {
-    if (!codeSupported()) throw new AutomationError("unsupported",unsupported);
-    try { return strip!(source); }
+    try { return stripTypeScriptTypes(source); }
     catch (error) { throw new AutomationError("code","코드를 읽을 수 없습니다: " + (error as Error).message.split("\n").filter(Boolean).slice(0,3).join(" ").slice(0,400)); }
 }
 

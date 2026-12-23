@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
@@ -288,7 +287,7 @@ it("uses extension triggers only while their rule is on, and schedules once per 
     expect(writes).toHaveLength(2);
 });
 
-it.skipIf(!codeSupported())("runs code with the same history, permissions and waits as visual steps", async () => {
+it("runs code with the same history, permissions and waits as visual steps", async () => {
     const s = await serve();
     const code = `export default async function (ccc: any) {
         const made = await ccc.call("fake/write",{text:ccc.event.data.issue.key});
@@ -335,11 +334,9 @@ it("previews without a single write", async () => {
     const {steps} = await show([]);
     expect(steps.map(x => [x.step,x.state])).toEqual([["git","ready"],["make","ready"],["go","ready"],["wait","later"],["no","skipped"],["code","unavailable"]]);
     expect(steps[2].shows).toMatchObject({folder:join(home,"app"),runtime:"claude",arguments:["/talos:develop A-9"]});
-    if (codeSupported()) {
-        const rule = s.rules.create(randomUUID(),{name:"p",draft:d});
-        const {steps:reviewed} = await show(s.rules.unread(rule,d).map(u => u.hash));
-        expect(reviewed.at(-1)).toMatchObject({state:"later",calls:[{operation:"fake/write",effect:"write",input:{text:"z"},shows:{would:{text:"z"}}}]});
-    }
+    const rule = s.rules.create(randomUUID(),{name:"p",draft:d});
+    const {steps:reviewed} = await show(s.rules.unread(rule,d).map(u => u.hash));
+    expect(reviewed.at(-1)).toMatchObject({state:"later",calls:[{operation:"fake/write",effect:"write",input:{text:"z"},shows:{would:{text:"z"}}}]});
     await delay(50);
     expect([write.mock.calls.length,vi.mocked(context.sessions.start).mock.calls.length,notices.size,s.runs.list().length - before]).toEqual([0,0,0,0]);
 });

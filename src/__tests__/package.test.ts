@@ -164,17 +164,17 @@ describe("npm package contents", () => {
 
         expect(manifest.dependencies).toEqual(expect.objectContaining({
             "@modelcontextprotocol/sdk": "^1.32.3",
-            appium: "^3.5.2",
-            "appium-uiautomator2-driver": "^8.1.0",
-            "appium-xcuitest-driver": "^12.22.8",
+            appium: "^4.1.0",
+            "appium-uiautomator2-driver": "^10.8.8",
+            "appium-xcuitest-driver": "^13.11.2",
         }));
         expect(packages[""]?.dependencies).toEqual(manifest.dependencies);
-        expect(packages["node_modules/appium"]?.version).toBe("3.9.1");
-        expect(packages["node_modules/appium-uiautomator2-driver"]?.version).toBe("8.7.3");
-        expect(packages["node_modules/appium-xcuitest-driver"]?.version).toBe("12.22.8");
-        expect(packages["node_modules/@appium/base-driver"]?.version).toBe("10.8.3");
-        expect(packages["node_modules/@appium/support"]?.version).toBe("7.2.9");
-        expect(packages["node_modules/form-data"]?.version).toBe("4.0.6");
+        expect(packages["node_modules/appium"]?.version).toBe("4.1.0");
+        expect(packages["node_modules/appium-uiautomator2-driver"]?.version).toBe("10.8.8");
+        expect(packages["node_modules/appium-xcuitest-driver"]?.version).toBe("13.12.0");
+        expect(packages["node_modules/@appium/base-driver"]?.version).toBe("11.0.3");
+        expect(packages["node_modules/@appium/support"]?.version).toBe("8.0.3");
+        expect(packages["node_modules/form-data"]?.version).toBe("4.0.7");
         expect(packages["node_modules/morgan"]?.version).toBe("1.12.1");
 
         const sharpVersion = packages["node_modules/sharp"]?.version;
@@ -190,7 +190,7 @@ describe("npm package contents", () => {
             engines?: Record<string, string>;
         };
         expect(pkg.scripts?.postinstall).toBe("node scripts/install.js --postinstall");
-        expect(pkg.engines?.node).toBe(">=20.19.0");
+        expect(pkg.engines?.node).toBe("^24.15.0 || >=26.0.0");
 
         const out = execFileSync("npm", ["pack", "--dry-run", "--json"], {
             cwd: repoRoot,

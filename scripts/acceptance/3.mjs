@@ -1,7 +1,7 @@
 // Acceptance scenario 3: three Codex sessions at once, two in one profile with different accounts and one in another profile.
 // Settings and logins, a login that runs out while they work, messages under the hands of the user, a container that is
 // replaced, conversations that go on, and a child that outlives its parent.
-//   node scripts/acceptance/3.mjs [folder for pictures]      (dist must be built; Node 22.18 or later; PW and BIN choose another browser)
+//   node scripts/acceptance/3.mjs [folder for pictures]      (dist must be built; PW and BIN choose another browser)
 // Everything runs in a temporary HOME. Prints one line per clause and exits non-zero on a FAIL.
 //   real      server, terminal owner, `ccc codex` processes, Chromium, and the real Docker behind the front of 4-docker.mjs
 //   stand-in  the Codex CLI in the containers, its logins, the CLI that renews them, the sign-in service and the usage service
@@ -212,8 +212,8 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             for (const id of box.mine()) { const mounts = JSON.parse(box.docker("inspect",id))[0].Mounts.map(m => m.Source.replace(/^\/host_mnt/,"")); assert(mounts.every(m => m.startsWith(home) || m.includes("ccc-acc4-")),"foreign mounts: " + mounts); assert(!mounts.some(m => m.includes("/.ccc/server")),"the logins that CCC holds are mounted"); }
             // The stand-in takes the place of the npm package, in the tool volume of this run.
             put(at("codex.cjs"),codex);
-            const bin = inside(containers.work,"sh","-c","dirname $(ls -d /home/ccc/.local/share/mise/installs/node/22.*/bin/node | head -1)");
-            assert.match(bin,/installs\/node\/22/);
+            const bin = inside(containers.work,"sh","-c","dirname $(ls -d /home/ccc/.local/share/mise/installs/node/24.*/bin/node | head -1)");
+            assert.match(bin,/installs\/node\/24/);
             box.docker("cp",at("codex.cjs"),containers.work + ":" + bin + "/codex"); box.docker("exec","-u","root",containers.work,"chmod","755",bin + "/codex");
             return "one container for each profile, both on the same folder";
         });
