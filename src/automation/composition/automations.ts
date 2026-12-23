@@ -122,7 +122,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         },
     };
     const code = sandbox(), runs = fileRuns(now,report,kept), aborter = () => new AbortController();
-    const rules = createRules({store:ruleStore(),catalog,codeError:source => code.check(source),hash,uuid:stableUuid,now,maxQueued});
+    const rules = createRules({store:ruleStore(),catalog,codeError:source => code.check(source),hash,uuid:stableUuid,now,maxQueued,
+        untrusted(id) { const found = context.projects.list(true).find(p => p.id === id); return found && !found.trusted ? found.name : undefined; }});
     const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,limit:rules.limit,breathe:() => new Promise(setImmediate),
         raise(run,{id,key,...notice}) {
             try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); return true; } catch (error) { report(error); return false; }

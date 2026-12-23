@@ -1,10 +1,11 @@
 import { IntegrationError, type Connection } from "./issue.js";
 
 const day = 86400000, names: Record<string,string> = {github:"저장소 이름을 소유자/이름으로",gitlab:"프로젝트 이름을 그룹/이름으로"};
-/** The question for the new issues of one place, latest first. It reaches back a week, so nothing is lost while this computer was off.
+/** `dateOf`: a moment as ISO 8601.
+ *  The question for the new issues of one place, latest first. It reaches back a week, so nothing is lost while this computer was off.
  *  `more`: conditions in the language of the service. */
-export function createdQuery({kind}: Pick<Connection,"kind">, place: string, more: string, now: number) {
-    const [where,also] = [place.trim(),more.trim()], since = new Date(now - 7 * day).toISOString();
+export function createdQuery({kind}: Pick<Connection,"kind">, place: string, more: string, now: number, dateOf: (at: number) => string) {
+    const [where,also] = [place.trim(),more.trim()], since = dateOf(now - 7 * day);
     if (!where) throw new IntegrationError("invalid","어느 곳의 새 이슈인지 정하세요. " + (names[kind] ?? "프로젝트 키를") + " 적으세요.");
     if (kind === "github") return ["repo:" + where,also,"created:>=" + since.slice(0,10),"sort:created-desc"].filter(Boolean).join(" ");
     if (kind === "gitlab") return new URLSearchParams([["scope","all"],["state","opened"],...new URLSearchParams(also),["project",where],["created_after",since],["order_by","created_at"],["sort","desc"]]).toString();

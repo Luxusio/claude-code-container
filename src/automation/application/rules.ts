@@ -1,5 +1,5 @@
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, needsProject, reviews, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
+import { activeVersion, check, needsProject, needsTrust, trustText, reviews, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
 import { holds } from "../domain/template.js";
 
 export interface RulePorts {
@@ -11,6 +11,8 @@ export interface RulePorts {
     now(): number;
     /** Runs of one rule that may wait for a place. More events are refused. */
     maxQueued: number;
+    /** Name of the project if the user has not said that automations may work in it. */
+    untrusted(project: string): string | undefined;
 }
 export interface Incoming { id: string; type: string; project?: string; data: Json }
 const maxChain = 5, maxRules = 500;
@@ -26,6 +28,11 @@ export function createRules(ports: RulePorts) {
     const same = (rule: Rule, revision: number) => {
         if (rule.revision !== revision) throw new AutomationError("changed","다른 곳에서 바뀌었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.",{revision:rule.revision});
     };
+    /** Asked when a rule is turned on. A rule for every project is asked about when it gets to one. */
+    function trusted(rule: Rule, d: Definition) {
+        const name = rule.project && needsTrust(d) ? ports.untrusted(rule.project) : undefined;
+        if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project:rule.project});
+    }
     const list = () => store.read().filter(r => !r.deleted);
     const unread = (rule: Rule, d: Definition) => reviews(d,ports.catalog).map(({of,text}) => ({...of,hash:hash(text)})).filter(r => !rule.reviewed.includes(r.hash));
     return {
@@ -80,6 +87,7 @@ export function createRules(ports: RulePorts) {
                 if (!d) throw new AutomationError("invalid","저장한 내용이 없습니다.");
                 const problems = check(d,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning);
                 if (problems.length) throw new AutomationError("invalid","먼저 표시된 문제를 고치세요.",{problems});
+                if (on) trusted(rule,d);
                 const open = unread(rule,d);
                 if (open.length) throw new AutomationError("review-needed","코드와 허용한 작업, 비밀 값과 함께 보내는 값을 확인해야 켤 수 있습니다.",{steps:open});
                 const current = activeVersion(rule);
@@ -108,6 +116,7 @@ export function createRules(ports: RulePorts) {
                 // The project may have changed since the version was applied.
                 const problems = enabled && !rule.enabled ? check(active!.definition,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning) : [];
                 if (problems.length) throw new AutomationError("invalid",problems[0].text,{problems});
+                if (enabled && !rule.enabled) trusted(rule,active!.definition);
                 if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = rule.on = now(); rule.revision++; }
                 return rule;
             });

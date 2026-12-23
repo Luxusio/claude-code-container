@@ -49,6 +49,7 @@ beforeEach(async () => {
     vi.spyOn(Date,"now").mockImplementation(() => clock() + ahead);
     const projects = nativeProjects();
     project = projects.open(folder).project.id;
+    projects.trust(project,true);
     const context = {projects,events:createEvents(Date.now,report),operations:nativeOperations(),services:{},report,origin:() => "http://127.0.0.1:1",owner:{},
         sessions:{list:async () => ({sessions:[]})}} as unknown as FeatureContext;
     features = [pluginFeature({launcher:pluginLauncher,limits:{grace:1500}}),createInboxFeature,createRepositoryFeature,createAutomationFeature,

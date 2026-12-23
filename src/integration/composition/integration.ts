@@ -10,6 +10,7 @@ import { translated } from "../adapters/errors.js";
 import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
+import { trustText } from "../../automation/domain/index.js";
 import { recordStore, roomStore, secretStore, settingsStore } from "../adapters/store.js";
 import { checkMapping, decide, fieldsOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
@@ -147,6 +148,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     function shared(r: IssueRecord | undefined) {
         const own = r?.origin === "manual" || r?.watch !== undefined;
         if (r?.reason === "service") return r.repair && own ? repairKey(r.connection,r.repair) : undefined;
+        if (r?.reason === "trust") return own && r.plan ? "integration:trust:" + r.plan.project : undefined;
         return r?.plan && (r.reason === "environment" || r.reason === "account" && own) ? "integration:" + r.reason + ":" + r.plan.project + ":" + (r.text ?? "").slice(0,300) : undefined;
     }
     /** `id` waits for `name`, or for nothing any more. The first one that waits raises the notice, the last one closes it. */
@@ -190,11 +192,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const common = shared(after);
             attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
                 : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",
-                    text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
+                    text:after!.text + (after!.reason === "trust" ? "" : " 준비되면 대기 중인 이슈를 시작합니다."),source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }
     const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && c.state === "ready") === true;
+    const untrusted = (id: string) => {
+        const found = projects.list(true).find(p => p.id === id);
+        return found && !found.trusted ? trustText(found.name) + " 프로젝트 화면에서 허용하면 이어서 진행합니다." : undefined;
+    };
     const starter = createStarter({
         trackers:{connection,get:(id,key) => { const c = connection(id); return open(c).get(issueKey(c.kind,key),wanted(id),ending.signal); }},
         records,config:() => settings.read(),prepare,
@@ -205,7 +211,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                     state:s.state === "exited" || s.state === "lost" ? "ended" as const : "completed" in s && s.completed ? "completed" as const : "running" as const}));
             } catch { return undefined; }
         },
-        connected,
+        connected,untrusted,
         async continued(plan,branch) {
             const known = (await repositories(plan.project)).repositories;
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
@@ -315,6 +321,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const look = (force = false) => void starter.pump(force).catch(report);
     const stopEvents = events.subscribe(e => {
         if (e.type === "session.ended" && !ending.signal.aborted) look();
+        if (e.type === "project.changed" && !ending.signal.aborted
+            && records.read().some(r => r.state === "waiting" && r.reason === "trust" && r.plan && untrusted(r.plan.project) === undefined)) look(true);
         // Its settings may have changed. The list of contributions says nothing about that.
         if (e.type === "plugin.changed") pluginsChanged();
     });

@@ -4,6 +4,7 @@ import { common, steps, titlesByCode, type Next } from "./errors";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
+    "trust-needed":"이 프로젝트에서 자동화를 허용해야 합니다. 프로젝트 화면에서 허용하세요.",
     "conversation-gone":"이 대화는 이전 버전의 CCC가 컨테이너 안에 보관해 이어갈 수 없습니다. 새 세션을 여세요.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",

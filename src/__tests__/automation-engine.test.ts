@@ -33,6 +33,7 @@ beforeEach(() => {
     mkdirSync(join(home,"app"));
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    projects.trust(project,true);
     clock = Date.parse("2026-12-21T00:00:00Z");
     notices = new Map(); writes = []; emit = undefined;
     // Stand-in for a plugin that writes to an outside service and can look its writes up.

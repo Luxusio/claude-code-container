@@ -13,7 +13,9 @@ export interface Checkout extends KnownFolder {
 export interface LeavingFolder { path: string; connections: {project: string; id: string}[]; earlier: string[] }
 /** `loose`: a session was started without a project, so CCC made a folder for it. It is a project like any other, only that the
  *  page lists its sessions by themselves. */
-export interface Project { id: string; name: string; createdAt: number; archived: boolean; loose?: true; checkouts: Checkout[] }
+export interface Project { id: string; name: string; createdAt: number; archived: boolean; loose?: true;
+    /** The user lets automations open sessions and run commands here. Nothing but the user's own request sets it. */
+    trusted?: true; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder extends KnownFolder { name: string }
 export type CheckoutState = "ready" | "missing" | "replaced";

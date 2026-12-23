@@ -27,6 +27,7 @@ beforeEach(() => {
     for (const name of ["app","other"]) mkdirSync(join(home,name));
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    projects.trust(project,true);
     other = projects.connect(project,join(home,"other")).checkouts[1].id;
     clock = Date.parse("2026-12-21T00:00:00Z");
     jobs = []; notices = new Map(); refusal = undefined; cancelled = [];
@@ -315,4 +316,31 @@ it("asks the user what the agent could not find out, one by one, and never takes
     await s.engine.idle();
     expect(s.run(run)).toMatchObject({ended:{outcome:"done"},activities:{job:{output:{fields:{severe:true,fixable:false}}},no:{state:"skipped"},yes:{output:{is:"맞음"}}}});
     expect(jobs).toHaveLength(1);
+});
+
+it("opens nothing in a project that the user has not let automations work in, and asks for that when a rule is turned on", async () => {
+    const s = await serve(), draft = manual([job(),job({},"later")]), trust = (on: boolean) => { context.projects.trust(project,on); context.events.publish({type:"project.changed"}); };
+    trust(false);
+    expect(() => enable(s,draft)).toThrow(expect.objectContaining({code:"trust-needed",details:{project}}));
+    const [rule] = s.rules.list();
+    expect(rule.enabled).toBe(false);
+    // Nothing of it works in the project.
+    enable(s,manual([step("note","transform",{a:1})]));
+    trust(true);
+    s.rules.activate(rule.id,rule.revision);
+    s.publishRules();
+    const {run} = s.start(rule.id,randomUUID(),{issue:{key:"A-1"}});
+    await s.engine.idle();
+    trust(false);
+    end(jobs[0],{state:"completed",answer:"다 됨"});
+    await s.engine.idle();
+    expect([state(s,run),jobs.length]).toMatchObject([{status:"limit",wait:{cause:"trust",question:expect.stringContaining("신뢰")}},1]);
+    expect([...notices.values()]).toMatchObject([{kind:"limit"}]);
+    trust(true);
+    await s.engine.idle();
+    expect([jobs.length,notices.size]).toEqual([2,0]);
+    // Taken back while it is off, so turning it on asks again.
+    s.rules.enable(rule.id,false);
+    trust(false);
+    expect(() => s.rules.enable(rule.id,true)).toThrow(expect.objectContaining({code:"trust-needed"}));
 });

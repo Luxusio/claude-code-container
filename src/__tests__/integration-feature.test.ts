@@ -26,6 +26,7 @@ beforeEach(() => {
     mkdirSync(join(home,"app"));
     const opened = nativeProjects().open(join(home,"app"));
     project = opened.project.id;
+    nativeProjects().trust(project,true);
     checkout = opened.checkout.id;
 });
 afterEach(async () => {
@@ -160,6 +161,7 @@ it("gives manual start, watch, automation step and preview the same result", asy
         nativeProjects();
         const opened = nativeProjects().open(join(home,"app"));
         project = opened.project.id; checkout = opened.checkout.id;
+        nativeProjects().trust(project,true);
         const w = world(), connection = await connected(w,s.url);
         if (how === "manual") await w.call("IssueStart",{connection,key:"AB-1"});
         if (how === "watch") await w.call("WatchSave",{connection,query:"x",everySeconds:30,enabled:true,autoStart:true});

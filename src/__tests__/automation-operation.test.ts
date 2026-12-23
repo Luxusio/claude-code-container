@@ -40,6 +40,7 @@ beforeEach(() => {
     for (const name of ["app","other"]) mkdirSync(join(home,name));
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    projects.trust(project,true);
     other = projects.connect(project,join(home,"other")).checkouts[1].id;
     clock = Date.parse("2026-12-21T00:00:00Z");
     sessions = []; notices = new Map(); raised = []; watched = 0;

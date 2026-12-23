@@ -179,6 +179,7 @@ const writers: Record<string,string[]> = {
     "agent/adapters/claude-link.ts":["claude-link/"],
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
     "agent/adapters/reports.ts":["reports/<session>.json"],
+    "automation/adapters/past-events.ts":["automation-events/<rule>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],

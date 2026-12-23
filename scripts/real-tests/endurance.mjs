@@ -77,6 +77,7 @@ await sandbox(async t => {
     publish("1.0.0");
     const server = await t.serve(one,{NODE_OPTIONS:"--import=" + probe}), {api} = server;
     const project = (await api("projectList")).projects[0].id, plugin = "probe", client = randomUUID();
+    await api("projectTrust",{project,trusted:true});
     const start = (more = {}) => api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24,...more});
     const listed = async () => (await api("sessionList",{project})).sessions;
     const ended = id => t.until(async () => (await listed()).find(s => s.id === id)?.state !== "running","the session ends");

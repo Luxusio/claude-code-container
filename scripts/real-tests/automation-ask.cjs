@@ -29,6 +29,7 @@ sandbox(async t => {
     const page = await t.page(await browser.newContext({viewport:{width:1280,height:800}}),server.url);
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"ask-" + name + ".png")}) : undefined;
     const project = (await server.api("projectList")).projects[0].id;
+    await server.api("projectTrust",{project,trusted:true});
     const {id,revision} = await server.api("automationCreate",{requestId:crypto.randomUUID(),name:"이슈 개발",project,draft:{trigger:{type:"manual",settings:{}},limit:3,steps:[
         {id:"work",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"로그인 세션 저장을 구현해 줘. 구조를 정하는 결정은 나에게 물어봐."}},
         {id:"note",type:"transform",input:{said:"{{steps.work.answer}}"}}]}});

@@ -75,6 +75,10 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
             store.update(registry => { const p = projectOf(registry,project); p.archived = archived; return describe(p); }),
         rename: (project: string, name: string) =>
             store.update(registry => { const p = projectOf(registry,project); p.name = name; return describe(p); }),
+        /** Only for a request of the user. No step, plugin or agent gets this. */
+        trust: (project: string, trusted: boolean) =>
+            store.update(registry => { const p = projectOf(registry,project); if (trusted) p.trusted = true; else delete p.trusted; return describe(p); }),
+        trusts: (project: string) => projectOf(store.read(),project).trusted === true,
         /** The only way from IDs to a working folder. Checked again on every use. `startFolder` recognises the folder after a move. */
         resolve(projectId: string, checkoutId?: string, relative = ".") {
             const project = projectOf(store.read(),projectId);

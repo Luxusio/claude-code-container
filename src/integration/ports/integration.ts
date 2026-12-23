@@ -20,6 +20,8 @@ export interface StartPorts {
     sessions(project: string): Promise<{id: string; requestId?: string; state: MainSession}[] | undefined>;
     /** Whether this folder still belongs to the project and can be used. */
     connected(project: string, checkout: string): boolean;
+    /** What to tell the user while automations may not work in this project. */
+    untrusted(project: string): string | undefined;
     /** Earlier work on this branch: connected folders that have it checked out, and repositories where only the branch exists. */
     continued(plan: StartPlan, branch: string): Promise<{checkouts: PreparedCheckout[]; existing: string[]}>;
     /** Both calls are safe to repeat with the same ID. `existing`: repositories that continue their branch without a base. */
