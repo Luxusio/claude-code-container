@@ -14,6 +14,8 @@ import { ruleList } from "./list";
 import type { Catalog, Problem, RuleDetail, RuleSummary } from "./model";
 import { previewView } from "./preview";
 import { isSimple, setTask } from "./simple";
+import { madeByAgent } from "./made";
+import { setupView } from "./setup";
 import { startView } from "./start";
 import { readWish, type Wish } from "./wish";
 import { webhookPart } from "./webhook";
@@ -29,7 +31,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let opening: {id: string} | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {show(): void} | undefined;
     /** The first question, before there is a rule. */
-    let asking: ReturnType<typeof startView> | undefined;
+    let asking: {draw(): void; dirty(): boolean; dispose?(): void} | undefined;
     /** What a new rule can build on. Nothing for what could not be read: then the rule says itself what it lacks. */
     let ground: {tool: string; connections?: number; solutions?: number} = {tool:"claude"};
     let project = scope.project;
@@ -42,7 +44,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const head = workHead({panel:body,now,back:() => work && view === "simple" ? toList() : show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
         remove:(w,rule) => { void actions.remove(w,rule); }});
-    const main = h("div",{class:"auto-main"},head.root,body);
+    const origin = h("div"), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
@@ -50,11 +52,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    const drawHead = (answer?: boolean) => { head.draw(answer); editor?.follow?.(); };
+    const drawHead = (answer?: boolean) => { head.draw(answer); drawOrigin(); editor?.follow?.(); };
     const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
-        renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,list,refresh,failed});
+        renewed,moved:w => { if (onScreen(w)) hook?.show(); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
     const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:draw,open:id => choose("runs",id),failed});
 
+    function drawOrigin() {
+        const w = work, rule = w?.rule;
+        origin.replaceChildren(w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule),remove:() => actions.remove(w,rule),
+            undo:() => leave(() => { void actions.undo(w,rule); })}) || "");
+    }
     function now() {
         return {work,view,run,importing,simple:!!work && isSimple(work.draft),projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
     }
@@ -108,22 +115,34 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         }));
     }
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const create = () => leave(openStart);
+    const create = () => leave(() => openStart());
     /** The first screen takes the whole width: nothing beside it helps to answer the question. */
-    function openStart() {
+    function openStart(text = "") {
+        const view = startView({zone,text,...(rules.length ? {back:toList} : {}),
+            has:need => need === "slack" ? catalog?.triggers.some(t => t.id === "slack/message") ? "ready" : "connect"
+                : !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
+            connect:need => app.open(need === "slack" ? "plugins" : "integrations"),
+            said:text => { openSetup(text.trim()); },example:wish => { void make(wish); },
+            empty:() => openWork({name:"새 자동화",project,draft:blank()})});
+        alone(view);
+        view.focus();
+    }
+    /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
+    function openSetup(text: string) {
+        const wish = readWish(text,projects,zone);
+        alone(setupView({text,project:wish.project ?? project ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
+            {app,projects,made(rule) { close(); void open(rule); },again:openStart,alone:text => { void make(wish,text); }}));
+    }
+    /** Something before there is a rule, over the whole width. */
+    function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
         close();
         turn++;
         main.inert = body.inert = false;
-        asking = startView({zone,...(rules.length ? {back:toList} : {}),
-            has:() => !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
-            connect:() => app.open("integrations"),
-            said:text => { void make(readWish(text,projects,zone),text.trim()); },example:({wish}) => { void make(wish); },
-            empty:() => openWork({name:"새 자동화",project,draft:blank()})});
+        asking = view;
         layOut();
         head.root.replaceChildren();
-        body.replaceChildren(asking.root);
+        body.replaceChildren(view.root);
         show("main");
-        asking.focus();
     }
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named}: Wish, said?: string) {
@@ -138,7 +157,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         await actions.save(work!);
     }
     /** Where the list would only distract, it is away. */
-    function layOut() { split.toggleAttribute("data-alone",!!asking || !!work && view === "simple"); }
+    function layOut() { drawOrigin(); split.toggleAttribute("data-alone",!!asking || !!work && view === "simple"); }
     /** From a screen that stands alone, so what was on it ends. */
     const toList = () => { void leave(() => { close(); show("list"); void draw(); }); };
     async function leave(next: () => void) {
@@ -152,6 +171,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor = undefined;
         ended(work);
         work = undefined;
+        asking?.dispose?.();
         asking = undefined;
         opening = undefined;
         importing = false;
@@ -169,6 +189,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const w = work = begin(value,before);
         opening = undefined;
         importing = false;
+        asking?.dispose?.();
         asking = undefined;
         view = isSimple(w.draft) ? "simple" : "edit";
         run = undefined;
@@ -384,6 +405,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         dirty,
         dispose() {
             disposed = true;
+            asking?.dispose?.();
             ended(work);
             question.dispose();
             clearTimeout(timer);

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readyMade } from "../automation/domain/ready.js";
 import { shipped } from "../plugin/composition/kit.js";
 import { serverWith, until } from "./helpers/plugins.js";
 import { slackPlugin as folder, slackService } from "./helpers/slack.js";
@@ -55,6 +56,23 @@ it("finds out whether a message arrived whose answer was lost, and never sends i
     service.answer(method => method === "conversations.history" ? {body:{ok:true,messages:[],response_metadata:{next_cursor:"more"}}} : undefined);
     expect(await step("send").reconcile!(input,context({requestId:"request-2"}))).toBeUndefined();
     expect(service.asked.filter(a => a.method === "chat.postMessage")).toHaveLength(1);
+});
+
+it("fits the ready automations that an agent fills in", () => {
+    const slack = readyMade.filter(r => r.needs.some(n => n.startsWith("slack/")));
+    expect(slack).not.toEqual([]);
+    for (const {definition:{trigger,steps}} of slack) {
+        const known = s.service.get("triggers",trigger.type)!;
+        expect(known.settings!.map(x => x.key)).toEqual(expect.arrayContaining(Object.keys(trigger.settings)));
+        // Every value of the event that a step names.
+        const names = [...JSON.stringify(steps).matchAll(/\{\{(\w+)\}\}/g)].map(m => m[1]);
+        expect(Object.keys((known.output as {properties: object}).properties)).toEqual(expect.arrayContaining(names));
+        for (const {type,input} of steps.filter(x => x.type.startsWith("slack/"))) {
+            const {properties,required} = s.service.get("steps",type)!.input as {properties: object; required: string[]};
+            expect(Object.keys(properties)).toEqual(expect.arrayContaining(Object.keys(input)));
+            expect(Object.keys(input)).toEqual(expect.arrayContaining(required));
+        }
+    }
 });
 
 it("waits when Slack limits it, and says what the user has to do", async () => {

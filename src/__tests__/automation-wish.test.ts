@@ -45,8 +45,10 @@ const made = (trigger: Definition["trigger"], mapped = false): Definition => {
     return d;
 };
 const issues = () => ({type:"issue.assigned",settings:{connection:"Jira"}});
-it("every example is a rule with one job",() => {
+it("every example is a rule with one job, or a sentence for an agent",() => {
+    expect(examples(zone).filter(e => e.said)).toHaveLength(2);
     for (const {wish} of examples(zone)) {
+        if (!wish) continue;
         const d = {...blank(),trigger:wish.trigger!};
         setTask(d,{tool:"codex",text:wish.task,environment:"docker"});
         expect(isSimple(d)).toBe(true);

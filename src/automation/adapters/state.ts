@@ -35,7 +35,9 @@ export const definition: z.ZodType<Definition> = z.strictObject({
 export const name = z.string().trim().min(1).max(200);
 const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
-    versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),deleted:z.boolean().optional(),
+    versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),
+    by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name}).optional()}).optional(),
+    stopped:z.string().max(1000).optional(),deleted:z.boolean().optional(),
 });
 export function ruleStore() {
     const store = jsonStore<Rule[]>({file:"automation/rules.json",version:1,schema:z.array(rule),initial:() => []});

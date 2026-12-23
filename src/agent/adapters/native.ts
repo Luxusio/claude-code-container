@@ -43,16 +43,18 @@ try:
  u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/conversation",data=json.dumps({"id":json.load(sys.stdin)["session_id"]}).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2)
 except Exception: pass'`;
 
-/** Says what the agent does: the name of the event and the type of a notification. Of a prompt it sends the first line, once,
- *  and only if CCC answers that the session has no name yet. It prints nothing, so it decides nothing. */
-const activityHook = `/usr/bin/python3 -I -c 'import os,sys,json,urllib.request as u
+/** Says what the agent does: the name of the event and the type of a notification. Of a prompt it sends a hash, which tells CCC its own prompts
+ *  from those of the user, and the first line, once and only if CCC answers that the session has no name yet. It prints nothing, so it decides nothing. */
+const activityHook = `/usr/bin/python3 -I -c 'import os,sys,json,hashlib,urllib.request as u
 def tell(path,data):
  headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}
  request=u.Request(os.environ["CCC_AGENT_URL"]+path,data=json.dumps(data).encode(),headers=headers)
  return json.load(u.build_opener(u.ProxyHandler({})).open(request,timeout=2))
 try:
  e=json.load(sys.stdin)
- if tell("/activity",{"event":e["hook_event_name"],"type":str(e.get("notification_type") or "")[:200]}).get("name"):
+ seen={"event":e["hook_event_name"],"type":str(e.get("notification_type") or "")[:200]}
+ if seen["event"]=="UserPromptSubmit" and isinstance(e.get("prompt"),str): seen["prompt"]=hashlib.sha256(e["prompt"].encode()).hexdigest()
+ if tell("/activity",seen).get("name"):
   lines=[l.strip() for l in e["prompt"].splitlines() if l.strip()]
   if lines: tell("/name",{"line":lines[0][:200]})
 except Exception: pass'`;
@@ -168,8 +170,8 @@ const codexHooks: Record<string, HookGroup[]> = {
 const stopping: HookGroup = {hook: {command: stoppingHook, timeout: stoppingLimit}};
 /** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
 const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
-/** They only write into the user's own list of tasks. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
-const unasked = ["task_list","task_add","task_update"];
+/** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
+const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save"];
 const claudeSettings = (reports: boolean) => ({statusLine: {type: "command", command: statusLine},
     permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool)},
     hooks: Object.fromEntries(Object.entries(withTask(claudeHooks,reports)).map(([event,groups]) =>

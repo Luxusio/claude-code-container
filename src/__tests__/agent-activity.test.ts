@@ -1,6 +1,6 @@
 // The real hook commands of both CLIs against a real coordinator. The CLIs themselves are not used.
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -120,6 +120,9 @@ it("sends event names only, in the background, and gives up without a word", asy
     const input = {hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input:{command:"rm -rf SECRET"},prompt:"SECRET",cwd:"/SECRET",message:"SECRET"};
     expect(await run(command,input,{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(seen).toEqual([["/activity",{event:"PermissionRequest",type:""}]]);
+    // Of a prompt it adds only what tells it from others.
+    await run(hooks.UserPromptSubmit.at(-1)!.hooks[0].command,{...input,hook_event_name:"UserPromptSubmit"},{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key});
+    expect(seen.slice(1)).toEqual([["/activity",{event:"UserPromptSubmit",type:"",prompt:createHash("sha256").update("SECRET").digest("hex")}]]);
     // Ends by itself, after the limit in the command, although nobody answers.
     expect(await run(command,input,{CCC_AGENT_URL:at(deaf),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     for (const broken of ["","not json","[]",{},{hook_event_name:"Other"}])

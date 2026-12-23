@@ -2,7 +2,7 @@ import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepo
 import { httpClient, plain, readable, timeOf, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
-interface RawIssue { number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; comments?: unknown; assignees?: {login?: unknown}[]; user?: {login?: unknown} | null; pull_request?: unknown }
+interface RawIssue { body?: unknown; number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; comments?: unknown; assignees?: {login?: unknown}[]; user?: {login?: unknown} | null; pull_request?: unknown }
 interface RawPull { number?: unknown; state?: unknown; merged_at?: unknown; head?: {ref?: unknown}; base?: {ref?: unknown} }
 interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
@@ -54,6 +54,7 @@ export function github(connection: Connection, token: () => string, options?: Ht
                         throw new IntegrationError("refused","GitHub에서 이 이슈의 담당자가 될 수 없는 사람입니다: " + plain(login,100));
                     return login;
                 },
+                async text(key) { const text = (await read(key)).body; return typeof text === "string" ? text : ""; },
                 async comment(key, body) { await call({path:path + "/comments",segments:segments(key),body:{body},write:true,signal}); },
                 async commented(key, body, since) {
                     const {id} = await me(signal);

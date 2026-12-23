@@ -31,7 +31,7 @@ Optional. Without a connection nothing is polled and projects, sessions and Git 
 | --- | --- |
 | `jira` | issue tracker (Cloud, Server, Data Center) |
 | `github`, `gitlab` | issue tracker, repository provider |
-| `issue-work` | triggers `issue.assigned`, `issue.created`; steps `issue.start`, `issue.status`, `issue.assign`, `issue.comment`, `issue.merge-requests`, `merge-request.create`, `merge-request.room` |
+| `issue-work` | triggers `issue.assigned`, `issue.created`; steps `issue.start`, `issue.read`, `issue.status`, `issue.assign`, `issue.comment`, `issue.merge-requests`, `merge-request.create`, `merge-request.room` |
 
 Issue trackers and repository providers of installed plugins are further kinds of connections, named `<plugin>/<id>`. A tracker and a provider with the same ID are one connection.
 
@@ -48,6 +48,10 @@ Issue trackers and repository providers of installed plugins are further kinds o
 While the issue service is away, `issue.start` answers with the state of the queued issue. For an issue that is not queued yet, and for `issue.merge-requests`, the run waits and looks again after a minute, or when the service allows it. A refused or missing token or a plugin that is turned off is also shown in the inbox, also when the queue finds out. The same goes for a server error. The event `integration.issue` wakes a waiting run at once when its issue has started, failed, was given up, was moved to another key or waits for something else, for example after a part of the mapping was corrected or when the queue tried to start it and could not.
 
 **Changing an issue.** `issue.status` knows `open`, `progress` and `done` in every service, and the names of a service itself. In Jira it takes the transition that leads there and says which ones there are if none does. In GitHub and GitLab, which only know open and closed, another name becomes a label. `issue.assign` without a person means the account of the connection. Both look first, so repeating them is harmless. A comment is never sent again by itself: after a lost answer CCC looks for it, and if it is not there the user decides.
+
+**The text of an issue.** An event of an issue has its title but not its description. `issue.read` returns it, at most 20,000 characters, marked as `untrusted`. The mapping still leaves both out of start commands.
+
+**A merge request for a folder.** `merge-request.create` takes `checkout` in place of `repository` and `source`: the connection, the repository and the branch are those of the folder. `git.push` has to send the branch before.
 
 **Reviewers.** Both steps that create merge requests take `reviewers`, for GitHub and GitLab. If nobody can be asked, the request stays and the output has a `note`.
 

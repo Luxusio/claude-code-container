@@ -302,7 +302,22 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         preview:summary,
         execute:async (value,context) => ({output:await summary(value,context)}),
     };
-    return [start,delegate,wait,prepare,git] as AutomationStep[];
+    const publish: OwnStep = {
+        id:"git.push",title:"브랜치 올리기",effect:"write",
+        input:{type:"object",description:"작업한 브랜치의 커밋을 원격 저장소에 올립니다. 기본 브랜치에는 올리지 않고, 다른 사람의 커밋을 덮어쓰지 않습니다.",additionalProperties:false,properties:{checkout:folder}},
+        output:{type:"object",required:["checkout","branch","base","head","dirty"],properties:{checkout:uuid,branch:{type:"string",title:"올린 브랜치"},base:{type:"string",title:"기본 브랜치"},head:{type:"string",title:"커밋"},
+            dirty:{type:"boolean",title:"커밋하지 않은 변경이 남아 있음"}}},
+        preview:summary,
+        async execute(value,context) {
+            const project = projectOf(context), trust = untrusted(project);
+            if (trust) return trust;
+            if (!services.git?.publish) throw new ServerError("unavailable","Git 기능을 사용할 수 없습니다.");
+            return {output:await services.git.publish(project,projects.resolve(project,(value as {checkout?: string}).checkout).checkout.id)};
+        },
+        /** The step looks at the remote first, so a repetition sends only what is missing there. */
+        reconcile:async () => services.git?.publish ? "not-done" : undefined,
+    };
+    return [start,delegate,wait,prepare,git,publish] as AutomationStep[];
 }
 
 /** Same interface as the plugin service, for a server without one. */

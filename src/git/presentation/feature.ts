@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
@@ -13,6 +13,7 @@ import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
 import type { Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
+import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read } from "../adapters/run.js";
@@ -221,6 +222,20 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
+    /** Only adds commits to a branch of its own. Whatever would need an answer of the user is refused. A repetition finds its commits there and sends nothing. */
+    context.services.git.publish = async (project,checkout) => {
+        const place = {project,checkout}, {id,repo} = await locate(place), now = await look(repo);
+        if (!now.branch || !now.head) throw new ServerError("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.");
+        const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true};
+        if (now.branch === base) throw new ServerError("not-permitted","기본 브랜치 " + base + "에는 바로 올리지 않습니다. 따로 만든 브랜치에서 작업하세요.");
+        const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length > 0};
+        if (blocked?.code === "up-to-date") return sent;
+        if (blocked) throw new ServerError(blocked.code,blocked.message);
+        if (confirm) throw new ServerError("diverged","원격의 " + now.branch + " 브랜치에 이 폴더에 없는 커밋이 있습니다. 확인하고 직접 올리세요.");
+        if (!facts.targetSha && !facts.commitCount) throw new ServerError("nothing","올릴 커밋이 없습니다." + (sent.dirty ? " 커밋하지 않은 변경만 있습니다." : ""));
+        await gitRun({...place,requestId:randomUUID(),request,seen:ids});
+        return sent;
+    };
     const at = async (place: Place) => (await locate(place)).repo;
     const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => reading(schema,input => asked(input,run));
     return {

@@ -11,7 +11,7 @@ import { readCoordinator, serverDirectory } from "../server/adapters/state.js";
 import { createEvents } from "../server/application/events.js";
 import { delegation } from "../server/composition/delegation.js";
 import { createSessions, type HostedProject } from "../server/composition/sessions.js";
-import type { AccountService, Work } from "../server/presentation/services.js";
+import type { AccountService, AutomationService, Work } from "../server/presentation/services.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
@@ -19,6 +19,9 @@ import { gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-own
 // A real terminal owner, real processes, the real coordinator, its tools and the real hook commands. Only the CLI is a stand-in: it runs its Stop hooks
 // like the documentation says and follows a script. How the real CLIs behave was not checked.
 let home: string, project: string, conversations: Map<string,string>;
+/** Which sessions got the tools for automations, and who began their turn. */
+const offered = new Map<string,() => boolean>();
+const automations = {tools:(_server: unknown, {session,asked}: {session: string; asked(): boolean}) => void offered.set(session,asked)} as unknown as AutomationService;
 const servers: {stop(): void}[] = [];
 const local = it.skipIf(process.platform === "win32");
 /** Words of the task: `early` stops once before it reports, `silent` never reports, `mute` runs no hook, `wrong` tries a wrong value first, `stay` waits for the file `go`. */
@@ -55,6 +58,7 @@ const lines = (): Line[] => existsSync(join(home,"runs")) ? readFileSync(join(ho
 beforeEach(() => {
     home = temporaryHome();
     conversations = new Map();
+    offered.clear();
     vi.stubEnv("HOME",home);
     vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
@@ -76,7 +80,7 @@ async function server() {
     const accounts = () => ({conversation:(session: string, id: string) => void conversations.set(session,id),conversationsOf:() => conversations}) as unknown as AccountService;
     const sessions = createSessions({projects,owner,entry,accounts,hosted:() => host,host:async () => host!});
     const jobs = delegatedJobs(owner,project,client);
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,started() { /* not needed */ },report:e => { throw e; }});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,automations:() => automations,started() { /* not needed */ },report:e => { throw e; }});
     let port = 0;
     const saved = readCoordinator(project), coordinator = work.coordinate(project,jobs,saved,() => port);
     coordinator.server.listen(saved?.port ?? 0,"127.0.0.1");
@@ -239,7 +243,7 @@ it("waits longer for an agent that has work in the background", () => {
 it("adds the report to the commands of a task only, without a question to the user for it", () => {
     const url = "http://127.0.0.1:1", prompt = {text:"x",mode:"terminal" as const};
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
-    const list = ["task_list","task_add","task_update"].map(t => "mcp__ccc_agent__" + t);
+    const list = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save"].map(t => "mcp__ccc_agent__" + t);
     expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
     expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user","mcp__ccc_agent__task_input"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");
@@ -285,4 +289,18 @@ local("goes on in the conversation of earlier work, once its session has ended",
     expect(lines().filter(l => l.args)[1].args!.slice(-3)).toEqual(["--resume",conversations.get(session),assigned("고쳐 줘")]);
     await expect(s.service.start(work("x",{continues:randomUUID()}))).rejects.toMatchObject({code:"conversation-unknown"});
     expect(nativeArguments("codex","http://x",undefined,{text:"말",mode:"terminal"},[],{conversation:["resume","id"]}).slice(-3)).toEqual(["resume","id","말"]);
+});
+
+local("offers automations only where the user speaks, and knows whose words began the turn", async () => {
+    const s = await server(), own = await s.service.start(work("stay",{said:true})), given = await s.service.start(work("silent"));
+    await vi.waitFor(() => expect(lines().filter(l => l.tool)).toHaveLength(2));
+    // The user wrote the first one on the page. The other one is the work of an automation.
+    expect([...offered.keys()]).toEqual([own.session]);
+    expect([own,given].map(x => s.registry.askedByUser(x.session))).toEqual([true,false]);
+    expect(await row(s,own.session)).toMatchObject({origin:"user"});
+    // Now they write in that session as well.
+    await vi.waitFor(async () => expect(await s.service.outcome(project,given.session)).toEqual({state:"running",waiting:true}));
+    writeFileSync(join(home,"go"),"");
+    await vi.waitFor(() => expect(s.registry.askedByUser(given.session)).toBe(true));
+    await s.service.wait(project,own.session);
 });

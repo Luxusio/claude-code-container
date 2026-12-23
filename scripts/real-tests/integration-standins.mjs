@@ -8,8 +8,8 @@ import { createServer } from "node:http";
  * @typedef {{method: string, path: string, query: URLSearchParams, body: any}} Seen
  * @typedef {{match: string, status?: number, headers?: Record<string, string>, body?: unknown, delay?: number, until?: Promise<unknown>, lose?: boolean}} Fault
  * @typedef {{url: string, server: import("node:http").Server, close(): void, requests: Seen[], faults: Fault[], endless?: boolean}} Service
- * @typedef {{key: string, title?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[], created?: string, status?: string, stuck?: string[], comments?: {body: any}[]}} JiraIssue
- * @typedef {{number: number, title: string, repository: string, [field: string]: unknown}} GithubIssue
+ * @typedef {{key: string, title?: string, text?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[], created?: string, status?: string, stuck?: string[], comments?: {body: any}[]}} JiraIssue
+ * @typedef {{number: number, title: string, body?: string, repository: string, [field: string]: unknown}} GithubIssue
  * @typedef {{title: string, iid?: number, id?: number, moved_to_id?: number | null, [field: string]: unknown}} GitlabIssue
  * @typedef {{number: number, title: string, repository: string, author: string, files?: number}} Review
  * @typedef {{state: string, source: string, target: string, title?: string, merged?: boolean, number?: number, iid?: number, reviewers?: (string | number)[]}} Merge
@@ -45,7 +45,7 @@ async function serve(handle, accepts) {
  * @returns {Promise<Service & {issues: JiraIssue[], people: object[], page?: number}>} */
 export async function jira(token, issues, cloud = false) {
     const statuses = {Open:"new","개발 중":"indeterminate","끝남":"done"}, status = name => ({name,statusCategory:{key:statuses[name]}});
-    const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,status:status(i.status ?? "Open"),created:i.created,reporter:cloud ? {accountId:"boss-1"} : {name:"boss"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
+    const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,...(i.text ? {description:cloud ? {type:"doc",content:i.text.split("\n").map(text => ({type:"paragraph",content:[{type:"text",text}]}))} : i.text} : {}),status:status(i.status ?? "Open"),created:i.created,reporter:cloud ? {accountId:"boss-1"} : {name:"boss"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
         customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : i.assignee ? cloud ? {accountId:i.assignee} : {name:i.assignee} : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
     const expected = cloud ? "Basic " + Buffer.from("me@example.com:" + token).toString("base64") : "Bearer " + token;
     const api = cloud ? "/rest/api/3" : "/rest/api/2";

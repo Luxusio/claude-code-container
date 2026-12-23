@@ -24,6 +24,18 @@ async function remoteCommit(repo: Repository, address: string, target: string) {
     return out.toString("utf8").split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
+/** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is. */
+export async function destination(repo: Repository, branch: string): Promise<{remote: string; base: string}> {
+    const all = await names(repo), own = await maybe(repo,["config","--get","branch." + branch + ".remote"]);
+    const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : all.includes("origin") ? "origin" : undefined;
+    if (!remote) throw new ServerError("no-remote",all.length ? "원격이 여러 개라 올릴 곳을 정할 수 없습니다." : "이 저장소에는 원격이 없습니다.");
+    const {out,code} = await read(repo,["ls-remote","--symref","--",await pushAddress(repo,remote),"HEAD"],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+    if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
+    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(out.toString("utf8"))?.[1];
+    if (!base) throw new ServerError("no-branch","원격의 기본 브랜치를 알 수 없습니다.");
+    return {remote,base};
+}
+
 const silence = 120000;
 export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);

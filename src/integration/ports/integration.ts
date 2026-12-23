@@ -52,6 +52,8 @@ export interface IssueChanges {
     /** Without a person it is the account of the connection. */
     assign(key: string, person?: string): Promise<string>;
     comment(key: string, body: string): Promise<void>;
+    /** What the issue says below its title. Text of whoever wrote it. */
+    text(key: string): Promise<string>;
     /** Whether the account of the connection wrote exactly this after `since`. */
     commented(key: string, body: string, since: number): Promise<boolean>;
 }

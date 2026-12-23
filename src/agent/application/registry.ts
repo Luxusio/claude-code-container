@@ -22,7 +22,7 @@ export interface ChildRequest {
 }
 const keptNotices = 300;
 /** `caller` is the session that asks. Nothing in the request itself says who it is from. */
-const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? "agent" as const : work ? "automation" as const : "user" as const;
+const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? "agent" as const : work && !work.said ? "automation" as const : "user" as const;
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
@@ -103,7 +103,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     const permission = (s: Session) => s.create ?? initialPermission(s.environment);
 
-    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string, beginning: Beginning = {}) {
+    function create(provider: string, phase: "open" | "running", parent?: string, environment?: string, {given,...beginning}: Beginning = {}) {
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
         if (sessions.length >= 256) {
             // Forget the oldest finished session that nothing active still belongs to.
@@ -123,7 +123,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const own = initialPermission(environment), above = find(parent);
         // A shell is not registered here, but it is a generation of its own.
         const session: Session = {id: host.id(), provider, parent, phase, retrieved: 0, peers: [],
-            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {}),...beginning};
+            create: parent ? within(own, above ? permission(above) : own) : own, ...(environment ? {environment} : {}),...(given ? {turn:"given"} : {}),...beginning};
         sessions.push(session);
         return session;
     }
@@ -269,7 +269,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
         host.checkProject?.();
         room(caller,parent,request,place);
-        const {message,kept} = !work ? {message:task} : work.skill ? called(provider,work.skill,task) : {message:assignment(task)};
+        const {message,kept} = !work ? {message:task} : work.skill ? called(provider,work.skill,task) : {message:assignment(task,work.said)};
         if (kept !== undefined && !host.reports) throw new AgentError("unsupported","This CCC server cannot hand over the input of a task.");
         const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(work ? {work,task:message} : {}),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
         const meaning = meant(request);
@@ -299,10 +299,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     return {
         /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. */
-        heard(caller: string, event: ActivityEvent, notification?: string) {
+        heard(caller: string, event: ActivityEvent, notification?: string, byUser = false) {
             const s = lookup(caller,caller), before = s.activity?.state;
             if (s.job || !working(s)) return;
-            if (event === "UserPromptSubmit") s.prompted = host.now();
+            if (event === "UserPromptSubmit") {
+                s.prompted = host.now();
+                s.turn = byUser && s.turn !== "given" ? "user" : "other";
+            }
             if (s.assigned) {
                 // Without a report only `stopping` knows what a stop means.
                 if (event === "Stop" && unreported(s)) return;
@@ -628,6 +631,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (request.work.fields?.length) throw new AgentError("unsupported","This CLI cannot report values. Use Claude or Codex.");
             return job(undefined,undefined,request,request.environment);
         },
+        /** Not for the work of an automation. */
+        mayAutomate(id: string) { const s = lookup(id,id); return !s.assigned || s.origin === "user"; },
+        /** The present turn began with words of the user. */
+        askedByUser: (id: string) => find(id)?.turn === "user",
         /** The session that a request with this ID started. */
         requested: (request: string) => sessions.find(s => s.request?.id === request)?.id,
         /** Only a confirmed final answer is an `answer`. It is missing if its text is no longer kept. */

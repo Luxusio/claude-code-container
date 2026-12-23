@@ -1,4 +1,4 @@
-// A new automation from one sentence, in the real page of a built server with a temporary HOME: the first question, the three lines,
+// A new automation from the words of one sentence alone, without an agent, in the real page of a built server with a temporary HOME: the first question, the three lines,
 // trying it while it is off, and turning it on. The agent is a stand-in that answers at once.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
 const assert = require("node:assert/strict");
@@ -23,11 +23,17 @@ sandbox(async t => {
     await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
     await page.evaluate(() => { location.hash = "#v/automation"; });
 
+    /** Whoever does not allow an agent here still gets a first version. */
+    const withoutAgent = async () => {
+        await page.locator("dialog[open]").getByRole("button",{name:"취소"}).click();
+        await press("AI 없이 만들기");
+    };
+
     // Without any rule the page starts with the question, and an example without its connection says so.
     const ask = main.getByLabel("무엇을 자동으로 할까요?");
     await ask.waitFor();
     assert.equal(await page.locator(".auto-list").isVisible(),false);
-    await main.getByText("연결 필요").waitFor();
+    await main.getByText("연결 필요").first().waitFor();
     await shot("ask"); await fits("ask");
     await press("만들기");
     assert.equal((await rules()).length,0,"an empty sentence makes nothing");
@@ -35,6 +41,7 @@ sandbox(async t => {
     // One sentence makes a rule that is off, also on the server.
     await ask.fill("매주 월요일 오후 2시에 Codex로 의존성을 점검해 줘");
     await ask.press("Enter");
+    await withoutAgent();
     await line("when").getByText("매주 월요일 14:00").waitFor();
     await line("what").getByText("Codex: 의존성을 점검해 줘").waitFor();
     await line("after").getByText("알림으로 알려 주기").waitFor();
@@ -93,6 +100,9 @@ sandbox(async t => {
     await page.locator(".auto-list").getByRole("button",{name:"새 자동화"}).click();
     await ask.fill("코드를 정리해 줘");
     await press("만들기");
+    // The project is allowed by now. The sentence names no tool, and the usual one is not installed here.
+    await main.getByText("AI 세션을 시작하지 못했습니다.").waitFor();
+    await press("AI 없이 만들기");
     await line("when").getByText("시작할 때를 문장에서 찾지 못했습니다",{exact:false}).waitFor();
     await press("← 자동화 목록");
     await page.locator(".auto-list").getByRole("button",{name:"새 자동화"}).click();

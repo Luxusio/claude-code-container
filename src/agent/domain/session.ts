@@ -25,7 +25,7 @@ export interface Notice {
 /** A helper that the CLI started inside its own process and announced itself. Never derived from output. */
 export interface Subagent { id: string; type: string; state: "running" | "ended" }
 /** How a session came about. `origin` is missing for those of an earlier version. */
-export interface Beginning { origin?: Origin; /** The session whose conversation was copied. */ forkOf?: string }
+export interface Beginning { origin?: Origin; /** Its first prompt comes with it and is not from the user. */ given?: boolean; /** The session whose conversation was copied. */ forkOf?: string }
 export interface Session extends Beginning {
     id: string;
     /** Who created it. Kept after the parent ended. May be a shell, which this registry does not know. */
@@ -65,6 +65,8 @@ export interface Session extends Beginning {
     activity?: Activity;
     /** When the user last gave this session a prompt. Questions from before that no longer wait. */
     prompted?: number;
+    /** Who began its present turn. `given`: its first prompt, not yet sent, comes from CCC or another session. */
+    turn?: "given" | "user" | "other";
 }
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents" | "unconfirmed">;
