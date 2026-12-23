@@ -141,7 +141,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
-        const name = (id: string) => id === "operator" ? "나" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? "제거된 세션";
+        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? "제거된 세션";
         const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
         const why = ({state,reason = ""}: Message) => state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[reason] ?? "")

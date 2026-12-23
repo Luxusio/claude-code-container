@@ -1,5 +1,5 @@
 import { refusal } from "../../automation/domain/index.js";
-import { IntegrationError, accountObstacle, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, serviceOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
+import { IntegrationError, accountObstacle, decide, isPlugin, issueBranch, issueId, issueUrl, obstacle, repairOf, serviceOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
     type MainSession, type Obstacle, type PlannedRepository } from "../domain/index.js";
 import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
 
@@ -219,7 +219,7 @@ export function createStarter(ports: StartPorts) {
             const origin = asked === "manual" && !watched ? "manual" : queued?.origin ?? "auto";
             // An automation that lost its issue because another one was cancelled asks again and must not lose its place.
             const at = queued?.at ?? (old?.withdrawn ? old.at : now);
-            const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
+            const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isPlugin(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
             const wait = (reason: IssueRecord["reason"], text: string, until?: number,

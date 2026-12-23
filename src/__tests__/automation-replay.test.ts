@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AutomationStep } from "@ccc/extension-sdk";
+import type { AutomationStep } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
@@ -21,11 +21,11 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
     servers = [];
     write.mockClear();
-    const extensions = localRegistry(), fail = (error: unknown) => { throw error; };
-    extensions.registerBuiltin("fake","1",{steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object"},output:{type:"object"},
+    const plugins = localRegistry(), fail = (error: unknown) => { throw error; };
+    plugins.registerBuiltin("fake","1",{steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object"},output:{type:"object"},
         execute:(...args) => write(...args)}]});
     context = {projects:nativeProjects(),events:createEvents(Date.now,fail),origin:() => "",report:fail,
-        sessions:{list:async () => ({sessions:[]})},services:{extensions}} as unknown as FeatureContext;
+        sessions:{list:async () => ({sessions:[]})},services:{contributions:plugins}} as unknown as FeatureContext;
 });
 afterEach(async () => {
     for (const s of servers) {

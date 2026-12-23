@@ -1,0 +1,96 @@
+import { freeId, type DashboardDocument } from "../../src/dashboard/domain/index.js";
+import { RequestError, type App, type Send } from "../app/contract";
+import { page } from "../app/page";
+import { elsewhere, settingsOf, type Settings } from "./order";
+
+export interface Home { id: string; revision: number; builtin: boolean; doc: DashboardDocument }
+interface Listing { items: Home[]; selected: string }
+
+/** The homes of the user and which of them this device shows. One for the page: the header, the list on the left and 홈 look at the same. */
+function createHomes(app: App) {
+    const listeners = new Set<() => void>(), {store} = page();
+    let all: Home[] = [], wanted = store.home().id, told = "", standard: Home | undefined, latest = 0;
+    let editing: (() => void) | undefined, asked = false;
+
+    const current = () => all.find(h => h.id === wanted) ?? all[0] ?? standard;
+    const own = () => all.map(h => h.doc);
+    function tell() {
+        const now = JSON.stringify([current(),own()]);
+        if (now === told) return;
+        told = now;
+        const home = current(), mine = home && !home.builtin ? home : undefined;
+        store.setHome({...(mine ? {id:mine.id,title:mine.doc.title ?? mine.id} : {}),elsewhere:elsewhere(mine?.doc,own())});
+        for (const listener of [...listeners]) listener();
+    }
+    /** Only the newest answer counts. Whoever asked before waits for it too, so that everyone goes on with the same list. */
+    let newest: Promise<void> = Promise.resolve();
+    function load(signal?: AbortSignal): Promise<void> {
+        const mine = ++latest, reading = (async () => {
+            const {items,selected} = await app.request<Listing>("dashboardList",{kind:"dashboard"},signal);
+            if (mine !== latest) return newest.catch(() => load(signal));
+            standard = items.find(i => i.builtin);
+            // A new device begins with the one that was chosen last on any of them.
+            all = items.filter(i => !i.builtin).sort((a,b) => Number(b.id === selected) - Number(a.id === selected) || (a.doc.title ?? a.id).localeCompare(b.doc.title ?? b.id));
+            tell();
+        })();
+        return newest = reading;
+    }
+    app.onEvents(["dashboard.changed"],() => void load().catch(() => { /* the page of 홈 reads it as well, and says why it cannot */ }));
+
+    /** Changes a home, by default the one that is shown. Without a home of their own the user gets the first one. */
+    async function save(send: Send, change: (doc: DashboardDocument) => DashboardDocument, id = current()?.id) {
+        for (let left = 3;; left--) {
+            await load();
+            const found = all.find(h => h.id === id), from = found?.doc ?? blank("내 홈"), doc = change(from), of = {kind:"dashboard",id:doc.id};
+            try {
+                await send("dashboardSave",{...of,base:found?.revision ?? 0,doc});
+                if (!all.length) await send("dashboardSelect",of);
+                break;
+            } catch (error) {
+                // Somebody else changed it. The change is made in what they left.
+                if (!(error instanceof RequestError) || error.code !== "changed" || !left) throw error;
+            }
+        }
+        await load();
+    }
+    const blank = (title: string): DashboardDocument => ({schemaVersion:1,id:freeId("home",[...all,...(standard ? [standard] : [])].map(h => h.id)),title,columns:12,widgets:[]});
+    function use(id: string) {
+        wanted = id;
+        tell();
+    }
+    let locked = false;
+    return {
+        load,save,use,current,
+        all:() => all,
+        settings:(): Settings => settingsOf(current()?.builtin ? undefined : current()?.doc),
+        /** Whether something of this project belongs to the home that is shown. */
+        shows:(project?: string) => project === undefined || !store.home().elsewhere.includes(project),
+        /** What a reader that shows only this home reads for. */
+        key:() => JSON.stringify([current()?.id,store.home().elsewhere]),
+        /** The first home stands for what the page showed before, so making a second one takes nothing away. */
+        async add(send: Send, title: string, settings: Partial<Settings>) {
+            await load();
+            if (!all.length) await save(send,doc => doc);
+            const doc = {...blank(title),home:settings};
+            await send("dashboardSave",{kind:"dashboard",id:doc.id,base:0,doc});
+            wanted = doc.id;
+            await load();
+        },
+        async remove(send: Send) {
+            const home = current();
+            if (!home || home.builtin) return;
+            await send("dashboardRemove",{kind:"dashboard",id:home.id,base:home.revision});
+            await load();
+        },
+        /** 홈 says how it is arranged. If it is not on screen yet, it begins when it comes. */
+        editor(run: (() => void) | undefined) { editing = run; if (run && asked) { asked = false; run(); } },
+        /** While the user arranges one, the page stays with it. */
+        lock(on: boolean) { locked = on; },
+        locked:() => locked,
+        edit() { if (editing) editing(); else asked = true; },
+        on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+}
+export type Homes = ReturnType<typeof createHomes>;
+let made: Homes | undefined;
+export const homes = () => made ??= createHomes(page().app);

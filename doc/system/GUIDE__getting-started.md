@@ -66,5 +66,5 @@ CCC의 데이터는 `~/.ccc`에 있습니다. 프로젝트 파일은 원래 폴�
 - [프로필과 계정](../account/GUIDE__profiles-and-accounts.md) · [실행 환경](../environment/GUIDE__execution-environments.md)
 - [Git 화면](../git/GUIDE__git-panel.md) · [저장소와 작업 사본](../repository/GUIDE__working-copies.md)
 - [대시보드와 알림](../dashboard/GUIDE__screens-and-inbox.md) · [자동화](../automation/GUIDE__automation-engine.md)
-- [확장](../extension/GUIDE__extensions.md) · [Jira, GitHub, GitLab 연동](../integration/GUIDE__integrations.md)
+- [플러그인](../plugin/GUIDE__plugins.md) · [Jira, GitHub, GitLab 연동](../integration/GUIDE__integrations.md)
 - [서버와 업데이트의 동작](GUIDE__server-lifecycle.md)

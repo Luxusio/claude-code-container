@@ -136,13 +136,14 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function draw() {
         if (pressed) return;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([chosen(),query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
-        const list = projects.filter(p => !p.archived).flatMap(p => projectRows(p,query));
+        // Whoever searches means everything.
+        const elsewhere = query ? [] : store.home().elsewhere, list = projects.filter(p => !p.archived && !elsewhere.includes(p.id)).flatMap(p => projectRows(p,query));
         tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));

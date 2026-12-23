@@ -39,7 +39,7 @@ export default defineConfig({
     // Distribution tests separately exercise compiled package exports.
     resolve: {
         alias: [
-            ...['extension-sdk', 'environment-local', 'runtime-shell'].map(name => ({
+            ...['plugin-sdk', 'environment-local', 'runtime-shell'].map(name => ({
                 find: '@ccc/' + name, replacement: fileURLToPath(new URL('./packages/' + name + '/src/index.ts', import.meta.url)),
             })),
             { find: /^(?:@ccc\/device-lab|#device-lab)\/providers\/(.+)$/, replacement: fileURLToPath(new URL('./packages/device-lab/providers/', import.meta.url)) + '$1' },
@@ -61,7 +61,7 @@ export default defineConfig({
         // Both entries are where `git ls-files '*.test.ts'` actually reports tests. A third location
         // means adding it here, which is the intended cost: the suite should be a property of the
         // repository rather than of whatever else happens to be in the directory.
-        // Extensions matter here: scripts/real-tests holds .test.mjs as well as .test.ts, and an
+        // Plugins matter here: scripts/real-tests holds .test.mjs as well as .test.ts, and an
         // earlier version of this list matched only .ts — which silently dropped
         // hyper-v-windows-library-elevation.test.mjs from the suite. Scoping collection is exactly
         // the change that can hide a test, so the pattern is checked against

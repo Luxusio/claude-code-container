@@ -6,6 +6,7 @@ import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { button, dot, empty, h, iconButton, input, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
+import "../app/icons";
 import "./icons";
 
 const relations: [EdgeKind, string][] = [["created","생성"],["talks","통신"],["uses","작업 사본"]];
@@ -135,7 +136,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (session) {
             const {tone,label,text} = stateOf(session);
             content.push(h("header",{},h("h2",{},session.title),close),
-                facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "확장 · " + session.runtime],
+                facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "플러그인 · " + session.runtime],
                     ["프로젝트",projects?.get(session.project)]),
                 session.external ? h("p",{class:"ui-quiet"},text)
                     : session.id !== own && button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),

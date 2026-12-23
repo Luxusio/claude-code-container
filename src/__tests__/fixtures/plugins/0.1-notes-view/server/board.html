@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>메모</title>
+<style>
+:root { --color-background-primary: #fff; --color-text-primary: #222; --color-text-secondary: #666; --color-border-primary: #ddd; --color-text-danger: #b00; }
+body { margin: 0; padding: 16px; background: var(--color-background-primary); color: var(--color-text-primary); font: 14px var(--font-sans, sans-serif); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+form, footer { display: flex; gap: 8px; }
+input { flex: 1; min-width: 0; }
+input, button { font: inherit; padding: 6px 10px; color: inherit; background: transparent; border: 1px solid var(--color-border-primary); border-radius: 6px; }
+ul { list-style: none; padding: 0; }
+li { padding: 8px 0; border-bottom: 1px solid var(--color-border-primary); overflow-wrap: anywhere; }
+#message { color: var(--color-text-danger); min-height: 1.5em; margin: 8px 0; }
+</style>
+<fieldset>
+<form><input name="text" maxlength="1000" placeholder="새 메모" aria-label="새 메모"><button>추가</button></form>
+<p id="message" role="status"></p>
+<ul></ul>
+<footer><button id="clear" type="button">모두 지우기</button></footer>
+</fieldset>
+<script>
+// Speaks MCP Apps directly. A larger view would use the SDK of the standard.
+let next = 0, revision = 0;
+const waiting = new Map(), message = document.querySelector("#message"), form = document.querySelector("form");
+const post = m => parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+const ask = (method, params) => new Promise((resolve, reject) => { const id = ++next; waiting.set(id, { resolve, reject }); post({ id, method, params }); });
+async function call(name, input = {}) {
+    const { content, isError } = await ask("tools/call", { name, arguments: input });
+    if (isError) throw new Error(content[0].text);
+    return JSON.parse(content[0].text);
+}
+function show(state) {
+    if (state.revision < revision) return;
+    revision = state.revision;
+    document.querySelector("ul").replaceChildren(...state.notes.map(n => Object.assign(document.createElement("li"), { textContent: n.text })));
+}
+const look = context => {
+    if (context.theme) document.documentElement.style.colorScheme = context.theme;
+    // Without a connection CCC refuses every change.
+    const online = context["io.github.luxusio.ccc/online"];
+    if (online !== undefined) document.querySelector("fieldset").disabled = !online;
+    for (const [name, value] of Object.entries(context.styles?.variables ?? {})) document.documentElement.style.setProperty(name, value);
+};
+const refresh = async () => show(await call("notes_open"));
+const hear = {
+    "ui/notifications/tool-result": ({ content }) => show(JSON.parse(content[0].text)),
+    "ui/notifications/host-context-changed": look,
+    "io.github.luxusio.ccc/notifications/state-changed": () => refresh().catch(error => { message.textContent = error.message; }),
+};
+addEventListener("message", ({ source, data }) => {
+    if (source !== parent) return;
+    if (data.method === "ui/resource-teardown") return post({ id: data.id, result: {} });
+    if (data.method) return void hear[data.method]?.(data.params);
+    const asked = waiting.get(data.id);
+    waiting.delete(data.id);
+    data.error ? asked?.reject(new Error(data.error.message)) : asked?.resolve(data.result);
+});
+// A press changes something once. Until its answer is there, the button is off.
+async function press(button, work) {
+    button.disabled = true;
+    message.textContent = "저장 중…";
+    try { await work(); await refresh(); message.textContent = ""; }
+    catch (error) { message.textContent = error.message; await refresh().catch(() => undefined); }
+    finally { button.disabled = false; }
+}
+form.addEventListener("submit", event => {
+    event.preventDefault();
+    const { text } = form.elements;
+    if (text.value.trim()) void press(event.submitter ?? form.querySelector("button"), async () => { await call("notes_add", { text: text.value }); text.value = ""; });
+});
+document.querySelector("#clear").addEventListener("click", event => void press(event.currentTarget, () => call("notes_clear", { revision })));
+ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "notes", version: "0.2.0" }, appCapabilities: {} }).then(({ hostContext }) => {
+    look(hostContext);
+    post({ method: "ui/notifications/initialized", params: {} });
+});
+</script>

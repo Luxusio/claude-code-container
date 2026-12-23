@@ -7,7 +7,7 @@ import { pick, references, validReference, type Test } from "./template.js";
 export interface Trigger { type: string; settings: JsonObject }
 export interface StepDefinition {
     id: string;
-    /** A control step, `code`, or `<extension>/<step>`. */
+    /** A control step, `code`, or `<plugin>/<step>`. */
     type: string;
     title?: string;
     input: JsonObject;
@@ -124,7 +124,7 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
             continue;
         }
         if (step.code !== undefined || step.grants) add("코드는 코드 단계에만 둘 수 있습니다.");
-        if (!info) { add("단계를 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + step.type); outputs.set(step.id,{}); continue; }
+        if (!info) { add("단계를 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + step.type); outputs.set(step.id,{}); continue; }
         for (const text of mismatches(step.input,info.input,at)) add(text);
         outputs.set(step.id,step.type === "transform" ? inferred(step.input,at) : outputOf(step,info));
     }

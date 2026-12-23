@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
 import { sandbox } from "../automation/adapters/sandbox.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
-import { encodePackage, readFolder } from "../extension/adapters/copies.js";
+import { encodePackage, readFolder } from "../plugin/adapters/copies.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
@@ -17,7 +17,7 @@ import type { Action, FeatureContext } from "../server/presentation/feature.js";
 import * as helpers from "../system/adapters/helpers.js";
 import { helperProtocols } from "../system/domain/helpers.js";
 import { TerminalError } from "../terminal/domain/session.js";
-import { serverWith, until, writeExtension } from "./helpers/extensions.js";
+import { serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const guarded = vi.hoisted(() => ({refused:[] as string[],asked:[] as string[]}));
@@ -40,11 +40,11 @@ it("refuses only the programs that an installed version changed incompatibly",as
     writeFileSync(join(home,"package.json"),'{"type":"module"}');
     install(helperProtocols);
     const need = helpers.helperGuard(file), refused = {code:"restart-needed",message:expect.stringContaining("서버를 다시 시작")};
-    await need("extension");
+    await need("plugin");
     install({...helperProtocols,later:7});
-    await need("extension");
-    install({...helperProtocols,extension:helperProtocols.extension + 1});
-    await expect(need("extension")).rejects.toMatchObject(refused);
+    await need("plugin");
+    install({...helperProtocols,plugin:helperProtocols.plugin + 1});
+    await expect(need("plugin")).rejects.toMatchObject(refused);
     await need("environment");
     // An installer removes the old files first. Later versions may have no such program.
     renameSync(file,file + ".old");
@@ -59,28 +59,28 @@ it("refuses only the programs that an installed version changed incompatibly",as
     await expect(helpers.helperGuard(file,join(home,"removed/node"))("session")).rejects.toMatchObject(refused);
 });
 
-it("an extension that ended asks for the restart instead of starting again and again",async () => {
+it("a plugin that ended asks for the restart instead of starting again and again",async () => {
     const s = serverWith();
     try {
-        await s.connect(writeExtension(join(home,"one"),`export function activate(context) { context.register("queries",{id:"who",run:async () => ({pid:process.pid})}); }`));
-        const ask = () => s.call("extensionQuery",{extension:"test.one",query:"who"});
+        await s.connect(writePlugin(join(home,"one"),`export function activate(context) { context.register("steps",{id:"who",title:"Q",effect:"read",input:{},output:{},execute:async p => ({output:await (async () => ({pid:process.pid}))(p)})}); }`));
+        const ask = () => s.ask("test.one","who");
         const {pid} = (await ask()).value as {pid: number};
-        guarded.refused = ["extension"];
+        guarded.refused = ["plugin"];
         guarded.asked = [];
         process.kill(pid,"SIGKILL");
         await until(async () => (await s.find("test.one")).problem?.code === "restart-needed","reason");
         await new Promise(next => setTimeout(next,600)); // longer than the first two waits
-        expect(guarded.asked).toEqual(["extension"]);
-        for (let i = 0; i < 4; i++) expect(await ask()).toMatchObject({status:409,code:"restart-needed",message:"다시 시작하세요."});
+        expect(guarded.asked).toEqual(["plugin"]);
+        for (let i = 0; i < 4; i++) expect(await ask()).toMatchObject({code:"restart-needed",message:"다시 시작하세요."});
         // Nothing was given up: it works as soon as the files fit again.
         guarded.refused = [];
         expect((await ask()).value).toMatchObject({pid:expect.any(Number)});
     } finally { await s.feature.stop?.(); }
 });
 
-const versioned = (version: string) => `export function activate(context) { context.register("queries",{id:"version",run:async () => ${JSON.stringify(version)}}); }`;
+const versioned = (version: string) => `export function activate(context) { context.register("steps",{id:"version",title:"Q",effect:"read",input:{},output:{},execute:async p => ({output:await (async () => ${JSON.stringify(version)})(p)})}); }`;
 it("a version confirmed before the restart runs after it",async () => {
-    const folder = join(home,"one"), answers = (s: ReturnType<typeof serverWith>, version: string) => until(async () => (await s.call("extensionQuery",{extension:"test.one",query:"version"})).value === version,version);
+    const folder = join(home,"one"), answers = (s: ReturnType<typeof serverWith>, version: string) => until(async () => (await s.ask("test.one","version")).value === version,version);
     async function restart(s: ReturnType<typeof serverWith>) {
         await s.feature.stop?.();
         const next = serverWith();
@@ -88,14 +88,14 @@ it("a version confirmed before the restart runs after it",async () => {
         return next;
     }
     async function confirm(s: ReturnType<typeof serverWith>, version: string) {
-        const upload = randomUUID(), data = encodePackage((await readFolder(writeExtension(folder,versioned(version),{version}))).files);
-        await s.call("extensionUpload",{upload,index:0,data});
-        const {extensions:[{waiting}]} = await s.call("extensionInstallFile",{upload,name:"one.cccext"});
-        expect(await s.call("extensionApprove",{extension:"test.one",revision:waiting!.revision,permissions:[]})).toMatchObject({status:409,code:"restart-needed"});
+        const upload = randomUUID(), data = encodePackage((await readFolder(writePlugin(folder,versioned(version),{version}))).files);
+        await s.call("pluginUpload",{upload,index:0,data});
+        const {plugins:[{waiting}]} = await s.call("pluginInstallFile",{upload,name:"one.cccplugin"});
+        expect(await s.call("pluginApprove",{plugin:"test.one",revision:waiting!.revision,permissions:[]})).toMatchObject({status:409,code:"restart-needed"});
     }
     let s = serverWith();
     try {
-        guarded.refused = ["extension"];
+        guarded.refused = ["plugin"];
         await confirm(s,"1.0.0");
         expect(await s.find("test.one")).toMatchObject({state:"failed",problem:{code:"restart-needed"}});
         // This restart did not help yet, so the next one tries again.
@@ -106,44 +106,44 @@ it("a version confirmed before the restart runs after it",async () => {
         s = await restart(s);
         await answers(s,"1.0.0");
         expect((await s.find("test.one")).problem).toBeUndefined();
-        // The same for a newer version of an extension that runs.
-        guarded.refused = ["extension"];
+        // The same for a newer version of a plugin that runs.
+        guarded.refused = ["plugin"];
         await confirm(s,"2.0.0");
         await answers(s,"1.0.0");
         guarded.refused = [];
         s = await restart(s);
         await answers(s,"2.0.0");
         // Turned off meanwhile: it waits until the user turns it on.
-        guarded.refused = ["extension"];
+        guarded.refused = ["plugin"];
         await confirm(s,"3.0.0");
-        await s.call("extensionEnable",{extension:"test.one",enabled:false});
+        await s.call("pluginEnable",{plugin:"test.one",enabled:false});
         guarded.refused = [];
         s = await restart(s);
         expect((await s.find("test.one")).state).toBe("disabled");
-        await s.call("extensionEnable",{extension:"test.one",enabled:true});
+        await s.call("pluginEnable",{plugin:"test.one",enabled:true});
         await answers(s,"3.0.0");
         // A return to an earlier version is the later decision.
-        guarded.refused = ["extension"];
+        guarded.refused = ["plugin"];
         await confirm(s,"4.0.0");
         guarded.refused = [];
         const old = (await s.find("test.one")).versions.find(v => v.version === "2.0.0")!;
-        await s.call("extensionRestore",{extension:"test.one",revision:old.revision});
+        await s.call("pluginRestore",{plugin:"test.one",revision:old.revision});
         s = await restart(s);
         await answers(s,"2.0.0");
     } finally { await s.feature.stop?.(); }
 });
 
 it("a return to an earlier version that waits for the restart is not undone by the folder",async () => {
-    const folder = writeExtension(join(home,"one"),versioned("1.0.0"));
-    const answers = async (s: ReturnType<typeof serverWith>) => (await s.call("extensionQuery",{extension:"test.one",query:"version"})).value;
+    const folder = writePlugin(join(home,"one"),versioned("1.0.0"));
+    const answers = async (s: ReturnType<typeof serverWith>) => (await s.ask("test.one","version")).value;
     let s = serverWith();
     try {
         await s.connect(folder);
         const {active:first} = await s.find("test.one");
-        writeExtension(folder,versioned("2.0.0"),{version:"2.0.0"});
+        writePlugin(folder,versioned("2.0.0"),{version:"2.0.0"});
         await until(async () => await answers(s) === "2.0.0","second version");
-        guarded.refused = ["extension"];
-        expect(await s.call("extensionRestore",{extension:"test.one",revision:first})).toMatchObject({status:409,code:"restart-needed"});
+        guarded.refused = ["plugin"];
+        expect(await s.call("pluginRestore",{plugin:"test.one",revision:first})).toMatchObject({status:409,code:"restart-needed"});
         expect(await answers(s)).toBe("2.0.0");
         guarded.refused = [];
         await s.feature.stop?.();
@@ -154,7 +154,7 @@ it("a return to an earlier version that waits for the restart is not undone by t
         expect(await answers(s)).toBe("1.0.0");
         expect(await s.find("test.one")).toMatchObject({active:first,follow:false});
         // Asked for by the user, the folder counts again.
-        await s.call("extensionReload",{extension:"test.one"});
+        await s.call("pluginReload",{plugin:"test.one"});
         expect(await answers(s)).toBe("2.0.0");
     } finally { await s.feature.stop?.(); }
 });

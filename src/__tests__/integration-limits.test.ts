@@ -2,11 +2,11 @@ import { once } from "node:events";
 import { createServer, request, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
-import { addedService } from "../integration/adapters/extension.js";
+import { addedService } from "../integration/adapters/contributed.js";
 import { httpClient } from "../integration/adapters/http.js";
 import { startPage } from "../web/presentation/server.js";
 
-/** Data from services, extensions and programs of this computer that is larger or other than allowed. */
+/** Data from services, plugins and programs of this computer that is larger or other than allowed. */
 const servers: Server[] = [];
 afterEach(() => {
     for (const server of servers.splice(0)) {
@@ -24,11 +24,11 @@ async function client(answer: RequestListener) {
     return httpClient(connection,root,() => ({}),{timeoutMs:60000});
 }
 
-it("shows only web addresses without a login, whatever an extension answers", async () => {
+it("shows only web addresses without a login, whatever a plugin answers", async () => {
     let url: unknown;
-    const tracker = {id:"x/work",title:"Work",settings:[],extension:{id:"x",version:"1",revision:"r"},search:async () => [],
+    const tracker = {id:"x/work",title:"Work",settings:[],plugin:{id:"x",version:"1",revision:"r"},search:async () => [],
         get:async () => ({key:"A-1",title:"",status:"",fields:{},url}) as never};
-    const kind = {kind:"x/work" as const,extension:"x",title:"Work",settings:[],tracker};
+    const kind = {kind:"x/work" as const,plugin:"x",title:"Work",settings:[],tracker};
     const service = addedService({...connection,kind:"x/work"},{kind:() => kind,shared:() => ({}),secrets:() => ({})});
     const shown = async (value: unknown) => {
         url = value;

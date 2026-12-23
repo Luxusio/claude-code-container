@@ -3,21 +3,29 @@ import type { App, Panel, Scope } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { Grid } from "../dashboard/grid";
 import type { Catalog } from "../dashboard/widgets";
+import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { homes as shared } from "./homes";
+import { mainList } from "./order";
 
-interface Listing { items: {id: string; builtin: boolean; doc: DashboardDocument}[]; selected: string }
 
 /** What draws them comes only if there are some. */
 const drawing = () => import("../dashboard/live");
 
+/** Leads to the first list of issues. Afterwards the list itself is there. */
+export const invite = (app: App) => [h("header",{},h("h2",{},"이슈"),
+    button("이슈 목록 만들기",async () => (await import("../boards/form")).editBoard(app),{kind:"quiet",icon:"plus"})),
+    h("p",{class:"ui-quiet"},"Jira, GitHub, GitLab의 할 일을 여기서 보고 버튼 하나로 개발을 시작할 수 있습니다.")];
+
 /** The widgets that the user saved. The standard ones repeat what stands above, so they are only a start for the editor. */
-export function mount(root: HTMLElement, app: App, scope: Scope, arrange: (doc: DashboardDocument | undefined) => void): Panel & {refresh(): Promise<unknown>} {
-    const problem = h("div"), place = h("div"), reading = createReading(app);
+export function mount(root: HTMLElement, app: App, scope: Scope, arrange: (doc: DashboardDocument | undefined, catalog: Catalog | undefined) => void): Panel & {refresh(): Promise<unknown>} {
+    const homes = shared(), problem = h("div"), place = h("div"), first = h("div",{hidden:true},...invite(app)), reading = createReading(app);
     let grid: Grid | undefined, visible = false, here = scope, make: Awaited<ReturnType<typeof drawing>>["createGrid"] | undefined;
-    root.replaceChildren(problem,place);
-    const reader = reading.reader({of:() => "all",place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","extension.changed","integration.changed"],
+    root.replaceChildren(problem,first,place);
+    const reader = reading.reader({of:() => homes.key(),place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed"],
         async read(_all,signal) {
-            const {items,selected} = await app.request<Listing>("dashboardList",{kind:"dashboard"},signal), chosen = items.find(i => i.id === selected);
+            await homes.load(signal);
+            const chosen = homes.current();
             if (!chosen || chosen.builtin) return {};
             if (!chosen.doc.widgets.length) return {doc:chosen.doc};
             const [catalog,{createGrid,issuesConnected}] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),drawing()]);
@@ -27,8 +35,12 @@ export function mount(root: HTMLElement, app: App, scope: Scope, arrange: (doc: 
             return {doc:chosen.doc,catalog};
         },
         draw(now) {
-            arrange(now?.doc);
-            if (!now?.catalog || !now.doc) {
+            arrange(now?.doc,now?.catalog);
+            // The list in the middle stands there, and asks for the first one by itself.
+            const main = mainList(now?.doc), rest = now?.doc && {...now.doc,widgets:now.doc.widgets.filter(w => w !== main)};
+            first.hidden = !now || main !== undefined || !!now.doc?.widgets.some(w => w.type === "ccc.issues");
+            root.toggleAttribute("data-none",first.hidden && !rest?.widgets.length);
+            if (!now?.catalog || !rest?.widgets.length) {
                 grid?.dispose();
                 grid = undefined;
                 return;
@@ -39,7 +51,7 @@ export function mount(root: HTMLElement, app: App, scope: Scope, arrange: (doc: 
                 grid.setVisible(visible);
                 place.replaceChildren(grid.element);
             }
-            grid.draw(now.doc,now.catalog);
+            grid.draw(rest,now.catalog);
         }});
     return {...reading.panel({
         setVisible(next) { visible = next; grid?.setVisible(next); },

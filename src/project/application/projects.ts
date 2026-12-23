@@ -31,6 +31,15 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
                 return found;
             });
         },
+        /** A folder of CCC itself that needs a terminal. The page lists no project for it. */
+        own(path: string, name: string) {
+            const folder = folders.canonical(path);
+            return store.update(registry => {
+                const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
+                Object.assign(project,{name,loose:true});
+                return project.id;
+            });
+        },
         /** Projects made for a session without one, whose folder is still as it was made. */
         untouched: () => store.read().projects.filter(p => p.loose && !p.archived && p.checkouts.length === 1
             && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.isFresh(p.checkouts[0].path) && folders.empty(p.checkouts[0].path)).map(describe),

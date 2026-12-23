@@ -13,6 +13,8 @@ sandbox(async t => {
     const env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"};
     const root = t.folder("shop"), git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
     const put = (name,text) => writeFileSync(join(root,name),text), read = name => readFileSync(join(root,name),"utf8");
+    // Git takes a file away for a moment before it writes the new one.
+    const holds = (name,text) => existsSync(join(root,name)) && read(name).includes(text);
     git("init","-q");
     put("안내문.md","# 배송 안내\n\n주문 후 3일 안에 도착합니다.\n");
     put("가격표.csv","상품,가격\n컵,9000\n접시,12000\n");
@@ -48,11 +50,11 @@ sandbox(async t => {
     git("add","안내문.md");
     await until(async () => (await names()).length === 3,"still three files");
     await back("가격표.csv");
-    await until(() => read("가격표.csv").includes("9000"),"the file is as before");
+    await until(() => holds("가격표.csv","9000"),"the file is as before");
     await until(async () => (await names()).length === 2,"two files");
     assert(read("안내문.md").includes("제주"),"the other file stays");
     await button("되돌린 변경 다시 가져오기").click();
-    await until(() => read("가격표.csv").includes("9900"),"the change is back");
+    await until(() => holds("가격표.csv","9900"),"the change is back");
     // Git writes the file first and forgets the stash after that.
     await until(() => git("stash","list") === "","nothing is left aside");
     await back("교환 안내.md");

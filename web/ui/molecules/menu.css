@@ -2,3 +2,5 @@
 .ui-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:var(--target);padding:5px 9px;border:0;border-radius:var(--radius-small);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ui-menu button:hover,.ui-menu button:focus{background:var(--active)}.ui-menu button.danger{color:var(--red)}
 .ui-menu small{display:block}.ui-menu [aria-disabled=true]{color:var(--muted);cursor:not-allowed}
+.ui-menu button.apart:not(:first-child){position:relative;margin-top:9px}.ui-menu button.apart:not(:first-child):before{content:"";position:absolute;inset:-5px 4px auto;height:1px;background:var(--border-faint)}
+.ui-menu button:has(small){padding-block:7px}

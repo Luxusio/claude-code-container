@@ -1,3 +1,4 @@
+import { isMainAgent } from "../../src/agent/domain/index.js";
 import type { Origin } from "../../src/terminal/domain/index.js";
 import type { Helper, Work } from "../sessions/parts/state";
 
@@ -87,7 +88,7 @@ export function relations<S extends TreeSession>(sessions: S[]) {
 /** The list on the left: sessions of the user and of rules, with the user's forks below their original. What agents started
  *  is only counted, but every session that runs can be reached from some row. */
 export function treeRows<S extends TreeSession>(sessions: S[]): {active: Row<S>[]; archived: Row<S>[]} {
-    const {known,listed,below,above,work,busy} = relations(sessions);
+    const {known,listed,below,above,work,busy} = relations(sessions.filter(s => !isMainAgent(s)));
     const all = [...known.values()], shown = all.filter(listed), forks = new Map<string | undefined,S[]>();
     for (const s of shown) {
         const original = s.forkOf === undefined || s.forkOf === s.id ? undefined : known.get(s.forkOf);

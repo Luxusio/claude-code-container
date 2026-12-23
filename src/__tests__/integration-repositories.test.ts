@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AutomationStep } from "@ccc/extension-sdk";
+import type { AutomationStep } from "@ccc/plugin-sdk";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { describeCheckout } from "../integration/adapters/checkout.js";
 import { localRegistry } from "../integration/presentation/contributions.js";
@@ -53,7 +53,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[],
     for (const folder of folders.slice(1)) projects.connect(project,folder);
     const list: {id: string; requestId: string; state: string; refs: {checkouts: string[]}}[] = [], starts: StartSession[] = [];
     const refusal: {code?: string} = {};
-    const registry = localRegistry(), services = {extensions:registry} as unknown as Services;
+    const registry = localRegistry(), services = {contributions:registry} as unknown as Services;
     const context = {projects,owner:{},events:createEvents(Date.now,error => { throw error; }),operations:nativeOperations(),report:(error: unknown) => { throw error; },origin:() => "",services,
         sessions:{list:async () => ({sessions:list}),start:async (request: StartSession) => {
             if (refusal.code) throw Object.assign(new Error(refusal.code),refusal);

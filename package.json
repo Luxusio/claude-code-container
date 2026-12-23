@@ -27,12 +27,13 @@
     "scripts/ccc-entrypoint.sh",
     "scripts/clipboard-shims/",
     "scripts/ccc-x11-bridge",
+    "scripts/claude-link/",
     "scripts/lib/clipboard-x11-sync.sh",
     "scripts/clipboard-helper-darwin.m",
     "README.md",
     "doc/hyper-v-windows/GUIDE__typed-library-support.md",
     "doc/system/",
-    "doc/extension/GUIDE__extensions.md",
+    "doc/plugin/GUIDE__plugins.md",
     "scripts/workspace-build.mjs",
     "scripts/windows-lx-workspace-link.mjs",
     "packages/device-lab/providers/state/windows-system-powershell.mjs"
@@ -98,8 +99,8 @@
   "devDependencies": {
     "@ccc/device-lab": "1.1.90",
     "@ccc/environment-local": "1.1.90",
-    "@ccc/extension-sdk": "1.1.90",
     "@ccc/hyper-v": "1.1.90",
+    "@ccc/plugin-sdk": "1.1.90",
     "@ccc/runtime-shell": "1.1.90",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",
@@ -137,6 +138,7 @@
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {

@@ -1,4 +1,4 @@
-import type { Runtime } from "@ccc/extension-sdk";
+import type { Runtime } from "@ccc/plugin-sdk";
 
 // Non-interactive commands use literal argv. An interpreter must be selected explicitly.
 export const shell: Runtime = {

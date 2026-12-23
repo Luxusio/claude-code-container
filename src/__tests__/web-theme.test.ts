@@ -39,12 +39,12 @@ function contrast(front: string, ...layers: string[]) {
     return (high + 0.05) / (low + 0.05);
 }
 
-/** Names under which the page of an extension gets some of these colors, see web/extensions/frame.ts. */
-const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("extensions/frame.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)]
+/** Names under which the page of a plugin gets some of these colors, see web/plugins/frame.ts. */
+const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("plugins/frame.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)]
     .map(([,name]) => "ccc-" + name));
 
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
-const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-field-in","bg-group","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
+const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-group","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
     .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
 /** Rules that name both colors. The same rule in code, a style sheet or a string. */
 function pairs(text: string) {
@@ -278,11 +278,11 @@ it.each(themes)("the ring of the focus is not drawn inside of a filled button wi
     expect(inside).toEqual([]);
 });
 
-/** The ground tells a button and a field apart. The line around it is there for whoever asks the system for more contrast. */
-const edgeLines = new Map([...(/@media\(prefers-contrast:more\)\{:root,\.theme-dark\{([^}]*)\}/.exec(bare(files.get(tokenFiles[0])!))?.[1] ?? "")
+/** The thin line around a button and a field is a hint beside its place and text. Whoever asks the system for more contrast sees a strong one. */
+const edgeLines = new Map([...(/@media\(prefers-contrast:more\)\{:root:root,\.theme-dark\{([^}]*)\}/.exec(bare(files.get(tokenFiles[0])!))?.[1] ?? "")
     .matchAll(/--(edge[a-z-]*):var\(--([a-z-]+)\)/g)].map(([,name,line]) => [name,line]));
 it.each(themes)("the edge of every button and field has a contrast of 3 in the %s theme once more contrast is wanted", (_name,tokens) => {
-    expect([...edgeLines.keys()].sort()).toEqual([...tokens.keys()].filter(name => name.startsWith("edge")).concat(tokens === light ? ["edge","edge-field"] : []).sort());
+    expect([...edgeLines.keys()].sort()).toEqual([...tokens.keys()].filter(name => name.startsWith("edge")).concat(tokens === light ? ["edge"] : []).sort());
     const control = /(?:^|[ (,>])(?:button|input|select|textarea)|\.(?:ui-button|ui-input|plain|filter)$/;
     const edges = rules.filter(({selector}) => control.test(selector) && !/disabled/.test(selector))
         .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,name]) => ({file,selector,color:edgeLines.get(name) ?? name})));

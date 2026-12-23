@@ -31,6 +31,6 @@ Run `npm run typecheck:architecture` and the architecture tests, including
 cross-feature entry points and cycles, including type edges. Run `npm run build`
 before integration tests that load emitted modules.
 
-## Extension migration
+## Plugin platform
 
 See the [platform design](DESIGN__extension-platform.md), [dashboard and Git interactions](DESIGN__dashboard-git.md), and [migration plan](ROADMAP__extension-platform.md). The [implementation status](ROADMAP__extension-platform.md#구현-상태-2026-12-22) says what is built. The layer rules above apply to all of it.

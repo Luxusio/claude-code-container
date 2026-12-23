@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { leadingValues, leadsElsewhere, webAddress, withoutLogin, type Placed } from "../automation/domain/index.js";
-import { declared, withValues, type AddedKind } from "../integration/adapters/extension.js";
+import { declared, withValues, type AddedKind } from "../integration/adapters/contributed.js";
 import { serviceAddress } from "../integration/adapters/http.js";
 import type { Connection } from "../integration/domain/index.js";
 
@@ -30,12 +30,12 @@ it.each([
     ["url","https://one.example/@scope/x"],["url","one.example"],["host","one.example:8443/@a:b"],["url","git@one.example:team/app.git"],
     ["url","ssh://git@one.example/app"],["user","kim@example.com"],["query","project = X and label = a:b"],["note","ratio 1:2 @ home"],
 ])("leaves %s: %s alone",(key,value) => expect(withoutLogin(text(key),value)).toBeUndefined());
-it("goes by what the extension says, but for a text with a scheme", () => {
+it("goes by what the plugin says, but for a text with a scheme", () => {
     expect(withoutLogin(text("tenant",{address:true}),"bob:pa55word@one")).toBe("one");
     expect(withoutLogin(text("author",{address:false}),"author:kim@example.com")).toBeUndefined();
     expect(withoutLogin(text("filter",{address:false}),"https://" + login + "x.example")).toBe("https://x.example");
     expect(withoutLogin({key:"url",type:"secret"},"https://" + login + "x.example")).toBeUndefined();
-    // The secret of the extension does not go to another host because a login hides its name.
+    // The secret of the plugin does not go to another host because a login hides its name.
     expect(leadsElsewhere([text("site")],{site:"one.example"},{site:login + "two.example"})).toBe(true);
 });
 it.each(["https://" + login + "one.example","https://bob@one.example","https://bob:pa/55@one.example"])("refuses %s for a built-in service", value => {
@@ -43,7 +43,7 @@ it.each(["https://" + login + "one.example","https://bob@one.example","https://b
         details:expect.objectContaining({field:"baseUrl"})}));
 });
 
-const kindWith = (...settings: Placed[]) => ({kind:"x.y/z",extension:"x.y",title:"X",settings:settings.map(s => ({...s,title:s.key}))}) as AddedKind;
+const kindWith = (...settings: Placed[]) => ({kind:"x.y/z",plugin:"x.y",title:"X",settings:settings.map(s => ({...s,title:s.key}))}) as AddedKind;
 const address = "https://one.example", plain = kindWith(text("url"),{key:"tenant",type:"number"},text("token"));
 const marked = kindWith(text("url"),{key:"tenant",type:"number",address:true},{key:"token",type:"secret"});
 const made = (settings: Connection["settings"], before?: Connection, kind = plain) =>

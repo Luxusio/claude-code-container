@@ -1,0 +1,39 @@
+import type { WidgetEntry } from "../../src/dashboard/domain/index.js";
+import type { App } from "../app/contract";
+import type { Catalog, Content } from "../dashboard/widgets";
+import { button, empty, h, row } from "../ui";
+import { createIssues, type Issue } from "./source";
+import { said, states, statusText } from "./words";
+
+interface Act { label: string; blocked?: string; start?(again?: string): Promise<void>; open?(): void }
+/** One issue: it leads to the page of the issue, or to the work on it, and behind it stands the one thing to do next.
+ *  `grouped`: a heading above already says its state. */
+export function issueRow({key,title,status,url,progress:p}: Issue, {label,blocked = "",start,open}: Act, grouped = false) {
+    const actions = p && !p.over ? grouped && p.state === "doing" ? [p.steps && h("meter",{min:0,max:p.steps.all,value:p.steps.done,ariaLabel:"끝낸 단계"})]
+            : [button(p.state === "attention" ? "확인" : "열기",open,{kind:"quiet",data:{key:key + ":open"}})]
+        : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run),{kind:"quiet",blocked,data:{key:key + ":start"}})]
+        : [button(label,() => start?.(),{blocked,data:{key:key + ":start"}})];
+    return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},
+        ...(p && grouped ? {open} : {href:url}),actions});
+}
+/** Draws the rows again and leaves the focus and the place of the list where they were. */
+export function redraw(content: HTMLElement, body: HTMLElement, rows: Node[]) {
+    const focused = document.activeElement instanceof HTMLElement && content.contains(document.activeElement) ? document.activeElement.dataset.key : undefined, top = body.scrollTop;
+    content.replaceChildren(...rows);
+    body.scrollTop = top;
+    if (focused) content.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+/** Issues of one search as a widget. Each starts the automation of the widget and shows how its work goes. */
+export function mountIssues(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog): Content {
+    const problem = h("div"), content = h("div",{class:"dash-content"});
+    const {reading,label,blocked,start,open,edit} = createIssues(app,entry,catalog,problem,now => {
+        if (!now) return content.replaceChildren();
+        if ("setup" in now) return content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
+        redraw(content,body,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
+            : [empty("조건에 맞는 이슈가 없습니다.")]),...(now.more ? [h("p",{class:"ui-quiet dash-foot"},"처음 " + now.issues.length + "개만 표시합니다.")] : [])]);
+    });
+    body.replaceChildren(problem,content,h("div",{class:"dash-further"},button("목록 설정",edit,{kind:"quiet",icon:"edit"})));
+    const panel = reading.panel({dispose() { body.replaceChildren(); }});
+    return {setVisible:panel.setVisible,dispose:panel.dispose,setScope() { /* the issues are the same in every project */ }};
+}

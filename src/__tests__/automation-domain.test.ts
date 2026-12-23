@@ -66,7 +66,7 @@ it("checks typed connections before anything runs", () => {
     expect(problems({id:"a",type:"transform",input:{v:"{{steps.b.session}}"}},{id:"b",type:"x/start",input:{runtime:"shell"}})[0]).toContain("앞 단계");
     expect(problems({id:"a",type:"transform",input:{v:1}},{id:"b",type:"x/start",input:{runtime:"{{steps.a.v}}"}})[0]).toContain("runtime: 필요한 형식은 글, 지금 값은 정수");
     expect(problems({id:"a",type:"code",input:{},code:"bad",grants:["y/z"]})).toEqual(["a 나쁜 코드","a 허용한 작업을 찾을 수 없습니다: y/z"]);
-    expect(problems({id:"a",type:"gone/step",input:{}})[0]).toContain("확장");
+    expect(problems({id:"a",type:"gone/step",input:{}})[0]).toContain("플러그인");
 });
 
 it("gives stable IDs and validates with the full schema of a step", () => {

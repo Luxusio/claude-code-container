@@ -103,7 +103,7 @@ it("reads the folders and the branches again after a failure", async () => {
     vi.stubGlobal("window",{setTimeout:() => 0});
     const failing = new Set(["gitRepositories","gitReferences"]), sent: string[] = [], again: Record<string,(() => unknown) | undefined> = {};
     const answers: Record<string,unknown> = {gitRepositories:{repositories:[{checkout:"c",name:"app"}]},gitStatus:state("1"),gitReferences:{branches:[]},
-        extensionContributed:{contributions:{}}};
+        pluginContributed:{contributions:{}}};
     const request = async (action: string) => {
         sent.push(action);
         if (failing.has(action)) throw broken();

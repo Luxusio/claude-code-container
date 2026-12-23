@@ -485,13 +485,13 @@ server restarts: open pages reconnect by themselves, and running the command aga
 | 홈, 세션 관계 | What waits for your answer, what runs, what comes next and your own widgets on one page, and who delegated to whom. [Details](doc/dashboard/GUIDE__screens-and-inbox.md) |
 | 자동화 | Optional rules that start work on a schedule or an event. [Details](doc/automation/GUIDE__automation-engine.md) |
 | 연동 | Optional: Jira, GitHub and GitLab. [Details](doc/integration/GUIDE__integrations.md) |
-| 계정 및 설정 | Profiles, accounts and usage, containers, extensions, the server |
+| 계정 및 설정 | Profiles, accounts and usage, containers, plugins, the server |
 
 ### What runs where
 
 | Runs | With |
 | --- | --- |
-| The server with its Git panel, and extensions | All rights of your account, on this computer |
+| The server with its Git panel, and plugins | All rights of your account, on this computer |
 | A session on **이 컴퓨터** | All rights of your account. CCC cannot limit it, and the page says so |
 | A session in **Docker** | The container of that folder and profile. It has the project folder, the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
 
@@ -518,12 +518,13 @@ answer. Antigravity shows it only on its own screen.
 Settings, projects and the list of sessions stay in every case. The server can start at login (macOS, off by default).
 [Server and updates](doc/system/GUIDE__server-lifecycle.md)
 
-### Extensions
+### Plugins
 
-An extension adds panels, widgets, runtimes, environments or automation steps. It is a folder with
-`ccc-extension.json` and an ES module. The kit in every installation has the guide, types and an example. The page
-shows its path under **계정 및 설정 → 확장 → 확장 추가 → 직접 만들려면**. Extensions run with all rights of your
-account, so add only ones you trust. [Writing an extension](doc/extension/GUIDE__extensions.md)
+A plugin adds skills and tools for Claude and Codex, screens for the page, or automation steps, runtimes and environments
+for CCC itself. It is a folder with `plugin.json` in the open [Agent Plugins](https://agent-plugins.org) format, and you turn
+it on for each project. The kit in every installation has the guide, types and an example. The page shows its path under
+**계정 및 설정 → 플러그인 → 플러그인 추가 → 직접 만들려면**. Plugins run with all rights of your account, so add only ones you
+trust. [Writing a plugin](doc/plugin/GUIDE__plugins.md)
 
 ### Undo and remove
 
@@ -596,7 +597,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 ├── config.json            # settings, including `ccc remote` configs
 ├── profiles/<name>/       # claude/, claude.json, codex/ — one folder per account
 ├── run/                   # locks and clipboard files; safe to delete when no session runs
-├── server/                # CCC Web: projects, sessions, inbox, automations, extensions
+├── server/                # CCC Web: projects, sessions, inbox, automations, plugins
 ├── repositories/          # repositories that CCC Web cloned
 ├── devices/               # device lab state shared with containers (read-only)
 └── device-broker-private/ # host-only device broker state (keys, VM images)

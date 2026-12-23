@@ -1,6 +1,6 @@
 // Writes that must not happen twice, under any order of requests, failures, lost answers, full disks and servers that end.
 import { expect, it } from "vitest";
-import { ExtensionError } from "../extension/domain/index.js";
+import { PluginError } from "../plugin/domain/index.js";
 import { failed } from "../failure/adapters/incidents.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createOperations, nobodyCanTell, type Executor, type OperationRecord, type Operations } from "../server/application/operations.js";
@@ -24,7 +24,7 @@ const refusals = [
     () => new ServerError("branch-exists","input"),
     () => new ServerError("busy","state"),
     () => new ServerError("remote-unreachable","outside"),
-    () => new ExtensionError("code-of-an-extension","outside"),
+    () => new PluginError("code-of-an-plugin","outside"),
 ];
 const unclear = [() => new ServerError("closing","unsure"),() => new TypeError("defect"),diskFull];
 const lookable = (id: string) => id > "r1";

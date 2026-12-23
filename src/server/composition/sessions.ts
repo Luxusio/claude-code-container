@@ -16,7 +16,7 @@ import { ServerError } from "../adapters/errors.js";
 import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { TypedSession } from "../adapters/state.js";
-import type { AccountService } from "../presentation/services.js";
+import type { AccountService, PluginService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
 import { typedCommand, typedReferences } from "./typed-session.js";
 import { conversations, forks, type Resumed } from "./conversations.js";
@@ -32,7 +32,7 @@ export interface StartSession {
     folder?: string;
     /** Further folders of the project that this session works in. It starts in `checkout`. */
     checkouts?: string[];
-    /** A name with a slash belongs to an extension. */
+    /** A name with a slash belongs to a plugin. */
     environment: "local" | "docker" | `${string}/${string}`;
     runtime: "shell" | Provider | `${string}/${string}`;
     profile?: string;
@@ -55,6 +55,9 @@ export interface StartSession {
     requestId: string;
     /** First input of an agent, as one argument of its process. Set by features of this server, never by the page. Neither stored nor logged. */
     prompt?: Prompt;
+    /** What the main agent is told. `linked`: CCC can wake the CLI for a message. Both set by features of this server, never by the page. */
+    main?: string;
+    linked?: boolean;
     /** What the session is about, shown before the name of its runtime. Set by features of this server, never by the page. May be text of an outside service. */
     title?: string;
 }
@@ -70,7 +73,7 @@ export interface SessionPorts {
     host(project: string): Promise<HostedProject>;
     container?: FindContainer;
     claim?: typeof protectShell;
-    /** Command of a runtime or environment that an extension adds, and the name of that runtime. */
+    /** Command of a runtime or environment that a plugin adds, and the name of that runtime. */
     extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string},
         hold: Hold): Promise<{command: Command; title?: string}>;
     /** Read when a session starts, because features are created later. */
@@ -79,6 +82,7 @@ export interface SessionPorts {
     past?: PastTalks;
     /** `ccc` commands that run in other terminals. */
     elsewhere?: ElsewherePort;
+    plugins?(): PluginService | undefined;
     names?: SessionNames;
     closed?: ClosedSessions;
     restored?: RestoredSessions;
@@ -157,7 +161,7 @@ export function createSessions(ports: SessionPorts) {
         return openTerminal(owner,{project:project.id,client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
             hold,left => names?.began(project.id,id,left));
     }
-    /** A runtime or an environment of an extension. */
+    /** A runtime or an environment of a plugin. */
     async function openContributed(start: Start) {
         const {request:{runtime,environment,prompt},project,checkout,cwd,others,hold} = start;
         // Agents exchange messages over a link that only the built-in environments provide.
@@ -181,9 +185,9 @@ export function createSessions(ports: SessionPorts) {
     }
     async function openAgent(start: Start, runtime: Provider) {
         const {request,project,checkout,cwd,startFolder,folder,others,profile,hold} = start;
-        const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn} = request;
-        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
-            parent,origin,forkOf,account,prompt});
+        const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn,main,linked} = request;
+        const prepared = await prepareAgent(ports,{project:project.id,provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
+            parent,origin,forkOf,account,prompt,main,linked});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const earlier = forkOf ?? resumeOf;

@@ -1,4 +1,4 @@
-import type { BuiltinKind, Connection, Issue, RemoteRepository } from "../domain/index.js";
+import type { BuiltinKind, Connection, Issue, RemoteRepository, ReviewRequest } from "../domain/index.js";
 import type { IssuePage, MergeRequests } from "../ports/index.js";
 import { github } from "./github.js";
 import { gitlab } from "./gitlab.js";
@@ -7,13 +7,15 @@ import { jira } from "./jira.js";
 
 /** What CCC uses of one outside service. */
 export interface Service {
-    /** Account of the token. An extension does not tell it. */
+    /** Account of the token. A plugin does not tell it. */
     me?(signal?: AbortSignal): Promise<{id: string; name: string}>;
     /** `fields`: names or IDs that the mapping reads. */
     search(query: string, fields: string[], max: number, signal?: AbortSignal): Promise<IssuePage>;
     get(key: string, fields: string[], signal?: AbortSignal): Promise<Issue>;
     repositories?(query: string, signal?: AbortSignal): Promise<RemoteRepository[]>;
     mergeRequests?(signal?: AbortSignal): MergeRequests;
+    /** The first of those that wait for the review of the user. */
+    reviews?(max: number, signal?: AbortSignal): Promise<ReviewRequest[]>;
 }
 const kinds = {"jira-cloud":jira,"jira-server":jira,github,gitlab};
 /** `signal` of the options ends every call of this service. */

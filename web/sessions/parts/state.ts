@@ -35,11 +35,11 @@ export function nameOf(s: Pick<ShownSession,"title" | "label">): {name: string; 
     if (s.title === tool) return {name:tool};
     return {name:s.title.endsWith(ending) ? s.title.slice(0,-ending.length) : s.title,tool};
 }
-/** An extension names its own runtimes. */
+/** A plugin names its own runtimes. */
 export const toolName = (runtime: string) => Object.hasOwn(runtimes,runtime) ? runtimes[runtime] : runtime;
 /** `query` in small letters. A session is known by its name, by what the tree shows beside it, and by its id. */
 export const found = (s: ShownSession, query: string) =>
-    [s.title,s.label,runtimes[s.refs.runtime] ?? "확장",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);
+    [s.title,s.label,runtimes[s.refs.runtime] ?? "플러그인",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);
 
 /** What goes on below a session, and how much of it waits for the user. */
 export const workTexts = ({running,waiting}: Work) => ({running:running ? "하위 작업 " + running : "하위 작업",

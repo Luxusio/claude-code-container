@@ -15,7 +15,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 | Project, checkout | `src/project` registry | The user disconnects it. A path is never an ID. |
 | Session | Server, before the process starts | The user removes it. It is not a PID and not a provider conversation ID. |
 | Request | Page or feature, one per user intent | Its answer 2000 finished operations later. The ID stays used for good. |
-| Run, rule, notice, extension | The owning feature | Defined by the feature |
+| Run, rule, notice, plugin | The owning feature | Defined by the feature |
 | Client | One page load | The page closes. It can hold the input right of a terminal. |
 
 ## Requests and errors

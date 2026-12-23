@@ -137,7 +137,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     const titles = () => new Map([...known.values()].map(e => [e.id,e.title]));
     const screen = () => fromDock(dock.toJSON() as unknown as DockState);
-    /** Leaves out panels of extensions that are off now. */
+    /** Leaves out panels of plugins that are off now. */
     function load() {
         const state = toDock(desktop,titles(),root.clientWidth || 1200,root.clientHeight || 800);
         if (state) dock.fromJSON(state as unknown as ReturnType<typeof dock.toJSON>);
@@ -278,7 +278,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     return {
         open(id: string, at?: Scope) { if (at) parts.get(id)?.host.setScope(at,true); open(id,at); },
         reset, restore:arrangement.load,
-        /** Extensions come and go while the page is open. */
+        /** Plugins come and go while the page is open. */
         setEntries(next: PanelEntry[]) {
             known = list(next);
             for (const panel of dock.panels) {

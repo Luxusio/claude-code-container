@@ -7,6 +7,7 @@ import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
 import type { Events } from "../application/events.js";
 import type { Operations } from "../application/operations.js";
 import type { Sessions } from "../composition/sessions.js";
+import type { ViewDomains } from "../../plugin/domain/index.js";
 import type { Services } from "./services.js";
 
 /** One request of the web page. Its input is validated before `run` is called. */
@@ -42,7 +43,7 @@ interface ServerControl {
     end(): void;
 }
 /** What the agents of one hosted project report, and how an answer of the user reaches them. */
-export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges" | "delivery"> }
+export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges" | "delivery" | "prompted"> }
 
 /** Everything a feature may use. No keys, no database, no process handles. */
 export interface FeatureContext {
@@ -63,6 +64,8 @@ export interface FeatureContext {
     holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
+    /** Address of an empty isolated frame for a view of a plugin, which may use these outside addresses only. */
+    viewAddress?(domains: ViewDomains): string;
     /** Reports a background problem without failing the server. */
     report(error: unknown): void;
 }

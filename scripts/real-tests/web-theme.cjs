@@ -1,5 +1,5 @@
 // The light and the dark theme in the real page of a built server: before the first paint, after a change without a
-// reload (terminal, editor, diff, history, an extension page), in another tab, taken back, and every page and tool measured.
+// reload (terminal, editor, diff, history, a plugin page), in another tab, taken back, and every page and tool measured.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-theme.cjs [picture folder]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -7,6 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, section } = require("./web-support.cjs");
+const { turnOn, viewIn, writeKit } = require("./plugin-kit.cjs");
 const { faint } = require("./theme-look.cjs");
 
 const pictures = process.argv[2];
@@ -21,9 +22,7 @@ sandbox(async t => {
     git("switch","-qc","feature"); writeFileSync(join(root,"a"),"1\n"); git("add","."); git("commit","-qm","가지"); git("switch","-q","main");
     writeFileSync(join(root,"b"),"1\n"); git("add","."); git("commit","-qm","본류"); git("merge","-q","--no-ff","-m","병합","feature");
     writeFileSync(join(root,"login.ts"),code.replace("count = 3","count = 4"));
-    writeFileSync(join(kit,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.kit",name:"Kit",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["panels"],permissions:[]}));
-    writeFileSync(join(kit,"main.mjs"),"export function activate(c) { c.register(\"panels\",{id:\"board\",title:\"Kit 화면\",place:\"right\",page:\"board.html\"}); }");
-    writeFileSync(join(kit,"board.html"),"<!doctype html><p id=out>확장 화면</p><input id=typed>");
+    writeKit(kit,{name:"kit",title:"Kit",views:[{id:"board",title:"Kit 화면",html:"<!doctype html><style>body{color:var(--color-text-primary)}</style><p id=out>플러그인 화면</p><input id=typed>"}]});
 
     const server = await t.serve(root), {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1440,height:900},colorScheme:"light"});
@@ -307,23 +306,21 @@ sandbox(async t => {
     await watcher.close();
     console.log("PASS edges, rings and dots:",measured.join(", "));
 
-    // An extension page follows and keeps what was typed into it.
-    await server.api("extensionConnect",{path:kit});
-    const {extensions:[e]} = await server.api("extensionList");
-    if (e.waiting) await server.api("extensionApprove",{extension:e.id,revision:e.waiting.revision,permissions:e.waiting.permissions});
-    await l('#more [data-extension="test.kit/board"]').first().waitFor({state:"attached"});
-    await t.tool(page,"test.kit/board");
+    // A plugin page follows and keeps what was typed into it.
+    await turnOn(server.api,kit);
+    await l('#more [data-plugin="plugin:kit/board"]').first().waitFor({state:"attached"});
+    await t.tool(page,"plugin:kit/board");
     // An emulated system would also win over the scheme that a frame gets from its place.
     await page.emulateMedia({colorScheme:null});
-    const frame = page.frameLocator('[data-panel="test.kit/board"] iframe'), words2 = () => frame.locator("#out").evaluate(e => getComputedStyle(e).color);
+    const frame = viewIn(page,'[data-panel="plugin:kit/board"]'), words2 = () => frame.locator("#out").evaluate(e => getComputedStyle(e).color);
     await frame.locator("#typed").fill("그대로");
     assert(!light(await words2()),"dark text on the light page");
     await set("dark");
     await t.until(async () => light(await words2()),"the frame follows");
     assert.equal(await frame.locator("#typed").inputValue(),"그대로");
-    await shot("dark-extension");
+    await shot("dark-plugin");
     await set("light");
-    console.log("PASS an extension page follows without loading anew");
+    console.log("PASS a plugin page follows without loading anew");
 
     // Every page, tool and section, in both themes: measured, and as pictures.
     // A rule that asks, so the pages have something to show.

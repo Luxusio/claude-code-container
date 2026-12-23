@@ -1,12 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { maximumFields } from "../domain/assignment.js";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
-import { commitRule, longestCommitRule } from "../domain/commits.js";
+import { commitRule, firstTime, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -95,19 +96,44 @@ export interface Surroundings {
     /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
     limits?(session: string, windows: LimitWindow[], email?: string): void;
     naming?: Naming;
+    plugins?: {
+        /** Names of the plugin servers that a new session can reach. */
+        names(): string[];
+        /** Answers a request of a session. False: its project has no plugin of this name. */
+        answer(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    };
+    tasks?: {
+        tools(server: McpServer, session: string): void;
+        /** For the next prompt of a session. `first`: its conversation has heard nothing yet. */
+        briefing(session: string, first: boolean): string;
+    };
+    /** The main agent of the user is a session like any other, but it hears and does something else. */
+    main?: {
+        is(session: string): Promise<boolean>;
+        tools(server: McpServer, session: string): void;
+        /** For its next prompt: the conversation, if its CLI does not have it. */
+        context(): string;
+        /** What its CLI asks through the link: `next` waits for an order, the others report. */
+        link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+    };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
 }
 
 const saveRetryMs = 2000;
+/** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
+const linkMs = 20000;
+const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,commits = () => false,...around}: Surroundings = {}) {
-    const admin = secret(), saving = commitRule(commits);
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,main,commits = () => false,...around}: Surroundings = {}) {
+    const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
     /** When each session was last asked for the limits of Codex. */
     const askedLimits = new Map<string, number>();
+    /** Linked CLIs that wait for a message. */
+    const links = new Map<string, () => void>();
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -168,7 +194,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const registry = createRegistry({
         id: randomUUID,
         now: Date.now,
-        notify: id => signals.get(id)?.(),
+        notify(id) { signals.get(id)?.(); links.get(id)?.(); },
         changed: () => save(),
         keep,
         ...around,
@@ -190,6 +216,31 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         revoke(id);
         external.delete(id);
         save();
+    }
+    /** A list of tasks that cannot be read must not keep a prompt from its messages. */
+    function brief(id: string, fits: (text: string) => boolean) {
+        const first = told.first(id);
+        try {
+            const text = tasks?.briefing(id, first) ?? "";
+            if (fits(text)) return text;
+        } catch (error) { continuity?.report?.(error); }
+        // Messages go first. The rule comes with the next prompt that has room for it.
+        if (first) told.forget(id);
+        return "";
+    }
+    /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
+    async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
+        for (;;) {
+            if (!busy && !signal.aborted && registry.list(id).some(s => s.id === id && s.queued)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            if (signal.aborted) return {op: "none"};
+            await new Promise<void>(done => {
+                links.set(id, done);
+                signal.addEventListener("abort", () => done(), {once: true});
+            });
+            links.delete(id);
+            // It asks again when its turn is over.
+            if (busy) return {op: "none"};
+        }
     }
     /** The key of a new session. Refused if the next server would not know the session. */
     function admit(id: string) {
@@ -213,22 +264,43 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             res.end(JSON.stringify(data));
         };
         try {
+            const pluginName = caller && /^\/plugin\/([A-Za-z0-9_-]{1,129})$/.exec(req.url ?? "")?.[1];
+            // A tool of a plugin may take a whole document.
+            const bodyLimit = pluginName ? 1024 * 1024 : 65536;
             let body = "";
             req.setEncoding("utf8");
             for await (const chunk of req) {
                 body += chunk;
-                if (body.length > 65536) throw new Error("Request too large");
+                if (body.length > bodyLimit) throw new Error("Request too large");
             }
             const data = JSON.parse(body);
+            if (caller && pluginName) {
+                if (!await plugins?.answer(pluginName,caller,req,res,data)) res.writeHead(404).end();
+                return;
+            }
             if (caller && req.url === "/mcp") {
-                await agentTools(registry, caller, req, res, data, save);
+                const isMain = await main?.is(caller) === true;
+                await agentTools(registry, caller, req, res, data, save, server => (isMain ? main! : tasks)?.tools(server, caller), isMain);
                 return save();
             }
+            if (caller && req.url?.startsWith("/link/")) {
+                const gone = new AbortController();
+                res.on("close", () => gone.abort());
+                const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
+                if (await main?.is(caller)) return reply(await main!.link(path, caller, data, signal) ?? {});
+                if (path === "next") return reply(await nextOf(caller, data?.busy === true, signal));
+                reply({});
+                // What waits comes with its next question.
+                return links.get(caller)?.();
+            }
             if (caller && req.url === "/inbox") {
-                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
+                if (await main?.is(caller)) return reply({context: main!.context(), ids: []});
+                const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
                 // The hook of an agent that an earlier version started expects only the messages.
                 if (data?.confirm !== true) return reply(messages);
-                return reply({context: [saving.text(caller),promptContext(messages, left)].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
+                const delivered = promptContext(messages, left);
+                const tasksNow = brief(caller, text => fitsContext(provider, delivered + " ".repeat(longestCommitRule) + text + "\n"));
+                return reply({context: [saving.text(caller),tasksNow,delivered].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
             }
             if (caller && req.url === "/received") {
                 registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
@@ -257,6 +329,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/conversation") {
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
+                told.conversation(caller, id);
                 conversation?.(caller, id);
                 return reply({});
             }
@@ -303,11 +376,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 switch (req.url) {
                     case "/open": {
                         // The user chose where it runs. Its children use the defaults of the project.
+                        const connected = plugins?.names() ?? [];
                         const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);
-                        return reply(admitted);
+                        return reply({...admitted, plugins: connected});
                     }
                     case "/close": {
                         const id = keys.get(digest(String(data.key)));

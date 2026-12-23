@@ -9,7 +9,7 @@ import { nativeArguments } from "../agent/adapters/native.js";
 import { agentNotices } from "../inbox/adapters/agents.js";
 import { conflictNotices, maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { createInbox, type InboxPorts } from "../inbox/application/index.js";
-import { coreOperations } from "../extension/adapters/core-operations.js";
+import { coreOperations } from "../plugin/adapters/core-operations.js";
 import { prune, type Notice } from "../inbox/domain/index.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";
@@ -327,14 +327,14 @@ it("notices that nobody touched stay bounded, and one session cannot push out wh
     expect(inbox.list().some(n => n.key === "asked")).toBe(true);
 });
 
-it("an extension cannot push out what other features say", async () => {
+it("a plugin cannot push out what other features say", async () => {
     const {inbox} = memory(), from = (key: string, kind: Notice["kind"]) => inbox.raise({key,kind,title:"x",source:{feature:"session",id:key}});
     from("broken","failed");
     from("done","completed");
-    const run = coreOperations({projects:{},sessions:{},services:{inbox}} as never), manifest = {id:"test.loud",permissions:["notice.write"]} as never;
-    for (let i = 0; i < 750; i++) for (const kind of ["failed","completed"]) await run(manifest,"notices.raise",{key:kind + i,kind,title:"x"});
+    const run = coreOperations({projects:{},sessions:{},services:{inbox}} as never,async () => undefined), plugin = {name:"test.loud",permissions:["notice.write"]} as never;
+    for (let i = 0; i < 750; i++) for (const kind of ["failed","completed"]) await run(plugin,"notices.raise",{key:kind + i,kind,title:"x"});
     const keys = inbox.list().map(n => n.key);
-    expect(keys).toEqual(expect.arrayContaining(["broken","done","extension:test.loud:failed749","extension:test.loud:completed749"]));
+    expect(keys).toEqual(expect.arrayContaining(["broken","done","plugin:test.loud:failed749","plugin:test.loud:completed749"]));
     expect(keys).toHaveLength(2 + 20 + 100);
 });
 

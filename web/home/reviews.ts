@@ -1,0 +1,45 @@
+import type { Progress } from "../../src/board/domain/index.js";
+import type { App, Panel } from "../app/contract";
+import { createReading } from "../app/reading";
+import { said, states } from "../boards/words";
+import { button } from "../ui/atoms/button";
+import { h } from "../ui/element";
+import { row } from "../ui/molecules/layout";
+import { homes as shared } from "./homes";
+
+interface Review { item: string; repository: string; mark: string; title: string; author: string; url: string; files?: number; project?: string; progress?: Progress }
+interface Service { connection: string; name: string; failed?: string; reviews: Review[] }
+const shown = 6;
+
+/** Merge requests that wait for the user. A session reads one and writes down what it finds. It posts nothing. */
+export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) => void): Panel {
+    const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), reading = createReading(app);
+    root.replaceChildren(h("header",{},h("h2",{},"리뷰 요청"),count),problem,list);
+    const found = reading.reader<string,Service[]>({of:() => homes.key(),place:problem,waiting:"",events:["integration.changed","board.changed"],every:300000,
+        async read(_all,signal) {
+            const {services} = await app.request<{services: Service[]}>("boardReviews",{},signal);
+            return services.map(s => ({...s,reviews:s.reviews.filter(r => homes.shows(r.project))}));
+        },
+        draw(now = []) {
+            const all = now.flatMap(s => s.reviews), failed = now.filter(s => s.failed), more = all.length - shown;
+            covers(all.slice(0,shown).flatMap(r => r.progress?.session ? [r.progress.session.session] : []));
+            root.toggleAttribute("data-none",!all.length && !failed.length);
+            count.textContent = all.length ? String(all.length) : "";
+            list.replaceChildren(...all.slice(0,shown).map(line),...failed.map(s => h("p",{class:"ui-quiet"},s.name + ": " + s.failed)),
+                ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
+        }});
+    function line(r: Review) {
+        const {progress:p} = r, name = r.repository.split("/").at(-1) + " " + r.mark;
+        const detail = [name,p ? said(p) : r.files === undefined ? r.author : `변경 파일 ${r.files}개`].filter(Boolean).join(" · ");
+        const open = p && (() => p.task ? app.open("tasks",{task:p.task}) : p.session && app.select(p.session));
+        const actions = p && !p.over ? [button("열기",open,{kind:"quiet"})] : p ? [button("열기",open,{kind:"quiet"}),button("다시 리뷰",() => start(r,name,p.session?.session),{kind:"quiet"})]
+            : [button("리뷰 시작",() => start(r,name),{blocked:r.project ? "" : "이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트로 추가하세요."})];
+        return row({title:r.title,tip:r.title,stacked:true,detail,tone:p ? states[p.state].tone : "new",data:{review:r.item},href:r.url,actions});
+    }
+    async function start(r: Review, name: string, again?: string) {
+        try {
+            await app.change({about:name,done:() => "리뷰를 시작했습니다.",run:send => found.during(() => send("boardReviewStart",{item:r.item,...(again === undefined ? {} : {again})}))});
+        } catch (error) { app.failed(error,{check:found.refresh}); }
+    }
+    return reading.panel({dispose() { root.replaceChildren(); }});
+}

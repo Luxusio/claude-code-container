@@ -21,7 +21,7 @@ const examples: Record<BuiltinKind,string> = {"jira-cloud":"https://회사.atlas
     "jira-server":"https://jira.example.com",github:"https://github.com",gitlab:"https://gitlab.example.com"};
 const tokens: Record<BuiltinKind,string> = {"jira-cloud":"Atlassian 계정의 API 토큰","jira-server":"개인용 액세스 토큰",
     "github":"이슈·저장소를 읽고 PR을 만들 수 있는 토큰","gitlab":"api 권한이 있는 액세스 토큰"};
-const turnedOff = "이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켜세요.", change = "바꿀 때만 입력";
+const turnedOff = "이 연결의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켜세요.", change = "바꿀 때만 입력";
 const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",settings:{},saved:[],secret:"",secrets:{}});
 
 export function connectionsView(host: Host): View {
@@ -42,7 +42,7 @@ export function connectionsView(host: Host): View {
         problem.replaceChildren();
         drawForm();
     }
-    /** What the extension asks for. An empty field means its default. */
+    /** What the plugin asks for. An empty field means its default. */
     function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting) {
         const value = settings[key], usual = initial === undefined ? "" : "기본값: " + initial, hint = description;
         function put(entered: Value | undefined) {
@@ -60,7 +60,7 @@ export function connectionsView(host: Host): View {
                 if (entered) secrets[key] = entered; else delete secrets[key];
                 touched = true;
             }});
-            return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 확장 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
+            return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 플러그인 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
         }
         const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
             oninput:entered => put(!number ? entered : entered.trim() ? Number(entered) : undefined)});
@@ -108,7 +108,7 @@ export function connectionsView(host: Host): View {
         if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main"})));
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),
-            ...kinds.map(k => ({value:k.kind as string,label:k.title + " (확장)"}))];
+            ...kinds.map(k => ({value:k.kind as string,label:k.title + " (플러그인)"}))];
         const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
             if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
             Object.assign(d,{kind:value as Kind,settings:{},secrets:{}});
@@ -119,7 +119,7 @@ export function connectionsView(host: Host): View {
         form.replaceChildren(h("div",{class:"ig-card"},
             h("div",{class:"ig-grid"},field("서비스",service).root,field("이름",name).root,
                 ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
-            !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 확장이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
+            !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 플러그인이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
             problem,
             h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem}),{kind:"main",blocked:builtin || added ? "" : turnedOff}),
                 button("취소",() => edit(undefined),{kind:"quiet"}))));
@@ -127,7 +127,7 @@ export function connectionsView(host: Host): View {
     drawForm();
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
-        if (!c.token) return ["wait","확장 꺼짐"];
+        if (!c.token) return ["wait","플러그인 꺼짐"];
         const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
         return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good","준비됨"];
     }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { AutomationTrigger } from "@ccc/extension-sdk";
+import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sessionStore } from "../automation/adapters/state.js";
 import { localRegistry } from "../automation/adapters/steps.js";
@@ -15,7 +15,7 @@ import type { TerminalErrorCode } from "../terminal/domain/session.js";
 import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-/** The real engine, storage and rules. Stand-ins: the extension `fake`, the sessions and the Inbox. */
+/** The real engine, storage and rules. Stand-ins: the plugin `fake`, the sessions and the Inbox. */
 const report = vi.fn(), servers: ReturnType<typeof createAutomations>[] = [];
 const watch = vi.fn<AutomationTrigger["watch"]>();
 let home: string, clock: number, project: string, context: FeatureContext, notices: Map<string,NewNotice>, saved: Record<string,unknown>;
@@ -32,7 +32,7 @@ beforeEach(() => {
     declared = [{key:"query",title:"조건",type:"text"}];
     list = async () => ({sessions:[]});
     watch.mockReset();
-    const registry = localRegistry(), extensions = {...registry,settings:(id: string) => id === "fake" ? saved : {}};
+    const registry = localRegistry(), plugins = {...registry,settings:(id: string) => id === "fake" ? saved : {}};
     withdraw = () => { /* set below */ };
     change = () => {
         withdraw();
@@ -42,7 +42,7 @@ beforeEach(() => {
     change();
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:() => list()} as never,
-        services:{extensions,inbox:{raise(n) { notices.set(n.key,n); return n.key; },
+        services:{contributions:plugins,inbox:{raise(n) { notices.set(n.key,n); return n.key; },
             close(key) { notices.delete(key); },onAnswer() { /* nobody answers */ }}}};
 });
 afterEach(async () => {
@@ -113,7 +113,7 @@ it("recognises an address however a rule writes it, and leaves other values alon
     expect(triggerValues(fields,shared,own,{url:"",size:"5"}).values).toEqual({...own,size:5});
 });
 
-it("goes by what an extension says about a setting, and lets the user confirm the rest", () => {
+it("goes by what a plugin says about a setting, and lets the user confirm the rest", () => {
     const token: Declared = {key:"token",title:"토큰",type:"secret"}, site: Declared = {key:"site",title:"사이트",type:"text"};
     const check = (setting: Declared, saved: object, value: string, shared: Declared[] = [token]) => {
         const {problems,sent} = triggerValues([setting],shared,{token:"S",...saved} as never,{[setting.key]:value});
@@ -146,7 +146,7 @@ it("goes by what an extension says about a setting, and lets the user confirm th
     const servers = ["https://eu.example","https://us.example"];
     expect([choice("region",servers),choice("server",["eu","us"]),choice("region",servers,false),choice("board",["a","b"])]).toEqual([[1,[]],[1,[]],[0,[]],[0,[]]]);
     expect(choice("region",["eu.example","us.example"])).toEqual([0,[["us.example","eu.example",false]]]);
-    // An extension without secrets has nothing to lose.
+    // A plugin without secrets has nothing to lose.
     expect(check(site,{},"evil",[])).toEqual([0,[]]);
 });
 
@@ -170,7 +170,7 @@ it("asks a trigger again that could not begin, and tells about a missing one onl
     expect([s.trouble(rule),texts()]).toEqual([undefined,[]]);
 
     withdraw();
-    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("확장을 찾을 수 없습니다"),[]]);
+    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("플러그인을 찾을 수 없습니다"),[]]);
     clock += 60000;
     s.round();
     expect(texts()).toHaveLength(1);

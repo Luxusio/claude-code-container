@@ -11,6 +11,7 @@ import { createServer } from "node:http";
  * @typedef {{key: string, title?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[]}} JiraIssue
  * @typedef {{number: number, title: string, repository: string, [field: string]: unknown}} GithubIssue
  * @typedef {{title: string, iid?: number, id?: number, moved_to_id?: number | null, [field: string]: unknown}} GitlabIssue
+ * @typedef {{number: number, title: string, repository: string, author: string, files?: number}} Review
  * @typedef {{state: string, source: string, target: string, title?: string, merged?: boolean, number?: number, iid?: number}} Merge
  */
 /** @returns {Promise<Service>} */
@@ -65,11 +66,12 @@ export async function jira(token, issues, cloud = false) {
 
 /** GitHub as an Enterprise server: the API is under /api/v3.
  * @param {string} token
- * @returns {Promise<Service & {issues: GithubIssue[], merges: Merge[], moved: Record<string, {id: number, repository: string, number: number}>}>} */
+ * @returns {Promise<Service & {issues: GithubIssue[], merges: Merge[], reviews: Review[], moved: Record<string, {id: number, repository: string, number: number}>}>} */
 export async function github(token) {
     const state = await serve(({method,path,query,body,origin},send) => {
         const p = path.replace(/^\/api\/v3/,"");
         if (p === "/user") return send(200,{login:"me"});
+        if (p === "/search/issues" && /is:pr/.test(query.get("q"))) return send(200,{items:state.reviews.map(r => ({number:r.number,title:r.title,user:{login:r.author},pull_request:{},html_url:"javascript:1",repository_url:origin + "/api/v3/repos/" + r.repository}))});
         if (p === "/search/issues") {
             const page = Number(query.get("page")), all = state.issues;
             return send(200,{total_count:all.length,items:all.slice((page - 1) * 100,page * 100).map(i => ({...i,state:"open",repository_url:origin + "/api/v3/repos/" + i.repository}))});
@@ -81,6 +83,7 @@ export async function github(token) {
         if (to) return send(200,{...state.issues.find(i => i.repository === to.repository && i.number === to.number),state:"open",repository_url:origin + "/api/v3/repos/" + to.repository});
         if (kind === "issues") { const i = state.issues.find(i => i.repository === owner + "/" + name && i.number === Number(number)); return i ? send(200,{...i,state:"open"}) : send(404,{}); }
         const pull = m => ({number:m.number,state:m.state,merged_at:m.merged ? "2026-01-01" : null,html_url:"javascript:alert(1)",head:{ref:m.source},base:{ref:m.target}});
+        if (kind === "pulls" && number) { const r = state.reviews.find(r => r.repository === owner + "/" + name && r.number === Number(number)); return r?.files === undefined ? send(404,{}) : send(200,{changed_files:r.files}); }
         if (kind === "pulls" && method === "GET") return send(200,state.merges.filter(m => owner + ":" + m.source === query.get("head") && (!query.get("base") || m.target === query.get("base"))).reverse().map(pull));
         if (kind === "pulls") {
             if (state.merges.some(m => m.state === "open" && m.source === body.head && m.target === body.base)) return send(422,{message:"Validation Failed",errors:[{message:"A pull request already exists"}]});
@@ -92,11 +95,11 @@ export async function github(token) {
         send(404,{});
     },headers => headers.authorization === "Bearer " + token);
     // Issues that were transferred: {"team/app#1": {id, repository, number}}. `id` is the one of the new repository.
-    return Object.assign(state,{issues:[],merges:[],moved:{}});
+    return Object.assign(state,{issues:[],merges:[],moved:{},reviews:[]});
 }
 
 /** @param {string} token
- * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], fresh?: boolean}>} */
+ * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], reviews: Review[], fresh?: boolean}>} */
 export async function gitlab(token) {
     const state = await serve(({method,path,query,body},send) => {
         const p = path.replace(/^\/api\/v4/,"");
@@ -109,7 +112,9 @@ export async function gitlab(token) {
             return send(200,state.issues.slice((page - 1) * 2,page * 2),{"X-Next-Page":next});
         }
         if (p === "/projects") return send(200,[{id:7,path_with_namespace:"group/sub/app",default_branch:"main"}]);
-        const [,,,kind,iid] = p.split("/");
+        if (p === "/merge_requests") return send(200,query.get("reviewer_username") === "me" ? state.reviews.map(r => ({iid:r.number,title:r.title,author:{name:r.author},web_url:"javascript:1",references:{full:r.repository + "!" + r.number}})) : []);
+        const [,,project,kind,iid] = p.split("/");
+        if (kind === "merge_requests" && iid) { const r = state.reviews.find(r => r.repository === decodeURIComponent(project) && r.number === Number(iid)); return r?.files === undefined ? send(404,{}) : send(200,{changes_count:String(r.files)}); }
         if (kind === "issues") { const i = state.issues.find(i => i.iid === Number(iid)); return i ? send(200,i) : send(404,{}); }
         const merge = m => ({iid:m.iid,state:m.state,web_url:"https://evil.example",source_branch:m.source,target_branch:m.target});
         if (kind === "merge_requests" && method === "GET") return send(200,state.merges.filter(m => m.source === query.get("source_branch") && (!query.get("target_branch") || m.target === query.get("target_branch"))).reverse().map(merge));
@@ -121,5 +126,5 @@ export async function gitlab(token) {
         }
         send(404,{});
     },headers => headers["private-token"] === token);
-    return Object.assign(state,{issues:[],merges:[]});
+    return Object.assign(state,{issues:[],merges:[],reviews:[]});
 }

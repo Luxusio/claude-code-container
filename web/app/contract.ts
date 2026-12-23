@@ -11,6 +11,8 @@ export interface Scope {
     /** Only for the automations: the rule or the run that is meant. */
     automation?: string;
     run?: string;
+    /** Only for the tasks: the one that is meant. */
+    task?: string;
     /** Only for the automations: starts with a new rule. */
     create?: true;
 }
@@ -108,7 +110,7 @@ export interface Panel {
 /** The page may move `root` in the document at any time, for example when the user drags a tab or changes the width.
  *  It keeps the element and does not call the panel. A panel must not take a move for a removal, and must not move
  *  its own parts with `insertBefore` if a frame may be inside: use `keepPut` from `dom.ts`. A frame can still load
- *  anew where the browser cannot move elements. `web/extensions/frame.ts` is the only place that handles this. */
+ *  anew where the browser cannot move elements. `web/plugins/view.ts` is the only place that handles this. */
 export interface PanelModule { mount(root: HTMLElement, app: App, scope: Scope): Panel }
 export interface PanelEntry {
     id: string;

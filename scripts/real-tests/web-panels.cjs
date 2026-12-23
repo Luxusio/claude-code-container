@@ -276,7 +276,9 @@ sandbox(async t => {
     assert(Math.abs((await sizes())[1][1] - strip) < 3,`the strip was ${strip} and is ${(await sizes())[1][1]}`);
     console.log("PASS every panel keeps its share while the window changes");
     // Last, so that a page that grew does not hide the other results.
-    assert(first < 32653,"the first screen is smaller than the inline page before (32653 bytes), now " + first);
+    // The limits stand a little above what was measured on 2026-12-23, when several homes came. They only catch growth that nobody wanted.
+    assert(first < 34500,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
-    assert(homeSize < 41000,"the home page grew to " + homeSize);
+    // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
+    assert(homeSize < 70000,"the home page grew to " + homeSize);
 });
