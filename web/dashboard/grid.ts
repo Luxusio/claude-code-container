@@ -2,6 +2,7 @@ import { bounded, moved, place, readingOrder, removeWidget, type DashboardDocume
 import type { App, Scope } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { h, iconButton } from "../ui";
+import { glide } from "../ui/motion";
 import { mountWidget, type Catalog, type Content } from "./widgets";
 
 export interface GridOptions {
@@ -25,7 +26,8 @@ export function createGrid(app: App, options: GridOptions) {
     const minimum = (id: string) => catalog.widgets.find(w => w.id === doc?.widgets.find(e => e.id === id)?.type)?.minimum;
     function show(next: DashboardDocument) {
         root.style.setProperty("--columns",String(next.columns));
-        for (const w of next.widgets) { const part = parts.get(w.id); if (part) position(part.element,w.rect); }
+        const move = () => { for (const w of next.widgets) { const part = parts.get(w.id); if (part) position(part.element,w.rect); } };
+        if (options.mode === "edit") glide([...parts.values()].map(p => p.element),move); else move();
     }
     function commit(id: string, rect: Rect) {
         if (!doc) return;
@@ -41,14 +43,14 @@ export function createGrid(app: App, options: GridOptions) {
         event.preventDefault();
         drag?.abort();
         const current = drag = new AbortController(), {signal} = current, start = doc, [x,y,w,height] = entry.rect;
-        const cell = (root.clientWidth + gap) / doc.columns, scroller = root.parentElement!, top = scroller.scrollTop;
+        const cell = (root.clientWidth + gap) / doc.columns, top = root.getBoundingClientRect().top;
         let rect = entry.rect;
         const handle = event.currentTarget as HTMLElement;
         handle.setPointerCapture(event.pointerId);
         element.classList.add("dash-moving");
         const end = () => { current.abort(); element.classList.remove("dash-moving"); };
         handle.addEventListener("pointermove",e => {
-            const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + scroller.scrollTop - top) / (rowHeight + gap);
+            const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + top - root.getBoundingClientRect().top) / (rowHeight + gap);
             rect = resize ? bounded([x,y,w + dx,height + dy],start.columns,minimum(id)) : moved([x + dx,y + dy,w,height],start.columns);
             show(place(start,id,rect));
             element.scrollIntoView({block:"nearest"});

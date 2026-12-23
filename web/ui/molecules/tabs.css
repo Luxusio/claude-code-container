@@ -1,5 +1,5 @@
-.ui-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--border);padding:2px 2px 0}
-.ui-tab{display:flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border:0;border-bottom:2px solid transparent;border-radius:var(--radius-small) var(--radius-small) 0 0;background:none;color:var(--muted);font:inherit;white-space:nowrap;cursor:pointer}
-.ui-tab:hover{background:var(--hover)}.ui-tab[aria-selected=true]{color:var(--text-strong);border-bottom-color:var(--main)}
+.ui-tabs{display:flex;gap:2px;width:fit-content;max-width:100%;overflow-x:auto;border-radius:var(--radius-card);padding:2px;background:var(--chip)}
+.ui-tab{display:flex;align-items:center;gap:6px;min-height:var(--target);padding:3px 13px;border:1px solid transparent;border-radius:var(--radius);background:none;color:var(--muted);font:inherit;white-space:nowrap;cursor:pointer}
+.ui-tab:hover{background:var(--hover)}.ui-tab[aria-selected=true]{color:var(--text-strong);background:var(--thumb);border-color:var(--edge);font-weight:550;box-shadow:var(--shadow-thumb)}
 .ui-table{overflow-x:auto}.ui-table:focus-visible{outline:2px solid var(--focus)}.ui-table table{border-collapse:collapse;min-width:100%}
 .ui-table :is(th,td){padding:6px 14px 6px 0;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}.ui-table th{color:var(--muted);font-size:var(--size-small);font-weight:500;white-space:nowrap}

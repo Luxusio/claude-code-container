@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { jira } from "./integration-standins.mjs";
 
+const {section} = createRequire(import.meta.url)("./web-support.cjs");
+
 const root = realpathSync(mkdtempSync("/tmp/ccc-v-")), at = name => join(root,name);
 const home = at("h"), app = at("app"), project = at("project"), bin = at("bin"), extension = at("extension"), temporary = at("t");
 for (const folder of [home,app,project,bin,extension,temporary]) mkdirSync(folder);
@@ -54,10 +56,10 @@ try {
     page.setDefaultTimeout(30000);
     page.on("pageerror",error => errors.push(error.message));
     const shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"system-waiting-" + name + ".png")}); };
-    const settings = async section => {
+    const settings = async name => {
         await page.goto(server().url);
         await page.locator("#settings").click();
-        await page.locator("[data-section=" + section + "]").click();
+        await section(page,name);
     };
 
     // Two versions of an extension in a folder that CCC follows.

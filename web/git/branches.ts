@@ -3,6 +3,7 @@ import { button, h, icon, iconButton, input, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
 import { short, when } from "./words";
+import "./icons";
 
 export type Reference = {branch: Branch; remote: boolean} | {tag: Tag} | {tree: Worktree} | {stash: Stash};
 const iconOf = (item: Reference) => "tag" in item ? "tag" : "stash" in item ? "stash" : "tree" in item ? "folder" : item.remote ? "cloud" : "git";

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { chmodSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, choose, chosen, section } = require("./web-support.cjs");
 
 sandbox(async t => {
     const work = t.folder("work"), root = t.folder("work/shop-api"), closed = t.folder("closed");
@@ -16,7 +16,7 @@ sandbox(async t => {
     for (const n of [1,2,3]) { writeFileSync(join(root,"order.ts"),"value " + n + "\n"); git("add","."); git("commit","-qm","commit " + n); }
     let server = await t.serve(t.home);
     const {browser} = await t.browser();
-    const context = await browser.newContext({viewport:{width:1440,height:900}});
+    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:"reduce"});
     await context.addInitScript(() => { if (window.top === window && location.protocol === "http:" && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
     const failed = [], extra = new Set();
     /** Goes on after a failure, so that one run shows everything that is wrong. */
@@ -126,7 +126,7 @@ sandbox(async t => {
     await check("the start leads to a dialog at once",async () => {
         await l("dialog").waitFor({timeout:1200});
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true,"nothing to start yet");
-        await l("dialog select[name=runtime]").waitFor();
+        await l("dialog input[name=runtime]").first().waitFor({state:"attached"});
         await escaped();
     });
     await check("one dialog, however often it is asked for",async () => {
@@ -149,29 +149,29 @@ sandbox(async t => {
     const clear = async () => { if (await dialogs()) await escaped(); };
     await clear();
 
-    const tool = l("dialog select[name=runtime]"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
+    const claude = l("dialog .ui-choice label:has(input[value=claude])"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
     await check("a tool that is not installed is not the first choice, and cannot be started",async () => {
         await create.click();
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
-        assert.equal(await tool.inputValue(),"shell");
+        assert.equal(await chosen(page,"runtime"),"shell");
         await l("dialog").getByText(/Claude가 없어/).waitFor();
         assert.equal(await accept.isEnabled(),true);
-        assert.match(await tool.locator("option[value=claude]").textContent(),/설치되지 않음/);
-        await tool.selectOption("claude");
+        assert.match(await claude.getAttribute("title"),/설치되지 않음/);
+        await choose(page,{runtime:"claude"});
         assert.equal(await accept.isDisabled(),true);
-        await l("dialog .ui-problem").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
+        await l("dialog .start-state").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
         // The reason takes a second line in a narrow window, not the buttons.
         await page.setViewportSize({width:390,height:800});
         assert((await accept.boundingBox()).height < 40);
         await page.setViewportSize({width:1440,height:900});
         // A container brings its own tools.
-        await place.selectOption("docker");
-        assert.equal(await tool.locator("option[value=claude]").textContent(),"Claude");
+        await choose(page,{environment:"docker"});
+        assert.equal(await claude.getAttribute("title"),"");
         await escaped();
         t.program("codex","setInterval(() => {},1000);");
         await create.click();
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
-        assert.equal(await tool.inputValue(),"codex");
+        assert.equal(await chosen(page,"runtime"),"codex");
         if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"tool-instead.png")});
         await escaped();
     });
@@ -182,7 +182,7 @@ sandbox(async t => {
     const found = () => l(".commands li").allTextContents();
 
     await check("a dialog of the command list gives the focus back to the terminal",async () => {
-        for (const name of ["새 세션","프로젝트 추가"]) {
+        for (const name of ["새 세션","프로젝트 만들기"]) {
             await terminal();
             await press("Meta+k");
             await l(".commands input").fill(name);
@@ -202,10 +202,12 @@ sandbox(async t => {
             await shown.getByText("1234-5678").waitFor();
             await shown.getByRole("button",{name:"오류 정보 복사"}).waitFor();
         };
+        // Like the first time. Otherwise the dialog starts with this computer, where the last session was.
+        await page.evaluate(() => localStorage.removeItem("ccc-last-start"));
         await create.click();
         await told(".why");
         assert.equal(await place.inputValue(),"local");
-        await place.selectOption("docker");
+        await choose(page,{environment:"docker"});
         await told(".container-state");
         assert.equal(await l("dialog .why").isVisible(),false);
         if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"container-defect.png")});
@@ -254,6 +256,8 @@ sandbox(async t => {
         const other = await another(), system = await another(), off = page => page.locator(".sys-panel").getByRole("button",{name:"서버 끄기"});
         await system.goto(server.url + "#v/system");
         await off(system).waitFor();
+        // Nobody has touched these pages. What asks comes by itself soon after the first screen.
+        for (const opened of [other,system]) await opened.waitForFunction(() => performance.getEntriesByType("resource").some(e => /\/acting-/.test(e.name) && e.responseEnd));
         await server.end("SIGTERM");
         for (const [where,button] of [[other,end],[other,pencil],[system,off]]) {
             if (button === end) await menu(where).click();
@@ -268,7 +272,7 @@ sandbox(async t => {
         await system.locator("dialog").getByText("서버를 끌까요?").waitFor();
         await other.locator("footer .line").waitFor({state:"hidden",timeout:20000});
         await other.locator("#settings").click();
-        await other.locator("[data-section=system]").click();
+        await section(other,"system");
         await off(other).click();
         await other.locator("dialog").getByText("서버를 끌까요?").waitFor();
     });
@@ -337,7 +341,8 @@ sandbox(async t => {
 
     await check("a setting can still be taken back after a look at another window",async () => {
         await page.goto(server.url + "#v/settings");
-        const seconds = l(".general input[type=number]").first(), back = l(".general").getByRole("button",{name:"되돌리기"});
+        await l(".general summary").filter({hasText:"고급"}).click();
+        const seconds = l(".general").getByLabel(/^목록을 새로 읽는 간격/), back = l(".general").getByRole("button",{name:"되돌리기"});
         await t.until(async () => await seconds.isEnabled(),"the settings");
         const before = await seconds.inputValue(), look = async () => { await t.hidden(page,true); await t.hidden(page,false); await t.delay(400); };
         await seconds.fill("20"); await press("Enter");

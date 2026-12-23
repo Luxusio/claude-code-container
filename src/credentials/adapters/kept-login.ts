@@ -18,6 +18,8 @@ export interface Login {
     issuedAt?: number;
     /** Credential file for one session. Never contains a refresh token. */
     payload: string;
+    /** Address of the account, only to show it. Says nothing about which account it is. */
+    email?: string;
 }
 interface CodexFile { auth_mode?: string; last_refresh?: unknown; tokens: {account_id: string; id_token: string; access_token: string; refresh_token?: string} }
 
@@ -27,6 +29,13 @@ export function required(value: unknown): string {
 }
 export function loginIdentity(account: unknown, tenant: unknown): string {
     return createHash("sha256").update(required(account) + ":" + required(tenant)).digest("hex");
+}
+/** What a login says about its address. A container can write anything there, so it is only ever shown. */
+export const shownEmail = (value: unknown): {email?: string} => typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value) ? {email:value} : {};
+/** The address in the ID token of a Codex login. */
+export function codexEmail(idToken: unknown): {email?: string} {
+    try { return shownEmail(claims(idToken).email); }
+    catch { return {}; }
 }
 function claims(token: unknown) {
     return JSON.parse(Buffer.from(required(token).split(".")[1],"base64url").toString());
@@ -40,6 +49,7 @@ export function codexLogin({tokens}: CodexFile): Login {
         || auth.chatgpt_user_id !== id.chatgpt_user_id || !Number.isSafeInteger(access.exp)) throw new Error("Inconsistent Codex login");
     return {
         identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000, issuedAt: access.iat * 1000,
+        ...codexEmail(id_token),
         payload: JSON.stringify({
             auth_mode: "chatgpt", tokens: { account_id, id_token, access_token, refresh_token: "" },
             last_refresh: new Date(access.iat * 1000).toISOString(),

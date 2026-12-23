@@ -1,4 +1,5 @@
 import { h, icon } from "../ui";
+import { openBox } from "../ui/molecules/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
 import { runtimes, sessionState } from "./labels";
@@ -41,8 +42,8 @@ export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool
     const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"extension")),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
-        {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},
-        {label:"기본 설정",hint:"설정",icon:"account",run:go("settings")},
+        {label:"프로젝트 만들기",hint:"새 폴더 또는 있는 폴더",icon:"plus",run:newProject},
+        {label:"일반 설정",hint:"설정",icon:"account",run:go("settings")},
         ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
 }
 
@@ -59,13 +60,7 @@ export function openCommands(all: Command[], back: Element | null) {
         draw();
     }});
     input.setAttribute("aria-controls",list.id);
-    const dialog = h("dialog",{class:"ui-dialog commands",ariaLabel:"이동과 명령",onclose:() => {
-        // The next list was opened before the browser told of the end of this one.
-        if (!dialog.isConnected) return;
-        dialog.remove();
-        // A command that has run already took the focus where it belongs.
-        if (!dialog.returnValue && back instanceof HTMLElement && back.isConnected) back.focus();
-    }},input,list,none);
+    const dialog = h("dialog",{class:"ui-dialog commands",ariaLabel:"이동과 명령"},input,list,none);
 
     function run(command: Command | undefined) {
         if (!command) return;
@@ -99,9 +94,10 @@ export function openCommands(all: Command[], back: Element | null) {
         event.preventDefault();
         event.stopPropagation();
     });
-    dialog.addEventListener("click",event => { if (event.target === dialog) dialog.close(); });
-    document.body.append(dialog);
     draw();
-    dialog.showModal();
+    openBox(dialog,() => {
+        // The next list was opened before the browser told of the end of this one. A command that has run already took the focus where it belongs.
+        if (!document.querySelector("dialog.commands[open]") && !dialog.returnValue && back instanceof HTMLElement && back.isConnected) back.focus();
+    });
     input.focus();
 }

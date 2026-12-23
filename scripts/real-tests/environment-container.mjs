@@ -13,6 +13,8 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+const {section} = createRequire(import.meta.url)("./web-support.cjs");
+
 const {contrast} = createRequire(import.meta.url)("./environment-look.cjs");
 const {encodeSessionClaim} = await import("../../dist/session/domain/session-claims.js");
 const {readStableProcessStart} = await import("@ccc/device-lab/device-lab-process-identity.js");
@@ -151,7 +153,7 @@ async function look(name, text) {
     const page = await browser.newPage({viewport:{width:1280,height:1100}});
     await page.goto(server.url);
     await page.locator("#settings").click();
-    await page.locator('.sections [data-section="environments"]').click();
+    await section(page,"environments");
     await page.locator(".section-panel:not([hidden])").getByText(text).first().waitFor({timeout:20000});
     if (process.argv[2]) await page.screenshot({path:join(process.argv[2],"docker-" + name + ".png")});
     assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[]);

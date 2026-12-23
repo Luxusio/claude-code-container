@@ -31,6 +31,7 @@ export class StandInElement extends EventTarget {
         const names = () => this.className.split(" ").filter(Boolean);
         return {
             add:(...more: string[]) => { this.className = [...names(),...more].join(" "); },
+            remove:(...less: string[]) => { this.className = names().filter(n => !less.includes(n)).join(" "); },
             toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
         };
     }
@@ -42,7 +43,11 @@ export class StandInElement extends EventTarget {
     showModal() { this.open = true; }
     close() {
         this.open = false;
-        (this as unknown as {onclose?(): void}).onclose?.();
+        // Not at once, like in a browser.
+        queueMicrotask(() => {
+            (this as unknown as {onclose?(): void}).onclose?.();
+            this.dispatchEvent(new Event("close"));
+        });
     }
     showPopover() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }

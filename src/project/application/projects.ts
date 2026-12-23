@@ -20,18 +20,20 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         find: (path: string) => locate(store.read(),path,folders.observe),
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
         keep: () => store.update(() => undefined),
-        /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it. */
-        open(path: string) {
+        /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it.
+         *  `name` is for a project that begins with this. One that is there already keeps its own. */
+        open(path: string, name?: string) {
             const folder = folders.canonical(path);
             return store.update(registry => {
-                const found = open(registry,folder,folders.observe,clock.id,clock.now());
+                const known = registry.projects.length, found = open(registry,folder,folders.observe,clock.id,clock.now());
+                if (name && registry.projects.length > known) found.project.name = name;
                 delete found.project.loose;
                 return found;
             });
         },
         /** Projects made for a session without one, whose folder is still as it was made. */
         untouched: () => store.read().projects.filter(p => p.loose && !p.archived && p.checkouts.length === 1
-            && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.empty(p.checkouts[0].path)).map(describe),
+            && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.isFresh(p.checkouts[0].path) && folders.empty(p.checkouts[0].path)).map(describe),
         /** A new folder of its own, for a session without a project. */
         loose() {
             const folder = folders.canonical(folders.fresh(clock.now()));
@@ -40,6 +42,11 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
                 project.loose = true;
                 return describe(project);
             });
+        },
+        /** A project that begins with an empty folder of its own. */
+        create(name: string) {
+            const folder = folders.canonical(folders.named(name));
+            return store.update(registry => describe(open(registry,folder,folders.observe,clock.id,clock.now()).project));
         },
         connect(project: string, path: string) {
             const folder = folders.canonical(path);

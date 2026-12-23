@@ -1,5 +1,5 @@
-import type { App, Panel, Scope } from "./contract";
-import { button, field, h, input, loading, select, setOptions, toggle } from "../ui";
+import type { App, Panel, PanelEntry, Scope } from "./contract";
+import { button, details, field, h, input, loading, select, setOptions, toggle } from "../ui";
 import { setText } from "./dom";
 import { failure } from "./failure";
 import { createHost, type Host } from "./host";
@@ -149,23 +149,25 @@ function general(root: HTMLElement, app: App): Panel {
         inputs.get(name)?.focus();
         void queue(() => save(name,before,true));
     }
-    const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","기본 도구"),
-        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작한 뒤 열려 있던 세션 복원"),onOff("commit","에이전트가 작업 한 단위마다 커밋 (이 컴퓨터에만, push 안 함)"),onOff("showRead","확인한 알림도 목록에 표시"),
-        number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
-    root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
+    const first = loading(), controls = h("div",{class:"controls",hidden:true},choice("tool","새 세션에서 쓸 도구"),
+        onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("restore","다시 시작하면 열려 있던 세션 되살리기"),onOff("commit","에이전트가 작업한 내용을 단위마다 저장 (이 컴퓨터에만 커밋)"),
+        details("고급",[h("div",{class:"controls"},onOff("showRead","확인한 알림도 목록에 표시"),number("warning","남은 사용량이 이보다 적으면 알림 (%)"),
+            number("seconds","목록을 새로 읽는 간격 (초)"))]));
+    root.append(h("div",{class:"general"},h("p",{class:"ui-quiet"},"바꾸면 바로 저장됩니다."),
         h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,
-        first,problem,controls,h("div",{class:"saved"},message,undo),trouble,
-        h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
-        button("설정 파일",() => page().store.show({page:"settings-file"}))));
-    return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
+        first,problem,controls,h("div",{class:"saved"},message,undo),trouble));
+    let known!: () => void;
+    const ready = new Promise<void>(done => { known = done; });
+    return {ready,setVisible(visible) { if (visible) void queue(load).then(known); },dispose:offTheme};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
 export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
-    const sections = [{id:"general",title:"기본 설정",load:async () => ({mount:general})},...panels.filter(p => p.entry === "settings")];
+    const sections = [{id:"general",title:"일반",load:async () => ({mount:general})} as Pick<PanelEntry,"id" | "title" | "load" | "advanced">,...panels.filter(p => p.entry === "settings")];
     const hosts = new Map<string,{root: HTMLElement; host: Host; told: Scope}>();
     const buttons = sections.map(s => h("button",{type:"button",data:{section:s.id},onclick:() => store.show({page:s.id === "general" ? "settings" : s.id})},s.title));
-    const nav = h("nav",{class:"sections",ariaLabel:"설정 구역"},...buttons), stage = h("div",{class:"section"});
+    const rare = details("고급",buttons.filter((_,i) => sections[i].advanced));
+    const nav = h("nav",{class:"sections",ariaLabel:"설정 구역"},...buttons.filter((_,i) => !sections[i].advanced),rare), stage = h("div",{class:"section"});
     root.append(h("div",{class:"settings"},nav,stage));
     let chosen = "general", visible = false;
     const {store} = page();
@@ -174,6 +176,7 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         if (!("page" in view)) return;
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
         for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
+        if (sections.find(s => s.id === chosen)!.advanced) rare.open = true;
         if (!hosts.has(chosen)) {
             const entry = sections.find(s => s.id === chosen)!, place = h("div",{});
             const element = h("div",{class:"section-panel"},h("h2",{},entry.title),place);

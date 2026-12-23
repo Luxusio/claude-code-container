@@ -1,9 +1,9 @@
 .auto{height:100%;container:auto/inline-size}
 .auto-split{display:grid;grid-template-columns:minmax(190px,264px) minmax(0,1fr);height:100%}
-.auto-list{overflow:auto;padding:10px 8px;border-right:1px solid var(--border);display:grid;align-content:start;gap:2px}
+.auto-list{overflow:auto;padding:10px 8px;display:grid;align-content:start;gap:2px}
 .auto-list .ui-row-main{padding-block:6px}.auto-none{padding:8px;line-height:1.6}
 .auto-main{display:flex;flex-direction:column;min-width:0;min-height:0}
-.auto-top{flex:none;display:grid;gap:10px;padding:12px 16px 0}.auto-top h2{font-size:var(--size-title);padding-bottom:10px;border-bottom:1px solid var(--border)}
+.auto-top{flex:none;display:grid;gap:10px;padding:12px 16px 0}.auto-top h2{font-size:var(--size-title);padding-bottom:4px}
 .auto-controls{display:contents}.auto-controls>div:empty{display:none}.auto-top>.auto-back{display:none;justify-self:start}
 .auto-body{flex:1;min-height:0;overflow:auto;padding:12px 16px 24px}.auto-body>:not(pre){max-width:960px}
 .auto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.auto-list>.auto-bar{padding:0 0 8px}
@@ -20,8 +20,8 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 .auto-value:has(>.auto-connect) .ui-field{gap:9px 0}.auto-value:has(>.auto-connect) .ui-field>small{margin-top:-5px}
 .auto-group{display:grid;gap:6px;justify-items:start;margin:10px 0}.auto-group>:not(button,span){width:100%}.auto-name{font-weight:500}
 .auto-switch{display:grid;margin:10px 0}
-.auto-item{display:flex;align-items:flex-start;gap:6px;padding-left:12px;border-left:2px solid var(--border)}.auto-item>:first-child{flex:1;min-width:0}.auto-item>.ui-button{margin-top:33px}
-.auto-link{display:flex;align-items:center;gap:6px;padding:0 0 0 9px;border:1px solid var(--border-field);border-radius:var(--radius);background:var(--active);overflow-wrap:anywhere}.auto-link>span{flex:1;min-width:0}
+.auto-item{display:flex;align-items:flex-start;gap:6px;padding-left:12px}.auto-item>:first-child{flex:1;min-width:0}.auto-item>.ui-button{margin-top:33px}
+.auto-link{display:flex;align-items:center;gap:6px;padding:0 0 0 9px;border:1px solid var(--edge-field);border-radius:var(--radius);background:var(--active);overflow-wrap:anywhere}.auto-link>span{flex:1;min-width:0}
 .auto-test{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.auto-test>input{flex:1 1 120px}
 .auto-days{display:flex;flex-wrap:wrap;gap:2px 16px}.auto-grants{display:grid;padding:2px 0 8px}
 .auto-add>select{width:min(100%,260px)}

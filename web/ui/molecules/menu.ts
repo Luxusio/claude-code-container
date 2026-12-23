@@ -36,9 +36,10 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
     });
     list.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
-        const place = opener.getBoundingClientRect(), {width,height} = list.getBoundingClientRect();
+        const place = opener.getBoundingClientRect(), width = list.offsetWidth, height = list.offsetHeight, under = place.bottom + 4 + height < innerHeight;
         list.style.left = Math.max(8,Math.min(place.left,innerWidth - width - 8)) + "px";
-        list.style.top = Math.max(8,place.bottom + 4 + height < innerHeight ? place.bottom + 4 : place.top - height - 4) + "px";
+        list.style.top = Math.max(8,under ? place.bottom + 4 : place.top - height - 4) + "px";
+        list.style.transformOrigin = place.left + place.width / 2 - list.offsetLeft + "px " + (under ? "0" : "100%");
         entries()[0]?.focus();
     });
     list.addEventListener("keydown",event => {

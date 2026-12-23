@@ -8,14 +8,14 @@ export const panels: PanelEntry[] = [
     {id:"dashboard",title:"대시보드",place:"center",entry:"page",within:"home",load:() => import("../dashboard/panel")},
     {id:"inbox",title:"알림",place:"center",entry:"page",within:"home",load:() => import("../inbox/panel")},
     {id:"automation",title:"자동화",place:"center",entry:"page",within:"home",load:() => import("../automation/panel")},
+    {id:"accounts",title:"계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"extensions",title:"확장",place:"settings",entry:"settings",load:() => import("../extensions/panel")},
-    {id:"accounts",title:"프로필과 계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"integrations",title:"연동",place:"settings",entry:"settings",load:() => import("../integrations/panel")},
     {id:"messages",title:"메시지",place:"right",entry:"session",load:() => import("../messages/panel")},
     {id:"graph",title:"세션 관계",place:"right",entry:"session",overview:true,load:() => import("../graph/panel")},
-    {id:"settings-file",title:"설정 파일",place:"settings",entry:"settings",load:() => import("../dashboard/review")},
-    {id:"environments",title:"실행 환경",place:"settings",entry:"settings",load:() => import("../environments/panel")},
-    {id:"system",title:"서버",place:"settings",entry:"settings",load:() => import("../system/panel")},
+    {id:"environments",title:"실행 환경",place:"settings",entry:"settings",advanced:true,load:() => import("../environments/panel")},
+    {id:"system",title:"서버",place:"settings",entry:"settings",advanced:true,load:() => import("../system/panel")},
+    {id:"settings-file",title:"설정 파일",place:"settings",entry:"settings",advanced:true,load:() => import("../dashboard/review")},
 ];
 
 /** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.

@@ -4,10 +4,6 @@ import type { Tone } from "../ui";
 export type Runtime = "claude" | "codex" | "antigravity";
 export const names: Record<Runtime,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 export const place = (source: string) => source === "mac" ? "이 컴퓨터의 로그인" : "프로필 " + source + "의 로그인";
-export const renewals = {host:"이 컴퓨터에서 한 번만 갱신",cli:"컨테이너 안의 CLI가 갱신"};
-/** Variables of the terminal command that choose an account. */
-export const pools: Record<Runtime,string> = {claude:"CCC_CLAUDE_ACCOUNTS",codex:"CCC_CODEX_ACCOUNTS",antigravity:"CCC_AGY_ACCOUNTS"};
-
 /** What a change does. The server names the facts, `v` are the names they are about. */
 const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
     "same-login":[v => "이미 연결한 " + v + "과(와) 같은 계정입니다. 하나로 합치고 한도와 세션 수를 함께 셉니다.","off"],
@@ -15,7 +11,7 @@ const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
     "chooses-connected":[v => "이제 이 프로필의 새 " + v + " 세션은 연결한 계정 중에서만 고릅니다. 프로필 자체 로그인도 쓰려면 따로 연결하세요.","off"],
     "renewal-host":[() => "로그인은 이 컴퓨터에서 갱신하고 세션에는 단기 인증만 전달합니다.","good"],
     "renewal-cli":[() => "로그인은 컨테이너 안의 CLI가 직접 갱신합니다. 여러 세션이 동시에 만료되면 한 세션이 실패할 수 있습니다.","wait"],
-    "login-moves":[v => "프로필 " + v + "의 Codex 로그인 파일(auth.json)을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.","wait"],
+    "login-moves":[v => "프로필 " + v + "의 Codex 로그인 파일을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.","wait"],
     "login-copy":[() => "그 프로필에는 스스로 갱신할 수 없는 단기 인증만 남깁니다. Claude 세션, Shell, 스크립트에서 부른 Codex는 이 인증을 쓰며, 이 프로필의 Docker 세션이나 Shell을 CCC로 새로 열 때 만료된 인증을 갱신합니다. 갱신이 늦어지면 기다리지 않고 엽니다.","off"],
     "login-back":[() => "연결을 해제하면 로그인 파일을 원래 자리로 돌려놓습니다. 그 자리에 다른 로그인이 있으면 해제하기 전에 알려 드립니다. 이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요. 그대로 돌아가면 단기 인증이 끝난 뒤 다시 로그인해야 합니다.","off"],
     "login-returns":[v => "옮겨 보관하던 Codex 로그인 파일을 프로필 " + v + "에 돌려놓습니다. 이후에는 컨테이너 안의 Codex가 갱신합니다. 실행 중인 Codex 세션은 지금 받은 인증이 끝나면 새로 시작해야 할 수 있습니다.","wait"],

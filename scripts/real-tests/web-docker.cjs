@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center, staysOpen } = require("./web-support.cjs");
+const { sandbox, center, staysOpen, choose, chosen, unfold, section } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), two = t.folder("two");
@@ -29,11 +29,11 @@ sandbox(async t => {
         await page.getByLabel("one에 새 세션").first().click();
         // The first choice works: this computer, and one line that says why.
         await l("dialog .why").getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
-        assert.equal(await l("dialog select[name=environment]").inputValue(),"local");
+        assert.equal(await chosen(page,"environment"),"local");
         assert.equal(await l("dialog button[type=submit]").isEnabled(),true);
         await picture("dialog-instead");
         // Who wants Docker anyway sees what is missing, and cannot press a button that does nothing.
-        await l("dialog select[name=environment]").selectOption("docker");
+        await choose(page,{environment:"docker"});
         await box.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
         await picture("dialog-no-docker");
         assert.equal(await l("dialog select[name=environment] option:checked").textContent(),"Docker 컨테이너 (지금 사용할 수 없음)");
@@ -49,9 +49,9 @@ else{console.error("Cannot connect to the Docker daemon at unix:///none. Is the 
         for (const runtime of ["shell","claude"]) assert.equal(await refused(runtime),"engine-unavailable");
         assert.deepEqual((await server.api("sessionList",{project})).sessions,[]);
         // The other way works at once and needs one click.
-        await l("dialog select[name=runtime]").selectOption("shell");
+        await choose(page,{runtime:"shell"});
         await box.locator('[data-action="local"]').click();
-        assert.equal(await l("dialog select[name=environment]").inputValue(),"local");
+        assert.equal(await chosen(page,"environment"),"local");
         assert.equal(await box.isVisible(),false);
         await picture("dialog-local");
         await l("dialog button[type=submit]").click();
@@ -81,9 +81,11 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await server.api("projectOpen",{path:two});
     const {projects} = await server.api("projectList"), project = projects.find(p => p.name === "two");
     const {browser} = await t.browser();
-    const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url), l = s => page.locator(s);
-    const dialog = async () => { await page.getByLabel("two에 새 세션").click(); await l("dialog select[name=runtime]").selectOption("codex"); await l("dialog select[name=environment]").selectOption("docker"); };
-    const chosen = () => l('.environments select[data-key="project"] option:checked').textContent();
+    const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url), l = (...how) => page.locator(...how);
+    const dialog = async () => { await page.getByLabel("two에 새 세션").click(); await choose(page,{runtime:"codex",environment:"docker"}); };
+    /** A container that can be used needs no words of its own. It is said beside the place that was chosen. */
+    const containerReady = () => l("dialog select[name=environment] option:checked",{hasText:"Docker 컨테이너 (바로 시작 가능)"}).waitFor({state:"attached"});
+    const projectThere = () => l('.environments select[data-key="project"] option:checked').textContent();
     const shown = () => l('.environments select[data-key="profile"]').inputValue();
     const answered = () => /^container inspect a{64}$/m.test(t.content("docker.log"));
 
@@ -92,48 +94,49 @@ else{console.error("Error: No such object");process.exit(1)}`);
         await l("dialog .container-state").getByText(/처음 한 번 컨테이너를 준비합니다/).waitFor();
         assert.equal(await l("dialog select[name=environment] option:checked").textContent(),"Docker 컨테이너 (준비 필요)");
         if (process.env.SHOTS && !round) await page.screenshot({path:join(process.env.SHOTS,"dialog-docker.png")});
-        await l("dialog button[type=submit]").getByText("컨테이너 준비하고 시작").waitFor();
-        await l("dialog .further summary").click();
+        await l("dialog button[type=submit]").getByText("시작",{exact:true}).waitFor();
+        await unfold(page);
         await l('dialog [data-action="environments"]').click();
         await l("dialog").waitFor({state:"detached"});
-        await t.until(async () => await chosen() === "two","the environments of the project",8000);
+        await t.until(async () => await projectThere() === "two","the environments of the project",8000);
         // Another project chosen there by hand does not survive the next request.
         await l('.environments select[data-key="project"]').selectOption({label:"one"});
-        await t.until(async () => await chosen() === "one","the own choice");
-        if (!round) await l('[data-section="general"]').click();
+        await t.until(async () => await projectThere() === "one","the own choice");
+        if (!round) await section(page,"general");
     }
     // The container of the chosen profile, first in a panel that shows another one, then in a new page.
     for (const fresh of [false,true]) {
-        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l("footer .line[hidden]").waitFor({state:"attached"}); }
+        if (fresh) { await section(page,"general"); await page.reload(); await l("footer .line[hidden]").waitFor({state:"attached"}); }
         await dialog();
-        await l("dialog .further summary").click();
-        await l("dialog select[name=profile]").selectOption("work");
-        await l("dialog button[type=submit]:not([aria-disabled=true])").getByText("컨테이너 준비하고 시작").waitFor();
+        await unfold(page);
+        await choose(page,{profile:"work"});
+        await l("dialog button[type=submit]:not([aria-disabled=true])").getByText("시작",{exact:true}).waitFor();
         const asked = page.waitForRequest(r => { const body = r.method() === "POST" && r.url().endsWith("/api") && r.postDataJSON(); return body?.action === "environmentState"; });
         await l('dialog [data-action="environments"]').click();
         await l("dialog").waitFor({state:"detached"});
         assert.equal((await asked).postDataJSON().profile,"work");
-        await t.until(async () => await chosen() === "two" && await shown() === "work","the environments of the profile",8000);
+        await t.until(async () => await projectThere() === "two" && await shown() === "work","the environments of the profile",8000);
         await l('.environments [data-key="prepare"]').waitFor();
     }
     // It stopped after it was looked at. The refused start looks again.
     let early = true;
     await page.route("**/api",route => route.request().postDataJSON()?.action === "environmentReady" && early ? (early = false,route.fulfill({json:{environment:"docker",profile:"default",ready:true}})) : route.continue());
     await dialog();
-    await l("dialog .container-state").getByText("바로 시작할 수 있습니다.").waitFor();
+    await containerReady();
     assert.equal(await l("dialog .container-state button").count(),0);
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
-    await l("dialog button[type=submit]").getByText("컨테이너 준비하고 시작").waitFor();
+    await l("dialog button[type=submit]").getByText("시작",{exact:true}).waitFor();
     // Its next step leads to the environments of this project, not of the one that was chosen there last.
     await page.keyboard.press("Escape");
     await l('.environments select[data-key="project"]').selectOption({label:"one"});
-    await t.until(async () => await chosen() === "one","the own choice");
+    await t.until(async () => await projectThere() === "one","the own choice");
     early = true;
     await dialog();
     await l("dialog button[type=submit]:not([aria-disabled=true])").click();
     await l("dialog .ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
-    await t.until(async () => await chosen() === "two","the environments of the refused start",8000);
+    await t.until(async () => await projectThere() === "two","the environments of the refused start",8000);
+    await l("dialog").waitFor({state:"detached"});
     await dialog();
     // Preparing happens here. The dialog follows it, also when it was closed meanwhile. Only the work itself is a stand-in.
     let operation = null;
@@ -149,7 +152,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
         return route.continue();
     });
     const box = l("dialog .container-state");
-    const prepare = () => l("dialog button[type=submit]:not([aria-disabled=true])").getByText("컨테이너 준비하고 시작").click();
+    const prepare = () => l("dialog button[type=submit]:not([aria-disabled=true])").getByText("시작",{exact:true}).click();
     await prepare();
     await box.getByText(/컨테이너를 준비하는 중입니다\. 이미지 준비 중/).waitFor();
     if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"dialog-preparing.png")});
@@ -169,7 +172,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     assert.equal(starts,0);
     operation = {...operation,state:"done"};
     await l("dialog .ui-notice").waitFor();
-    await box.getByText("바로 시작할 수 있습니다.").waitFor();
+    await containerReady();
     assert.equal(starts,1);
     assert.equal(wanted.length,2);
     assert.notEqual(wanted[0][0],wanted[1][0]);
@@ -185,12 +188,13 @@ else{console.error("Error: No such object");process.exit(1)}`);
         return route.continue();
     });
     await dialog();
-    await box.getByText("바로 시작할 수 있습니다.").waitFor();
+    await containerReady();
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/실행 환경에서 교체하세요/).waitFor();
     await box.getByText(/계속하려면 교체하세요/).waitFor();
     await page.unroute("**/api");
     await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
     console.log("PASS the dialog prepares the container or leads to the execution environments of its project and profile");
 
     // A refusal is seen, whichever request is refused. The dialog may be left while the container is prepared, and the page tells it then.
@@ -235,7 +239,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await dialog();
     await l("dialog button[type=submit]:not([aria-disabled=true])").click();
     await staysOpen(page);
-    await l("dialog .further summary").click();
+    await unfold(page);
     await l('dialog .further [data-action="environments"]').click();
     await l(".ui-tip:popover-open").getByText("처리가 끝날 때까지 닫을 수 없습니다.",{exact:true}).waitFor();
     assert.equal(await l("dialog").evaluate(d => d.open),true);
@@ -254,7 +258,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     writeFileSync(join(t.home,"docker.log"),"");
     await dialog();
     await t.until(answered,"the container was looked at");
-    await l("dialog .container-state").getByText("바로 시작할 수 있습니다.").waitFor();
+    await containerReady();
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     const session = await t.until(async () => (await server.api("sessionList",{project:project.id})).sessions.find(s => s.state === "exited"),"the stand-in cannot run an agent",30000);

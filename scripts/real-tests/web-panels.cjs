@@ -211,13 +211,15 @@ sandbox(async t => {
 
     // A setting applies at once, and can be taken back.
     await l("#settings").click();
-    await l(".general input[type=number]").first().fill("20");
+    await l(".general summary").click();
+    const every = l(".general").getByLabel(/^목록을 새로 읽는 간격/);
+    await every.fill("20");
     await page.keyboard.press("Enter");
     await l(".general").getByText("10초 → 20초").waitFor();
     assert.equal((await server.api("pageSettings")).inbox.refreshSeconds,20);
     await l(".general").getByRole("button",{name:"되돌리기"}).click();
     await t.until(async () => (await server.api("pageSettings")).inbox.refreshSeconds === 10,"the former setting");
-    assert.equal(await l(".general input[type=number]").first().inputValue(),"10");
+    assert.equal(await every.inputValue(),"10");
 
     // Narrow window: one group of tabs, side bar as a drawer, nothing wider than the screen.
     await page.setViewportSize({width:390,height:780});

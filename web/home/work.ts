@@ -4,7 +4,8 @@ import { sessionState, workTexts, type Helper, type ShownSession, type Work } fr
 import { createReading } from "../app/reading";
 import { archived, treeRows, waits, type TreeSession } from "../app/tree";
 import { runRow } from "../automation/parts/run";
-import { h, row } from "../ui";
+import { h } from "../ui/element";
+import { row } from "../ui/molecules/layout";
 
 export type RunningSession = ShownSession & TreeSession & {project: string; projectName?: string; subagents?: Helper[]};
 interface OpenRun { id: string; name: string; status: string; wait?: Wait; createdAt: number }

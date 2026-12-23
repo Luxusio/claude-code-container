@@ -26,6 +26,23 @@ export interface Assignment {
     failed(): void;
 }
 
+/** One account at a provider, however many places on this computer hold a login of it. */
+export interface RealAccount {
+    /** For the list only. It can change when a login goes. */
+    key: string;
+    runtime: Runtime;
+    email?: string;
+    /** Set if a profile is connected with it. */
+    account?: string;
+    /** "mac" or profile names. */
+    places: string[];
+    /** False until a CLI has recorded whose login it is. Two such logins are never taken for one account, unless one is a copy. */
+    identified: boolean;
+    /** Every login of it has expired, and renewing failed. */
+    renewalFailedAt?: number;
+    usage?: Usage;
+}
+
 export function createAccounts(ports: AccountPorts) {
     const {connections,bindings,conversations,profiles,logins,usage,sessions,refuse} = ports;
 
@@ -105,17 +122,31 @@ export function createAccounts(ports: AccountPorts) {
                 sessions:active.get(account.runtime)!.filter(identity => identity === account.identity).length,
                 usage:measured};
         }));
+        const real = new Map<string,{of: RealAccount; logins: FoundLogin[]}>();
+        for (const {id,runtime,identity} of state.accounts) real.set(runtime + ":" + identity,{logins:[],
+            of:{key:id,runtime,account:id,places:[],identified:true,usage:usage.known(runtime,identity)}});
         const found = (await Promise.all(runtimes.flatMap(runtime => logins.sources(runtime).map(async source => {
             const place = await logins.find(runtime,source);
             if (!place || place === "unread") return [];
             const login = place.mounted ?? place;
             const account = state.accounts.find(a => a.runtime === runtime && a.identity === login.identity);
-            return [{runtime,source,stable:login.stable,renewal:login.renewal,...(expired(login) ? {expired:true} : {}),
+            return [{runtime,source,login,shown:{runtime,source,stable:login.stable,renewal:login.renewal,...(expired(login) ? {expired:true} : {}),
                 ...(login.failedAt ? {renewalFailedAt:login.failedAt} : {}),account:account?.id,
                 connected:!place.mounted && (account?.sources.includes(source) ?? false),
-                usage:usage.known(runtime,login.identity)}];
+                ...(login.email === undefined ? {} : {email:login.email}),usage:usage.known(runtime,login.identity)}}];
         })))).flat();
-        return {accounts,logins:found,resume:resumeRanges,
+        for (const {runtime,source,login} of found) {
+            const name = runtime + ":" + login.identity;
+            if (!real.has(name)) real.set(name,{logins:[],
+                of:{key:runtime + ":" + source,runtime,places:[],identified:login.stable,usage:usage.known(runtime,login.identity)}});
+            const {of,logins:same} = real.get(name)!;
+            of.places.push(source);
+            of.email ??= login.email;
+            same.push(login);
+        }
+        for (const {of,logins:same} of real.values()) if (same.length && same.every(l => expired(l) && l.failedAt !== undefined))
+            of.renewalFailedAt = Math.max(...same.map(l => l.failedAt!));
+        return {accounts,logins:found.map(f => f.shown),real:[...real.values()].map(r => r.of),resume:resumeRanges,
             profiles:listed.map(name => ({...profileOf(state,name),connected:runtimes.filter(r => accountsOf(state,name,r).length),
                 // The pool variables of the terminal command decide here.
                 routed:runtimes.filter(r => !accountsOf(state,name,r).length && logins.routedElsewhere(r,name))}))};

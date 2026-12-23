@@ -6,7 +6,7 @@ const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, section } = require("./web-support.cjs");
 const { faint } = require("./theme-look.cjs");
 
 const pictures = process.argv[2];
@@ -189,6 +189,8 @@ sandbox(async t => {
     const measured = [];
     const visible = async (what, target, kind) => {
         const least = kind === "hint" ? 4.5 : 3;
+        // A quiet ground marks fields and buttons. Their line is for whoever asks the system for more contrast.
+        await page.emulateMedia({contrast:kind === "edge" ? "more" : null});
         for (const value of ["light","dark"]) {
             await set(value);
             // Changes of a color may take a moment.
@@ -219,6 +221,7 @@ sandbox(async t => {
             assert(found >= least,`${what} in the ${value} theme: ${found.toFixed(2)}`);
             await shot(`${value}-edge-${what.replaceAll(" ","-")}`);
         }
+        await page.emulateMedia({contrast:null});
         await set("light");
     };
     /** Goes there with the keyboard, as only that shows the ring. */
@@ -369,7 +372,7 @@ sandbox(async t => {
             await lookAt("automation-rule",width);
         }
         for (const id of await l(".sections button").evaluateAll(all => all.map(b => b.dataset.section))) {
-            await l(`.sections [data-section="${id}"]`).click();
+            await section(page,id);
             await l(".section-panel:not([hidden]) .panel-body").waitFor();
             await lookAt("settings-" + id,width);
         }

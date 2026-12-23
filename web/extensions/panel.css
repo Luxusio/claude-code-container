@@ -1,11 +1,11 @@
 .ext{display:grid;align-content:start;gap:12px;overflow-wrap:anywhere}
 .ext-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.ext-bar>p{flex:1 1 340px}
 .ext-list,.ext-card,.ext-review,.ext-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.ext-list{gap:12px}
-.ext-card{padding:14px;border:1px solid var(--border);border-radius:var(--radius-card)}
+.ext-card{--bg-field:var(--bg-field-in);padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}
 .ext-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .ext-card h3{font-size:var(--size-title)}.ext-card h4{margin:0;font-size:var(--size);font-weight:600}
-.ext-states{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
-.ext-review{padding:12px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg-raised)}
+.ext-states{display:flex;flex-wrap:wrap;gap:6px}
+.ext-review{padding:12px 0 0;border-top:1px solid var(--border-faint)}
 .ext-review .ui-effects{padding:0;border:0}
 .ext .ui-field,.ext .ui-actions{margin:0}.ext-settings>.ui-button{justify-self:start}
 .ext-secret{display:flex;flex-wrap:wrap;align-items:start;gap:8px}.ext-secret>.ui-field{flex:1 1 200px}.ext-secret>.ui-button{margin-top:23px}

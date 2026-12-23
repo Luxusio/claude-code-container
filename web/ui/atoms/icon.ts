@@ -16,9 +16,7 @@ const paths: Record<string,string[]> = {
     sidebar:["M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2","M9 4v16"],
     plus:["M12 5v14M5 12h14"],
     minus:["M5 12h14"],
-    fit:["M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"],
     undo:["M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4"],
-    redo:["m16 5 4 4-4 4m4-4H10a5 5 0 0 0 0 10h4"],
     bell:["M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"],
     edit:["m4 16 12-12 4 4L8 20H4zM14 6l4 4"],
     close:["m6 6 12 12M18 6 6 18"],
@@ -28,23 +26,17 @@ const paths: Record<string,string[]> = {
     up:["M12 19V5m-6 6 6-6 6 6"],
     down:["M12 5v14m6-6-6 6-6-6"],
     check:["m5 12.500 4.500 4.500L19 7.500"],
-    computer:["M5 5h14v10H5zM2.500 19h19"],
-    cloud:["M7 18a4.500 4.500 0 0 1-.500-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.500 7.500z"],
-    tag:["M3 4v8l9 9 8-8-9-9zM7.500 8.500h.010"],
-    stash:["M4 9h16v11H4zM3 5h18v4H3zM12 12v5m2.500-2.500L12 17l-2.500-2.500"],
-    pop:["M4 9h16v11H4zM3 5h18v4H3zM12 17v-5m-2.500 2.500L12 12l2.500 2.500"],
-    expand:["M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"],
     shrink:["M20 10h-6V4m0 6 7-7M4 14h6v6m0-6-7 7"],
     more:["M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0"],
-    point:["M6 4h12v16l-6-4-6 4z"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
     open:["m6 9 6 6 6-6"],
     closed:["m9 6 6 6-6 6"],
     tree:["M4 4v13h6M4 9h6","M13 6h8v5h-8zM13 14h8v5h-8z"],
-    renamed:["M4 12h15m-6-6 6 6-6 6"],
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };
+/** For icons of one screen, so that the first view does not carry them. */
+export const addIcons = (more: Record<string,string[]>) => void Object.assign(paths,more);
 /** Drawn in the color of the text around it, and silent for screen readers. */
 export function icon(name: string) {
     const space = "http://www.w3.org/2000/svg", svg = document.createElementNS(space,"svg");

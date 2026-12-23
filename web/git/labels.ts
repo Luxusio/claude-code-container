@@ -1,6 +1,7 @@
 import type { GraphRow } from "../../src/git/domain/model";
 import { h, icon } from "../ui";
 import type { Git } from "./git";
+import "./icons";
 
 type Ref = GraphRow["refs"][number];
 /** One name beside a commit. A branch that is at the same commit here and on its remotes has one label for all of them. */

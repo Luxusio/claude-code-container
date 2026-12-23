@@ -1,5 +1,6 @@
 import { iconButton } from "../atoms/button";
 import { h } from "../element";
+import { leave } from "../leave";
 
 export interface ToastOptions {
     /** Stays until the user closes it. For everything they have to read. */
@@ -34,8 +35,11 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
     const close = () => {
         clearTimeout(timer);
         if (key !== undefined && open.get(key) === close) open.delete(key);
-        item.remove();
-        if (!region?.childElementCount && region?.matches(":popover-open")) region.hidePopover();
+        item.classList.add("leaving");
+        leave(item,() => {
+            item.remove();
+            if (!region?.childElementCount && region?.matches(":popover-open")) region.hidePopover();
+        });
     };
     const wait = () => { clearTimeout(timer); if (!stay) timer = window.setTimeout(close,shownFor); };
     const item = h("div",{class:"ui-toast",attrs:typeof content === "string" ? {role:"status"} : {}},

@@ -5,8 +5,10 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | Action | Input | Answer |
 | --- | --- | --- |
 | `projectList` | `archived?` | Projects with checkouts and `state`: ready, missing, replaced |
-| `projectOpen` | `path` | The project of this folder, created if needed |
-| `projectLoose` | | A project with an empty folder of its own in `~/ccc-sessions`, for a session without a project (`loose`). The last one that was never used is given again. It is archived with its last session, its files stay, and `projectOpen` with its folder makes it an ordinary project |
+| `projectOpen` | `path, name?` | The project of this folder, created if needed. `name` is for a new one only |
+| `projectCreate` | `name` | A project with a new empty folder of this name in `~/.ccc/projects`. A name that is taken gets a number. `name-invalid` if it cannot be a folder name |
+| `folderReveal` | `project, checkout?` | Shows a connected folder in the file manager of this computer. Never a path from the page. `folder-not-shown` without such a program |
+| `projectLoose` | | A project with an empty folder of its own in `~/.ccc/sessions`, for a session without a project (`loose`). The last one that was never used is given again. It is archived with its last session, its files stay, and `projectOpen` with its folder makes it an ordinary project. Folders of earlier versions stay in `~/ccc-sessions` and keep working |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
 | `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?`, `resumable?` |

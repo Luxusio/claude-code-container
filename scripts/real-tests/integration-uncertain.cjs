@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, section } = require("./web-support.cjs");
 
 sandbox(async t => {
     const {github} = await import("./integration-standins.mjs"), token = "tok-" + crypto.randomUUID(), one = await github(token), two = await github(token);
@@ -92,7 +92,7 @@ sandbox(async t => {
         const fourth = await start("확장 둘","feature/3",added);
         await reaches(fourth,"unconfirmed");
         await page.locator("#settings").click();
-        await page.locator('[data-section="extensions"]').click();
+        await section(page,"extensions");
         await page.locator('input[name="test.forge/address"]').fill("https://forge.example/new");
         await page.getByRole("button",{name:"설정 저장",exact:true}).click();
         await page.getByText("설정을 저장했습니다.").first().waitFor();

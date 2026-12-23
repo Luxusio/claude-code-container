@@ -1,0 +1,21 @@
+type Text = HTMLInputElement | HTMLTextAreaElement;
+/** Only what was typed, and never a password. It stays in this page and is gone with it. */
+const texts = (box: Element) => [...box.querySelectorAll<Text>("input,textarea")].filter(e => e.tagName === "TEXTAREA" || ["text","search","url","email"].includes(e.type));
+const drafts = new Map<string,{start: string; value: string}[]>();
+
+/** Keeps what the user typed in a dialog that was left by accident, for example with a click beside it. The same dialog gets it back,
+ *  if it begins with the same values. `keep(false)`: the user is done with it. */
+export function draftOf(name: string, box: Element) {
+    const first = texts(box), start = first.map(e => e.value), kept = drafts.get(name);
+    drafts.delete(name);
+    if (kept?.length === start.length && kept.every((k,i) => k.start === start[i])) for (const [i,e] of first.entries()) {
+        if (kept[i].value === e.value) continue;
+        e.value = kept[i].value;
+        e.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    return (keep: boolean) => {
+        // A dialog may show more fields later. Those of its beginning are still there or have the value they had.
+        const now = first.map((e,i) => ({start:start[i],value:e.value}));
+        if (keep && now.some(e => e.value !== e.start)) drafts.set(name,now);
+    };
+}

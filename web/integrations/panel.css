@@ -11,7 +11,7 @@
 .ig-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:0 10px;align-items:start}
 .ig-card{padding:4px 12px 10px;margin:10px 0;border:1px solid var(--border);border-radius:var(--radius-card)}
 .ig-base{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px;margin:6px 0}
-.ig-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ig-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--border-faint)}
 .ig-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;overflow-wrap:anywhere}.ig-title>*{min-width:0}
 .ig-item>.ui-actions{margin:0;justify-content:flex-end}
 .ig-wide{grid-column:1/-1;min-width:0;overflow-wrap:anywhere}.ig-wide:empty{display:none}

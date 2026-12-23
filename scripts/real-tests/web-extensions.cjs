@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { writeFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, choose, unfold, section } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), more = t.folder("more"), kit = t.folder("kit");
@@ -35,13 +35,13 @@ sandbox(async t => {
     // An agent on this computer may use several folders of the project. A shell is not asked.
     const open = async () => { await page.getByLabel("one에 새 세션").click(); await dialog.waitFor(); };
     await open();
-    await select("runtime").selectOption("shell");
+    await choose(page,{runtime:"shell"});
     assert.equal(await l("dialog fieldset").isVisible(),false);
-    await select("runtime").selectOption("codex");
-    await select("environment").selectOption("docker");
+    await choose(page,{runtime:"codex"});
+    await choose(page,{environment:"docker"});
     assert.equal(await l("dialog fieldset").isVisible(),false);
-    await select("environment").selectOption("local");
-    await l("dialog .further summary").click();
+    await choose(page,{environment:"local"});
+    await unfold(page);
     await page.getByRole("checkbox",{name:more}).check();
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"codex ready");
@@ -58,8 +58,8 @@ sandbox(async t => {
     const frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
     await frame.getByText("project " + project.id).waitFor();
     await open();
-    await select("runtime").selectOption("test.kit/hello");
-    await select("environment").selectOption("test.kit/wrap");
+    await choose(page,{runtime:"test.kit/hello"});
+    await choose(page,{environment:"test.kit/wrap"});
     assert.equal(await offered("docker"),true);
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"kit-hello");
@@ -76,8 +76,8 @@ sandbox(async t => {
     // The program is there while the dialog opens, and gone when it is started.
     t.program("claude","");
     await open();
-    await select("runtime").selectOption("claude");
-    await select("environment").selectOption("local");
+    await choose(page,{runtime:"claude"});
+    await choose(page,{environment:"local"});
     assert.equal(await offered("test.kit/wrap"),true);
     // Refusals of the core are shown in Korean.
     rmSync(join(t.home,"bin/claude"));
@@ -115,7 +115,7 @@ sandbox(async t => {
     await t.until(async () => page.calls.filter(c => c === "fileList").length >= 2,"files of the other folder");
     // Settings sections have an address of their own.
     await l("#settings").click();
-    await l('[data-section="integrations"]').click();
+    await section(page,"integrations");
     assert.match(page.url(),/#v\/integrations$/);
     await page.reload();
     await l('[data-section="integrations"][aria-pressed=true]').waitFor();

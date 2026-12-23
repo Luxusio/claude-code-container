@@ -3,11 +3,11 @@
 const assert = require("node:assert/strict");
 const { readdirSync, existsSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, choose, unfold } = require("./web-support.cjs");
 
 const pictures = process.argv[2];
 sandbox(async t => {
-    const folders = () => { try { return readdirSync(join(t.home,"ccc-sessions")).sort(); } catch { return []; } };
+    const folders = () => { try { return readdirSync(join(t.home,".ccc/sessions")).sort(); } catch { return []; } };
     const shop = t.folder("shop");
     let server = await t.serve(shop);
     const [{id:first}] = (await server.api("projectList")).projects;
@@ -18,8 +18,7 @@ sandbox(async t => {
     const until = (work,what) => t.until(work,what,15000), rows = () => l(".tree .session");
     const plus = () => page.getByRole("button",{name:"프로젝트 없이 새 세션"});
     const begin = async () => {
-        await dialog.locator("select[name=runtime]").selectOption("shell");
-        await dialog.locator("select[name=environment]").selectOption("local");
+        await choose(page,{runtime:"shell",environment:"local"});
         await dialog.locator("button[type=submit]").click();
         await dialog.waitFor({state:"detached"});
         await l("[data-panel=session] .stage[data-owner=true]").waitFor();
@@ -27,7 +26,8 @@ sandbox(async t => {
     // Nobody has to choose a folder to begin.
     await shot("start");
     await page.getByRole("button",{name:"폴더 없이 시작"}).click();
-    await dialog.getByText(/^만든 파일은 .*ccc-sessions/).waitFor();
+    await unfold(page);
+    await dialog.getByText(/^만든 파일은 .*\.ccc\/sessions/).waitFor();
     await shot("dialog");
     assert.equal(folders().length,1);
     await page.keyboard.press("Escape");
@@ -41,7 +41,7 @@ sandbox(async t => {
     assert.equal(await l(".tree .project").count(),0);
     await t.line(page,"pwd > here.txt; echo done-$((1+1))");
     await t.sees(page,"done-2");
-    assert(existsSync(join(t.home,"ccc-sessions",folders()[0],"here.txt")));
+    assert(existsSync(join(t.home,".ccc/sessions",folders()[0],"here.txt")));
     await until(() => l('[data-tool="git"]').isHidden(),"nothing about Git in a folder without it");
 
     // Beside projects, each session with a folder of its own.
@@ -56,7 +56,7 @@ sandbox(async t => {
     const order = await l(".tree > *").evaluateAll(all => all.map(e => e.classList.contains("group") ? "최근" : e.classList.contains("project") ? "shop" : "·").join(" "));
     assert.match(order,/^shop ·+( ·)* 최근 ·( ·)*$/,order);
     await shot("list");
-    await l("input[type=search]").fill("ccc-sessions-nothing");
+    await l("input[type=search]").fill("sessions-nothing");
     await until(async () => await rows().count() === 0,"nothing found");
     await l("input[type=search]").fill("");
     await until(async () => await rows().count() === 3,"all again");

@@ -5,11 +5,13 @@ const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { readFileSync, readdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, section } = require("./web-support.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
 /** Whether the settings take the focus or a click, by default those that the server keeps. Fails if they are only partly blocked. */
 const usable = async (general, which = ".controls :is(input,select:not([name=theme]))") => {
+    // The rare ones are folded away.
+    await general.evaluate(root => { for (const more of root.querySelectorAll("details")) more.open = true; });
     const found = await general.evaluate((root, selector) => [...root.querySelectorAll(selector)].map(control => {
         control.scrollIntoView({block:"center"});
         const {x,y,width,height} = control.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2,y + height / 2);
@@ -100,7 +102,7 @@ void sandbox(async t => {
     await general.getByText("기본값을 보여 줍니다: inbox.refreshSeconds. ~/.ccc/config.json").waitFor();
     assert.equal(await tool.inputValue(),"codex");
     if (shots) await page.screenshot({path:join(shots,"wrong-value.png")});
-    await general.getByRole("button",{name:"설정 파일",exact:true}).click();
+    await section(page,"settings-file");
     await page.getByRole("button",{name:"파일로 내보내기"}).click();
     await page.getByText("저장된 설정을 읽을 수 없어 내보내지 않았습니다. ~/.ccc/config.json").first().waitFor();
     if (shots) await page.screenshot({path:join(shots,"export.png")});

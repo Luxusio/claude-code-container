@@ -1,5 +1,5 @@
 .graph{display:flex;flex-direction:column;height:100%;min-height:0;container-type:inline-size}
-.graph-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-bottom:1px solid var(--border)}
+.graph-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px}
 .graph-bar>div{display:flex;align-items:center;gap:4px}.graph-bar>.ui-input[type=search]{flex:0 1 210px}
 .graph-bar>.graph-zoom{margin-left:auto;gap:0}
 .graph-line{display:inline-block;width:20px;border-top:2px solid var(--muted)}.graph-line.talks{border-top:2px dashed var(--talks)}.graph-line.uses{border-top:2px dotted var(--uses)}

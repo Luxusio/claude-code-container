@@ -1,7 +1,7 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, h, loading, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, h, loading, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { maybeDone } from "./folder";
 import { outputOf } from "./message";
@@ -203,7 +203,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             void run();
         },onkeydown(event: KeyboardEvent) { if (busy && event.key === "Escape") event.preventDefault(); }},
         ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go))];
-    }).then(() => {
+    },{draft:draftOf}).then(() => {
         open = false;
         generation++;
         clearTimeout(timer);

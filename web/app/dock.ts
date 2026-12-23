@@ -7,6 +7,7 @@ import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
+import "./icons";
 
 const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
 

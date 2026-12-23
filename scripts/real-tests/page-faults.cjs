@@ -107,7 +107,7 @@ sandbox(async t => {
     });
 
     const broken = code => ({status:502,json:{code,kind:"outside",message:"stand-in"}});
-    const message = page => page.locator(".ui-toast");
+    const message = page => page.locator(".ui-toast:not(.leaving)");
     await check("a list that cannot be read is told once, and taken back when it can be read",async () => {
         const lists = {sessions:[session("a","idle")],failure:broken("owner-unresponsive")}, page = await open(place,lists);
         const reads = [];

@@ -17,6 +17,7 @@ import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const toolOf = (runtime: Runtime): Tool => runtimeFacts[runtime].tool;
 const fresh = 60_000;
+const emailOf = ({email}: {email?: string}) => email === undefined ? {} : {email};
 type AskQuota = (tool: Tool, source: string, identity: string, sources: string[]) => Promise<Quota>;
 
 export function nativeAccountPorts(changed: () => void, host: LoginHost = nativeLoginHost(),
@@ -41,9 +42,9 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
     async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread"> {
         const tool = toolOf(runtime);
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
-        const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
+        const described = (login: {identity: string; expiresAt: number; email?: string}): FoundLogin => {
             const failedAt = failedRenewal(tool,source,login);
-            return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...(failedAt === undefined ? {} : {failedAt})};
+            return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...emailOf(login),...(failedAt === undefined ? {} : {failedAt})};
         };
         if (source === "mac") {
             try { return described(await readLoginSnapshot(tool,source,host)); }
@@ -52,7 +53,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         const kept = tool === "codex" ? keptLogin(source) : undefined;
         if (kept) {
             const mounted = mountedLogin(source);
-            return {...described(kept),held:returnOf(source),...(mounted ? {mounted:{identity:mounted.identity,expiresAt:mounted.expiresAt,stable:true,renewal}} : {})};
+            return {...described(kept),held:returnOf(source),...(mounted ? {mounted:{identity:mounted.identity,expiresAt:mounted.expiresAt,stable:true,renewal,...emailOf(mounted)}} : {})};
         }
         const login = profileLogin(tool,source);
         return login && {...described(login),stable:login.stable};

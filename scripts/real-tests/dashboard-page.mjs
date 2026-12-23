@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-const { sandbox } = createRequire(import.meta.url)("./web-support.cjs");
+const { sandbox, choose, section } = createRequire(import.meta.url)("./web-support.cjs");
 
 await sandbox(async t => {
     const app = t.folder("app"), git = (...args) => execFileSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd:app,stdio:"pipe",env:{HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
@@ -21,8 +21,7 @@ await sandbox(async t => {
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,name + ".png")}) : undefined;
     const start = async () => {
         await l(".project").getByLabel("app에 새 세션").click();
-        await l("dialog select[name=runtime]").selectOption("claude");
-        await l("dialog select[name=environment]").selectOption("local");
+        await choose(page,{runtime:"claude",environment:"local"});
         await l("dialog button[type=submit]").click();
         await l("dialog").waitFor({state:"detached"});
     };
@@ -33,7 +32,7 @@ await sandbox(async t => {
 
     const go = async name => {
         if (["settings-file","git"].includes(name) && !await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
-        if (name === "settings-file") { await l("#settings").click(); await l('[data-section="settings-file"]').click(); }
+        if (name === "settings-file") { await l("#settings").click(); await section(page,"settings-file"); }
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
         else if (name === "graph") { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
         else await page.evaluate(to => { location.hash = to; },"#v/" + name);
@@ -161,12 +160,14 @@ await sandbox(async t => {
 
     // One place for files: the basic settings point there, and an applied file shows up in them.
     await page.setViewportSize({width:1440,height:900});
-    await l("#settings").click(); await l('[data-section="general"]').click();
-    const seconds = l(".general input[type=number]").first();
+    await l("#settings").click(); await section(page,"general");
+    // The rare settings are folded away.
+    await l(".general summary").click();
+    const seconds = l(".general").getByLabel(/^목록을 새로 읽는 간격/);
     await t.until(async () => await seconds.inputValue() === "10","basic settings");
     assert.equal(await l('.general :text("내보내기"),.general :text("가져오기")').count(),0);
     await shot("general");
-    await l(".general").getByRole("button",{name:"설정 파일"}).click();
+    await section(page,"settings-file");
     const download = page.waitForEvent("download");
     await page.getByRole("button",{name:"파일로 내보내기"}).click();
     assert.equal((await download).suggestedFilename(),"ccc-settings.json");
@@ -182,21 +183,24 @@ await sandbox(async t => {
     // The lists of the open page follow the new interval without a reload. With the former 10 s this takes longer.
     await t.until(() => since("projectList") >= 2,"two readings of the lists at 3 s",8000);
     assert.equal(since("pageOptions"),1);
-    await l('[data-section="general"]').click();
+    await section(page,"general");
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마|세션 복원|커밋/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => ["새 세션에서 쓸 도구","확인한 알림도","목록을 새로 읽는","남은 사용량이"].map(name => {
+        const e = [...document.querySelectorAll(".general select,.general input")].find(e => e.labels[0].textContent.startsWith(name));
+        return e.type === "checkbox" ? e.checked : e.value;
+    }));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
-    await l('[data-section="settings-file"]').click();
+    await section(page,"settings-file");
     const second = page.waitForEvent("filechooser");
     await page.getByRole("button",{name:"파일 가져오기"}).click();
     await (await second).setFiles({name:"y.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(values("codex",true,26,44)))});
     await l("dialog").getByRole("button",{name:"적용"}).click();
     await l("dialog").waitFor({state:"detached"});
     await t.until(async () => (await settings()).usage.warningPercent === 44,"the second file");
-    await l('[data-section="general"]').click();
+    await section(page,"general");
     await t.until(async () => (await form())[0] === "codex","the imported tool");
     assert.deepEqual(await form(),["codex",true,"26","44"]);
     // Another window changes them while this page is open. Only the field that the user changed is written, and taking it back leaves the rest too.
@@ -212,7 +216,7 @@ await sandbox(async t => {
     await seconds.fill("26");
     // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
     const offered = () => l(".general select:not([name=theme]) option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
-    const elsewhere = async (from, to) => { await l('[data-section="settings-file"]').click(); await server.api("pageSettingsApply",{candidate:to,expected:from}); await l('[data-section="general"]').click(); };
+    const elsewhere = async (from, to) => { await section(page,"settings-file"); await server.api("pageSettingsApply",{candidate:to,expected:from}); await section(page,"general"); };
     assert.deepEqual(await offered(),usual);
     await elsewhere(values("claude",true,26,50),values("opencode",true,26,50));
     await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
@@ -230,7 +234,8 @@ await sandbox(async t => {
     await t.until(async () => await names.isVisible() && !await names.isChecked(),"the switch after a reload");
     await shot("general-names");
     // What does not fit is said at the field, and nothing is stored.
-    await l(".general").getByLabel(/갱신 주기/).fill("1"); await page.keyboard.press("Enter"); await says("3부터 300까지의 정수를 입력하세요.");
+    await l(".general summary").click();
+    await l(".general").getByLabel(/^목록을 새로 읽는 간격/).fill("1"); await page.keyboard.press("Enter"); await says("3부터 300까지의 정수를 입력하세요.");
     await shot("general-number");
     console.log("PASS one place for settings files, and a switch for the names of sessions");
 });

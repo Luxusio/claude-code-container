@@ -33,6 +33,8 @@ What the server must keep, the one place in the code that ensures it, and the te
 
 ## State files
 
+`~/.ccc/projects` and `~/.ccc/sessions` hold the files of projects and sessions that began without a folder. They belong to the user, are readable only by them, and CCC never deletes them. The page keeps in the browser only what it showed last, the theme, and the tool and place of the last new session, never a text or login.
+
 Below `~/.ccc/server`, without locks and local sockets. Logins and text of conversations are stored only where the last column gives the reason. A `pty/sessions.json` or `state/coordinator-<project>.json` that cannot be read is set aside as `<name>.<time>.unreadable`. It holds the same as the original and stays until the user deletes it.
 
 | File | Holds | Login or text, and why |

@@ -67,6 +67,8 @@ try {
     const page = await browser.newPage({viewport:{width:1000,height:1100}}), problems = [];
     page.on("pageerror",error => problems.push(error.message));
     await page.goto("http://127.0.0.1:" + server.address().port);
+    // The other rows show a login of the profile itself.
+    const connected = '.acct-item:has([data-key^="menu:"])';
     const company = page.locator("section",{has:page.getByRole("heading",{name:"company",exact:true})}), preview = page.locator(".acct-preview");
     const shot = async name => { if (shots) await page.screenshot({path:join(shots,name + ".png"),fullPage:true}); };
     const dialog = page.locator("dialog"), button = name => dialog.getByRole("button",{name,exact:true});
@@ -79,14 +81,15 @@ try {
         await button("계속").click();
         await preview.waitFor();
     };
-    await page.getByText(/ 확인$/).first().waitFor();
-    await page.getByText("사용량을 너무 자주 조회했습니다").waitFor();
-    await page.getByText("사용량을 조회하지 못했습니다. 한도에 도달했다는 뜻은 아닙니다").waitFor();
+    await page.getByText("조회가 잠시 제한됨").first().waitFor();
+    await page.getByText("조회 실패").first().waitFor();
+    // Profiles are for few users, so they are folded away.
+    await page.locator(".acct > details > summary").click();
 
     await connect("codex:mac","<b>개인</b>");
     assert.equal(await page.evaluate(() => panel.dirty()),true);
     await shot("preview");
-    assert.equal(await company.locator(".acct-item").count(),0);
+    assert.equal(await company.locator(connected).count(),0);
     await button("취소").click();
     assert.equal(await page.evaluate(() => calls.includes("accountApply")),false,"cancelling applies nothing");
     await connect("codex:mac","<b>개인</b>");
@@ -96,14 +99,14 @@ try {
     console.log("ok connect after a preview, alias shown as text");
 
     await connect("codex:company","회사");
-    await preview.getByText("로그인 파일(auth.json)을 컨테이너가 볼 수 없는").waitFor();
+    await preview.getByText("로그인 파일을 컨테이너가 볼 수 없는").waitFor();
     await shot("move");
     logins.codex("company","E",hour);
     const looks = await page.evaluate(() => calls.filter(c => c === "accountPreview").length);
     await button("적용").click();
     await dialog.getByText("미리 본 뒤 상태가 바뀌었습니다").waitFor();
     assert.equal(await page.evaluate(() => calls.filter(c => c === "accountPreview").length),looks + 1);
-    assert.equal(await company.locator(".acct-item").count(),1);
+    assert.equal(await company.locator(connected).count(),1);
     await button("적용").click();
     await company.getByText("회사",{exact:true}).waitFor();
     console.log("ok a changed login needs a new look at the preview");
@@ -112,17 +115,17 @@ try {
     // It happened, but the answer is lost. Nothing repeats it, and the user can look at the present state.
     await page.evaluate(() => { window.lost = "accountApply"; });
     await button("적용").click();
-    await page.waitForFunction(() => document.querySelector("section .acct-item b")?.textContent === "회사");
+    await page.waitForFunction(() => document.querySelector('section .acct-item:has([data-key^="menu:"]) b')?.textContent === "회사");
     assert.equal(await dialog.count(),0);
     assert.deepEqual(await page.evaluate(() => failures),[{code:"unconfirmed",next:["check"]}]);
     await choose(company,"company 프로필 메뉴","설정 분리");
     await button("적용").click();
-    await company.getByText("별도 설정을 씁니다.").waitFor();
-    await choose(company,"회사 메뉴","이름 변경");
+    await company.getByText("Plugin, Skill, MCP 설정을 따로 씁니다.").waitFor();
+    await choose(page,"회사 계정 메뉴","이름 변경");
     await dialog.getByLabel("계정 별칭").fill("큰 회사");
     await button("저장").click();
     await company.getByText("큰 회사",{exact:true}).waitFor();
-    await choose(company,"큰 회사 메뉴","이름 변경");
+    await choose(page,"큰 회사 계정 메뉴","이름 변경");
     await dialog.getByLabel("계정 별칭").fill("회사");
     await button("저장").click();
     await company.getByText("회사",{exact:true}).waitFor();
@@ -136,14 +139,17 @@ try {
     await shot("name");
     await button("취소").click();
     await page.getByText("대화를 이어갈 수 있는 범위").click();
-    await page.getByRole("button",{name:"사용량 확인"}).click();
+    // How it is used stands with the profile, how it is stands above.
+    const office = company.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})}), real = page.locator(".account-row",{hasText:"회사"});
+    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
     await page.waitForTimeout(300);
-    await company.getByText("자동 선택에서 제외됩니다").waitFor();
+    await office.waitFor();
     await shot("accounts");
     console.log("ok order with a lost answer, separation, new alias, name conflict");
 
-    const office = company.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
-    await office.getByText("로그인 저장됨").waitFor();
+    // A login that works is not mentioned.
+    await office.waitFor();
+    assert.equal(await page.locator(".acct .ui-badge",{hasText:/로그인/}).count(),0);
     const {readLogin,loginIdentity,takeLogin} = await from("credentials/adapters/login.ts");
     logins.fail(true);
     logins.codex("company","E",Date.now() - 1000);
@@ -152,8 +158,8 @@ try {
     createProfile("other"); logins.claudeProfile("other","O",hour);
     process.env.CCC_CODEX_ACCOUNTS = "default,company";
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
-    await office.getByText(/갱신 실패 \(/).waitFor();
-    await page.getByText("환경 변수 CCC_CODEX_ACCOUNTS가 계정을 고릅니다").first().waitFor();
+    await office.getByText("로그인 갱신 실패").waitFor();
+    await page.getByText("터미널에서 정한 계정을 씁니다").first().waitFor();
     await company.getByRole("button",{name:"계정 연결"}).click();
     const other = dialog.locator("option",{hasText:"Claude · 프로필 other의 로그인"});
     assert.match(await other.textContent(),/자기 프로필에서만 쓸 수 있음/);
@@ -162,13 +168,13 @@ try {
     await shot("problems");
     // The projects are listed after the user left. Nothing is asked or started.
     await page.evaluate(() => { window.slow = "projectList"; });
-    await office.getByRole("button",{name:"로그인",exact:true}).click();
+    await real.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => window.release);
     await page.evaluate(() => { panel.setVisible(false); release(); });
     await page.waitForTimeout(300);
     assert.equal(starts.length,0);
     await page.evaluate(() => panel.setVisible(true));
-    await office.getByRole("button",{name:"로그인",exact:true}).click();
+    await real.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
     assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
     logins.codex("company","E",hour);
@@ -177,7 +183,7 @@ try {
     assert.equal(await page.evaluate(() => asked.signal.aborted),true,"the question before a sign-in goes with the page");
     await office.getByRole("button",{name:"새 로그인 사용"}).click();
     await button("적용").click();
-    await office.getByText("로그인 저장됨").waitFor();
+    await office.getByText("로그인 갱신 실패").waitFor({state:"detached"});
     console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
 
     // The folder of the profile with the login is away. A sign-in cannot help, so none is offered.
@@ -191,16 +197,16 @@ try {
     await button("적용").click();
     const borrowed = elsewhere.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
     const again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
-    await borrowed.getByText("로그인 저장됨").waitFor();
+    await borrowed.getByText("프로필 폴더 없음").waitFor({state:"detached"});
     renameSync(folder,folder + ".away");
     await again();
     await borrowed.getByText("프로필 폴더 없음",{exact:true}).waitFor();
-    await borrowed.getByText(/프로필 company의 폴더를 찾을 수 없습니다.*디스크를 연결하세요/).waitFor();
-    assert.equal(await borrowed.getByText("로그인 필요").count() + await borrowed.getByRole("button",{name:"로그인",exact:true}).count(),0);
+    await real.getByText(/프로필 company의 폴더를 찾을 수 없습니다.*디스크를 연결하세요/).waitFor();
+    assert.equal(await borrowed.getByText("로그인 필요").count() + await real.getByRole("button",{name:"로그인",exact:true}).count(),0);
     await shot("missing-folder");
     renameSync(folder + ".away",folder);
     await again();
-    await borrowed.getByText("로그인 저장됨").waitFor();
+    await borrowed.getByText("프로필 폴더 없음").waitFor({state:"detached"});
     await choose(elsewhere,"회사 메뉴","연결 해제");
     await button("연결 해제").click();
     await borrowed.waitFor({state:"detached"});
@@ -214,25 +220,25 @@ try {
         handlers[0]([],false);
     },n);
     const listed = async () => { await page.waitForFunction(() => calls.includes("accountList")); await page.waitForTimeout(300); };
-    await company.getByRole("button",{name:"회사 메뉴",exact:true}).click();
+    await page.getByRole("button",{name:"회사 계정 메뉴",exact:true}).click();
     await page.getByRole("menuitem",{name:"이름 변경"}).waitFor();
     await sessions(3);
     await listed();
     assert.equal(await page.getByRole("menuitem",{name:"이름 변경"}).isVisible(),true,"an open menu stays");
     assert.notEqual(await focused(),"");
     await page.keyboard.press("Escape");
-    await office.getByText("세션 3개 실행 중").waitFor();
-    assert.equal(await focused(),"회사 메뉴");
+    await real.getByText(/세션 3개 실행 중/).waitFor();
+    assert.equal(await focused(),"회사 계정 메뉴");
     await company.getByRole("button",{name:"계정 연결"}).focus();
     await page.keyboard.press("Enter");
     await dialog.waitFor();
     await sessions(4);
-    await office.getByText("세션 4개 실행 중").waitFor();
+    await real.getByText(/세션 4개 실행 중/).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"detached"});
     assert.equal(await focused(),"계정 연결","the focus returns to the button that was drawn again");
     // The user tries to cancel a change that is already being sent.
-    await choose(company,"회사 메뉴","이름 변경");
+    await choose(page,"회사 계정 메뉴","이름 변경");
     await dialog.getByLabel("계정 별칭").fill("새 회사");
     await page.evaluate(() => { window.slow = "accountPreview"; });
     await button("저장").click();
@@ -284,7 +290,7 @@ try {
     for (const early of [false,true]) {
         await disconnect();
         await preview.waitFor();
-        const remaining = await company.locator(".acct-item").count();
+        const remaining = await company.locator(connected).count();
         if (early) {
             // The change is done and its event is here, but the answer is still on its way.
             await page.route("**/api",async route => {
@@ -292,7 +298,7 @@ try {
                 if (route.request().postDataJSON().action === "accountApply") {
                     await page.evaluate(() => handlers[0]([],false));
                     await page.waitForTimeout(500);
-                    assert.equal(await company.locator(".acct-item").count(),remaining);
+                    assert.equal(await company.locator(connected).count(),remaining);
                 }
                 await route.fulfill({response});
             });
@@ -302,7 +308,7 @@ try {
         await company.locator(".acct-item b",{hasText:"새 회사"}).waitFor({state:"detached"});
         await page.waitForTimeout(200);
         assert.equal(await focused(),"계정 연결","the focus stays in the card of the profile");
-        assert.equal(await company.locator(".acct-item").count(),remaining - 1);
+        assert.equal(await company.locator(connected).count(),remaining - 1);
         if (early) await page.unroute("**/api");
         else {
             await connect("codex:company","새 회사");

@@ -10,6 +10,10 @@ import { staysDark } from "./panels";
 /** Whether the page shows what `of` names. */
 const within = (of: Scope, now: Scope) => (Object.keys(of) as (keyof Scope)[]).every(key => of[key] === now[key]);
 
+/** A panel is shown in one piece, when it has read what it shows. After `quiet` milliseconds it says that it reads, and after `limit` it is
+ *  shown as far as it is, because one slow part must not hide the others for ever. */
+const quiet = 400, limit = 3000;
+
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
  *  An error inside of it is reported and stays inside. The panel keeps what the user wrote there.
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again.
@@ -21,6 +25,8 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     let panel: Panel | undefined, body: HTMLElement | undefined;
     /** `visible` is also false while the user looks at another tab of the browser, but then they come back to this panel. */
     let visible = false, inFront = false, loading = false, wanted = scope, given = "";
+    let settled!: () => void;
+    const ready = new Promise<void>(done => { settled = done; });
     const missed = new Set<(events: never[], gap: boolean) => void>();
 
     function safely(run: () => void) {
@@ -74,17 +80,28 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             root.replaceChildren(body);
             given = JSON.stringify(wanted);
             panel = module.mount(body,own,wanted);
+            // Out of sight it already has its size, so nothing moves when it appears.
+            const drawn = body, waiting = h("div",{class:"settling-note"},loadingPart());
+            const say = setTimeout(() => root.append(waiting),quiet);
+            const show = () => { clearTimeout(say); waiting.remove(); drawn.classList.remove("settling"); settled(); };
+            if (panel.ready) {
+                body.classList.add("settling");
+                void Promise.race([panel.ready,new Promise(done => setTimeout(done,limit))]).then(show,show);
+            } else show();
             sync();
         } catch (error) {
             if (life.signal.aborted) return;
             // What a panel started before it failed must not go on.
             for (const remove of [...removals]) remove();
+            settled();
             if (error instanceof RequestError && error.code === "offline") whenBack();
             const shown = explain(error);
             root.replaceChildren(...(shown ? [h("div",{class:"panel-failed"},notice(shown),h("div",{class:"ui-actions"},button("다시 열기",() => load())))] : []));
         } finally { loading = false; }
     }
     return {
+        /** When the panel can be looked at for the first time. */
+        ready,
         /** `asked`: the user asked for exactly this, so the panel hears it also after an own change of its place. */
         setScope(next: Scope, asked = false) { wanted = next; if (asked) given = ""; if (visible) sync(); },
         setVisible(next: boolean) {

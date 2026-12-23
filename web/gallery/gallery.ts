@@ -2,8 +2,10 @@ import { startTheme } from "../app/theme";
 import "../app/tokens.css";
 import "../app/work-tokens.css";
 import "../app/app.css";
+import "../ui/motion.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
+import { accountRow } from "../accounts/parts/row";
 import { remainingUsage, usageProblems, type UsageState } from "../accounts/parts/usage";
 import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
@@ -12,7 +14,12 @@ import { folderPlace } from "../repositories/parts/folder";
 import { orphansRow, sessionRow } from "../sessions/parts/session";
 import { helperCard, pathBack, subtaskCard, workToggle } from "../sessions/parts/work";
 import type { ShownSession } from "../sessions/parts/state";
-import { badge, button, checkbox, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
+import "../app/icons";
+import "../dashboard/icons";
+import "../git/icons";
+import "../graph/icons";
+import "../home/icons";
+import { badge, button, checkbox, choice, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -42,6 +49,7 @@ const atoms = [
     part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
         {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
+    part("choice",line(choice("도구",[{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{name:"gallery-tool",value:"claude"}).root)),
     part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}))),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),
@@ -115,6 +123,9 @@ preparing.show("none",{action:"prepare",phase:"image",at},at + 12_000);
 const domain = [
     part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),remainingUsage({state:"failed",windows,checkedAt:at + 60_000,measuredAt:at}),
         ...(Object.keys(usageProblems) as UsageState[]).map(state => remainingUsage({state,windows:[]})))),
+    part("accounts/row",wide(accountRow({service:"Claude",name:"회사",detail:"세션 2개 실행 중",usage:{state:"ready",windows,measuredAt:at}}),
+        accountRow({service:"Codex",name:long,status:"로그인 필요",text:"이 계정이 로그인되어 있지 않습니다. 다시 로그인하세요.",actions:[button("로그인")]}),
+        accountRow({service:"Antigravity",waiting:true}))),
     part("accounts/profile",profilePicker([{name:"default"},{name:"work",login:true}],{label:"프로필"}),
         profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
     part("environments/container",wide(...containers,preparing.root)),

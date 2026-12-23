@@ -44,8 +44,8 @@ const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("ext
     .map(([,name]) => "ccc-" + name));
 
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
-const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
-    .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"]]);
+const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-field-in","bg-group","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
+    .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
 /** Rules that name both colors. The same rule in code, a style sheet or a string. */
 function pairs(text: string) {
     const found: [string,string][] = [], alone: string[] = [];
@@ -140,7 +140,7 @@ const paints = new RegExp("^(?:-webkit-)?(?:(?:background|border|outline|text-de
 const measures = /^border-spacing$|-(?:radius|width|style|offset)$|^background-(?:size|position|repeat)$/;
 /** Words of these properties that are no color. Everything else that is no token is a color of its own. */
 const plainWords = new Set(["none","transparent","inherit","currentcolor","solid","dashed","dotted","inset","collapse",
-    "in","srgb","color-mix","linear-gradient","important","auto","underline","line-through","px","em","rem","deg"]);
+    "in","srgb","color-mix","linear-gradient","important","auto","underline","line-through","px","vmax","em","rem","deg"]);
 interface Paint { file: string; property: string; value: string }
 /** What is painted: declarations of style sheets, also of those in code, and properties and attributes that code sets to a text. */
 const paintsOf = (file: string, text: string): Paint[] => {
@@ -227,7 +227,9 @@ it("every color of the page, its parts and its panels is a token", () => {
 
 /** Lines and grounds that only decorate, so they need no contrast. Never the only sign of a control or a state. */
 const decorative = new Set(["border","border-side","border-faint","border-strong","yellow-line","alert-line","info-line","divider","backdrop","diff-none",
-    "shadow","shadow-small","shadow-side"]);
+    "shadow","shadow-small","shadow-side","shadow-thumb",
+    // Seen only by whoever asks the system for more contrast, see the edge of every button and field below.
+    "edge","edge-field"]);
 it("every color that is painted is checked for its contrast or known to decorate only", () => {
     const measured = new Set([...others.flatMap(([front,ground]) => [front,...ground]),...surfaces.flat(),
         ...Object.values(grounds).flat(2)]);
@@ -276,10 +278,14 @@ it.each(themes)("the ring of the focus is not drawn inside of a filled button wi
     expect(inside).toEqual([]);
 });
 
-it.each(themes)("the edge of every button and field has a contrast of 3 in the %s theme", (_name,tokens) => {
+/** The ground tells a button and a field apart. The line around it is there for whoever asks the system for more contrast. */
+const edgeLines = new Map([...(/@media\(prefers-contrast:more\)\{:root,\.theme-dark\{([^}]*)\}/.exec(bare(files.get(tokenFiles[0])!))?.[1] ?? "")
+    .matchAll(/--(edge[a-z-]*):var\(--([a-z-]+)\)/g)].map(([,name,line]) => [name,line]));
+it.each(themes)("the edge of every button and field has a contrast of 3 in the %s theme once more contrast is wanted", (_name,tokens) => {
+    expect([...edgeLines.keys()].sort()).toEqual([...tokens.keys()].filter(name => name.startsWith("edge")).concat(tokens === light ? ["edge","edge-field"] : []).sort());
     const control = /(?:^|[ (,>])(?:button|input|select|textarea)|\.(?:ui-button|ui-input|plain|filter)$/;
     const edges = rules.filter(({selector}) => control.test(selector) && !/disabled/.test(selector))
-        .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,color]) => ({file,selector,color})));
+        .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,name]) => ({file,selector,color:edgeLines.get(name) ?? name})));
     expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","ui/atoms/atoms.css"]));
     const low = edges.filter(({color}) => ["bg","bg-side","bg-bar","bg-raised","group"].some(g => contrast(tokens.get(color)!,tokens.get(g)!) < 3));
     expect(low).toEqual([]);
@@ -295,7 +301,7 @@ it("finds what is faded, however it is written", () => {
 
 it("nothing that is to be read or that says something is faded", () => {
     // Opacity takes contrast away that no pair of tokens shows. Allowed for what cannot be used now, what moves, and what is put out of sight.
-    const allowed = /disabled|aria-busy|dash-moving|data-drop|\.picked \.edge:not\(\.near\)|^50%/;
+    const allowed = /disabled|aria-busy|\[inert\]|dash-moving|data-drop|\.picked \.edge:not\(\.near\)|^50%/;
     const faded = rules.filter(r => fades(r.rule) && !allowed.test(r.selector)).map(r => r.file + " " + r.selector);
     expect(faded).toEqual([]);
 });

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { rebuildPage } from "./system-page-build.mjs";
 
-const {small} = createRequire(import.meta.url)("./web-support.cjs");
+const {small,section} = createRequire(import.meta.url)("./web-support.cjs");
 
 const root = realpathSync(mkdtempSync("/tmp/ccc-y-")), home = join(root,"h"), app = join(root,"app"), project = join(root,"project"), bin = join(root,"bin");
 for (const folder of [home,app,project,bin]) mkdirSync(folder);
@@ -68,7 +68,7 @@ try {
     const shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"system-" + name + ".png")}); };
     await page.goto(url);
     await page.locator("#settings").click();
-    await page.locator("[data-section=system]").click();
+    await section(page,"system");
     const panel = page.locator(".sys-panel"), shows = value => panel.getByText(value).first().waitFor({timeout:20000});
     await shows("9.0.1");
     await shows("1개");
@@ -90,14 +90,16 @@ try {
             const button = page.locator(`[data-tool="${tool}"]`);
             // This folder has no repository, so the changes go away as soon as the page knows it.
             if (tool === "git") { await button.waitFor({state:"hidden"}); continue; }
+            // The menu with the tool before takes a moment to go.
+            await page.waitForFunction(() => ![...document.querySelectorAll("[popover]")].some(e => e.checkVisibility()));
             if (!await button.isVisible()) await page.locator(".tools > [data-action=more]").click();
             await button.click();
             await loaded();
         }
         for (const name of ["home","inbox","dashboard","automation"]) { await page.evaluate(to => { location.hash = to; },"#v/" + name); await loaded(); }
         await page.locator("#settings").click();
-        for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await loaded(); }
-        await page.locator("[data-section=system]").click();
+        for (const name of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await section(page,name); await loaded(); }
+        await section(page,"system");
         await loaded();
     }
     const alone = await looks();
@@ -173,7 +175,7 @@ try {
     // The open page still belongs to the earlier version. The page shell offers to load the new one.
     await Promise.all([page.waitForEvent("load"),page.getByText("새 버전으로 새로고침").click()]);
     await page.locator("#settings").click();
-    await page.locator("[data-section=system]").click();
+    await section(page,"system");
     await panel.getByText("9.0.2",{exact:true}).waitFor();
 
     install("9.0.3",["dist/terminal/adapters/state.js",source => source.replace("export const protocol = 1;","export const protocol = 2;")],
@@ -184,10 +186,10 @@ try {
     await shows("새 버전은 실행 중인 세션에 다시 연결할 수 없습니다.");
     await shot("held");
     assert.deepEqual(await small(panel),[]);
-    await page.locator("[data-section=environments]").click();
+    await section(page,"environments");
     await page.locator(".section-panel:visible").getByText("서버를 다시 시작한 뒤 시도하세요").first().waitFor();
     await shot("environment");
-    await page.locator("[data-section=system]").click();
+    await section(page,"system");
     await page.setViewportSize({width:390,height:800});
     await delay(300);
     await shot("narrow");
@@ -197,7 +199,7 @@ try {
     await page.locator('[data-panel="session"] .term-screen:not([hidden])').waitFor();
     assert(alive(session.pid) && alive(owner()));
     await page.locator("#settings").click();
-    await page.locator("[data-section=system]").click();
+    await section(page,"system");
     await panel.getByText("서버 끄기").click();
     const gone = once(child,"exit");
     await page.locator("dialog button",{hasText:"서버 끄기"}).click();

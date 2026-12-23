@@ -3,6 +3,8 @@ import type { Account, BlockedReason, Candidate, Connections, Renewal, Runtime }
 
 /** A login found on this computer. `stable` is false until its CLI recorded which account it is. */
 export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal; expiresAt: number;
+    /** Address of the account, only to show it. */
+    email?: string;
     /** When the last renewal of this login failed. */
     failedAt?: number;
     /** Set if CCC took this login out of the profile folder. Says what putting it back does now: `newer` drops it for a later sign-in to

@@ -108,7 +108,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
     const applied = await form({title:"가져올 내용 확인",action:"적용",wide:true,submit:apply,
         failed(error) { const failure = explain(error); return failure && notice(failure); },body:[
             h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 확장이나 자동화를 설치하거나 켜지 않습니다."),
-            general.length > 0 && section("기본 설정",[
+            general.length > 0 && section("일반 설정",[
                 h("ul",{class:"dash-list"},...general.map(([label,get]) => h("li",{},label + ": " + String(get(current)) + " → " + String(get(incoming)))))],
             {actions:[toggle("가져오기",{checked:true,onchange(on) { useGeneral = on; }})]}),
             ...items.map(shown),!general.length && !items.length && h("p",{},"저장된 설정과 다른 내용이 없습니다.")]});
@@ -130,7 +130,7 @@ export function mount(root: HTMLElement, app: App): Panel {
         } catch (error) { app.failed(error,{again:choose}); }
     }
     root.replaceChildren(h("div",{class:"dash-file"},
-        h("p",{class:"ui-quiet"},"기본 설정, 대시보드, 화면 배치를 파일 하나로 다른 컴퓨터에 옮깁니다."),
+        h("p",{class:"ui-quiet"},"일반 설정, 홈, 화면 배치를 파일 하나로 다른 컴퓨터에 옮깁니다."),
         section("내보내기",[button("파일로 내보내기",() => exportFile(app,"settings"))],
             {hint:"토큰, 환경 변수, 로컬 경로로 보이는 값은 빼고 알려 줍니다. 이름과 형태로 찾으므로 다른 사람에게 주기 전에 파일을 확인하세요."}),
         section("가져오기",[button("파일 가져오기",() => void choose())],{hint:"무엇이 바뀌는지 먼저 보여 주고, 고른 내용만 적용합니다."})));

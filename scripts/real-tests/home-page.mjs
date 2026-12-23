@@ -94,10 +94,31 @@ sandbox(async t => {
     await home();
     console.log("PASS every row leads to its own place, and home leads back");
 
-    await l(".home").getByRole("button",{name:"편집"}).click();
-    await l(".dash-root:visible").getByRole("button",{name:"편집",exact:true}).waitFor();
-    await home();
+    // The page itself becomes the editor. Nothing is kept before the user says so.
+    const edit = () => l(".home").getByRole("button",{name:"홈 편집"}).click(), bar = l(".home-bar");
+    const stored = async () => (await server.api("dashboardList",{kind:"dashboard"})).items.filter(i => !i.builtin);
+    await edit();
+    await bar.waitFor();
     assert.equal(await part("board").locator(".dash-widget").count(),0,"the standard widgets are not repeated");
+    await l('[data-hide="plan"]').click();
+    await part("plan").waitFor({state:"hidden"});
+    await bar.getByRole("button",{name:"취소",exact:true}).click();
+    await bar.waitFor({state:"detached"});
+    await part("plan").waitFor();
+    assert.deepEqual(await stored(),[],"cancelling keeps nothing");
+    await edit();
+    await l('[data-hide="plan"]').click();
+    await bar.getByRole("button",{name:"완료",exact:true}).click();
+    await bar.waitFor({state:"detached"});
+    await part("plan").waitFor({state:"hidden"});
+    assert.deepEqual((await stored()).map(i => i.doc.home.hidden),[["plan"]]);
+    await edit();
+    await l('[data-action="add"]').click();
+    await page.getByRole("menuitem",{name:"예정된 자동화"}).or(page.getByRole("menuitem").first()).first().click();
+    await bar.getByRole("button",{name:"완료",exact:true}).click();
+    await bar.waitFor({state:"detached"});
+    await part("plan").waitFor();
+    console.log("PASS the page is arranged in place, kept with 완료 and left alone with 취소");
     const doc = {schemaVersion:1,id:"mine",title:"내 홈",columns:12,widgets:[{id:"usage",type:"ccc.changedRepositories",rect:[0,0,12,2]}]};
     await server.api("dashboardSave",{kind:"dashboard",id:"mine",base:0,doc});
     await server.api("dashboardSelect",{kind:"dashboard",id:"mine"});

@@ -27,10 +27,15 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │                          # clipboard-files/, bin/
 ├── server/                # CCC Web, see doc/terminal/REQ__session-server.md
 ├── repositories/          # repositories that CCC Web cloned
+├── projects/              # folders of projects that began empty in CCC Web
+├── sessions/              # folders of sessions without a project, by day
 ├── remote-runtime/        # only on a host used by `ccc remote`: locks
 ├── devices/               # device lab state (unchanged)
 └── device-broker-private/ # host-only broker state (unchanged)
 ```
+
+`projects/` and `sessions/` hold files of the user. CCC never deletes or empties them: not with the project, the session,
+`ccc profile rm`, `ccc rm`, or when CCC is uninstalled.
 
 Paths inside the container do not change.
 

@@ -1,5 +1,6 @@
 import { split } from "./words";
 import { h, icon } from "../ui";
+import "./icons";
 
 /** What Git says about a file, as a sign and as a word. */
 const signs: Record<string,[sign: string, word: string]> = {A:["plus","추가"],"?":["plus","새 파일"],D:["minus","삭제"],R:["renamed","이름 변경"],

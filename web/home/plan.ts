@@ -1,7 +1,10 @@
 import { RequestError, type PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { RuleSummary } from "../automation/model";
-import { button, h, row, timeText } from "../ui";
+import { button } from "../ui/atoms/button";
+import { timeText } from "../ui/atoms/time";
+import { h } from "../ui/element";
+import { row } from "../ui/molecules/layout";
 
 const shown = 8;
 /** Every rule that is on: what starts by the clock, the next one first, and then the others by name. */
