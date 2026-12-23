@@ -81,9 +81,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
     const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),report,
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
-    const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
-        // Reading it says what is wrong, for example that the folder is gone.
-        id => void renew(id,true).catch(() => undefined));
+    const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem, for example that the folder is gone */));
     const lifecycle: Lifecycle = createLifecycle({
         store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,
         open(id,version,settings,hostEvents) {
