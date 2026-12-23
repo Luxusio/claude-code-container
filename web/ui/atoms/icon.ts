@@ -1,6 +1,7 @@
 const paths: Record<string,string[]> = {
     brand:["M20 7 12 2 3 7v10l9 5 8-5M20 12l-8-5-5 3v4l5 3 5-3"],
     search:["M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0","m15 15 6 6"],
+    home:["M3 11 12 3l9 8M5 9.500V20h5v-6h4v6h5V9.500"],
     inbox:["M3 13 7 4h10l4 9v7H3zM3 13h6l1 3h4l1-3h6"],
     graph:["M7 6h10M6 8v8m2 0 8-8","M4 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M16 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M4 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0"],
     dashboard:["M3 4h8v7H3zM13 4h8v4h-8zM13 10h8v10h-8zM3 13h8v7H3z"],

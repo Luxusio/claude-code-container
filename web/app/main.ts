@@ -222,8 +222,8 @@ function draw() {
     const view = store.view(), asked = "page" in view ? view.page : undefined;
     const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived || p.loose && store.listed(p.id) === "read" && !store.sessions(p.id).length), fresh = location.hash.length < 2;
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
-    const starting = empty && asked === "inbox" && (!attention || fresh && !store.visits());
-    const opening = fresh && !empty && asked === "inbox";
+    const starting = empty && asked === "home" && (!attention || fresh && !store.visits());
+    const opening = fresh && !empty && asked === "home";
     drawStart(starting);
     if (opening && known) openLast();
     const page = starting || opening ? undefined : asked;
@@ -240,7 +240,7 @@ function draw() {
     setText(place,at.text);
     place.title = at.title;
     setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
-    if (page !== undefined && !entry) return store.show({page:"inbox"});
+    if (page !== undefined && !entry) return store.show({page:"home"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
     const usable = !!project && !unread;

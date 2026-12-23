@@ -321,8 +321,8 @@ it("pastes text that cannot leave the paste or press keys", () => {
     expect(pastedText("title\x1b[201~\ntouch x\r\n\t한글\x9b201~\x03\x7f끝")).toBe("title[201~\ntouch x\r\n\t한글201~끝");
 });
 
-it("opens the Inbox for a damaged address", () => {
-    for (const hash of ["#p/%","#v/%E0%A4","","#p","#x/y"]) expect(parse(hash)).toEqual({page:"inbox"});
+it("opens the home page for a damaged address", () => {
+    for (const hash of ["#p/%","#v/%E0%A4","","#p","#x/y"]) expect(parse(hash)).toEqual({page:"home"});
     expect(parse("#p/a/b")).toEqual({project:"a",session:"b"});
     expect(parse("#v/test.kit%2Fboard")).toEqual({page:"test.kit/board"});
 });

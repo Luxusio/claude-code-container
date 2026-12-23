@@ -1,0 +1,101 @@
+// 홈: what waits for the user, what goes on and what comes next, on one page, with the ways to the older pages.
+// Real server, page and terminal owner of a built checkout. The Claude CLI is a stand-in and never asks a provider.
+// PW=/path/to/playwright-core BIN=/path/to/chromium node scripts/real-tests/home-page.mjs [picture folder]
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+const { sandbox } = createRequire(import.meta.url)("./web-support.cjs");
+const pictures = process.argv[2];
+
+sandbox(async t => {
+    const server = await t.serve(t.folder("shop-api")), [project] = (await server.api("projectList")).projects;
+    const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1),
+        colorScheme:process.env.THEME ?? "light"});
+    const page = await t.page(context,server.url + "#v/home"), l = s => page.locator(s), part = id => l(`.home-part[data-part=${id}]`);
+    const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,name + ".png")}); };
+    const home = () => l('[data-key="v:home"]').click();
+    const rule = async (name, draft) => {
+        let made = await server.api("automationCreate",{requestId:randomUUID(),name,project:project.id,draft});
+        assert.deepEqual(made.problems.filter(p => !p.warning),[]);
+        if (made.unread.length) made = await server.api("automationReview",{rule:made.id,hashes:made.unread.map(u => u.hash)});
+        await server.api("automationActivate",{rule:made.id,revision:made.revision});
+        return made.id;
+    };
+
+    await part("notices").getByText("확인할 알림이 없습니다.").waitFor();
+    await part("work").getByText("실행 중인 세션이나 자동화가 없습니다.").waitFor();
+    await part("plan").getByText("예정된 자동화가 없습니다.").waitFor();
+    assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
+    await picture("1-빈 홈");
+    console.log("PASS an empty home says what is not there, and the sidebar names one page");
+
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, clock = time => ({type:"schedule",settings:{time,days:[0,1,2,3,4,5,6],zone,missed:"skip"}});
+    const step = (id,type,input) => ({id,type,input});
+    const ask = await rule("배포 확인",{trigger:{type:"manual",settings:{}},limit:1,steps:[step("ask","ask",{question:"스테이징에 배포할까요?",choices:[{id:"yes",label:"예"},{id:"no",label:"아니요"}]})]});
+    const wait = await rule("밤새 회귀 테스트",{trigger:{type:"manual",settings:{}},limit:1,steps:[step("wait","delay",{minutes:600})]});
+    const morning = await rule("아침 이슈 정리",{trigger:clock("08:30"),limit:1,steps:[step("note","transform",{text:"x"})]});
+    await rule("주간 의존성 점검",{trigger:clock("18:00"),limit:1,steps:[step("note","transform",{text:"x"})]});
+    const off = await rule("꺼 둔 자동화",{trigger:clock("07:00"),limit:1,steps:[step("note","transform",{text:"x"})]});
+    await server.api("automationEnable",{rule:off,enabled:false});
+    for (const id of [ask,wait]) await server.api("automationStart",{rule:id,requestId:randomUUID()});
+    const start = async (title, more = {}) => {
+        const {id} = await server.api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...more});
+        await server.api("sessionRename",{project:project.id,session:id,title});
+        return id;
+    };
+    const work = await start("결제 API 정리"), ended = await start("끝낼 세션");
+    await part("work").locator(`[data-session="${work}"]`).waitFor();
+    await part("work").locator(`[data-session="${ended}"]`).waitFor();
+    await t.endNow(server,project.id,ended);
+    await part("work").locator(`[data-session="${ended}"]`).waitFor({state:"detached"});
+    await part("work").getByText("밤새 회귀 테스트").waitFor();
+    assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["아침 이슈 정리","주간 의존성 점검"]);
+    const card = part("notices").locator(".inbox-card").filter({hasText:"스테이징에 배포할까요?"});
+    await card.waitFor();
+    await t.until(async () => await l('[data-key="v:home"] .count').textContent() === "1","the number in the sidebar");
+    assert.equal(await part("notices").locator(".home-count").textContent(),"1");
+    await picture("2-홈");
+    console.log("PASS questions, running work and planned rules stand on one page, without what ended or is switched off");
+
+    await card.getByRole("button",{name:"예",exact:true}).click();
+    await card.waitFor({state:"detached"});
+    await part("work").getByText("배포 확인").waitFor({state:"detached"});
+    assert.equal(await part("notices").locator(".home-count").textContent(),"");
+    console.log("PASS a question is answered on the page, and its run goes on");
+
+    await part("plan").locator(`[data-rule="${morning}"]`).click();
+    await l(".auto-main input").first().waitFor();
+    await t.until(() => l(".auto-main input").evaluateAll(all => all.some(e => e.value === "아침 이슈 정리")),"the editor of the rule");
+    assert.equal(await l('[data-key="v:home"]').getAttribute("aria-current"),"page");
+    await picture("3-예정된 일을 연 화면");
+    await home();
+    await part("work").getByText("밤새 회귀 테스트").click();
+    await l(".auto-main:visible").getByText("시간 대기").first().waitFor();
+    await home();
+    await part("plan").getByRole("button",{name:"모두 보기"}).click();
+    await l(".auto-list:visible").getByText("꺼 둔 자동화").waitFor();
+    await home();
+    await part("notices").getByRole("button",{name:"지난 알림"}).click();
+    await l(".inbox-bar:visible").waitFor();
+    await home();
+    await part("work").locator(`[data-session="${work}"]`).click();
+    await t.until(() => page.url().includes(work),"the session is open");
+    await home();
+    console.log("PASS every row leads to its own place, and home leads back");
+
+    await l(".home").getByRole("button",{name:"편집"}).click();
+    await l(".dash-root:visible").getByRole("button",{name:"편집",exact:true}).waitFor();
+    await home();
+    assert.equal(await part("board").locator(".dash-widget").count(),0,"the standard widgets are not repeated");
+    const doc = {schemaVersion:1,id:"mine",title:"내 홈",columns:12,widgets:[{id:"usage",type:"ccc.changedRepositories",rect:[0,0,12,2]}]};
+    await server.api("dashboardSave",{kind:"dashboard",id:"mine",base:0,doc});
+    await server.api("dashboardSelect",{kind:"dashboard",id:"mine"});
+    await part("board").locator('.dash-widget[data-id="usage"]').getByText(/저장소|작업 사본/).first().waitFor();
+    await picture("4-내 위젯");
+    await page.setViewportSize({width:390,height:800});
+    await page.waitForTimeout(300);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await picture("5-좁은 화면");
+    console.log("PASS widgets that the user saved follow below, also in a narrow window");
+});

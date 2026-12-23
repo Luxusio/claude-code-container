@@ -48,7 +48,7 @@ void sandbox(async t => {
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1280,height:800}});
     let page = await t.page(context,server.url);
     const inbox = async text => {
-        await page.locator('[data-key="v:inbox"]').click();
+        await page.evaluate(() => { location.hash = "#v/inbox"; });
         await page.getByText(text).first().waitFor();
     };
     await inbox("더 새로운 CCC가 저장한 정보입니다.");
@@ -87,7 +87,7 @@ void sandbox(async t => {
     assert.equal(await usable(general,".controls [name=theme]"),true,"the theme can still be changed");
     if (shots) await page.screenshot({path:join(shots,"settings.png")});
     writeFileSync(config,'{"defaultTool":"codex"}');
-    await page.locator('[data-key="v:inbox"]').click();
+    await page.evaluate(() => { location.hash = "#v/inbox"; });
     await page.locator("#settings").click();
     await t.until(() => usable(general),"settings can be changed again");
     assert.equal(await tool.inputValue(),"codex");
@@ -95,7 +95,7 @@ void sandbox(async t => {
 
     // Readable, but one value is not allowed. The page names it, keeps the saved tool and exports no defaults.
     writeFileSync(config,'{"defaultTool":"codex","inbox":{"refreshSeconds":1}}');
-    await page.locator('[data-key="v:inbox"]').click();
+    await page.evaluate(() => { location.hash = "#v/inbox"; });
     await page.locator("#settings").click();
     await general.getByText("기본값을 보여 줍니다: inbox.refreshSeconds. ~/.ccc/config.json").waitFor();
     assert.equal(await tool.inputValue(),"codex");

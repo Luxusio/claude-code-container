@@ -12,10 +12,10 @@ const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",lo
 
 export function createSidebar(app: App, store: Store, actions: {newProject(): void; newSession(project?: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
-    const pages = panels.filter(p => p.entry === "page").sort((a,b) => Number(b.id === "inbox") - Number(a.id === "inbox"))
+    const pages = panels.filter(p => p.entry === "page" && !p.within)
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});
-    pages.find(b => b.dataset.key === "v:inbox")?.append(badge);
+    pages.find(b => b.dataset.key === "v:home")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const account = h("div",{class:"account-nav"},settings);
@@ -119,7 +119,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         clearTimeout(letGo);
         letGo = window.setTimeout(release);
     });
-    const chosen = (view = store.view()) => "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
+    /** The entry of the sidebar that leads to a page. */
+    const entryOf = (page: string) => { const p = panels.find(p => p.id === page); return p?.entry === "settings" ? "settings" : p?.within ?? page; };
+    const chosen = (view = store.view()) => "page" in view ? "v:" + entryOf(view.page) : view.session ? "s:" + view.session : "p:" + view.project;
     /** Marks what is open. */
     function mark() {
         const view = store.view(), selected = chosen(view);

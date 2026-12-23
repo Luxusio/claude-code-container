@@ -8,6 +8,9 @@ export interface Scope {
     session?: string;
     /** Only for the execution environments: the profile whose container is meant. */
     profile?: string;
+    /** Only for the automations: the rule or the run that is meant. */
+    automation?: string;
+    run?: string;
 }
 interface Answered {
     /** The server decides it. An older server does not send it. */
@@ -108,6 +111,8 @@ export interface PanelEntry {
     place: "center" | "right" | "below" | "settings";
     /** `session`: listed in the session toolbar. `page`: listed in the sidebar. `settings`: a settings section. */
     entry: "session" | "page" | "settings";
+    /** A page that another page leads to. The sidebar names only that one. */
+    within?: string;
     /** Also a page of its own, about more than one session. No list names it: other panels lead there. */
     overview?: true;
     load(): Promise<PanelModule>;

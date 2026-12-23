@@ -32,11 +32,11 @@ await sandbox(async t => {
     await start();
 
     const go = async name => {
-        if (!await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
+        if (["settings-file","git"].includes(name) && !await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
         if (name === "settings-file") { await l("#settings").click(); await l('[data-section="settings-file"]').click(); }
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
-        else if (name === "graph") { await l('[data-key="v:dashboard"]').click(); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
-        else await l('[data-key="v:' + name + '"]').click();
+        else if (name === "graph") { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
+        else await page.evaluate(to => { location.hash = to; },"#v/" + name);
     };
     const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h3"};
     /** What the style sheets decide about every element of the shown panel. */
@@ -185,7 +185,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마|세션 복원|커밋/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");

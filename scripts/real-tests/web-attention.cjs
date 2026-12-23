@@ -152,7 +152,7 @@ sandbox(async t => {
     console.log("PASS working, waiting, ready and idle, in the tree and the title");
 
     // 3. The dashboard and the graph say the same.
-    await l('[data-key="v:dashboard"]').click();
+    await page.evaluate(() => { location.hash = "#v/dashboard"; });
     await l('.dash-widget .ui-row',{hasText:"결제 테스트를 추가해줘"}).first().getByText("답변 필요").waitFor();
     await picture("dashboard");
     await row(second).click();

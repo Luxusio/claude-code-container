@@ -1,6 +1,6 @@
 import "./panel.css";
 import { questions } from "../accounts/parts/question";
-import type { App, PanelModule, Send } from "../app/contract";
+import type { App, PanelModule, Scope, Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
@@ -291,9 +291,15 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "runs" && body.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) timer = setTimeout(update,1000);
         else void refresh();
     }
+    /** Another page leads to one rule or one run. */
+    function asked({automation,run:wanted}: Scope) {
+        if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
+        else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
+    }
     drawList();
     head.draw();
     body.replaceChildren(loading());
+    asked(scope);
     return {
         setVisible(next) {
             visible = next;
@@ -301,7 +307,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             clearTimeout(timer);
             if (visible && stale) void refresh();
         },
-        setScope(next) { project = next.project; },
+        setScope(next) {
+            project = next.project;
+            asked(next);
+        },
         dirty,
         dispose() {
             disposed = true;

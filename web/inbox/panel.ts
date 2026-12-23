@@ -16,7 +16,8 @@ interface Notice {
 }
 const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변을 먼저 입력하세요.";
 
-export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel => {
+/** `brief`: only what waits for the user, as a part of another page that has its own heading. It hears how many there are. */
+export function mountNotices(root: HTMLElement, app: App, brief?: (count: number) => void): Panel {
     let notices: Notice[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = new Map<string,string>(), requests = new Map<string,{meaning: string; id: string}>(), sending = new Set<string>();
@@ -31,7 +32,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         for (let i = 0; i < ids.length; i += 1000) await send("inboxRead",{ids:ids.slice(i,i + 1000)});
     }));
     all.hidden = true;
-    root.replaceChildren(h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
+    root.replaceChildren(brief ? h("div",{class:"inbox-brief"},problem,list) : h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
     const reading = createReading(app), found = reading.reader({of:() => "all",place:problem,events:["inbox.changed"],
         async read(_all,signal) {
             const [{notices},{projects}] = await Promise.all([app.request<{notices: Notice[]}>("inboxList",{},signal),
@@ -118,7 +119,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         return h("article",{class:"inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
             n.text && h("p",{class:"inbox-text"},n.text),noticeProgress(n.state),text,result,h("div",{class:"ui-actions"},...actions(n,send,result)));
     }
-    const none = (text: string) => empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",
+    const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",
         run() { touched = true; show.value = "all"; draw(); }}} : {});
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw() {
@@ -134,11 +135,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         // First what is gone. Otherwise the cards after it would be taken out and put in again.
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
+        brief?.(notices.filter(n => n.attention).length);
         const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.
-    app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
+    if (!brief) app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
     return reading.panel({dirty:() => drafts.size > 0,dispose() { root.replaceChildren(); }});
-};
+}
+export const mount: PanelModule["mount"] = (root, app) => mountNotices(root,app);

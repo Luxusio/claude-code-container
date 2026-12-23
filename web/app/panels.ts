@@ -4,9 +4,10 @@ import type { PanelEntry } from "./contract";
 export const panels: PanelEntry[] = [
     {id:"git",title:"변경",place:"right",entry:"session",load:() => import("../git/panel")},
     {id:"repositories",title:"저장소",place:"right",entry:"session",load:() => import("../repositories/panel")},
-    {id:"dashboard",title:"대시보드",place:"center",entry:"page",load:() => import("../dashboard/panel")},
-    {id:"inbox",title:"알림",place:"center",entry:"page",load:() => import("../inbox/panel")},
-    {id:"automation",title:"자동화",place:"center",entry:"page",load:() => import("../automation/panel")},
+    {id:"home",title:"홈",place:"center",entry:"page",load:() => import("../home/panel")},
+    {id:"dashboard",title:"대시보드",place:"center",entry:"page",within:"home",load:() => import("../dashboard/panel")},
+    {id:"inbox",title:"알림",place:"center",entry:"page",within:"home",load:() => import("../inbox/panel")},
+    {id:"automation",title:"자동화",place:"center",entry:"page",within:"home",load:() => import("../automation/panel")},
     {id:"extensions",title:"확장",place:"settings",entry:"settings",load:() => import("../extensions/panel")},
     {id:"accounts",title:"프로필과 계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"integrations",title:"연동",place:"settings",entry:"settings",load:() => import("../integrations/panel")},

@@ -32,6 +32,13 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
                 checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {}),...(s.activity ? {activity:s.activity} : {})};
         });
     }
+    /** Every session that may still run, with those it came from: who started a session decides whether it is shown by itself. */
+    async function running(project?: string) {
+        const found = await all(project), known = new Map(found.map(f => [f.session.id,f])), wanted = new Set<string>();
+        for (const {session} of found) if (session.state === "running" || session.state === "unknown")
+            for (let id: string | undefined = session.id; id !== undefined && known.has(id) && !wanted.has(id); id = known.get(id)!.session.parent) wanted.add(id);
+        return found.filter(f => wanted.has(f.session.id)).map(({project:p,session:s}) => ({...s,project:p.id,...(p.loose ? {} : {projectName:p.name})}));
+    }
     async function graph(project?: string) {
         const checkouts: GraphCheckout[] = chosen(project).flatMap(p => {
             const repositories = services.repositories?.list(p.id) ?? [];
@@ -76,6 +83,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
                 return {rows:sorted.slice(0,limit).map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,activity}) =>
                     ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,...(activity ? {activity} : {})}))};
             }
+            case "running": return {rows:await running(project)};
             case "graph": return graph(project);
             case "usage": {
                 if (!usage || usage.until <= Date.now()) {

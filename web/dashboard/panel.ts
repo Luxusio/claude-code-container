@@ -384,8 +384,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function drawBar() {
         const now = item(), d = draft;
         viewBar.hidden = Boolean(d);
-        for (const e of [editBar,note]) e.hidden = !d;
+        editBar.hidden = !d;
+        // The standard widgets are only a start: 홈 shows what the user saved.
+        note.hidden = !d && !(kind === "dashboard" && now?.builtin);
         if (!d) {
+            if (!note.hidden) note.textContent = "편집해서 저장한 위젯은 홈 아래쪽에 표시됩니다.";
             for (const [i,[k]] of kinds.entries()) setButton(kindButtons[i],{pressed:k === kind});
             pick.ariaLabel = area[kind] + " 선택";
             pick.disabled = !now;
