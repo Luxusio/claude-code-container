@@ -224,8 +224,9 @@ it("waits longer for an agent that has work in the background", () => {
 it("adds the report to the commands of a task only, without a question to the user for it", () => {
     const url = "http://127.0.0.1:1", prompt = {text:"x",mode:"terminal" as const};
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
-    expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,undefined]);
-    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:["mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user"]}]);
+    const list = ["task_list","task_add","task_update"].map(t => "mcp__ccc_agent__" + t);
+    expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
+    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");
     expect(codex()).not.toContain("finish_task");
     expect(codex(true)).toContain('mcp_servers.ccc_agent.tools.finish_task.approval_mode="approve"');

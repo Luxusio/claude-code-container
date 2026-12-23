@@ -44,7 +44,8 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         const tab = name => page.getByRole("tab",{name,exact:true}).click();
         const addStep = type => page.getByLabel("단계 추가").selectOption(type);
         await page.goto("http://127.0.0.1:" + web.address().port);
-        await click("새 자동화"); await click("빈 자동화로 직접 만들기");
+        // With no rules the page begins with the first question.
+        await click("빈 자동화로 직접 만들기");
         await page.getByLabel("자동화 이름").fill("셸 열기");
         await page.getByLabel("시작 조건").selectOption("issue.assigned");
         await addStep("ask");

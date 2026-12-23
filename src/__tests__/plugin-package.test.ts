@@ -3,7 +3,8 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { SourceFile } from "../plugin/domain/index.js";
-import { connectionName, parsePlugin, describeSkill, skillCopy } from "../plugin/domain/index.js";
+import { connectionName, parsePlugin, skillCopy } from "../plugin/domain/index.js";
+import { readSkill } from "../plugin/adapters/skill-file.js";
 
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
 const files: SourceFile[] = readdirSync(example,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
@@ -84,5 +85,5 @@ it.each([
     ["a head that cannot be read","---\nname: [\n---\nText",{command:"review",callable:false}],
     ["a name that would add words to a command","---\nname: fix now\n---\nText",{command:"review",callable:false}],
 ])("describes a skill with %s", (_,text,expected) => {
-    expect(describeSkill("tools","review",text)).toMatchObject({plugin:"tools",skill:"review",...expected});
+    expect(readSkill("tools","review",text)).toMatchObject({plugin:"tools",skill:"review",...expected});
 });
