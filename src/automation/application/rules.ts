@@ -1,5 +1,5 @@
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, needsProject, needsTrust, trustText, reviews, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
+import { activeVersion, check, needsProject, needsTrust, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
 import { holds } from "../domain/template.js";
 
 export interface RulePorts {
@@ -44,7 +44,7 @@ export function createRules(ports: RulePorts) {
         /** A deleted rule has none. Its open runs keep the limit they were created with. */
         limit: (id: string) => { const rule = list().find(r => r.id === id); return rule && activeVersion(rule)?.definition.limit; },
         /** Repeating a request creates one rule. */
-        create(requestId: string, value: {name: string; project?: string; draft: Definition}) {
+        create(requestId: string, value: {name: string; project?: string; draft: Definition; origin?: Origin}) {
             const id = ports.uuid("rule|" + requestId);
             return store.update(rules => {
                 const earlier = rules.find(r => r.id === id);

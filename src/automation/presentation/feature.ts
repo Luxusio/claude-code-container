@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { pastEvents } from "../adapters/past-events.js";
-import { definition, name } from "../adapters/state.js";
+import { definition, name, origin } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
 import { activeVersion, allSteps, type Rule } from "../domain/rule.js";
@@ -62,7 +62,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 const all = runs.list();
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
-                    return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,
+                    return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,origin:r.origin,
                         trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
@@ -74,7 +74,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 profiles:(context.services.accounts?.profiles() ?? [{id:"default",name:"default"}]).map(p => ({id:p.id,label:p.name})),
             }))),
             automationRead:reading(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
-            automationCreate:action(z.strictObject({...request,...content}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
+            automationCreate:action(z.strictObject({...request,...content,origin:origin.optional()}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
             automationCheck:reading(z.strictObject({draft,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
             automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),

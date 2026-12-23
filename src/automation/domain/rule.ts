@@ -40,6 +40,8 @@ export interface Definition {
     notify?: boolean;
 }
 export interface Version { version: number; at: number; definition: Definition }
+/** The automation of a plugin that a rule was copied from. The rule belongs to the user and no longer follows the plugin. */
+export interface Origin { plugin: string; automation: string; version: string }
 export interface Rule {
     id: string;
     name: string;
@@ -57,6 +59,7 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
+    origin?: Origin;
     deleted?: boolean;
 }
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
