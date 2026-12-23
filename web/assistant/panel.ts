@@ -3,14 +3,19 @@ import type { App, Panel, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
+import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { draw as drawEntry, result, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
 
+const numbered = new RegExp(" · (?:" + Object.values(runtimes).join("|") + ") \\d+$");
 const examples = ["지금 어떤 일이 진행 중이야?","어제 하던 일을 이어서 해 줘","테스트가 왜 실패하는지 찾아 줘"];
-const day = (at: number) => new Date(at).toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"long"});
+const day = (at: number) => {
+    const date = new Date(at), ago = Math.round((new Date().setHours(0,0,0,0) - new Date(at).setHours(0,0,0,0)) / 86400000);
+    return ago === 0 ? "오늘" : ago === 1 ? "어제" : date.toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"long"});
+};
 
 /** The one conversation with the main agent. It has no end and no list of earlier ones: what was said before stands above. */
 export function mountAssistant(root: HTMLElement, app: App): Panel {
@@ -20,7 +25,7 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined;
     const sending = new Map<string,{text: string; at: number; failed?: string}>(), cards = new Map<string,{key: string; element: HTMLElement}>();
-    const status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
+    const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
     older.classList.add("talk-older");
@@ -31,11 +36,12 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     const search = h("div",{class:"talk-search",hidden:true},words);
     const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트에서 세션을 열어 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
         h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { field.value = text; changed(); field.focus(); }))));
-    const field = textarea({rows:1,max:8192,label:"메인 에이전트에게 부탁하기",placeholder:"무엇을 도와드릴까요?",oninput:changed});
-    const submit = button("보내기",() => write(),{kind:"main"});
+    const field = textarea({rows:1,max:8192,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
+    const submit = iconButton("up","보내기",() => write());
+    submit.classList.add("talk-send");
     const reading = createReading(app);
-    root.classList.add("talk");
-    root.replaceChildren(h("header",{},h("h2",{},"메인 에이전트"),status,unlock,stop,finder,terminal),missed,search,problem,begin,log,h("div",{class:"talk-write"},field,submit));
+    root.classList.add("assistant");
+    root.replaceChildren(h("header",{},title,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),h("div",{class:"talk-write"},field,submit),begin);
     unlock.hidden = stop.hidden = terminal.hidden = true;
 
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
@@ -139,7 +145,8 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     function around(entry: Entry, isLast: boolean, going = work): Around {
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
-        const name = place && (app.sessionName?.(place.project,place.session) ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
+        // Which CLI it is and its number are of no use here.
+        const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
         return {isLast,busy:busy && entry.kind !== "user",...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
@@ -154,6 +161,9 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
         terminal.hidden = !now.status.session || state === "off";
         const all: Entry[] = [...known,...[...sending].filter(([id]) => !known.some(e => e.id === id)).map(([id,{text,at}]): Entry => ({id,at,kind:"user",text,reach:"waiting"}))];
         begin.hidden = !!all.length;
+        // With something said it is a conversation that fills the height, and before that one large question.
+        root.toggleAttribute("data-talk",!!all.length);
+        setText(title,all.length ? "메인 에이전트" : "무엇을 도와드릴까요?");
         finder.hidden = !all.length;
         setText(missed,came?.text ?? "");
         missed.hidden = !came?.text;
@@ -173,12 +183,15 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
         } else {
             if (more) wanted.push(older);
             let last = "";
+            // Its report tells the same and more.
+            const over = new Set(all.flatMap(e => e.kind === "report" && e.state !== "attention" ? [e.session] : []));
+            const reported = (e: Entry) => e.kind === "work" && over.has(e.session) && work[e.session]?.state !== "doing" && work[e.session]?.state !== "attention";
             for (const [i,e] of all.entries()) {
                 const date = day(e.at);
                 if (date !== last) mark("day:" + e.id,date);
                 last = date;
                 const a = around(e,i === all.length - 1);
-                put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts));
+                if (!reported(e)) put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts));
                 if (came?.seen === e.id && i < all.length - 1) mark("new","여기부터 새 소식");
             }
         }

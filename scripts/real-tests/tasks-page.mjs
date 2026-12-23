@@ -38,10 +38,14 @@ await sandbox(async ({serve}) => {
         assert.equal((await first()).revision,3);
 
         await page.goto(server.url + "#v/home");
-        const atHome = page.locator(".home-part[data-part=tasks] .ui-row").filter({hasText:"로그인 오류 고치기"});
-        await atHome.getByText("진행 중 · 1/4 단계").waitFor();
+        const atHome = page.locator(".home-part[data-part=work] .home-job").filter({hasText:"로그인 오류 고치기"});
+        await atHome.getByText("고치기 · 1/4 단계").waitFor();
         await shot("tasks-home");
-        await atHome.locator("button").click();
+        await atHome.click();
+        await page.waitForFunction(id => location.hash.includes(id),claude.id);
+        await page.goto(server.url + "#v/home");
+        await page.locator(".home-part[data-part=work]").getByRole("button",{name:"작업 모두 보기"}).click();
+        // The entry that was open stays open.
         await list.getByRole("button",{name:"완료로 표시"}).waitFor();
         // One line above the session leads back to the list.
         await page.locator(`.tree [data-key="s:${claude.id}"]`).click();

@@ -40,7 +40,7 @@ export const createAutomationFeature: FeatureFactory = context => {
     /** Latest first. A run that waited for days is recent when it ends. */
     const recent = (wanted: (run: Run) => boolean, limit: number) => runs.list().filter(wanted).reverse().sort((a,b) => (b.ended?.at ?? b.createdAt) - (a.ended?.at ?? a.createdAt)).slice(0,limit);
     /** Without the ID of the event: its source made it, and the page has no use for it. */
-    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{type:r.event.type},subject:subject(r.event),...status(r),
+    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{type:r.event.type},subject:subject(r.event),sessions:lookOf(r).sessions,...status(r),
         ...(r.ended ? {endedAt:r.ended.at,message:r.ended.message} : {})});
     const full = (r: Run) => ({...brief(r),event:{type:r.event.type,at:r.event.at,data:r.event.data},retried:r.retried,
         steps:r.definition.steps.flatMap(s => [{id:s.id,type:s.type,title:s.title,activity:r.activities[s.id]},
@@ -62,7 +62,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,
-                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        trouble:automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),

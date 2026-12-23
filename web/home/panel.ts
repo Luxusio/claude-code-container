@@ -10,7 +10,6 @@ import { h } from "../ui/element";
 import { mount as mountBoard } from "./board";
 import { arrangementOf, ordered, type Arrangement } from "./order";
 import { mount as mountPlan } from "./plan";
-import { mount as mountTasks } from "./tasks";
 import { mount as mountWork } from "./work";
 
 export interface HomePart { id: string; title: string; element: HTMLElement }
@@ -22,21 +21,27 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     let board: ReturnType<typeof mountBoard> | undefined, editing = false;
     const parts: {id: string; title: string; heading?: HTMLElement; load: PanelEntry["load"]}[] = [
         {id:"assistant",title:"메인 에이전트",load:async () => ({mount:mountAssistant})},
-        {id:"notices",title:"확인 필요",heading:h("header",{},h("h2",{},"확인 필요"),count,button("지난 알림",() => app.open("inbox"),{kind:"quiet"})),
+        {id:"notices",title:"확인 필요",heading:h("header",{},h("h2",{},"확인 필요"),count),
             async load() {
                 const {mountNotices} = await import("../inbox/panel");
-                return {mount:(root,app) => mountNotices(root,app,number => { count.textContent = number ? String(number) : ""; })};
+                return {mount:(root,app) => mountNotices(root,app,{
+                    count(number) {
+                        count.textContent = number ? String(number) : "";
+                        made.find(m => m.id === "notices")!.element.toggleAttribute("data-none",!number);
+                    },
+                    // The conversation asks this itself, right beside.
+                    elsewhere:feature => feature === "assistant" && !made.find(m => m.id === "assistant")!.element.hidden,
+                })};
             }},
-        {id:"work",title:"지금 하는 일",load:async () => ({mount:mountWork})},
-        {id:"tasks",title:"작업",load:async () => ({mount:mountTasks})},
-        {id:"plan",title:"자동화",load:async () => ({mount:mountPlan})},
+        {id:"work",title:"진행 중",load:async () => ({mount:mountWork})},
         {id:"board",title:"내 위젯",load:async () => ({mount:(root,app,scope) => board = mountBoard(root,app,scope,saved)})},
+        {id:"plan",title:"자동화",load:async () => ({mount:mountPlan})},
     ];
     const made = parts.map(({id,title,heading,load}) => {
         const place = h("div"), element = h("section",{class:"home-part",data:{part:id}},heading,place);
         return {id,title,element,host:createHost({id:"home-" + id,load},place,app,scope)};
     });
-    const editButton = button("홈 편집",edit,{kind:"quiet",icon:"edit"}), foot = h("footer",{},editButton);
+    const editButton = button("홈 편집",edit,{kind:"quiet",icon:"edit"}), foot = h("footer",{},button("지난 알림",() => app.open("inbox"),{kind:"quiet"}),editButton);
     const page = h("div",{class:"home"},...made.map(m => m.element),foot);
     root.replaceChildren(page);
 

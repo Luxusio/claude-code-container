@@ -1,6 +1,6 @@
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button } from "../ui/atoms/button";
+import { button, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { time } from "../ui/atoms/time";
 import { h, type Child } from "../ui/element";
@@ -43,13 +43,15 @@ function work(entry: Entry & {kind: "work" | "report"}, {name = "세션",project
         !!entry.evidence?.length && details(`확인한 방법 ${entry.evidence.length}개`,[h("ul",{},...entry.evidence.map(e => h("li",{},e)))]));
 }
 function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts) {
-    if (entry.answer !== undefined) return h("div",{class:"talk-ask"},h("p",{},entry.text),quiet("내 결정: " + entry.answer));
-    const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:entry.choices.length ? "다른 답 (선택)" : "답",oninput(value) { send.hidden = !value.trim(); }});
-    const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy});
-    send.hidden = true;
-    return h("div",{class:"talk-ask",data:{question:entry.id}},h("p",{},entry.text),
-        entry.choices.length > 0 && h("div",{class:"ui-actions"},...entry.choices.map(c => button(c,() => acts.answer(entry.id,c),{busy}))),
-        h("div",{class:"talk-other"},field,send));
+    if (entry.answer !== undefined) return h("div",{class:"ui-group talk-ask"},h("strong",{},entry.text),quiet("내 결정: " + entry.answer));
+    const [first,...rest] = entry.choices, choose = (choice: string) => () => acts.answer(entry.id,choice);
+    const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:"답",oninput(value) { setButton(send,{blocked:value.trim() ? "" : "답을 먼저 입력하세요."}); }});
+    const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy,blocked:"답을 먼저 입력하세요."});
+    const free = h("div",{class:"talk-other",hidden:!!first},field,send);
+    const other = button("다르게",() => { free.hidden = false; other.hidden = true; field.focus(); });
+    return h("div",{class:"ui-group talk-ask",data:{question:entry.id}},h("strong",{},entry.text),
+        // The agent names first what it recommends.
+        !!first && h("div",{class:"ui-actions"},button(first,choose(first),{kind:"main",busy}),...rest.map(c => button(c,choose(c),{busy})),other),free);
 }
 function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Acts) {
     const terminal = acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});

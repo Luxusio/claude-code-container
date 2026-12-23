@@ -1,8 +1,8 @@
-.talk-log{display:flex;flex-direction:column;gap:14px;max-height:min(58vh,620px);overflow:auto;overscroll-behavior:contain;padding:2px 2px 14px;outline-offset:2px}
+.talk-log{display:flex;flex-direction:column;gap:16px;max-height:min(58vh,620px);overflow:auto;overscroll-behavior:contain;margin:0 -8px;padding:4px 8px 16px;outline-offset:-2px}
 .talk-log:empty{display:none}
 .talk-entry{min-width:0;overflow-wrap:anywhere}.talk-entry p,.talk-entry ul,.talk-entry ol,.talk-entry pre,.talk-entry blockquote{margin:0}
 .talk-own{display:grid;justify-items:end;gap:4px}
-.talk-bubble{max-width:min(80%,620px);padding:9px 13px;border-radius:var(--radius-dialog);background:var(--bg-field);color:var(--text-strong);white-space:pre-wrap}
+.talk-bubble{max-width:min(80%,620px);padding:9px 14px;border-radius:18px;background:var(--bg-field);color:var(--text-strong);line-height:1.5;white-space:pre-wrap}
 .talk-note,.talk-system{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .talk-answer{display:grid;gap:8px;line-height:1.6}.talk-answer p{white-space:pre-wrap}
 .talk-answer :is(ul,ol){display:grid;gap:3px;padding-left:20px}
@@ -12,17 +12,25 @@
 .talk-answer blockquote{padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-soft);white-space:pre-wrap}
 .talk-answer a{color:var(--focus)}
 .talk-table{overflow:auto}.talk-table :is(td,th){padding:4px 12px 4px 0;text-align:left;vertical-align:top}
-.talk-ask{display:grid;gap:10px;padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);--bg-field:var(--bg-field-in)}
-.talk-ask>p{white-space:pre-wrap}.talk-ask .ui-actions{margin:0}
-.talk-other{display:flex;align-items:end;gap:8px}
-.talk-mark{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:var(--size-small)}
-.talk-mark:before,.talk-mark:after{content:"";flex:1;height:1px;background:var(--border-faint)}
+.talk-ask{display:grid;gap:12px;justify-items:start}
+.talk-ask>strong{font-weight:600;white-space:pre-wrap}.talk-ask .ui-actions{margin:0}
+.talk-other{display:flex;align-items:end;gap:8px;justify-self:stretch}.talk-other[hidden]{display:none}
+/* Below the text of the row that it belongs to. */
+.talk-entry .ui-details{margin-left:15px;font-size:var(--size-small)}.talk-entry .ui-details ul{padding-left:36px}
+.talk-mark{padding:4px 0;color:var(--muted);font-size:var(--size-small);text-align:center}
 .talk-older{align-self:center}
-.talk-status{flex:1;min-width:0;overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}
-.talk-write{display:flex;align-items:end;gap:8px;padding:8px;border:1px solid var(--edge-field);border-radius:var(--radius-dialog);background:var(--bg-field)}
-.talk-write:focus-within{outline:2px solid var(--focus);outline-offset:1px}
-.talk .talk-write textarea{flex:1;max-height:220px;border:0;outline:0;background:none;resize:none}
-.talk textarea{field-sizing:content}
-.talk-examples{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+.talk-now{display:flex;align-items:center;gap:4px;min-height:var(--target)}
+.talk-status{min-width:0;overflow:hidden;color:var(--muted);font-size:var(--size-small);text-overflow:ellipsis;white-space:nowrap}
+.talk-write{flex:none;display:flex;align-items:center;gap:8px;padding:7px 9px 7px 8px;border:1px solid var(--edge-field);border-radius:23px;background:var(--bg-field)}
+.talk-write:focus-within{box-shadow:0 0 0 2px var(--focus)}
+.assistant .talk-write textarea{flex:1;max-height:220px;padding:5px 8px;border:0;outline:0;background:none}
+.talk-write .talk-send{border-radius:50%;background:var(--main);color:var(--on-main)}.talk-write .talk-send:not([aria-disabled=true]):hover{background:var(--main-hover)}
+.talk-write .talk-send[aria-disabled=true]{background:var(--active);color:var(--muted)}
+.assistant[data-talk]>header>h2{flex:1}.assistant>div>p.ui-quiet{margin-top:14px}
+.talk-examples{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}.talk-examples .ui-button{border-radius:16px}
 .talk-search{margin-bottom:10px}.talk-search input{width:100%}
 .talk-result{display:grid;gap:4px}.talk-result>time{color:var(--muted);font-size:var(--size-small)}
+/* Nothing said yet: one question and the place for the answer. */
+.assistant:not([data-talk]){padding:7vh 0 12px;text-align:center}.assistant:not([data-talk])>header{justify-content:center;margin-bottom:18px}
+.assistant:not([data-talk]) h2{font-size:var(--size-head)}.assistant:not([data-talk])>.talk-now{display:none}
+.assistant:not([data-talk]) .talk-write{min-height:52px;text-align:left}

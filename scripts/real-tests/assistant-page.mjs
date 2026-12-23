@@ -21,7 +21,7 @@ async function answer(text){
  if(text.startsWith("CCC reports"))return "**끝났습니다.** 시험 12개가 모두 통과했습니다.\\n\\n- 고친 파일: \`cart.ts\`\\n- 자세한 내용: https://example.org/report";
  if(text.includes("실패하는 시험")){const {projects}=await call("list_projects",{});last={project:projects[0].id};await pause(300);
   last.session=(await call("start_session",{project:last.project,title:"장바구니 시험 고치기",task:"Fix the failing test.",request_id:randomUUID()})).session;return "\`"+projects[0].name+"\`에서 세션을 열어 맡겼습니다. 끝나면 알려 드리겠습니다."}
- if(text.startsWith("배포")){await call("ask_user",{question:"어디에 배포할까요?",choices:["시험 서버","운영 서버"]});return "배포할 곳을 골라 주세요."}
+ if(text.startsWith("배포")){await call("ask_user",{question:"어디에 배포할까요?",choices:["시험 서버","운영 서버"]});return "두 곳 모두 준비되어 있습니다."}
  if(text.includes("My decision"))return "알겠습니다. "+text.split("My decision: ")[1]+"로 진행합니다.";
  if(text.includes("오래"))while(!stopped)await pause(50);
  if(text.includes("죽어"))process.exit(1);
@@ -93,7 +93,7 @@ await sandbox(async ({serve,home,stored}) => {
         writeFileSync(join(home,"go"),"");
         await said("끝났습니다.").waitFor();
         await log.locator("[data-report]").getByText("작업을 마쳤습니다 · 시험 12개 통과").waitFor();
-        await row.getByText("완료 · 2/2 단계").waitFor();
+        await row.waitFor({state:"detached"}); // its report says the same and more
         assert.equal(await said("끝났습니다.").locator("a").getAttribute("href"),"https://example.org/report");
         await shot("assistant-done");
         console.log("PASS the main agent tells the end of the work without being asked");
@@ -101,13 +101,14 @@ await sandbox(async ({serve,home,stored}) => {
         await ask("배포해 줘");
         const question = log.locator("[data-question]");
         await question.getByRole("button",{name:"운영 서버"}).waitFor();
-        await page.locator(".home-part[data-part=notices]").getByText("메인 에이전트가 묻습니다").waitFor();
+        assert.equal(await page.locator(".home-part[data-part=notices]").getByText("메인 에이전트가 묻습니다").count(),0,"the page asks it once");
+        assert.equal((await server.api("inboxList")).notices.filter(n => n.feature === "assistant" && n.attention).length,1);
         await part.getByText("결정을 기다립니다").waitFor();
         await shot("assistant-question");
         await question.getByRole("button",{name:"시험 서버"}).click();
         await log.getByText("내 결정: 시험 서버").waitFor();
         await said("시험 서버로 진행합니다").waitFor();
-        await page.locator(".home-part[data-part=notices]").getByText("메인 에이전트가 묻습니다").waitFor({state:"detached"});
+        assert.equal((await server.api("inboxList")).notices.filter(n => n.feature === "assistant" && n.attention).length,0);
         console.log("PASS one decision answers the question here and in the inbox");
 
         await ask("오래 걸리는 일");

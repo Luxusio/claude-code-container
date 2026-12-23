@@ -97,6 +97,7 @@ describe("the words for a session",() => {
 
 /** Files that say the same of something that is no session. */
 const others: Record<string,string> = {
+    "web/assistant/model.ts":"work that the main agent handed out",
     "web/automation/list.ts":"runs of an automation",
     "web/automation/parts/run.ts":"runs of an automation",
     "web/automation/runs.ts":"steps of a run",

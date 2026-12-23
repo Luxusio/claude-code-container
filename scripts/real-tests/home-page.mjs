@@ -23,8 +23,8 @@ sandbox(async t => {
         return made.id;
     };
 
-    await part("notices").getByText("확인할 알림이 없습니다.").waitFor();
-    await part("work").getByText("실행 중인 세션이나 자동화가 없습니다.").waitFor();
+    await part("notices").waitFor({state:"hidden"});
+    await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
     await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
     assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
     await picture("1-빈 홈");
@@ -46,10 +46,10 @@ sandbox(async t => {
         return id;
     };
     const work = await start("결제 API 정리"), ended = await start("끝낼 세션");
-    await part("work").locator(`[data-session="${work}"]`).waitFor();
-    await part("work").locator(`[data-session="${ended}"]`).waitFor();
+    await part("work").locator(`[data-job="${work}"]`).waitFor();
+    await part("work").locator(`[data-job="${ended}"]`).waitFor();
     await t.endNow(server,project.id,ended);
-    await part("work").locator(`[data-session="${ended}"]`).waitFor({state:"detached"});
+    await part("work").locator(`[data-job="${ended}"]`).waitFor({state:"detached"});
     await part("work").getByText("밤새 회귀 테스트").waitFor();
     assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["밤새 회귀 테스트","배포 확인","아침 이슈 정리","웹훅 알림","주간 의존성 점검"]);
     assert.equal(await part("plan").locator(".ui-row",{hasText:"웹훅 알림"}).getByRole("button",{name:"실행",exact:true}).count(),0,"an event cannot be started by hand");
@@ -86,10 +86,10 @@ sandbox(async t => {
     await part("plan").getByRole("button",{name:"모두 보기"}).click();
     await l(".auto-list:visible").getByText("꺼 둔 자동화").waitFor();
     await home();
-    await part("notices").getByRole("button",{name:"지난 알림"}).click();
+    await l(".home > footer").getByRole("button",{name:"지난 알림"}).click();
     await l(".inbox-bar:visible").waitFor();
     await home();
-    await part("work").locator(`[data-session="${work}"]`).click();
+    await part("work").locator(`[data-job="${work}"]`).click();
     await t.until(() => page.url().includes(work),"the session is open");
     await home();
     console.log("PASS every row leads to its own place, and home leads back");

@@ -7,8 +7,8 @@ import { h } from "../ui/element";
 import { row } from "../ui/molecules/layout";
 
 const shown = 8;
-/** Every rule that is on: what starts by the clock, the next one first, and then the others by name. */
-export const activeRules = (rules: RuleSummary[]) => rules.filter(r => r.enabled)
+/** Every rule that is on, without those behind the button of an issue list: what starts by the clock, the next one first, and then the others by name. */
+export const activeRules = (rules: RuleSummary[]) => rules.filter(r => r.enabled && !r.needsIssue)
     .sort((a,b) => (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
 /** What starts by an event needs what the event says, so it is not started here. */
 export const startable = (r: RuleSummary) => r.enabled && (r.trigger === "manual" || r.trigger === "schedule");
@@ -45,7 +45,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         draw(now) {
             if (!now) return list.replaceChildren();
             const names = new Map(now.names), more = now.rules.length - shown;
-            const rows = now.rules.slice(0,shown).map(r => row({title:r.name,tone:r.trouble ? "wait" : "off",
+            const rows = now.rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : "off",
                 detail:[startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
                 data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
                 actions:startable(r) ? [button("실행",() => start(r),{kind:"quiet"})] : []}));

@@ -1,14 +1,15 @@
 .ui-row{display:flex;align-items:center;gap:6px;min-width:0}
 .ui-row-main{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:32px;padding:4px 8px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
 :is(button,a).ui-row-main{cursor:pointer;text-decoration:none}:is(button,a).ui-row-main:hover{background:var(--hover)}.ui-row-main[aria-current]{background:var(--active)}
-.ui-row-main[aria-expanded]:before{content:"";flex:none;width:5px;height:5px;margin:0 3px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:-45deg}
-.ui-row-main[aria-expanded=true]:before{rotate:45deg}
+/* One mark for everything that opens. The one of the browser looks different in each. */
+:is(.ui-row-main[aria-expanded],.ui-details>summary):before{content:"";flex:none;width:5px;height:5px;margin:0 3px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:-45deg}
+:is(.ui-row-main[aria-expanded=true],.ui-details[open]>summary):before{rotate:45deg}
 /* The detail stands right beside the name, so nobody has to follow a line across the window. A long one never takes the place of the name. */
 .ui-row-text{flex:1;display:flex;align-items:baseline;gap:10px;min-width:0}.ui-row-text>*{flex:0 1 auto;min-width:0}.ui-row-text>.ui-quiet{max-width:55%}
 .ui-row.stacked .ui-row-text{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}.ui-row.stacked .ui-quiet{max-width:none;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
-.ui-effects{padding:12px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--hover)}.ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
+.ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
 .ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}
-/* A group is a quiet ground. Inside of one there is no second one, only room. */
-.ui-section{padding:14px 16px;margin:12px 0;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}.ui-section{--bg-field:var(--bg-field-in)}.ui-section .ui-section{padding:0;border:0;background:none}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+/* A group is a quiet ground. Inside of one there is no second one, only room. Fields and buttons on it stand out from it. */
+:is(.ui-section,.ui-group,.ui-effects){padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);--bg-field:var(--bg-field-in);--chip:var(--active)}.ui-section{margin:12px 0}.ui-section .ui-section{padding:0;border:0;background:none}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
 .ui-section h3{flex:1;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
-.ui-details>summary{display:list-item;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}
+.ui-details>summary{display:flex;align-items:center;gap:9px;list-style:none;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}

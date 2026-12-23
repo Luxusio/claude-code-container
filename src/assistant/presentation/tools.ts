@@ -65,7 +65,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         return answer({state:"sent",...(assistant.wakes(session) ? {} : {waits:true})});
     });
     server.registerTool("ask_user",{
-        description:"Ask the user one question that only they can decide. The question appears in this conversation and in their inbox, and their answer comes as your next prompt. End your turn after it.",
+        description:"Ask the user one question that only they can decide. The question appears in this conversation and in their inbox, and their answer comes as your next prompt. End your turn after it, without repeating the question.",
         inputSchema:{question:line(1000),choices:z.array(line(80)).max(limits.choices).optional().describe("Short answers to choose from, the one you recommend first. The user can always write their own.")},
     },({question,choices = []}) => {
         assistant.doing("asking");

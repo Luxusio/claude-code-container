@@ -16,8 +16,14 @@ interface Notice {
 }
 const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변을 먼저 입력하세요.";
 
-/** `brief`: only what waits for the user, as a part of another page that has its own heading. It hears how many there are. */
-export function mountNotices(root: HTMLElement, app: App, brief?: (count: number) => void): Panel {
+/** A part of another page that has its own heading: only what waits for the user. */
+export interface Brief {
+    /** It hears how many there are. */
+    count(number: number): void;
+    /** Whether the page asks the notices of a feature in another place. */
+    elsewhere(feature: string): boolean;
+}
+export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel {
     let notices: Notice[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = new Map<string,string>(), requests = new Map<string,{meaning: string; id: string}>(), sending = new Set<string>();
@@ -52,7 +58,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: (count: number
 
     function shown() {
         const wanted = (n: Notice) => show.value === "all" || (show.value === "attention" ? n.attention || drafts.has(n.id) : n.kind === show.value);
-        return notices.filter(n => (!project.value || n.project === project.value) && wanted(n));
+        return notices.filter(n => !brief?.elsewhere(n.feature) && (!project.value || n.project === project.value) && wanted(n));
     }
     async function act(id: string, title: string, run: (send: Send) => Promise<unknown>) {
         if (sending.has(id)) return false;
@@ -116,7 +122,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: (count: number
             }});
         const session = n.session && ((n.project && app.sessionName?.(n.project,n.session)) || n.session.slice(0,7));
         const place = [n.project && projects.get(n.project),session].filter(Boolean).join(" · ");
-        return h("article",{class:"inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
+        return h("article",{class:"ui-group inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
             n.text && h("p",{class:"inbox-text"},n.text),noticeProgress(n.state),text,result,h("div",{class:"ui-actions"},...actions(n,send,result)));
     }
     const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",
@@ -135,7 +141,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: (count: number
         // First what is gone. Otherwise the cards after it would be taken out and put in again.
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
-        brief?.(notices.filter(n => n.attention).length);
+        brief?.count(rows.filter(n => n.attention).length);
         const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);

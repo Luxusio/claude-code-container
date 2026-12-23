@@ -19,7 +19,9 @@ export interface RuleSummary { id: string; name: string; project?: string; enabl
     /** Why it cannot start by itself now. */
     trouble?: string;
     /** A step needs a project, and only the user can name it at the start. */
-    needsProject?: boolean }
+    needsProject?: boolean;
+    /** Only a list of issues can start it. */
+    needsIssue?: boolean }
 export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: (Review & {hash: string})[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> {

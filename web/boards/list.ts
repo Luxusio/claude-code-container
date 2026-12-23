@@ -19,6 +19,9 @@ const why: Record<NonNullable<Progress["why"]>,string> = {
     failed:"자동화가 멈췄습니다",asks:"자동화가 답을 기다립니다",blocked:"에이전트가 더 진행할 수 없습니다",question:"답하지 않은 질문이 있습니다",
     waiting:"세션이 답변을 기다립니다",ended:"세션이 끝났지만 완료 보고가 없습니다",
 };
+/** The names that Jira, GitHub and GitLab begin with. Names that somebody chose stay as they are. */
+const usual: Record<string,string> = {open:"열림",opened:"열림",reopened:"다시 열림",backlog:"백로그","to do":"할 일","selected for development":"개발 예정","in progress":"진행 중","in review":"검토 중",resolved:"해결됨",done:"완료",closed:"닫힘"};
+export const statusText = (status: string) => { const name = status.toLowerCase(); return Object.hasOwn(usual,name) ? usual[name] : status; };
 /** What the row says about the work. Nothing before it was started. */
 export function said(p: Progress | undefined) {
     if (!p) return "";
@@ -32,7 +35,7 @@ export function issueRow({key,title,status,url,progress:p}: Issue & {progress?: 
     const actions = p && !p.over ? [button(p.state === "attention" ? "확인" : "열기",open,{kind:"quiet",data:{key:key + ":open"}})]
         : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run),{kind:"quiet",blocked,data:{key:key + ":start"}})]
         : [button(label,() => start?.(),{blocked,data:{key:key + ":start"}})];
-    return row({title:key + " " + title,tip:title,detail:p ? said(p) : status,tone:p ? states[p.state].tone : "off",data:{issue:key},href:url,actions});
+    return row({title,tip:title,stacked:true,detail:[key,p ? said(p) : statusText(status)].join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},href:url,actions});
 }
 
 /** Issues of one search. Each starts the automation of the widget and shows how its work goes. */
