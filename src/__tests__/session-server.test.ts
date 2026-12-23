@@ -256,6 +256,10 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     expect(several.args.at(-1)).toBe("시작");
     expect(() => agentCommand({...base,environment:"docker",folders:["/c"]})).toThrow(expect.objectContaining({code:"unsupported"}));
 
+    // A plugin is reached through the coordinator, on this computer and from a container.
+    expect(agentCommand({...base,environment:"local",plugins:["notes"]}).args).toContain('mcp_servers.notes.url="http://127.0.0.1:4321/plugin/notes"');
+    expect(agentCommand({...base,environment:"docker",provider:"claude",plugins:["notes"]}).args.join(" ")).toMatch(/"notes":\{"type":"http","url":"http:\/\/[\w.]+:4321\/plugin\/notes"/);
+
     const selectors = {} as PreparedDocker["invocation"]["selectors"];
     const invocation = {version:1,runtime:"podman",executable:"/x",transport:{},selectors} as unknown as PreparedDocker["invocation"];
     expect(() => dockerTerminal({invocation,containerId:"a".repeat(64),cwd:"/p"},randomUUID(),{})).toThrow(/Docker/);

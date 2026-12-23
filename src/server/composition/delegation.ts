@@ -11,7 +11,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, DelegationService, PluginService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -25,6 +25,7 @@ interface DelegationPorts {
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
+    plugins?(): PluginService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
@@ -109,7 +110,7 @@ export function delegation(ports: DelegationPorts) {
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
-                const prepared = await prepareAgent(ports,{provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
+                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
                 const {refs} = prepared;
                 if (!work?.title) names?.given(project,session,task);
                 coordinated().registry.placed(session,placeOf(refs));
@@ -168,6 +169,10 @@ export function delegation(ports: DelegationPorts) {
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
             fact:fact => publish(project,fact),
+            plugins:{
+                names:() => ports.plugins?.()?.names(project) ?? [],
+                answer:async (name,session,req,res,body) => await ports.plugins?.()?.answer(name,{session,project},req,res,body) ?? false,
+            },
         });
         coordinators.set(project,{agents,jobs});
         return agents;

@@ -1,0 +1,52 @@
+import { readdirSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it } from "vitest";
+import { permissions } from "../extension/domain/index.js";
+import { pluginServer } from "../plugin/adapters/server.js";
+import { callerKey, parsePlugin, pluginApi, vendor, vendorFields } from "../plugin/domain/index.js";
+
+/** Plugins as their authors published them. Never edit a published one: add the next version beside it. */
+const published = fileURLToPath(new URL("./fixtures/plugins",import.meta.url));
+const data = mkdtempSync(join(tmpdir(),"ccc-contract-"));
+afterEach(() => rmSync(data,{recursive:true,force:true}));
+
+/** API 0.1 is experimental, so it may change. A change must be made on purpose, here and in DESIGN__next-stage.md. */
+it("offers plugins exactly the names of this contract", () => {
+    expect({api:pluginApi,vendor,callerKey,fields:vendorFields,permissions}).toMatchInlineSnapshot(`
+      {
+        "api": "0.1",
+        "callerKey": "io.github.luxusio.ccc/caller",
+        "fields": [
+          "api",
+          "title",
+          "permissions",
+          "sessionState",
+        ],
+        "permissions": [
+          "project.read",
+          "session.read",
+          "session.events",
+          "session.start",
+          "session.provide",
+          "git.read",
+          "notice.write",
+          "automation.start",
+        ],
+        "vendor": "io.github.luxusio.ccc",
+      }
+    `);
+});
+it.each(readdirSync(published))("still runs %s", async name => {
+    const root = join(published,name);
+    const plugin = parsePlugin(readdirSync(root,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
+        const path = join(e.parentPath,e.name);
+        return {path:path.slice(root.length + 1).split(sep).join("/"),bytes:readFileSync(path)};
+    }));
+    for (const server of Object.values(plugin.servers)) {
+        const running = pluginServer(server,{root,data},() => undefined);
+        try { expect((await (await running.connect()).listTools()).tools.map(t => t.name)).toContain(plugin.sessionState); }
+        finally { await running.stop(); }
+    }
+});

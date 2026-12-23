@@ -14,7 +14,7 @@ import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import type { SessionNames } from "../adapters/names.js";
-import type { AccountService } from "../presentation/services.js";
+import type { AccountService, PluginService } from "../presentation/services.js";
 import { agentProfile, joinedContainer, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
 import { conversations, forks, livesInContainer, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
@@ -71,6 +71,7 @@ export interface SessionPorts {
         hold: Hold): Promise<{command: Command; title?: string}>;
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
+    plugins?(): PluginService | undefined;
     names?: SessionNames;
     /** Folders that Git still deletes, also for a server that has ended. */
     foldersBeingRemoved?(): string[];
@@ -171,7 +172,7 @@ export function createSessions(ports: SessionPorts) {
     async function openAgent(start: Start, runtime: Provider) {
         const {request,project,checkout,cwd,startFolder,folder,others,profile,refs,hold} = start;
         const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn} = request;
-        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
+        const prepared = await prepareAgent(ports,{project:project.id,provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
             parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.

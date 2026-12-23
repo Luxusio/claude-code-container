@@ -14,7 +14,7 @@ import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { executable, preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
-import type { AccountAssignment, AccountService } from "../presentation/services.js";
+import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
 export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker;
@@ -88,13 +88,15 @@ interface AgentCommand {
     /** Copies the conversation of `resume` instead of continuing it. */
     fork?: boolean;
     folders?: string[];
+    /** Names of the plugin servers it can reach. */
+    plugins?: readonly string[];
     entry: string;
     account?: AccountAssignment;
     container?: string;
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],entry,account,container} = request;
     if (prompt) checkPrompt(provider,prompt);
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
     // A container sees only the folder it was created with.
@@ -105,10 +107,10 @@ export function agentCommand(request: AgentCommand): Command {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders);
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,plugins);
         return {file:executable(name,env),args:[...args,...conversation],cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
-    const command = containerAgent(entry,provider,port,key,task,prompt);
+    const command = containerAgent(entry,provider,port,key,task,prompt,plugins);
     const own = withProfile(env,profile);
     // A key of the host environment would silently replace the chosen account.
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
@@ -121,10 +123,12 @@ interface AgentStartPorts {
     container?: FindContainer;
     /** Read when an agent starts, because features are created later. */
     accounts?(): AccountService | undefined;
+    plugins?(): PluginService | undefined;
     report?(error: unknown): void;
 }
 /** Who works where. The folders were resolved from their IDs before. */
 interface AgentWork extends Folders {
+    project: string;
     provider: Provider;
     environment: string;
     profile: string;
@@ -166,6 +170,8 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
+    // Asked before anything is registered, because two plugins may claim one name.
+    const plugins = ports.plugins?.()?.names(work.project) ?? [];
     const refs = referencesOf(work,{...work,runtime:provider});
 
     async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
@@ -175,7 +181,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         const container = prepared === routed && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
         if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
-        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),plugins,
             entry:ports.entry,account,container});
     }
     return {refs,begin};

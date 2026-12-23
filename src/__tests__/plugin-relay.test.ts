@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 /** A session of this project, connected as its CLI would be. */
 async function session(project: string, name = "notes") {
-    const agents = coordinator(() => () => undefined,undefined,undefined,{plugin:(plugin,id,...request) => plugins.answer(plugin,{session:id,project},...request)});
+    const agents = coordinator(() => () => undefined,undefined,undefined,{plugins:{names:() => plugins.names(project),answer:(plugin,id,...request) => plugins.answer(plugin,{session:id,project},...request)}});
     open.push(agents);
     await new Promise<void>(done => agents.server.listen(0,"127.0.0.1",done));
     const {id,key} = agents.open("claude"), {port} = agents.server.address() as AddressInfo;

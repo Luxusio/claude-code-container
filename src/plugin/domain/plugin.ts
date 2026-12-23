@@ -8,6 +8,11 @@ export const vendor = "io.github.luxusio.ccc";
 /** Codex reads no later version, see DESIGN__next-stage.md. */
 const schema = (name: "plugin" | "mcp") => "https://agent-plugins.org/schemas/1.0.0/" + name + ".schema.json";
 
+/** What a manifest may say to CCC. A published API keeps every name and its meaning. */
+export const vendorFields = ["api","title","permissions","sessionState"] as const;
+/** In the `_meta` of every call: `{session, project}`. Set by CCC from the key of the session. */
+export const callerKey = vendor + "/caller";
+
 export interface LocalServer { type: "stdio"; command: string; args: string[]; env: Record<string,string>; cwd: string }
 export interface RemoteServer { type: "streamable-http"; url: string; headers: Record<string,string> }
 export type PluginServer = LocalServer | RemoteServer;
@@ -16,6 +21,7 @@ export interface Plugin {
     title: string;
     version: string;
     description: string;
+    author?: string;
     permissions: Permission[];
     /** The tool that CCC tells about sessions. Neither a model nor a view may call it. */
     sessionState?: string;
@@ -98,7 +104,7 @@ function readVendor(name: string, extensions: unknown) {
     if (own === undefined) return none;
     if (!isObject(own)) return refuse(pluginFile,vendor + "는 객체여야 합니다.");
     // A part that this version does not carry out yet is refused, so that nothing is left out silently.
-    onlyKnown(pluginFile,own,["api","title","permissions","sessionState"]);
+    onlyKnown(pluginFile,own,vendorFields);
     const api = text(pluginFile,own.api,"api",20), wanted = own.permissions ?? [];
     if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
     if (!compatible(api,pluginApi)) throw new ExtensionError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
@@ -108,6 +114,11 @@ function readVendor(name: string, extensions: unknown) {
     const sessionState = own.sessionState === undefined ? undefined : text(pluginFile,own.sessionState,"sessionState",128);
     if (sessionState !== undefined && !wanted.includes("session.read")) refuse(pluginFile,"sessionState에는 session.read 권한이 필요합니다.");
     return {title:own.title === undefined ? name : text(pluginFile,own.title,"title",100),permissions:[...new Set(wanted as Permission[])],sessionState};
+}
+
+function readAuthor(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    return isObject(value) ? text(pluginFile,value.name,"author.name",200) : refuse(pluginFile,"author는 객체여야 합니다.");
 }
 
 /** Reads a package of the open format. Fails with the reason instead of leaving something out. */
@@ -125,6 +136,7 @@ export function parsePlugin(files: readonly SourceFile[]): Plugin {
     return {name,...readVendor(name,value.extensions),
         version:value.version === undefined ? "" : text(pluginFile,value.version,"version",60),
         description:value.description === undefined ? "" : text(pluginFile,value.description,"description",1000),
+        author:readAuthor(value.author),
         servers:readServers(byPath.get(serversFile),paths),skills};
 }
 

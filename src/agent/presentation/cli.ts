@@ -14,8 +14,8 @@ import { endpoint } from "../adapters/endpoint.js";
 /** Every refusal here is meant for the user, so it is shown without a stack. */
 const refused = (message: string) => new AgentError("unavailable",message);
 
-function start(entry: string, port: number, key: string, provider: Provider) {
-    const {file,args,env} = containerAgent(entry, provider, port, key);
+function start(entry: string, port: number, key: string, provider: Provider, plugins?: string[]) {
+    const {file,args,env} = containerAgent(entry, provider, port, key, undefined, undefined, plugins);
     return spawn(file, args, {stdio: "inherit", env: {...process.env, ...env}});
 }
 
@@ -49,8 +49,8 @@ export async function agentCli(args: string[], entry: string) {
         return response;
     }
     if (action === "open" && (target === "claude" || target === "codex")) {
-        const {id, key} = await (await post("open", {provider: target,
-            process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string};
+        const {id, key, plugins} = await (await post("open", {provider: target,
+            process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string; plugins?: string[]};
         console.error("CCC session " + id + " (bell signals pending inbox)");
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let ended = false;
@@ -58,7 +58,7 @@ export async function agentCli(args: string[], entry: string) {
         const subscribe = async () => { reader = (await post("notify", {}, key, true)).body!.getReader(); };
         try {
             await subscribe();
-            const child = start(entry, data.port, key, target);
+            const child = start(entry, data.port, key, target, plugins);
             const closed = once(child, "close").then(([code]) => (code as number | null) ?? 1);
             // The window was closed or this process was told to end. The CLI hears it as well and gets a moment to finish.
             const signalled = new Promise<number>(done => {

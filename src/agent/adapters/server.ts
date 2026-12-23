@@ -72,13 +72,17 @@ export interface Surroundings {
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
     naming?: Naming;
-    /** Answers a request of a session to a plugin. False: its project has no plugin of this name. */
-    plugin?(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    plugins?: {
+        /** Names of the plugin servers that a new session can reach. */
+        names(): string[];
+        /** Answers a request of a session. False: its project has no plugin of this name. */
+        answer(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    };
 }
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugin,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugins,...around}: Surroundings = {}) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -198,7 +202,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             const data = JSON.parse(body);
             if (caller && pluginName) {
-                if (!await plugin?.(pluginName,caller,req,res,data)) res.writeHead(404).end();
+                if (!await plugins?.answer(pluginName,caller,req,res,data)) res.writeHead(404).end();
                 return;
             }
             if (caller && req.url === "/mcp") {
@@ -257,11 +261,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 switch (req.url) {
                     case "/open": {
                         // The user chose where it runs. Its children use the defaults of the project.
+                        const connected = plugins?.names() ?? [];
                         const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);
-                        return reply(admitted);
+                        return reply({...admitted, plugins: connected});
                     }
                     case "/close": {
                         const id = keys.get(digest(String(data.key)));

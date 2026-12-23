@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Contributions, Contributed } from "@ccc/extension-sdk";
@@ -12,6 +13,15 @@ export interface Services {
     automations?: AutomationService;
     delegation?: DelegationService;
     environments?: EnvironmentService;
+    plugins?: PluginService;
+}
+
+/** Connects agents to the servers of the plugins that are on in their project. */
+export interface PluginService {
+    /** Names under which a new agent of this project finds them. */
+    names(project: string): string[];
+    /** False if the project has no plugin server of this name. The caller has checked who asks. */
+    answer(name: string, caller: {session: string; project: string}, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
 }
 
 /** Work of a feature. It runs one task without a terminal and ends with an answer. */

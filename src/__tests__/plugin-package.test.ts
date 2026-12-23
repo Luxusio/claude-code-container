@@ -20,7 +20,7 @@ function changed(path: string, change: (value: ReturnType<typeof json>) => void)
 const ccc = "io.github.luxusio.ccc";
 
 it("reads the example", () => {
-    expect(parsePlugin(files)).toEqual({name:"notes",title:"메모",version:"0.1.0",description:expect.any(String),permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
+    expect(parsePlugin(files)).toEqual({name:"notes",title:"메모",version:"0.1.0",description:expect.any(String),author:"CCC",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
         servers:{notes:{type:"stdio",command:"node",args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}});
 });
 it("reads a package that knows nothing of CCC", () => {

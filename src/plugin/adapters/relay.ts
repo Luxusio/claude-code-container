@@ -2,12 +2,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import { vendor, type Plugin } from "../domain/index.js";
+import { callerKey, type Plugin } from "../domain/index.js";
 import type { RunningServer } from "./server.js";
 
 /** Who calls. Set by CCC from the key of the session, never from what a model wrote. */
 export interface Caller { session: string; project: string }
-const callerKey = vendor + "/caller";
 const callLimit = 30 * 60000;
 
 /** MCP Apps: a tool without the field is for the model and the view. */
