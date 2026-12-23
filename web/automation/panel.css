@@ -33,6 +33,7 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 .auto-card .ui-notice,.auto-card>p{margin:6px 0}.auto-reply>input{flex:1 1 200px;max-width:460px}
 /* One question, or one rule as blocks, in the middle of the page. */
 .auto-split[data-alone]{grid-template-columns:minmax(0,1fr)}.auto-split[data-alone]>.auto-list{display:none}
+.auto-origin{width:100%;max-width:992px;padding:8px 16px 0}.auto-origin:empty{display:none}.auto-split[data-alone] .auto-origin{max-width:792px;margin-inline:auto}
 .auto-split[data-alone] .auto-top,.auto-split[data-alone] .auto-body>*{width:100%;max-width:760px;margin-inline:auto}
 .auto-split[data-alone] .auto-top{max-width:792px;padding-top:28px}.auto-split[data-alone] .auto-top:empty{display:none}.auto-split[data-alone] .auto-top>.auto-back{display:inline-flex}
 .auto-names>.auto-title{padding-inline:0;border-color:transparent;background:none;font-size:var(--size-head);font-weight:650}
