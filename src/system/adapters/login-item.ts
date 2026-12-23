@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { LoginItem } from "../ports/system.js";
-import { nodeProgram, serverProcess } from "./installation.js";
+import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
 
 const label = "claude-code-container.server";
 const program = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/;
@@ -20,7 +20,7 @@ function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key>${text(label)}
-<key>ProgramArguments</key><array>${[nodeProgram(environment.PATH),serverProcess(entry),"serve"].map(text).join("")}</array>
+<key>ProgramArguments</key><array>${[nodeProgram(environment.PATH),lessMemory,serverProcess(entry),"serve"].map(text).join("")}</array>
 <key>EnvironmentVariables</key><dict>${kept.map(([key,value]) => "<key>" + key + "</key>" + text(value)).join("")}</dict>
 <key>WorkingDirectory</key>${text(homedir())}
 <key>RunAtLoad</key><true/>

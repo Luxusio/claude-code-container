@@ -39,9 +39,9 @@ export interface OwnerReplies {
 /** How to start the owner. Tests that run from TypeScript sources add a loader. */
 export interface OwnerLauncher { command: string; args: string[] }
 /** Output is garbage as soon as it was read. Node would keep tens of megabytes for it, also while nothing happens. */
-const littleGarbage = "--max-semi-space-size=2";
+const littleGarbage = ["--max-semi-space-size=2","--optimize-for-size"];
 const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
-    args:[littleGarbage,fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+    args:[...littleGarbage,fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
 /** Whether an owner of this version loads and can open a terminal. A process of its own tries it and keeps nothing. */
 export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
     execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));

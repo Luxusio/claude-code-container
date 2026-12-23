@@ -42,7 +42,7 @@ local("is off until asked, then writes one private file and never loads it",asyn
     if (process.platform === "darwin") {
         const parsed = JSON.parse(execFileSync("/usr/bin/plutil",["-convert","json","-o","-",file],{encoding:"utf8"}));
         expect(parsed).toMatchObject({RunAtLoad:true,WorkingDirectory:home,EnvironmentVariables:{PATH:"/opt/tools/bin:/usr/bin",LANG:"ko_KR.UTF-8"}});
-        expect(parsed.ProgramArguments.slice(1)).toEqual([join(home,"a & b/dist/system/composition/server-process.js"),"serve"]);
+        expect(parsed.ProgramArguments.slice(1)).toEqual(["--optimize-for-size",join(home,"a & b/dist/system/composition/server-process.js"),"serve"]);
         expect(parsed.KeepAlive).toBeUndefined();
     }
     await login.set(false);
