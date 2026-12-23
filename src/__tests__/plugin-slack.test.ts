@@ -1,54 +1,19 @@
 import { spawn } from "node:child_process";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { shipped } from "../plugin/composition/kit.js";
 import { serverWith, until } from "./helpers/plugins.js";
+import { slackPlugin as folder, slackService } from "./helpers/slack.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-const folder = fileURLToPath(new URL("../../plugins/slack",import.meta.url));
-interface Message { ts: string; [key: string]: unknown }
-/** Slack as far as its documents describe it. It is no proof about the real one. */
-function slack() {
-    const asked: {method: string; input: Record<string,string>; token?: string}[] = [], messages: Message[] = [];
-    let next: ((method: string) => {status?: number; headers?: Record<string,string>; body?: object; drop?: "before" | "after"} | undefined) | undefined, count = 0;
-    const http = createServer((req,res) => {
-        let text = "";
-        req.on("data",(chunk: Buffer) => { text += chunk.toString(); }).on("end",() => {
-            const method = req.url!.slice("/api/".length), input = Object.fromEntries(new URLSearchParams(text));
-            asked.push({method,input,token:req.headers.authorization});
-            const special = next?.(method);
-            if (special?.drop === "before") return void req.socket.destroy();
-            const answer = special?.body ?? own(method,input);
-            if (special?.drop === "after") return void req.socket.destroy();
-            res.writeHead(special?.status ?? 200,{"content-type":"application/json",...special?.headers}).end(JSON.stringify(answer));
-        });
-    });
-    function own(method: string, input: Record<string,string>): object {
-        if (method === "auth.test") return {ok:true,url:"https://shop.slack.com/",team:"Shop",user:"ccc",user_id:"UBOT00001",bot_id:"BBOT00001"};
-        if (method === "chat.postMessage") {
-            const ts = (Date.now() / 1000).toFixed(3) + String(++count).padStart(3,"0");
-            messages.push({ts,...(input.thread_ts ? {thread_ts:input.thread_ts} : {}),user:"UBOT00001",bot_id:"BBOT00001",text:input.text,metadata:JSON.parse(input.metadata) as object});
-            return {ok:true,channel:input.channel,ts};
-        }
-        if (method === "conversations.history") return {ok:true,messages:messages.filter(m => !m.thread_ts && m.ts > (input.oldest ?? "")).toReversed()};
-        if (method === "conversations.replies") return {ok:true,messages:messages.filter(m => m.ts === input.ts || m.thread_ts === input.ts)};
-        if (method === "conversations.list") return input.cursor ? {ok:true,channels:[{id:"C00000002",name:"alerts-dev",is_member:false}]}
-            : {ok:true,channels:[{id:"C00000001",name:"alerts",is_member:true},{id:"C00000003",name:"random",is_member:true}],response_metadata:{next_cursor:"two"}};
-        return {ok:false,error:"unknown_method"};
-    }
-    return {http,asked,messages,answer(change: typeof next) { next = change; },url:() => "http://127.0.0.1:" + (http.address() as AddressInfo).port,
-        posted:() => messages.filter(m => m.bot_id === "BBOT00001")};
-}
-let home: string, s: ReturnType<typeof serverWith>, service: ReturnType<typeof slack>;
+let home: string, s: ReturnType<typeof serverWith>, service: ReturnType<typeof slackService>;
 beforeEach(async () => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
-    service = slack();
+    service = slackService();
     await new Promise<void>(done => { (service.http as Server).listen(0,"127.0.0.1",done); });
     s = serverWith();
     await s.connect(folder);
