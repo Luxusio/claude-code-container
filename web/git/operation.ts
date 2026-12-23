@@ -25,6 +25,9 @@ export class Operation {
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
+        if (!this.git.full) return this.show(status.conflicts ? "합치지 못한 파일 " + status.conflicts + "개" : "진행 중인 작업",
+            status.conflicts ? "같은 곳이 서로 다르게 바뀌었습니다. 어느 쪽을 남길지 골라야 합니다." : "변경을 합치는 작업이 끝나지 않았습니다.",
+            [button("Git 전체 보기에서 해결",() => this.git.showFull(true))]);
         if (!o) return this.show("충돌",conflicts);
         this.show(operations[o.kind] + " 진행 중",joined(progress(o),conflicts),[
             button("계속",() => this.step("continue","계속"),{blocked:status.conflicts ? "충돌을 먼저 해결하세요." : ""}),

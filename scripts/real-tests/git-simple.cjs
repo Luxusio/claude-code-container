@@ -1,0 +1,127 @@
+/** The changes of a folder for who does not know Git: see, save, take back, and the way to all of Git.
+ *  Real page, real Git in a temporary home. Optional: folder for pictures. */
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { writeFileSync, readFileSync, existsSync } = require("node:fs");
+const { join } = require("node:path");
+const { sandbox } = require("./web-support.cjs");
+
+const pictures = process.argv[2];
+sandbox(async t => {
+    writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 기획\n\temail = plan@example.org\n[init]\n\tdefaultBranch = main\n");
+    const env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"};
+    const root = t.folder("shop"), git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
+    const put = (name,text) => writeFileSync(join(root,name),text), read = name => readFileSync(join(root,name),"utf8");
+    git("init","-q");
+    put("안내문.md","# 배송 안내\n\n주문 후 3일 안에 도착합니다.\n");
+    put("가격표.csv","상품,가격\n컵,9000\n접시,12000\n");
+    git("add","-A"); git("commit","-qm","처음");
+    const plain = t.folder("notes");
+    writeFileSync(join(plain,"a.txt"),"1\n");
+    const server = await t.serve(root), {browser} = await t.browser();
+    const context = await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1),colorScheme:process.env.THEME ?? "light"}), page = await t.page(context,server.url,{git:"simple"});
+    await t.start(page,"shop");
+    const panel = page.locator('[data-panel="git"]'), tool = page.locator('[data-tool="git"]'), rows = panel.locator(".git-work .git-row");
+    const until = (work,what) => t.until(work,what,15000), shot = name => pictures ? page.screenshot({path:join(pictures,name + ".png")}) : undefined;
+    const names = async () => (await rows.locator(".git-path").allTextContents()).sort();
+    const button = name => panel.getByRole("button",{name,exact:true});
+
+    put("안내문.md","# 배송 안내\n\n주문 후 2일 안에 도착합니다.\n제주는 하루 더 걸립니다.\n");
+    put("가격표.csv","상품,가격\n컵,9900\n접시,12000\n");
+    put("교환 안내.md","# 교환\n\n7일 안에 신청하세요.\n");
+    await tool.click();
+    await until(async () => (await names()).length === 3,"three files");
+    await until(async () => (await tool.getAttribute("title")) === "변경: 바뀐 파일 3개","the number");
+    await rows.filter({hasText:"안내문.md"}).click();
+    await panel.getByText("제주는 하루 더 걸립니다.").waitFor();
+    await shot("simple");
+    // No word of Git is on the screen, except the one way to it.
+    const text = (await panel.innerText()).replace("Git 전체 보기","");
+    assert.doesNotMatch(text,/스테이징|커밋|Push|Pull|Fetch|[Ss]tash|브랜치|rebase|HEAD|Git/,text);
+
+    // Taking back one file, and taking that back.
+    const back = async name => { const row = rows.filter({hasText:name}); await row.hover(); await row.getByRole("button",{name:"이 파일의 변경 되돌리기"}).click(); };
+    git("add","안내문.md");
+    await until(async () => (await names()).length === 3,"still three files");
+    await back("가격표.csv");
+    await until(() => read("가격표.csv").includes("9000"),"the file is as before");
+    await until(async () => (await names()).length === 2,"two files");
+    assert(read("안내문.md").includes("제주"),"the other file stays");
+    await button("되돌린 변경 다시 가져오기").click();
+    await until(() => read("가격표.csv").includes("9900"),"the change is back");
+    // Git writes the file first and forgets the stash after that.
+    await until(() => git("stash","list") === "","nothing is left aside");
+    await back("교환 안내.md");
+    await until(() => !existsSync(join(root,"교환 안내.md")),"the new file is gone");
+    await button("되돌린 변경 다시 가져오기").click();
+    await until(() => existsSync(join(root,"교환 안내.md")),"the new file is back");
+
+    // Saving takes everything that is listed, with one click.
+    await until(async () => (await names()).length === 3,"three files again");
+    const before = git("rev-parse","HEAD"), box = panel.locator(".git-commit textarea");
+    await box.fill("배송 기간과 가격 수정");
+    await button("변경 저장").click();
+    await panel.getByText("변경을 이 컴퓨터에 저장했습니다.").waitFor();
+    assert.equal(git("status","--porcelain"),"");
+    assert.equal(git("log","-1","--format=%s"),"배송 기간과 가격 수정");
+    assert.equal(await page.locator("dialog[open]").count(),0);
+    await shot("saved");
+    // Taking that back leaves the files changed, the text written and nothing staged.
+    await button("마지막 저장 취소").click();
+    await panel.getByText("저장을 취소했습니다.",{exact:false}).waitFor();
+    assert.equal(git("rev-parse","HEAD"),before);
+    assert.equal(git("diff","--cached","--name-only"),"");
+    assert.equal(await box.inputValue(),"배송 기간과 가격 수정");
+    await until(async () => (await names()).length === 3,"three files once more");
+
+    // All of Git, large, and remembered.
+    await button("Git 전체 보기").click();
+    await until(async () => (await panel.boundingBox()).width > 1000,"large");
+    await button("Push").waitFor();
+    await panel.locator(".git-graph .git-row").first().waitFor();
+    assert.equal(await box.inputValue(),"배송 기간과 가격 수정");
+    await shot("full");
+    await page.reload();
+    await button("Push").waitFor();
+    await button("간단히").click();
+    await button("Git 전체 보기").waitFor();
+    assert.equal(await button("Push").isVisible(),false);
+    await page.reload();
+    await button("Git 전체 보기").waitFor();
+    // The button of the area leads there as well.
+    await page.getByRole("button",{name:"크게 보기"}).click();
+    await button("Push").waitFor();
+    await button("간단히").click();
+    await until(async () => (await panel.boundingBox()).width < 1000,"small again");
+
+    // Two versions that do not fit together.
+    git("add","-A"); git("commit","-qm","가격"); git("switch","-qc","other","HEAD~1");
+    put("가격표.csv","상품,가격\n컵,8000\n접시,12000\n"); git("commit","-qam","할인");
+    try { git("merge","main"); } catch { /* the conflict */ }
+    await panel.getByText("합치지 못한 파일 1개").waitFor();
+    await shot("conflict");
+    await button("Git 전체 보기에서 해결").click();
+    await panel.locator(".git-bar").getByRole("button",{name:"Push",exact:true}).waitFor();
+
+    // A narrow window shows the same.
+    await panel.getByRole("button",{name:"간단히",exact:true}).click();
+    git("merge","--abort"); put("가격표.csv","상품,가격\n컵,7000\n접시,12000\n");
+    // Until the list knows that, a click on the file would still be about the conflict.
+    await panel.getByText("합치지 못한 파일 1개").waitFor({state:"hidden"});
+    await until(async () => (await names()).join() === "가격표.csv","one file");
+    await page.setViewportSize({width:390,height:760});
+    await rows.filter({hasText:"가격표.csv"}).click();
+    await panel.getByText("컵,7000").waitFor();
+    const wide = await panel.evaluate(e => [...e.querySelectorAll("button")].filter(b => b.checkVisibility() && b.getBoundingClientRect().right > innerWidth + 1).map(b => b.textContent));
+    assert.deepEqual(wide,[]);
+    await shot("narrow");
+    await page.setViewportSize({width:1440,height:900});
+
+    // A folder without Git has no button that leads nowhere, and the list of commands does not offer it either.
+    await server.api("projectOpen",{path:plain});
+    await t.start(page,"notes");
+    await until(() => tool.isHidden(),"no button without Git");
+    await page.locator(".tree").getByText("shop",{exact:true}).click();
+    await until(() => tool.isVisible(),"the button is back");
+    assert.equal(await tool.locator(".count").textContent(),"1");
+});

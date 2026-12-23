@@ -36,9 +36,14 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const existing = parts.get(id);
         if (existing) return existing;
         const element = h("div",{class:"dock-panel",data:{panel:id}});
-        const made = {root:element,host:createHost(known.get(id)!,element,app,own.get(id) ?? scope)};
+        const made = {root:element,host:createHost(known.get(id)!,element,{...app,enlarge:large => enlarge(id,large)},own.get(id) ?? scope)};
         parts.set(id,made);
         return made;
+    }
+    function enlarge(id: string, large: boolean) {
+        const api = dock.getPanel(id)?.api;
+        if (!api || large === api.isMaximized() || (large && dock.groups.length < 2)) return;
+        if (large) api.maximize(); else api.exitMaximized();
     }
     async function close(id: string) {
         if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
@@ -69,8 +74,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             return {element,init() {}};
         },
         /** One group over the whole area, for as long as the user looks at it. The arrangement stays as it was. */
-        createRightHeaderActionComponent:({api}) => {
-            const toggle = h("button",{type:"button",class:"icon dock-expand",onclick:() => { if (api.isMaximized()) api.exitMaximized(); else api.maximize(); }});
+        createRightHeaderActionComponent:group => {
+            const {api} = group;
+            const toggle = h("button",{type:"button",class:"icon dock-expand",onclick:() => {
+                const large = !api.isMaximized();
+                if (large) api.maximize(); else api.exitMaximized();
+                parts.get(group.activePanel?.id ?? "")?.host.enlarged(large);
+            }});
             const draw = () => {
                 const large = api.isMaximized();
                 toggle.replaceChildren(icon(large ? "shrink" : "expand"));

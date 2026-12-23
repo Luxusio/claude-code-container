@@ -56,6 +56,11 @@ export class Undo {
         return !step.at || (step.at.head === status.head && step.at.branch === status.branch) ? step : undefined;
     }
     get label() { return this.step?.label; }
+    /** The same for who does not see Git. Undefined for what was done with all of Git in view. */
+    get plain() {
+        const kind = this.step?.request.kind;
+        return kind === "uncommit" ? "마지막 저장 취소" : kind === "stash-apply" ? "되돌린 변경 다시 가져오기" : undefined;
+    }
     run() {
         const {step} = this;
         if (!step) return undefined;

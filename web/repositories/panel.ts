@@ -84,8 +84,8 @@ register("repository",{...taken,...withTraces({
 }),
     "git-failed":details => "원인을 해결한 뒤 다시 시도하세요." + (details.reason ? "\nGit의 답: " + details.reason : "") + traces(details),
     "provider-failed":({service}) => (service ? service + "에서 답을 받지 못했습니다. " : "") + "설정에서 연결을 확인하세요.",
-    "filter-local":{next:{label:"Git 열기",panel:"git"},text:details => "이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. "
-        + "Git 화면에서 명령을 확인해 허용하거나 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요." + traces(details)},
+    "filter-local":{next:{label:"변경 열기",panel:"git"},text:details => "이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. "
+        + "변경 화면에서 명령을 확인해 허용하거나 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요." + traces(details)},
 });
 const short = (ref: string) => /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0,8) : ref.replace(/^refs\/(heads|remotes|tags)\//,"");
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.";
@@ -402,7 +402,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (release) lines.push(release);
         const inGit = folder && objections.some(({code}) => ["dirty","unpushed","operation"].includes(code));
         return {content:{kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},
-            next:inGit ? {label:"Git 열기",run:() => openGit(project,folder.checkout)} : undefined};
+            next:inGit ? {label:"변경 열기",run:() => openGit(project,folder.checkout)} : undefined};
     }
     function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags,unlocated}: Facts) {
         const ends: Record<BranchEnd,{text: string; tone: Tone}> = {

@@ -36,7 +36,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
 export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
     openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
     const go = (id: string) => () => store.show({page:id});
-    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:"도구",icon,run:() => openTool(t.id)});
+    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"extension")),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
         {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},

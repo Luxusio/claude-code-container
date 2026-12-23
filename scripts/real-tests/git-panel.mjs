@@ -338,7 +338,7 @@ const steps = {
 };
 try {
     browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
-    page = await browser.newPage(); page.setDefaultTimeout(Number(process.env.WAIT ?? 70000));
+    page = await browser.newPage(); await page.addInitScript(() => { if (!localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); }); page.setDefaultTimeout(Number(process.env.WAIT ?? 70000));
     page.on("pageerror",e => errors.push(e.message)); page.on("dialog",d => d.accept());
     for (const [name,run] of Object.entries(steps)) { if (process.env.ONLY && !name.includes(process.env.ONLY)) continue; await run(); assert.deepEqual(errors,[]); console.log("PASS " + name); }
 } catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }

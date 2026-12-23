@@ -43,6 +43,16 @@ function toldOf(outcome: Outcome, said?: Said) {
     const {kind,text = "마쳤습니다."} = resultOf(outcome,said) ?? {};
     return kind === "state" ? {kind,text} : text;
 }
+/** Whether the user works with all of Git. Kept for this browser. */
+const level = "ccc-git-level";
+function wantsFull() {
+    try { return localStorage.getItem(level) === "full"; }
+    catch { return false; }
+}
+function keepFull(full: boolean) {
+    try { localStorage.setItem(level,full ? "full" : "simple"); }
+    catch { /* It holds until the page is closed. */ }
+}
 /** Creates the parts, puts them in their places and tells them what is new. */
 class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
@@ -59,7 +69,8 @@ class GitPanel implements Panel, Git {
     readonly branches: Branches = new Branches(this);
     readonly history: History;
     readonly drag: Drag = new Drag(this);
-    private readonly undo = new Undo(this);
+    readonly undo: Undo = new Undo(this);
+    full = wantsFull();
     private readonly remotes = new Remotes(this);
     private readonly operation = new Operation(this);
     private readonly rowMenu: ReturnType<typeof createMenu>;
@@ -78,6 +89,12 @@ class GitPanel implements Panel, Git {
     private readonly branchButton = this.tool("브랜치","git",() => this.branchActions.create(this.folder.status!.head,{change:true}));
     private readonly stashButton = this.tool("Stash","stash",() => this.stashes.save());
     private readonly popButton = this.tool("Pop","pop",() => this.stashes.pop());
+    /** The bar for who does not work with Git: what can be taken back, the branch for who knows it, and the way to all the rest. */
+    private readonly plainFolders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
+    private readonly plainUndo = button("",() => this.undo.run(),{kind:"quiet",icon:"undo"});
+    private readonly plainBranch = h("span",{class:"ui-quiet"});
+    private readonly plainBar = h("div",{class:"git-plain git-line"},this.plainFolders,this.plainUndo,h("span",{class:"git-space"}),this.plainBranch,
+        button("Git 전체 보기",() => this.showFull(true),{kind:"quiet",icon:"git"}));
     private readonly tabs = tabs("Git",[{id:"work",label:"변경"},{id:"graph",label:"기록"},{id:"refs",label:"브랜치"}],
         {onselect:id => this.showTab(id as Tab)});
 
@@ -116,8 +133,10 @@ class GitPanel implements Panel, Git {
         for (const part of [this.changes.head,this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
         this.main.append(this.branches.root,this.history.root,work,this.detail.root,this.compare.root);
         root.classList.add("git-panel2");
-        root.prepend(h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
-            h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton)),this.operation.root,this.message.root,this.tabs.root,this.main);
+        root.dataset.level = this.full ? "full" : "simple";
+        root.prepend(this.plainBar,h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
+            h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton,
+                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"];
@@ -139,6 +158,22 @@ class GitPanel implements Panel, Git {
 
     // For the parts -------------------------------------------------------------
     get narrow() { return this.tabs.root.checkVisibility(); }
+    /** Kept for this browser. A change of the level also changes the size. Small again, it stays what it was. */
+    showFull(full: boolean, resize = true) {
+        if (full === this.full) return;
+        if (resize) this.app.enlarge?.(full);
+        this.full = full;
+        this.root.dataset.level = full ? "full" : "simple";
+        keepFull(full);
+        this.rowMenu.close();
+        this.showTab("work");
+        this.detail.close();
+        this.compare.close();
+        this.draw();
+        // What only all of Git shows was not read until now.
+        if (full && this.folder.status) void this.look(true);
+    }
+    enlarged(large: boolean) { if (large) this.showFull(true,false); }
     showTab(tab: Tab) {
         const left = this.main.dataset.tab !== tab;
         this.main.dataset.tab = tab;
@@ -294,6 +329,7 @@ class GitPanel implements Panel, Git {
         const {folder,history} = this;
         // First, because it may be more than the plain reading: finding a commit in the history also shows it.
         const resumed = this.resume();
+        if (!this.full) return Promise.resolve([]);
         return Promise.all([
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             history.look(moved,resumed),
@@ -312,7 +348,9 @@ class GitPanel implements Panel, Git {
                 r.changes ? `변경 ${r.changes}${r.truncated ? "+" : ""}` : "",r.operation && operations[r.operation] + " 중",r.sessions ? `세션 ${r.sessions}` : "");
             return {value:r.checkout,label:r.name + " — " + state};
         }),folder.checkout);
-        this.folders.title = current?.path ?? "";
+        this.folders.title = this.plainFolders.title = current?.path ?? "";
+        setOptions(this.plainFolders,folder.repositories.map(r => ({value:r.checkout,label:r.name + (r.changes ? ` — 변경 ${r.changes}${r.truncated ? "+" : ""}` : "")})),folder.checkout);
+        this.plainFolders.hidden = folder.repositories.length < 2;
         const name = status ? status.detached ? "분리된 HEAD " + short(status.head) : status.branch : "";
         setButton(this.branch,{label:name,blocked:folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "")});
         this.branch.title = name;
@@ -323,6 +361,11 @@ class GitPanel implements Panel, Git {
         this.pointButton.hidden = !folder.scope.session;
         const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : ""), {label} = this.undo;
         this.undoButton.title = label ?? "";
+        const {plain} = this.undo;
+        this.plainUndo.hidden = !plain;
+        if (plain) setButton(this.plainUndo,{label:plain,blocked:stopped});
+        this.plainBranch.textContent = name;
+        this.plainBranch.title = name && "저장하면 이 브랜치에 기록됩니다: " + name;
         setButton(this.undoButton,{blocked:stopped || (label ? "" : "되돌릴 작업이 없습니다. 이 화면에서 한 커밋, 브랜치 전환·생성·삭제, stash를 되돌릴 수 있습니다.")});
         setButton(this.branchButton,{blocked:stopped || (status?.head ? "" : "커밋이 아직 없습니다.")});
         setButton(this.stashButton,{blocked:stopped || (folder.changes ? "" : "넣을 변경이 없습니다.")});

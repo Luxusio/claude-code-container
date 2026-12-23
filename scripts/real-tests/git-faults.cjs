@@ -624,7 +624,8 @@ sandbox(async t => {
             await again.waitFor();
             assert(await waiting.isVisible(),"after the failure");
             fault.broken = false;
-            await again.click();
+            // The panel looks again by itself as well. If it was faster, the button is gone, and so must be the message.
+            await again.click({timeout:10000}).catch(async error => { if (await v.notice.isVisible()) throw error; });
             await v.notice.waitFor({state:"hidden"});
             assert(await waiting.isVisible(),"after the next state");
             gate.go();
@@ -1073,7 +1074,7 @@ sandbox(async t => {
             const leave = {
                 "another project":v => v.show(sessions.two),
                 "closed":async v => {
-                    await v.page.locator('.icon[aria-label="Git 닫기"]').click();
+                    await v.page.locator('.icon[aria-label="변경 닫기"]').click();
                     await v.panel.waitFor({state:"detached"});
                 },
             };
@@ -1129,7 +1130,7 @@ sandbox(async t => {
                 "another project":v => v.show(sessions.two),
                 "another folder":v => v.panel.locator(".git-bar select").selectOption({index:0}),
                 "closed":async v => {
-                    await v.page.locator('.icon[aria-label="Git 닫기"]').click();
+                    await v.page.locator('.icon[aria-label="변경 닫기"]').click();
                     await v.panel.waitFor({state:"detached"});
                 },
             };

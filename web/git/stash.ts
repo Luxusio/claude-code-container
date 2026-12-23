@@ -19,6 +19,25 @@ export class Stashes {
             }})])],
         });
     }
+    /** Takes the changes of these files back, for who does not know a stash: they lie in one, so this can be undone. */
+    async takeBack(files: Row[]) {
+        const {git} = this, {folder} = git, paths = new Set(files.map(r => r.path)), here = git.choices.now("folder"), seen = new Map(files.map(r => [r.id,r.seen]));
+        // An agent can have written or staged something since the list was drawn.
+        await folder.poll();
+        if (!here()) return;
+        if (folder.status?.changes.some(r => seen.has(r.id) && seen.get(r.id) !== r.seen)) return git.message.say("방금 파일이 또 바뀌었습니다. 내용을 확인하고 다시 누르세요.");
+        const all = folder.status?.changes ?? [], staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
+        // Git would put these aside as well. A file with two parts would lose the border between them, so there Git says why it stops.
+        if (others.length && !others.some(r => all.some(other => other.path === r.path && other !== r))) {
+            if (!await git.runAll([{request:{kind:"unstage",files:others.map(r => r.id)},seen:Object.fromEntries(others.map(r => [r.id,r.seen]))}]) || !here()) return;
+        }
+        const rows = folder.status?.changes.filter(r => paths.has(r.path) && r.layer !== "conflict") ?? [];
+        if (!rows.length) return;
+        await git.ask({title:"변경 되돌리기",action:"되돌리기",quick:true,
+            request:() => ({kind:"stash",message:"되돌린 변경",untracked:rows.some(r => r.layer === "untracked"),files:rows.map(r => r.id)}),
+            shown:{files:rows,ids:{}},
+            says:() => ({text:paths.size > 1 ? `파일 ${paths.size}개를 바뀌기 전으로 되돌렸습니다.` : [...paths][0] + " 파일을 바뀌기 전으로 되돌렸습니다."})});
+    }
     /** Everything at once, with the new files. */
     save() {
         const {status} = this.git.folder, message = (status?.branch || "커밋 " + short(status?.head)) + "에서 작업 중";

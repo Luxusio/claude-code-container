@@ -15,6 +15,7 @@ import type { History } from "./history";
 import type { Message, Reading } from "./message";
 import type { SheetOptions } from "./sheet";
 import type { Stashes } from "./stash";
+import type { Undo } from "./undo";
 
 /** On a narrow panel only one of them is in view. */
 export type Tab = "work" | "graph" | "refs";
@@ -39,6 +40,10 @@ export interface Git {
     readonly main: HTMLElement;
     /** The panel shows one part at a time, behind tabs. */
     readonly narrow: boolean;
+    /** All of Git is shown. Otherwise only what changed, in words for everybody, with saving and taking back. */
+    readonly full: boolean;
+    showFull(full: boolean): void;
+    readonly undo: Undo;
     showTab(tab: Tab): void;
     menu(at: HTMLElement, items: MenuItem[]): void;
     /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.

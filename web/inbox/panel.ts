@@ -96,7 +96,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
             n.answerable && send,
             n.state === "unconfirmed" && button("다시 보내기",() => again(n),{busy}),
             n.project && n.session && button("세션 열기",() => app.select({project:n.project,session:n.session})),
-            n.checkout && open && button("Git 열기",() => app.open("git",{project:n.project,checkout:n.checkout})),
+            n.checkout && open && button("변경 열기",() => app.open("git",{project:n.project,checkout:n.checkout})),
             n.feature === "integration" && open && button("연동 설정 열기",() => app.open("integrations")),
             n.feature === "automation" && button("자동화 열기",() => app.open("automation")),
             n.feature === "agent" && ["completed","failed","unknown"].includes(n.kind) && button("결과 보기",showResult),

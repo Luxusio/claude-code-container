@@ -70,7 +70,7 @@ try {
     await open("inbox",{project});
     await page.getByText("app: 병합 중 충돌이 생겼습니다").waitFor({timeout:25000});
     await shot("inbox-conflict");
-    await by("Git 열기").click();
+    await by("변경 열기").click();
     const opened = await page.evaluate(() => window.opened.at(-1)); assert.deepEqual([opened[1],opened[2].project],["git",project]); assert.ok(opened[2].checkout);
     git("merge","--abort");
     await until(async () => (await notices()).find(n => n.kind === "conflict").state === "closed","conflict closed",25000);

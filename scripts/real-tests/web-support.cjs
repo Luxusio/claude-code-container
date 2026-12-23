@@ -48,6 +48,7 @@ async function sandbox(run, extra = {}) {
     const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...extra};
     const servers = new Set(), browsers = new Set();
     const problems = [], followed = new WeakSet();
+    const leveled = new WeakSet();
     let last;
     const t = {
         home, problems, until, delay, small,
@@ -83,7 +84,12 @@ async function sandbox(run, extra = {}) {
             const browser = await chromium.connect(server.wsEndpoint());
             return {browser,kill:() => server.kill()};
         },
-        async page(context, url) {
+        /** The checks work with all of Git, unless they say `git:"simple"`, which is what a new user sees. */
+        async page(context, url, {git = "full"} = {}) {
+            if (git === "full" && !leveled.has(context)) {
+                leveled.add(context);
+                await context.addInitScript(() => { if (!localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
+            }
             // Every check of the page can also say what is hard to see in one of the themes: THEME_LOOK=<file>.
             if (process.env.THEME_LOOK && !followed.has(context)) {
                 followed.add(context);

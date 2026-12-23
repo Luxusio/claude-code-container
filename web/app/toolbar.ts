@@ -1,3 +1,4 @@
+import type { Changed } from "../git/count";
 import type { PanelEntry } from "./contract";
 import { button, h, setButton } from "../ui";
 import { setText } from "./dom";
@@ -55,19 +56,21 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             setButton(terminal,{blocked:chosen ? "" : "세션을 먼저 선택하세요."});
         },
         /** Whether the tool can be opened now. The command list offers the same. */
-        offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true",
+        offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true" && !buttons.get(id)?.hidden,
         extensions(entries: PanelEntry[]) {
             external.replaceChildren(...entries.map(p => make("extension",p.title,pick(() => actions.open(p.id)),{extension:p.id})));
             press();
         },
-        /** "failed": the number could not be read. It must not look like no changes. */
-        changes(count: number | "failed" | undefined, cut: boolean) {
-            const failed = count === "failed", number = failed ? undefined : count;
+        /** "failed": the number could not be read. It must not look like no changes. Without a repository there is nothing to open. */
+        changes(count: Changed, cut: boolean) {
+            const failed = count === "failed", number = typeof count === "number" ? count : undefined;
             const text = number + (cut ? "+" : "");
             changes.hidden = !number && !failed;
             setText(changes,failed ? "?" : number && number > 99 ? "99+" : number ? text : "");
             if (!git) return;
-            git.title = failed ? "Git: 변경된 파일 수를 읽지 못했습니다" : number ? "Git: 변경된 파일 " + text + "개" : "Git";
+            // Not known yet: the button stays as it is, so that it does not blink with every other session.
+            if (count !== undefined) git.hidden = count === "none";
+            git.title = failed ? "변경: 바뀐 파일 수를 읽지 못했습니다" : number ? "변경: 바뀐 파일 " + text + "개" : "변경";
             git.ariaLabel = git.title;
         },
         /** A mark on the message panel, and on the button that hides it. */

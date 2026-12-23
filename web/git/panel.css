@@ -136,3 +136,12 @@
 /* The first sign stands under the frame above it. */
 .git-acts{margin:0 -8px}
 }
+
+/* For who does not work with Git: only the changed files, the lines of one, and saving. Whatever the width is. */
+.git-plain{padding:4px 9px;border-bottom:1px solid var(--border)}.git-plain>.ui-quiet{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
+.git-panel2[data-level=full]>.git-plain,.git-panel2[data-level=simple]>:is(.git-bar,.git-tabs){display:none}
+.git-panel2[data-level=simple]>.git-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.git-panel2[data-level=simple]>.git-main>:not(.git-work,.git-diff){display:none}.git-panel2[data-level=simple]>.git-main>section{border-right:0;grid-column:1}
+.git-panel2[data-level=simple]>.git-main:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
+.git-panel2[data-level=simple] .git-work .git-row{padding-left:10px}
+.git-panel2[data-level=simple] .git-diff .hunk .text{visibility:hidden}

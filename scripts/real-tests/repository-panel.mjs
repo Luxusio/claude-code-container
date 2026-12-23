@@ -164,7 +164,7 @@ await sandbox(async t => {
     writeFileSync(join(copy.path,"b.txt"),"two\n");
     await row.getByRole("button",{name:"정리"}).click();
     await status(/커밋하지 않은 변경/);
-    await panel.locator(".repos-status").getByRole("button",{name:"Git 열기"}).waitFor();
+    await panel.locator(".repos-status").getByRole("button",{name:"변경 열기"}).waitFor();
     git(copy.path,"add",".");git(copy.path,"commit","-qm","<b>feature</b>");
     await row.getByRole("button",{name:"정리"}).click();
     await status(/다른 곳에 없는 커밋.*<b>feature<\/b>/);
