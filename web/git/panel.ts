@@ -68,7 +68,7 @@ class GitPanel implements Panel, Git {
     private readonly folders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
     private readonly branch = button("",() => this.branchMenu(),{icon:"git"});
     private readonly distance = h("span",{class:"ui-quiet"});
-    private readonly pointButton = button("시점 기록",() => this.history.points.record());
+    private readonly pointButton = button("시점 기록",() => this.history.points.record(),{kind:"quiet",icon:"point"});
     private readonly tabs = tabs("Git",[{id:"work",label:"변경"},{id:"graph",label:"기록"},{id:"refs",label:"브랜치"}],
         {onselect:id => this.showTab(id as Tab)});
 
@@ -107,8 +107,8 @@ class GitPanel implements Panel, Git {
         for (const part of [this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
         this.main.append(this.branches.root,this.history.root,work,this.detail.root,this.compare.root);
         root.classList.add("git-panel2");
-        root.prepend(h("div",{class:"git-bar git-line"},this.folders,this.branch,this.distance,h("span",{class:"git-space"}),
-            ...this.remotes.buttons,this.pointButton),this.operation.root,this.message.root,this.tabs.root,this.main);
+        root.prepend(h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
+            h("div",{class:"git-acts"},...this.remotes.buttons,this.distance,h("span",{class:"git-space"}),this.pointButton)),this.operation.root,this.message.root,this.tabs.root,this.main);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"];

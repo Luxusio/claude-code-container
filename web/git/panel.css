@@ -7,7 +7,10 @@
 .git-anchor{position:absolute;padding:0;border:0;opacity:0;pointer-events:none}
 .git-output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;padding:7px;border-radius:var(--radius);background:var(--bg-code);font:var(--size-small)/1.5 var(--mono)}
 
-.git-bar{padding:7px 9px;border-bottom:1px solid var(--border)}.git-bar>select{flex:0 1 230px}
+/* Where the user works has frames, as it is chosen. What can be done there has none, so nothing blocked looks like a box. */
+.git-bar{display:flex;align-items:center;gap:4px 14px;padding:7px 9px;border-bottom:1px solid var(--border)}
+.git-place{flex:0 1 auto;min-width:0;display:flex;gap:7px}.git-place>select{flex:0 1 auto}.git-place>.git-branch{flex:0 1 auto;min-width:80px}
+.git-acts{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap}.git-acts>.ui-button{padding:4px 8px}.git-acts>.ui-quiet:not(:empty){margin:0 8px}
 .git-branch{max-width:240px}.git-branch>span{overflow:hidden;text-overflow:ellipsis}
 .git-op{padding:7px 9px;background:var(--yellow-soft);border-bottom:1px solid var(--yellow-line)}.git-op b{color:var(--yellow)}.git-op>span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .git-notice{flex:none;padding:7px 9px;border-bottom:1px solid var(--border);max-height:35%;overflow:auto}.git-notice .git-output{margin-top:6px}
@@ -42,7 +45,8 @@
 .git-graph .author{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}.git-graph :is(.when,code){flex:none;color:var(--muted);font-size:var(--size-small)}.git-graph code{font-family:var(--mono)}
 .git-graph .ref{flex:0 1 auto;min-width:26px;max-width:130px;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--border-strong);border-radius:var(--radius-small);padding:0 5px;font-size:var(--size-small);line-height:17px;color:var(--lane-1)}
 .git-graph .ref.now{border-color:currentColor;background:var(--info);font-weight:600}.git-graph .ref.remote{color:var(--lane-2)}.git-graph .ref.tag{color:var(--lane-3)}.git-graph .ref.stash{color:var(--lane-4)}
-.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
+/* The names of branches give way first. */
+.git-graph .subject{min-width:80px}.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
 
 .git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}.git-commit textarea{min-height:54px;height:70px}
 .git-detail{flex:none;padding:8px;max-height:45%;overflow:auto;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
@@ -77,6 +81,8 @@
 .git-shape{font:var(--size-small)/1.6 var(--mono);background:var(--bg-code);padding:8px;border-radius:var(--radius);overflow:auto}
 .git-confirm{padding:6px 10px;border:1px solid var(--yellow-line);border-radius:var(--radius);background:var(--yellow-soft)}
 
+/* Three columns, but the middle one has only room for what a commit is about. */
+@container git (max-width:1050px){.git-graph :is(.author,.when,code){display:none}}
 @container git (max-width:760px){
 .git-panel2 .git-tabs{display:flex}.git-main,.git-main.nofile{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.git-main>section{border-right:0}
 .git-main>.git-diff{grid-column:auto}
@@ -93,5 +99,7 @@
 /* The search gets a line of its own before its words are cut, and the buttons of a commit do not end at its edge. */
 .git-history>.git-head>input{flex-basis:130px}.git-detail{max-height:60%}
 .git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}
-.git-bar>select{flex:1 1 130px}.git-bar>:is(.git-space,.ui-quiet:empty){display:none}
+.git-bar{flex-direction:column;align-items:stretch}.git-place>select{flex:1 1 130px;max-width:none}.git-place>.git-branch{max-width:50%}
+/* The first sign stands under the frame above it. */
+.git-acts{margin:0 -8px}
 }

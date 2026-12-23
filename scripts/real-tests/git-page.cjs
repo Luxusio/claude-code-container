@@ -26,7 +26,12 @@ sandbox(async t => {
 
     await l('[data-tool="git"]').click(); await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
     const drag = async (from,to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to,{steps:20}); await page.mouse.move(to[0] + 1,to[1]); await t.delay(250); await page.mouse.up(); await t.delay(200); };
-    let at = await box(panel); await drag([at.x - 1,at.y + 300],[at.x + at.width - 400,at.y + 300]); at = await box(panel); assert(Math.abs(at.width - 400) < 12,"side panel of " + at.width);
+    // Wide: where the user works and what can be done there share a line, and the short name of the branch is whole.
+    let at = await box(panel); await drag([at.x - 1,at.y + 300],[at.x + at.width - 800,at.y + 300]); at = await box(panel); assert(at.width > 765,"wide panel of " + at.width);
+    const middles = await panel.locator(".git-place > *,.git-acts > button:visible").evaluateAll(all => all.map(e => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })); assert(Math.max(...middles) - Math.min(...middles) < 3,"one line: " + middles);
+    assert(await panel.locator(".git-branch .ui-label").evaluate(e => e.scrollWidth <= e.clientWidth),"name of the branch is whole");
+    const subjects = await panel.locator(".git-graph .git-row:not(.changes) .subject").evaluateAll(all => all.map(e => e.clientWidth)); assert(subjects.length && Math.min(...subjects) > 40,"subjects of commits can be read: " + subjects); await shot("wide-work");
+    at = await box(panel); await drag([at.x - 1,at.y + 300],[at.x + at.width - 400,at.y + 300]); at = await box(panel); assert(Math.abs(at.width - 400) < 12,"side panel of " + at.width);
     put("src/login.ts",lines.join("\n").replace("value7 = 7","value7 = 'mine'") + "\n// 추가\n"); put("docs/아주 긴 이름의 새 문서 파일입니다.md","x\n"); put("notes.md","2\n"); git("add","notes.md");
     await row("login.ts").waitFor(); assert.deepEqual(await chrome(),before,"the panel does not restyle the page");
     const fits = async what => { const wide = await page.evaluate(() => [document.querySelector('[data-panel="git"]'),...document.querySelectorAll("dialog[open]")].flatMap(p => { const own = p.getBoundingClientRect(); return [...p.querySelectorAll(".git-bar *,.git-tabs *,.git-head *,.git-commit *,.git-sheet *,.git-op *,.git-notice *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && !e.closest("pre,ul") && (r.right > own.right + 1 || r.left < own.left - 1); }).map(e => e.className || e.textContent); })); assert.deepEqual(wide,[],what + " fits");

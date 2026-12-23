@@ -27,6 +27,7 @@ const paths: Record<string,string[]> = {
     up:["M12 19V5m-6 6 6-6 6 6"],
     down:["M12 5v14m6-6-6 6-6-6"],
     more:["M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0"],
+    point:["M6 4h12v16l-6-4-6 4z"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };

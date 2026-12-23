@@ -4,12 +4,12 @@ import type { Git } from "./git";
 
 /** Fetch, pull and push. */
 export class Remotes {
-    private readonly fetchButton = button("Fetch",() => this.chooseFetch());
+    private readonly fetchButton = button("Fetch",() => this.chooseFetch(),{kind:"quiet",icon:"refresh"});
     /** Has a place of its own, because any other result replaces the message. */
     private readonly cancelButton = button("",() => this.cancel(),{kind:"quiet"});
-    private readonly pullButton = button("Pull",() => this.pull());
-    private readonly pushButton = button("Push",() => this.push());
-    readonly buttons = [this.cancelButton,this.fetchButton,this.pullButton,this.pushButton];
+    private readonly pullButton = button("Pull",() => this.pull(),{kind:"quiet",icon:"down"});
+    private readonly pushButton = button("Push",() => this.push(),{kind:"quiet",icon:"up"});
+    readonly buttons = [this.fetchButton,this.pullButton,this.pushButton,this.cancelButton];
     constructor(private readonly git: Git) {}
 
     draw() {
