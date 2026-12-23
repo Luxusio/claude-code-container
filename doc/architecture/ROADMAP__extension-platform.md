@@ -24,7 +24,7 @@
 | 현재 코드 | 유지할 동작 | 이동할 위치 |
 | --- | --- | --- |
 | [CLI 조립](../../src/index.ts), [명령 실행](../../src/container/application/container-exec.ts) | 기존 명령, 종료 코드, 신호, 준비 및 정리 순서 | 호출 형태를 공통 요청으로 변환하고 실행 환경 선택을 composition으로 이동 |
-| [컨테이너 선택](../../src/runtime/application/container-runtime-selection.ts), [Docker](../../src/docker.ts), [원격 셸](../../src/remote/adapters/remote-shell.ts) | 대상 ID 고정, bind 검증, 컨테이너 보호, 소켓 기본 해제 | Execution Environment 구현. 기존 runtime 디렉터리는 이 의미로 유지하며 일괄 개명하지 않음 |
+| [컨테이너 선택](../../src/runtime/application/container-runtime-selection.ts), [Docker](../../src/docker.ts) | 대상 ID 고정, bind 검증, 컨테이너 보호, 소켓 기본 해제 | Execution Environment 구현. 기존 runtime 디렉터리는 이 의미로 유지하며 일괄 개명하지 않음 |
 | [도구 목록](../../src/tooling/domain/tool-registry.ts), [실행 인자](../../src/agent/adapters/native.ts) | 실행 파일 확인, 설치, 공식 CLI 인자 | CLI Runtime 구현. Shell부터 시작 |
 | [세션 소유권](../../src/session/application/session-ownership.ts), [위임 레지스트리](../../src/agent/application/registry.ts), [로컬 조정자](../../src/agent/adapters/server.ts) | 호출별 소유권, 부모·자식 관계, 명시적 통신 권한 | 서버의 Session·Communication 기능. OS 프로세스, PTY, 대화 ID, UI 연결 ID를 구별 |
 | [다중 저장소 생성](../../src/workspace/application/multi-creation.ts), [worktree 추가](../../src/workspace/application/worktree-addition.ts) | 경로 검사, 소유권 증명, 기존 사본 재사용 | Project가 생성 정책을, Git 구현이 실제 checkout을 담당 |

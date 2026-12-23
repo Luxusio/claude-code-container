@@ -30,12 +30,6 @@ import {
     extractVersionHints,
     formatVersionHints,
 } from "./scanner.js";
-import {
-    remoteSetup,
-    remoteCheck,
-    remoteExec,
-    remoteTerminate,
-} from "./remote.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
@@ -868,13 +862,6 @@ CONTAINER MANAGEMENT:
     ccc clean --all         Remove everything (including running)
     ccc clean --dry-run     Show what would be removed
 
-REMOTE (run on remote host via Tailscale + Mutagen):
-    ccc remote <host>       Connect to host (first time: prompts for config)
-    ccc remote              Connect using saved config
-    ccc remote setup        Setup guide for remote development
-    ccc remote check        Check connectivity and sync status
-    ccc remote terminate    Stop sync session for this project
-
 OPTIONS:
     --env KEY=VALUE         Set environment variable
     --runtime <name>        Use docker or podman for this invocation
@@ -1177,24 +1164,6 @@ export async function main(): Promise<void> {
                 dryRun: cleanFlags.includes("--dry-run"),
                 yes: cleanFlags.includes("--yes") || cleanFlags.includes("-y"),
             });
-            break;
-        }
-
-        case "remote": {
-            const subcommand = cmdArgs[1];
-            if (subcommand === "setup") {
-                await remoteSetup();
-            } else if (subcommand === "check") {
-                await remoteCheck(cwd);
-            } else if (subcommand === "terminate") {
-                await remoteTerminate(cwd);
-            } else {
-                // subcommand is either a host or undefined (use saved config)
-                // remaining args after host are passed to ccc on remote
-                const host = subcommand;
-                const remoteArgs = host ? cmdArgs.slice(2) : [];
-                await remoteExec(cwd, host, remoteArgs);
-            }
             break;
         }
 

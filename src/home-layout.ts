@@ -1,7 +1,7 @@
 // src/home-layout.ts - Host-side ~/.ccc layout and its one-time migration.
 //
 // ~/.ccc/
-// ├── config.json                  settings (+ "remote": { <project-hash>: RemoteConfig })
+// ├── config.json                  settings
 // ├── profiles/<name>/{claude/, claude.json, codex/}   ("default" = no --profile)
 // ├── run/{locks/, clipboard.port, clipboard.starting, clipboard-files/, bin/}
 // ├── devices/, device-broker-private/                 (not managed here)
@@ -16,10 +16,8 @@ import {
     lstatSync,
     mkdirSync,
     openSync,
-    readdirSync,
     readFileSync,
     renameSync,
-    rmdirSync,
     statSync,
     unlinkSync,
     writeFileSync,
@@ -168,10 +166,6 @@ export function configFile(): string {
     return layoutPaths.configFile();
 }
 
-export function legacyRemoteConfigDir(): string {
-    return layoutPaths.legacyRemoteConfigDir();
-}
-
 // === config.json ===
 
 export function readCccConfig(): Record<string, unknown> {
@@ -254,7 +248,6 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         ? join(home, "profiles", DEFAULT_PROFILE_NAME, entry)
         : join(home, "run", entry);
     const startupPath = (slot: ClipboardStartupSlot): string => join(slot.namespace === "legacy" ? home : join(home, "run"), slot.name);
-    const remoteDirectory = join(home, "remote");
     function report(notice: HomeLayoutMigrationNotice): undefined {
         switch (notice.kind) {
             case "clipboard-conflict":
@@ -278,12 +271,6 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
             case "entry-move-failed":
                 warn(`ccc: could not move ${legacyPath(notice.entry)} to ${targetPath(notice.entry)} (${(notice.error as NodeJS.ErrnoException).code ?? "error"}); still using the old path, will retry on a later start.`);
                 break;
-            case "invalid-remote":
-                warn(`ccc: kept ${join(remoteDirectory, notice.name)} (not valid JSON); it is not used.`);
-                break;
-            case "remote-merge-failed":
-                warn(`ccc: could not merge ${remoteDirectory} into config.json (${(notice.error as Error).message}); remote configs are still read from there.`);
-                break;
         }
         return undefined;
     }
@@ -297,14 +284,6 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         targetEntryExists: (entry) => exists(targetPath(entry)),
         startupSlotExists: (slot) => exists(startupPath(slot)),
         clipboardPortIsRegular: (namespace) => lstatSync(namespace === "legacy" ? legacyPath("clipboard.port") : targetPath("clipboard.port")).isFile(),
-        listLegacyRemoteNames: () => {
-            try { return readdirSync(remoteDirectory); } catch { return []; }
-        },
-        legacyRemoteDirectoryIsEmpty: () => {
-            try { return readdirSync(remoteDirectory).length === 0; } catch { return false; }
-        },
-        remoteEntryKey: (name) => join("remote", name),
-        readLegacyRemoteText: (name) => readFileSync(join(remoteDirectory, name), "utf-8"),
         acquireMigrationLock: (now) => acquireMigrationLock(lockPath, now),
         releaseMigrationLock: () => {
             try { unlinkSync(lockPath); } catch { /* Already gone. */ }
@@ -339,18 +318,6 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
             const next = targetPath(entry);
             mkdirSync(dirname(next), { recursive: true, mode: 0o700 });
             renameSync(legacyPath(entry), next);
-            return undefined;
-        },
-        updateConfig: (mutate) => {
-            updateCccConfig(mutate);
-            return undefined;
-        },
-        removeLegacyRemoteFile: (name) => {
-            unlinkSync(join(remoteDirectory, name));
-            return undefined;
-        },
-        removeEmptyLegacyRemoteDirectory: () => {
-            try { rmdirSync(remoteDirectory); } catch { /* Not empty (kept files) or already gone. */ }
             return undefined;
         },
         recordReportedConflicts: (reported) => {

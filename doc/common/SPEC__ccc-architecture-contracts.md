@@ -91,7 +91,6 @@ changes are authorized by this specification alone.
 | CredentialTransfer | prove mounted source/refresh/invalidate/status using scoped mount intent | No key bytes in use-case returns; source read-only, copied marker is not sole ownership proof. |
 | ToolRuntime | probe/install/prepare/launch with selected tool config | Distinguish missing/damaged/unknown; no installer dependency in domain registry. |
 | ClipboardNative | read snapshot/write text with native change marker | Image bytes bounded; MIME and fallback decisions testable. HTTP token auth stays outside core. |
-| RemoteSession / Sync | reserve/observe/execute/synchronize/release exact lease | No retries on unknown execution; quote/encoding in SSH/Mutagen adapter. |
 
 ## Capability and routing contract
 

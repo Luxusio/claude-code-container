@@ -10,7 +10,7 @@ is joined through close. Exact-token release and other cleanup failures remain
 visible without replacing the primary failure; only the native facade projects
 CLI errors, status and signals. Existing target identity, sync selection, busy
 peer guards and terminal restoration remain in effect. The derived behavior is
-specified in [remote execution completion](../remote/REQ__execution-completion.md).
+specified in remote execution completion.
 Callback failures survive later lifecycle-guard release failures, and successful
 callbacks do not authorize further work when their guard failed to release.
 Invocation-owned waits retain the original semantic port implementation.

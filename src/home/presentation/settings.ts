@@ -7,7 +7,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { getDefaultTool } from "../../tool-registry.js";
 
 // Only data with a defined local consumer is portable. Never serialize the
-// complete config, which also contains remote connection metadata.
+// complete config, which can hold more, such as connections that the removed `ccc remote` saved.
 const inbox = z.strictObject({
     showRead: z.boolean().default(false),
     refreshSeconds: z.number().int().min(3).max(300).default(10),
