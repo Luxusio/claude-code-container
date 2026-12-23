@@ -1,5 +1,6 @@
 import { openTerminal, type TerminalPorts, type TerminalView } from "./terminal";
 
+/** Another one has to connect again when it is opened, and refuses what is typed until then. Three instead of six saved 22 MiB. */
 const kept = 6;
 const views = new Map<string,TerminalView>();
 

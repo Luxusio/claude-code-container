@@ -1,6 +1,7 @@
+import type { Screen, TerminalSize } from "../domain/screen.js";
 import type { SessionRecord } from "../domain/session.js";
 
-export interface TerminalSize { cols: number; rows: number }
+export type { TerminalSize };
 
 export interface Cleanup {
     file: string;
@@ -25,6 +26,9 @@ export interface Shell {
     started?: string;
     write(data: string): void;
     resize(cols: number, rows: number): void;
+    /** Between the two the program waits as soon as it prints more. */
+    pause(): void;
+    resume(): void;
     /** True once the process, its foreground job and its cleanup are known to be done. */
     kill(): Promise<boolean>;
 }
@@ -33,6 +37,8 @@ export interface TerminalHost {
     id(): string;
     now(): number;
     open(command: Command, size: TerminalSize, data: (chunk: string) => void, exit: (code?: number) => void): Shell;
+    /** Follows the output of a session that prints more than is kept. `plainLines`: a line ends without a return. */
+    screen(size: TerminalSize, plainLines: boolean): Screen;
     /** End a survivor of an earlier owner. False if its identity or end cannot be confirmed. */
     reclaim(record: SessionRecord): Promise<boolean>;
     /** Look again at a process that no terminal is attached to. */

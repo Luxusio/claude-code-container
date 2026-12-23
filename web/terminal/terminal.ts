@@ -1,5 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
@@ -12,7 +13,12 @@ import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
-interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
+interface Size { cols: number; rows: number }
+interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number};
+    /** Gives an empty terminal what it looked like before `data`. */
+    picture?: Size & {output: string; above: number};
+    /** Sizes that the program printed for, each from a place in `data` on, and the end of the output now. An earlier owner tells neither. */
+    sizes?: (Size & {at: number})[]; end?: number; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
 export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
     /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
     answered: boolean;
@@ -35,7 +41,7 @@ const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
 export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
     const root = h("div",{class:"term-screen",hidden:true});
-    const term = new Terminal({allowProposedApi:false,disableStdin:true,scrollback:5000,cursorBlink:true,convertEol:!interactive,
+    const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
         theme:terminalTheme(),minimumContrastRatio:4.5});
@@ -45,6 +51,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    // Programs count an emoji as two columns. Counted as one, everything behind it on the line is out of place.
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
     const listeners = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
@@ -53,6 +62,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     let asked = 0, asking = false;
+    /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
+    let goal = 0, started = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
@@ -141,7 +152,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     }
     async function resize() {
         const lease = input.lease();
-        if (!shown() || resizing || !status.owner || status.state !== "running" || lease === undefined) return;
+        if (!shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
         const size = fitted();
         if (!size) return;
         if (term.cols !== size.cols || term.rows !== size.rows) term.resize(size.cols,size.rows);
@@ -178,6 +189,18 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
     }
+    function sized({cols,rows}: Size) { if (term.cols !== cols || term.rows !== rows) term.resize(cols,rows); }
+    /** Lines are where the program put them only if the terminal had the same size then. */
+    async function print(data: string, sizes: (Size & {at: number})[]) {
+        let from = 0;
+        for (const size of sizes) {
+            if (size.at > from) await write(data.slice(from,size.at));
+            from = Math.max(from,size.at);
+            if (disposed) return;
+            sized(size);
+        }
+        if (from < data.length) await write(data.slice(from));
+    }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
     async function read() {
         if (reading || drained || !shown()) return;
@@ -204,19 +227,32 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else input.revoke(mark);
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
-            if (!status.owner && (term.cols !== output.cols || term.rows !== output.rows)) term.resize(output.cols,output.rows);
+            const {picture,sizes = [],end} = output;
+            if (end !== undefined && (output.gap || !started)) goal = end;
+            started = true;
+            if (!sizes.length && !status.owner) sized(output);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
                 const range = lost > 0 ? "출력 " + lost.toLocaleString("ko-KR") + "자(" + output.missing!.from.toLocaleString("ko-KR") + "–" + output.missing!.to.toLocaleString("ko-KR") + ")가 보관 한도를 넘어 빠졌습니다"
                     : cursor ? "이전 출력은 이 화면에만 남아 있습니다" : outputGone;
-                // Styles set by the missing part must not colour what follows.
-                await write("\x1b[!p\x1b[0m\r\n\x1b[33m── " + range + " ──\x1b[0m\r\n");
+                const line = "\x1b[33m── " + range + " ──\x1b[0m\r\n";
+                if (picture) {
+                    // Nothing on the screen is missing. The oldest rows are, so the place to say it is above them, out of the way.
+                    term.reset();
+                    sized(picture);
+                    await write((picture.above ? line : "") + picture.output);
+                } else {
+                    // Styles set by the missing part must not colour what follows.
+                    await write("\x1b[!p\x1b[0m\r\n" + line);
+                    tell({note:{kind:"info",text:range + "."}});
+                }
                 root.dataset.missing = String(lost);
-                tell({note:{kind:"info",text:range + "."}});
             }
-            if (output.data) await write(output.data);
+            // A window that types has its own size already, and the program follows it.
+            if (output.data) await print(output.data,!status.owner || cursor < goal ? sizes : []);
             cursor = output.cursor;
-            if (output.data.length < 60000) replaying = false;
+            if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
+            if (sizes.length && !status.owner && cursor >= goal) sized(output);
             if (output.exited) {
                 drained = true;
                 input.revoke(input.mark());

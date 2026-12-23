@@ -14,8 +14,9 @@ function manager(earlier: SessionRecord[] = [], started = 0) {
         now:() => ++clock,
         open:(_command,_size,_data,exit) => {
             exits.push(() => exit(0));
-            return {pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true};
+            return {pid:1,write:vi.fn(),resize:vi.fn(),pause:vi.fn(),resume:vi.fn(),kill:async () => true};
         },
+        screen:() => { throw new Error("Nothing prints that much here."); },
         reclaim:async () => true,
         survivor:() => "gone",
         timeout:() => () => undefined,

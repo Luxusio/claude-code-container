@@ -11,6 +11,7 @@ import {
     type LaterReferences, type SessionRecord, type TerminalErrorCode, type TerminalState,
 } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
+import type { Picture, TerminalSize } from "../domain/screen.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
 import { assertPrivateDirectory, ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
@@ -23,7 +24,8 @@ export interface OwnerReplies {
     start: TerminalSummary;
     opened: {owner:string; opened:boolean; session?:TerminalSummary};
     read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;
-        cols:number; rows:number; lease?:number; sequence?:number};
+        cols:number; rows:number; lease?:number; sequence?:number;
+        picture?:Picture; sizes?:(TerminalSize & {at:number})[]; end?:number};
     settled: {state:TerminalState; exitCode?:number};
     claim: {lease:number};
     fence: {lease?:number; arrived?:boolean};
@@ -36,8 +38,10 @@ export interface OwnerReplies {
 
 /** How to start the owner. Tests that run from TypeScript sources add a loader. */
 export interface OwnerLauncher { command: string; args: string[] }
+/** Output is garbage as soon as it was read. Node would keep tens of megabytes for it, also while nothing happens. */
+const littleGarbage = "--max-semi-space-size=2";
 const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
-    args:[fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+    args:[littleGarbage,fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
 /** Whether an owner of this version loads and can open a terminal. A process of its own tries it and keeps nothing. */
 export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
     execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));

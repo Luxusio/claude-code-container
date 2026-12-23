@@ -166,6 +166,16 @@ async function sandbox(run, extra = {}) {
         screen: (page, where = center) => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),
         content: name => { try { return readFileSync(join(home,name),"utf8"); } catch { return undefined; } },
     };
+    /** Drags the scroll bar of a terminal to its first row. */
+    t.toTop = async (page, where = "[data-panel=session]") => {
+        const screen = page.locator(where + " .term-screen:not([hidden])");
+        await screen.hover();
+        const {x,y,width,height} = await screen.locator(".scrollbar.vertical .slider").boundingBox();
+        await page.mouse.move(x + width / 2,y + height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + width / 2,0,{steps:5});
+        await page.mouse.up();
+    };
     t.sees = (page, text, where) => until(async () => (await t.screen(page,where)).includes(text),"screen shows " + text);
     try {
         await run(t);

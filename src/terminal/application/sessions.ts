@@ -170,15 +170,20 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const evicted = own.length >= maxRetained ? longestEnded : undefined;
             if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
-            const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(), readers:new Set(),
+            const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};
             if (evicted) useUp(evicted);
             const shell = host.open(command, size, chunk => {
-                s.replay.append(chunk);
+                const full = s.replay.append(chunk);
                 wake(s);
+                const {shell} = s;
+                if (!full || !shell || s.ending) return;
+                shell.pause();
+                void full.then(() => shell.resume());
             }, code => {
+                s.replay.close();
                 // Its cleanup may still be running. The end is reported once. The code would only tell that the user ended it.
                 if (s.ending) return;
                 if (code !== undefined) s.record.exitCode = code;
@@ -212,9 +217,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 hear(s,client,host.now());
                 snapshot = s.replay.read(after);
             }
-            const {data, cursor, gap, missing, caughtUp} = snapshot;
+            const {data, cursor, gap, missing, sizes, end, caughtUp} = snapshot, picture = await snapshot.picture;
             const owner = s.owner === client;
-            return {data, cursor, gap:gap || s.outputLost === true, ...(missing ? {missing} : {}), owner, exited:!s.shell && caughtUp, state:s.record.state,
+            return {data, cursor, gap:gap || s.outputLost === true, ...(missing ? {missing} : {}), ...(picture ? {picture} : {}), sizes, end, owner, exited:!s.shell && caughtUp, state:s.record.state,
                 cols:s.record.cols, rows:s.record.rows, ...(owner ? {lease:s.lease, sequence:s.sequence} : {})};
         },
         /** Resolves when the process ends or the wait elapses, without reading output. */
@@ -260,6 +265,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             writable(s,client,lease);
             hear(s,client,host.now());
             active(s).resize(size.cols,size.rows);
+            s.replay.resize(size);
             if (s.record.cols === size.cols && s.record.rows === size.rows) return;
             s.record.cols = size.cols;
             s.record.rows = size.rows;

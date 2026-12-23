@@ -58,7 +58,7 @@ function logicalNativeCall(call: unknown[]): unknown[] {
     expect(env?.DOCKER_CONTEXT).toBeUndefined();
     return [runtime, (args as string[]).slice(prefix.length), logicalOptions];
 }
-vi.mock("../../device-lab-admin.js", () => ({ cleanupOwnerDevices: native.cleanup }));
+vi.mock("../../device-lab-cleanup.js", () => ({ cleanupOwnerDevices: native.cleanup }));
 vi.mock("../../session.js", () => ({
     getSessionLockClaimsForContainer: native.claims,
     withContainerLifecycleLock: native.lock,
