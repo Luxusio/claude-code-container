@@ -4,6 +4,7 @@
 // Real: server, terminal owner, PTYs, Chromium. The programs in the terminals are stand-ins that print fixed text.
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -62,6 +63,14 @@ await sandbox(async t => {
     }
 
     if (only !== "picture") {
+        // A project has room for eight shells, and those of the pictures still run.
+        const [{id:project}] = (await server.api("projectList")).projects, running = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.state === "running");
+        for (const {id} of await running()) {
+            const client = randomUUID();
+            await server.api("sessionClaim",{project,id,client});
+            await server.api("sessionStop",{project,id,client});
+        }
+        await t.until(async () => !(await running()).length,"room for the shells");
         const page = await t.page(context,server.url), owner = () => t.ownerPid();
         const pid = Number(execFileSync("/usr/bin/pgrep",["-P",String(process.pid),"-f","agent serve"],{encoding:"utf8"}).trim());
         const renderer = async () => {
