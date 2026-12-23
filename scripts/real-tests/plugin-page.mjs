@@ -14,6 +14,8 @@ const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example",import.meta.url));
 const picture = async (page, name) => { if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,name + ".png")}); };
 
+/** The frame inside of the isolating one. Not every version of Playwright knows the address of its document. */
+const ofPlugin = frame => !!frame.parentFrame() && new URL(frame.parentFrame().url()).pathname === "/view";
 await sandbox(async t => {
     const one = t.folder("one"), folder = t.folder("notes");
     execFileSync("/usr/bin/git",["-C",one,"init","-q"],{env:{HOME:t.home}});
@@ -42,7 +44,7 @@ await sandbox(async t => {
         const panel = page.locator('[data-panel="plugin:notes/board"]'), outer = panel.locator("iframe");
         const view = panel.frameLocator("iframe").frameLocator("iframe");
         await view.locator("form").waitFor();
-        const inner = await t.until(() => page.frames().find(f => f.url() === "about:srcdoc" && !f.isDetached()),"inner frame");
+        const inner = await t.until(() => page.frames().find(f => ofPlugin(f) && !f.isDetached()),"inner frame");
         return {page,panel,outer,view,inner,
             add:async text => { await view.locator("input").fill(text); await view.getByRole("button",{name:"추가"}).click(); }};
     };
@@ -177,7 +179,7 @@ await sandbox(async t => {
     notes_sessions:`]);
     edit("server/board.html",["ask(\"ui/initialize\"",`call("notes_draft").then(d => { if (d.text) form.elements.text.value = d.text; document.title = "v2"; }); ask("ui/initialize"`],
         ["return post({ id: data.id, result: {} });","return void call(\"notes_draft\", { text: form.elements.text.value }).then(() => post({ id: data.id, result: {} }));"]);
-    const titled = title => t.until(async () => { for (const f of b.page.frames()) if (await f.title().catch(() => "") === title && f.url() === "about:srcdoc") return f; },"version " + title);
+    const titled = title => t.until(async () => { for (const f of b.page.frames()) if (await f.title().catch(() => "") === title && ofPlugin(f)) return f; },"version " + title);
     await titled("v2");
     await b.view.locator("input").fill("새 판에서도 남을 글");
     edit("server/board.html",["document.title = \"v2\"","document.title = \"v3\""]);
