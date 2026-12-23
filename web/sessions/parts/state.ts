@@ -40,3 +40,7 @@ export const toolName = (runtime: string) => Object.hasOwn(runtimes,runtime) ? r
 /** `query` in small letters. A session is known by its name, by what the tree shows beside it, and by its id. */
 export const found = (s: ShownSession, query: string) =>
     [s.title,s.label,runtimes[s.refs.runtime] ?? "확장",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);
+
+/** What goes on below a session, and how much of it waits for the user. */
+export const workTexts = ({running,waiting}: Work) => ({running:running ? "하위 작업 " + running : "하위 작업",
+    waiting:waiting ? sessionWords({state:"running",activity:"waiting"}).label + " " + waiting : ""});

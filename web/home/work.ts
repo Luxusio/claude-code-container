@@ -1,6 +1,6 @@
 import type { Wait } from "../../src/automation/domain/run.js";
 import type { PanelModule } from "../app/contract";
-import { sessionState, type Helper, type ShownSession, type Work } from "../app/labels";
+import { sessionState, workTexts, type Helper, type ShownSession, type Work } from "../app/labels";
 import { createReading } from "../app/reading";
 import { archived, treeRows, waits, type TreeSession } from "../app/tree";
 import { runRow } from "../automation/parts/run";
@@ -31,7 +31,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             if (!now) return list.replaceChildren();
             const sessions = now.sessions.map(({session:s,below}) => {
                 const {label,tone} = sessionState(s);
-                return row({title:s.title,tone:below.waiting ? "wait" : tone,detail:[label,s.projectName,below.running && "하위 작업 " + below.running,below.waiting && "답변 필요 " + below.waiting].filter(Boolean).join(" · "),
+                return row({title:s.title,tone:below.waiting ? "wait" : tone,detail:[label,s.projectName,...(below.running ? Object.values(workTexts(below)) : [])].filter(Boolean).join(" · "),
                     data:{session:s.id},open:() => app.select({project:s.project,session:s.id})});
             });
             const runs = now.runs.map(({id,name,status,wait,createdAt}) => runRow({title:name,status,wait,at:createdAt,open:() => app.open("automation",{run:id})}));
