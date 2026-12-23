@@ -47,6 +47,8 @@ function unreadable(root: string, error: unknown): unknown {
     return new PluginError("folder-unreadable",
         "플러그인 폴더를 읽지 못했습니다 (" + error.code + ")" + inside + ". 폴더와 권한을 확인한 뒤 다시 시도하세요.");
 }
+/** Version control data and command links of packages. */
+export const isLeftOut = (path: string) => /(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)(\/|$)/.test(path);
 /** What a source offers for a copy, and which private files were left out. */
 export interface Content { files: SourceFile[]; omitted: string[] }
 /** A folder the user connected. Version control data, command links of packages and private files are not part of it. */
@@ -63,7 +65,7 @@ export async function readFolder(path: string): Promise<Content & {path: string}
     }
     const named: string[] = [];
     const all = await readTree(root,(p,directory) => {
-        if (/(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)$/.test(p)) return true;
+        if (isLeftOut(p)) return true;
         // Not even read.
         const hidden = directory ? isPrivateFolder(p) : isPrivatePath(p);
         if (hidden) named.push(directory ? p + "/" : p);
