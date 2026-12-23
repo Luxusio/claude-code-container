@@ -260,6 +260,12 @@ export interface AutomationService {
     look?(run: string): RunState & {/** The automation it belongs to. */ rule?: string} | undefined;
     /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
+    /** What an agent of this session made or changed since then. */
+    madeBy?(session: string, since: number): {rule: string; name: string}[];
+    /** Refuses with `trust-needed` until the user lets automations work in this project. */
+    allowed?(project: string): Promise<void>;
+    /** Undefined: there is no such rule any more. */
+    enabled?(rule: string): boolean | undefined;
     /** Newest first. */
     runs?(limit: number, project?: string): {id: string; rule: string; title: string; state: string; at: number; project?: string}[];
 }

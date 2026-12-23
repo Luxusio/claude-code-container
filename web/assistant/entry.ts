@@ -16,12 +16,17 @@ export interface Around {
     sending?: "now" | {failed: string};
     /** Only the newest one can still be acted on. */
     isLast: boolean;
+    /** Of the automation that the entry is about. Undefined: it was deleted. */
+    on?: boolean;
     busy: boolean;
 }
 export interface Acts {
     open(place: {project: string; session: string}): void;
     again(entry: Entry & {kind: "user"}): unknown;
     answer(question: string, text: string): unknown;
+    /** `text`: the wish, as the user left it. */
+    decide(offer: string, accept: boolean, text?: string): unknown;
+    automation(rule: string): void;
     resume(): unknown;
     terminal?(): void;
 }
@@ -53,6 +58,21 @@ function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts)
         // The agent names first what it recommends.
         !!first && h("div",{class:"ui-actions"},button(first,choose(first),{kind:"main",busy}),...rest.map(c => button(c,choose(c),{busy})),other),free);
 }
+function offer(entry: Entry & {kind: "offer"}, {busy}: Around, acts: Acts) {
+    const {id,text,before,answer} = entry, earlier = details(`지난 부탁 ${before.length}개`,[h("ul",{class:"talk-before"},...before.map(b => h("li",{},time(b.at)," ",b.text)))]);
+    if (answer) return h("div",{class:"ui-group talk-ask"},h("strong",{},answer === "yes" ? "자동화로 만들기로 했습니다" : "자동화로 만들지 않기로 했습니다"),
+        quiet(answer === "yes" ? text : "이 일은 다시 권하지 않습니다."));
+    const wish = textarea({rows:2,max:500,label:"자동으로 할 일",value:text,oninput(value) { setButton(make,{blocked:value.trim() ? "" : "자동으로 할 일을 입력하세요."}); }});
+    const make = button("자동화로 만들기",() => acts.decide(id,true,wish.value.trim()),{kind:"main",busy}), shown = h("p",{class:"talk-wish"},text);
+    wish.hidden = true;
+    const edit = button("고치기",() => { wish.hidden = false; shown.hidden = edit.hidden = true; wish.focus(); });
+    return h("div",{class:"ui-group talk-ask",data:{offer:id}},h("strong",{},`비슷한 일을 ${before.length}번 부탁하셨습니다. 자동화로 만들어 둘까요?`),shown,wish,
+        h("div",{class:"ui-actions"},make,edit,button("괜찮습니다",() => acts.decide(id,false),{busy})),quiet("만들면 바로 켜지고, 언제든 끌 수 있습니다."),earlier);
+}
+function automation({rule,text}: Entry & {kind: "automation"}, {on}: Around, acts: Acts) {
+    return row({title:text,data:{automation:rule},...(on === undefined ? {} : {open:() => acts.automation(rule),state:on ? "켜짐" : "꺼짐",tone:on ? "good" as const : "off" as const}),
+        detail:on === undefined ? "삭제한 자동화" : on ? "자동화 켜짐 · 열어서 끄거나 되돌릴 수 있습니다" : "자동화 꺼짐 · 열어서 켤 수 있습니다"});
+}
 function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Acts) {
     const terminal = acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});
     const [text,...actions]: [string,...Child[]] = entry.what === "stopped" ? ["멈췄습니다. 이미 맡긴 세션은 계속 일합니다."]
@@ -64,7 +84,7 @@ function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Ac
 }
 export function draw(entry: Entry, around: Around, acts: Acts): HTMLElement {
     const content = entry.kind === "user" ? own(entry,around,acts) : entry.kind === "answer" ? h("div",{class:"talk-answer"},...markdown(entry.text))
-        : entry.kind === "question" ? question(entry,around,acts) : entry.kind === "system" ? system(entry,around,acts) : work(entry,around,acts);
+        : entry.kind === "question" ? question(entry,around,acts) : entry.kind === "offer" ? offer(entry,around,acts) : entry.kind === "automation" ? automation(entry,around,acts) : entry.kind === "system" ? system(entry,around,acts) : work(entry,around,acts);
     return h("article",{class:"talk-entry",data:{entry:entry.id,kind:entry.kind}},content);
 }
 /** Found by words: with the time, because what stands around it is missing. */

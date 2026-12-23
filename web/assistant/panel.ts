@@ -27,7 +27,7 @@ export interface Aside {
 export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Panel & {setAside(on: boolean, returns?: boolean): void} {
     let behind = false;
 
-    let known: Entry[] = [], more = false, work: Record<string,Going> = {}, names = new Map<string,string>();
+    let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
     let visible = false, busy = false, loading = false, calm = true, told = "";
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
@@ -56,7 +56,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     unlock.hidden = stop.hidden = terminal.hidden = true;
 
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
-        events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*"],
+        events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
         async read(_all,signal) {
             const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
                 app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
@@ -72,6 +72,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             if (!next.kept) more = now.more;
             known = next.entries;
             work = {...work,...now.work};
+            // The newest page tells what is deleted, and an earlier one what it had.
+            rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !now.entries.some(e => e.kind === "automation" && e.rule === id))),...now.rules};
             names = new Map(now.projects);
             for (const e of known) sending.delete(e.id);
             draw();
@@ -81,6 +83,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
         answer:(question,answer) => act("답 보내기",send => send("assistantAnswer",{question,answer})),
+        decide:(offer,accept,text) => act("답 보내기",send => send("assistantOffer",{offer,accept,...(accept && text ? {text} : {})})),
+        automation:rule => { app.open("automation",{automation:rule}); },
         resume:() => act("계속하기",send => send("assistantResume")),
         terminal() { const session = reader.value()?.status.session; if (session) app.select(session); },
     };
@@ -131,6 +135,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             if (known[0]?.id !== first) return;
             known = [...page.entries,...known];
             work = {...page.work,...work};
+            rules = {...page.rules,...rules};
             more = page.more;
             draw();
         } catch (error) { app.failed(error); }
@@ -155,11 +160,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         } catch (error) { app.failed(error); }
     }
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    function around(entry: Entry, isLast: boolean, going = work): Around {
+    function around(entry: Entry, isLast: boolean, going = work, on = rules): Around {
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
         // Which CLI it is and its number are of no use here.
         const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
-        return {isLast,busy:busy && entry.kind !== "user",...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+        // An offer keeps what is typed there while other entries come.
+        return {isLast:isLast && entry.kind !== "offer",busy:busy && entry.kind !== "user",...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
@@ -192,7 +198,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const mark = (id: string, text: string) => put(id,text,() => h("div",{class:"talk-mark"},text));
         if (found) {
             if (!found.entries.length) put("none","",() => h("p",{class:"ui-quiet"},"찾는 말이 없습니다."));
-            for (const e of [...found.entries].reverse()) { const a = around(e,false,found.work); put("found:" + e.id,JSON.stringify([e,a]),() => result(e,a,acts)); }
+            for (const e of [...found.entries].reverse()) { const a = around(e,false,found.work,found.rules); put("found:" + e.id,JSON.stringify([e,a]),() => result(e,a,acts)); }
         } else {
             if (more) wanted.push(older);
             let last = "";

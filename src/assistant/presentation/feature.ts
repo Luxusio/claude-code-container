@@ -6,7 +6,7 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { claudeEngine, codeOf } from "../adapters/engine.js";
 import { assistantState, conversationLog } from "../adapters/store.js";
 import { createAssistant } from "../application/index.js";
-import { automaticTurns, instructions, limits, type Entry, type Place } from "../domain/index.js";
+import { automaticTurns, instructions, limits, repeatLimits, type Entry, type Place } from "../domain/index.js";
 import { registerMainTools } from "./tools.js";
 
 const text = typed(z.string().trim().min(1).max(limits.text),"한 번에 1자부터 " + limits.text + "자까지 보낼 수 있습니다.");
@@ -28,10 +28,11 @@ export const createAssistantFeature: FeatureFactory = context => {
         const registries = new Map(context.agents?.().map(a => [a.project,a.registry]));
         return places.map(p => ({...(found.get(p.session) ?? {...p,asks:false,tasks:[]}),begun:registries.get(p.project)?.prompted(p.session) !== undefined}));
     }
-    const assistant = createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),engine,work,later:(ms,run) => { setTimeout(run,ms).unref(); },now:Date.now,id:randomUUID,report,codeOf,
+    const assistant = createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),engine,work,later:(ms,run) => { setTimeout(run,ms).unref(); },now:Date.now,dayOf:at => new Date(at).toDateString(),id:randomUUID,report,codeOf,
         changed:() => { events.publish({type:"assistant.changed"}); },
         ask:({id,text,choices}) => { services.inbox?.raise({key:noticeOf(id),kind:"question",title:"메인 에이전트가 묻습니다",text,
             choices:choices.map((label,i) => ({id:String(i),label})),reply:true,source:{feature:"assistant",id}}); },
+        made:(session,since) => services.automations?.madeBy?.(session,since) ?? [],
         answered:question => services.inbox?.close(noticeOf(question))});
     services.inbox?.onAnswer("assistant",({id,choice,text}) => {
         const question = assistant.question(id), said = text?.trim() || (choice === undefined ? undefined : question?.choices[Number(choice)]);
@@ -53,7 +54,8 @@ export const createAssistantFeature: FeatureFactory = context => {
     async function shown(entries: Entry[]) {
         const places = [...new Map(entries.flatMap(e => e.kind === "work" || e.kind === "report" ? [[e.session,{project:e.project,session:e.session}] as const] : [])).values()];
         const progress = await assistant.progress(places);
-        return {entries,work:Object.fromEntries(places.map((p,i) => [p.session,progress[i]]))};
+        const rules = [...new Set(entries.flatMap(e => e.kind === "automation" ? [e.rule] : []))].map(id => [id,services.automations?.enabled?.(id)] as const);
+        return {entries,work:Object.fromEntries(places.map((p,i) => [p.session,progress[i]])),/** Whether each automation is on. One that is missing was deleted. */ rules:Object.fromEntries(rules.filter(([,on]) => on !== undefined))};
     }
     let stop: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined;
     return {
@@ -69,6 +71,12 @@ export const createAssistantFeature: FeatureFactory = context => {
             assistantSay:action(z.strictObject({id:z.uuid(),text}),({id,text}) => assistant.say(id,text)),
             assistantAnswer:action(z.strictObject({question:z.uuid(),answer:text}),({question,answer}) => {
                 if (!assistant.answer(question,answer)) throw new ServerError("changed","이 질문에는 이미 다른 답을 보냈습니다.");
+            }),
+            /** What the agent offered to automate. `text`: the wish as the user changed it. */
+            assistantOffer:action(z.strictObject({offer:z.uuid(),accept:z.boolean(),text:z.string().trim().min(1).max(repeatLimits.wish).optional()}),async ({offer,accept,text}) => {
+                // The agent turns it on, and only the user can allow that for a project.
+                if (accept) await services.automations?.allowed?.(assistant.offered(offer));
+                if (!assistant.decide(offer,accept,text)) throw new ServerError("changed","이 질문에는 이미 다른 답을 보냈습니다.");
             }),
             assistantStop:action(z.strictObject({}),() => assistant.stop()),
             assistantResume:action(z.strictObject({}),() => assistant.resume()),

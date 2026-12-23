@@ -17,6 +17,9 @@ const state = z.object({
     seen:z.string().optional(),
     /** Sessions that got work from the main agent. `told`: what the conversation said about each last. */
     works:z.array(place.extend({linked:z.boolean().optional(),at:z.number().optional(),told:z.string().optional()})),
+    /** Work that came back, and whether an automation was offered for it. */
+    repeats:z.array(z.object({id:z.string(),project:z.string(),offered:z.string().optional(),
+        work:z.array(z.object({id:z.string(),session:z.string(),request:z.string(),text:z.string(),at:z.number()}))})).optional(),
     /** The user stopped it. Nothing goes on by itself until they write again. */
     stopped:z.boolean().optional(),
     /** Its CLI has not been given the conversation yet. */

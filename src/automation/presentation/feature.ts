@@ -59,6 +59,9 @@ export const createAutomationFeature: FeatureFactory = context => {
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
         made:(id,requestId) => { const run = rules.runOf(id,"manual:" + requestId); return runs.read(run) ? run : undefined; },
         look:id => { const found = runs.read(id); return found && lookOf(found); },
+        madeBy:(session,since) => rules.list().filter(r => r.by?.session === session && r.by.at >= since).map(r => ({rule:r.id,name:r.name})),
+        allowed:project => guarded(() => rules.allowed(project))(undefined),
+        enabled:id => rules.list().find(r => r.id === id)?.enabled,
         rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
         runs:(limit,project) => recent(r => !project || r.project === project,limit)
             .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),
