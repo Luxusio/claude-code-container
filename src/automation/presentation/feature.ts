@@ -5,7 +5,7 @@ import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
 import { activeVersion, type Rule } from "../domain/rule.js";
-import { status, subject, type Run } from "../domain/run.js";
+import { lookOf, status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
 /** The user writes the whole document, in the form or as code, so whatever does not fit is theirs to correct. */
@@ -49,6 +49,8 @@ export const createAutomationFeature: FeatureFactory = context => {
     context.services.automations = {
         receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
+        made:(id,requestId) => { const run = rules.runOf(id,"manual:" + requestId); return runs.read(run) ? run : undefined; },
+        look:id => { const found = runs.read(id); return found && lookOf(found); },
         rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
         runs:(limit,project) => recent(r => !project || r.project === project,limit)
             .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),

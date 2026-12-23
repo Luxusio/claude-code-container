@@ -6,7 +6,7 @@ import { codes, kindOf } from "../failure/domain/index.js";
 
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
-const areas = ["account","agent","automation","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
+const areas = ["account","agent","automation","board","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
     "project","repository","server","system","task","terminal","web"];
 const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */

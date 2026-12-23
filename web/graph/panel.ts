@@ -6,6 +6,7 @@ import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { button, dot, empty, h, iconButton, input, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
+import "./icons";
 
 const relations: [EdgeKind, string][] = [["created","생성"],["talks","통신"],["uses","작업 사본"]];
 const everyProject = {value:"",label:"모든 프로젝트"};

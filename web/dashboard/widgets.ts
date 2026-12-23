@@ -7,6 +7,7 @@ import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
 import { runRow } from "../automation/parts/run";
+import { issueRow, mountIssues } from "../boards/list";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { badge, button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
@@ -85,23 +86,8 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
     },
     automationRuns:({rows = []},app) => list(rows.map(r => runRow({title:text(r.title),status:text(r.state),at:Number(r.at),open:() => app.open("automation")})),
         "실행한 기록이 없습니다."),
-    issues:({rows = []}) => list(rows.map(r => row({title:text(r.key) + " " + text(r.title),detail:text(r.status),href:text(r.url)})),"표시할 이슈가 없습니다."),
+    issues:({rows = []}) => rows.map(r => issueRow({key:text(r.key),title:text(r.title),status:text(r.status),url:""},{label:"개발 시작"})),
 };
-interface Trackers { connections: {id: string; name: string; token: boolean}[]; watches: {connection: string; query: string; enabled: boolean}[] }
-/** The issue widget exists only for users who connected a tracker. */
-export const issuesConnected = (app: App, signal: AbortSignal) => app.request<Trackers>("integrationState",{},signal)
-    .then(s => s.connections.some(c => c.token),() => false);
-async function readIssues(app: App, entry: WidgetEntry, signal: AbortSignal): Promise<Answer> {
-    const {connections,watches} = await app.request<Trackers>("integrationState",{},signal), usable = connections.filter(c => c.token);
-    const settings = (entry.settings ?? {}) as {connection?: unknown; query?: unknown}, watch = watches.find(w => w.enabled && usable.some(c => c.id === w.connection));
-    const named = settings.connection ? usable.find(c => c.id === settings.connection || c.name === settings.connection) : usable.find(c => c.id === watch?.connection) ?? usable[0];
-    if (!named) return {setup:{text:settings.connection ? "이름이 같은 이슈 연결이 없습니다. 연동 설정을 확인하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",
-        action:{label:"연동 설정 열기",panel:"integrations"}}};
-    const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.enabled && w.connection === named.id)?.query ?? "");
-    if (!query) return {setup:{text:"위젯 설정에서 이슈 조건을 입력하세요."}};
-    const {issues} = await app.request<{issues: Row[]}>("integrationIssues",{connection:named.id,query},signal);
-    return {rows:issues.slice(0,Number(entry.limit) || 20).map(({key,title,url,status}) => ({key,title,url,status}))};
-}
 /** Shown while editing and in previews. No request is sent for them. */
 const samples: Record<string,Answer> = {
     recentSessions:{rows:[{title:"로그인 개발",projectName:"예시 프로젝트",state:"running"},{title:"변경 검토",projectName:"예시 프로젝트",state:"exited"}]},
@@ -116,9 +102,9 @@ const samples: Record<string,Answer> = {
 const events: Record<string,string[]> = {
     recentSessions:["session.*","project.*","agent.*"],attention:["inbox.changed"],
     graph:["session.*","project.*","agent.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],
-    automationRuns:["automation.*"],usage:[],issues:["integration.changed"],
+    automationRuns:["automation.*"],usage:[],
 };
-const intervals: Record<string,number> = {recentSessions:15000,graph:8000,changedRepositories:30000,automationRuns:30000,usage:300000,issues:300000,attention:60000};
+const intervals: Record<string,number> = {recentSessions:15000,graph:8000,changedRepositories:30000,automationRuns:30000,usage:300000,attention:60000};
 
 export interface Content { setVisible(visible: boolean): void; setScope(scope: Scope): void; dispose(): void }
 const still: Content = {setVisible() {},setScope() {},dispose() {}};
@@ -189,10 +175,10 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
 
     if (typeof entry.project === "string" && !catalog.projects.some(p => p.id === entry.project))
         return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 편집에서 다른 범위를 고르세요.");
+    if (query === "issues") return mountIssues(body,app,entry,catalog);
     let current = scope;
     const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
     function ask(at: {project?: string}, signal: AbortSignal) {
-        if (query === "issues") return readIssues(app,entry,signal);
         if (query === "attention") return app.request<Answer>("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
     }

@@ -8,7 +8,10 @@ import { remainingUsage, usageProblems, type UsageState } from "../accounts/part
 import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
+import "../app/icons";
+import "../dashboard/icons";
 import "../git/icons";
+import "../graph/icons";
 import { folderPlace } from "../repositories/parts/folder";
 import { orphansRow, sessionRow } from "../sessions/parts/session";
 import { helperCard, pathBack, subtaskCard, workToggle } from "../sessions/parts/work";

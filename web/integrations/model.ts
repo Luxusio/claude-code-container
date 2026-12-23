@@ -1,3 +1,4 @@
+import type { App } from "../app/contract";
 import type { Option, Tone } from "../ui";
 
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
@@ -50,3 +51,14 @@ export function describe(r: IssueRecord): {text: string; tone: Tone} {
 }
 /** A value that no longer exists stays visible instead of silently becoming the first one. */
 export const withValue = (options: Option[], value: string) => options.some(o => o.value === value) ? options : [{value,label:"없어진 항목"},...options];
+
+export type Tracker = Pick<Connection,"id" | "kind" | "name" | "token" | "tracks">;
+export interface Trackers { connections: Tracker[]; watches: {connection: string; query: string; enabled: boolean}[] }
+
+/** Connections whose issues can be read now. */
+export async function trackers(app: App, signal?: AbortSignal) {
+    const {connections,watches} = await app.request<Trackers>("integrationState",{},signal);
+    return {connections:connections.filter(c => c.token && c.tracks),watches:watches.filter(w => w.enabled)};
+}
+/** The issue widget exists only for users who connected a tracker. */
+export const issuesConnected = (app: App, signal: AbortSignal) => trackers(app,signal).then(t => t.connections.length > 0,() => false);

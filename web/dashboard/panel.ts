@@ -5,12 +5,14 @@ import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, field, form, h, iconButton, input, menu, select, setButton, setOptions, textarea, toggle, type Child,
     type MenuItem, type Option } from "../ui";
+import { issuesConnected } from "../integrations/model";
 import { refuse } from "./failure";
 import { createGrid, type Grid } from "./grid";
+import "./icons";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme, panelTitles } from "./scheme";
 import "./panel.css";
-import { issuesConnected, type Catalog } from "./widgets";
+import { type Catalog } from "./widgets";
 
 type Doc = DashboardDocument | LayoutDocument;
 interface Item { id: string; revision: number; builtin: boolean; doc: Doc }

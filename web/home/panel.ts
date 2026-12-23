@@ -3,6 +3,7 @@ import type { App, PanelEntry, PanelModule } from "../app/contract";
 import { createHost } from "../app/host";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { mount as mountInvite } from "../boards/invite";
 import { mount as mountBoard } from "./board";
 import { mount as mountPlan } from "./plan";
 import { mount as mountTasks } from "./tasks";
@@ -21,6 +22,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         {id:"work",load:async () => ({mount:mountWork})},
         {id:"tasks",load:async () => ({mount:mountTasks})},
         {id:"plan",load:async () => ({mount:mountPlan})},
+        {id:"issues",load:async () => ({mount:mountInvite})},
         {id:"board",load:async () => ({mount:mountBoard})},
     ];
     const made = parts.map(({id,heading,load}) => {

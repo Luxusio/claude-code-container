@@ -20,6 +20,7 @@ export const createTaskFeature: FeatureFactory = context => {
     context.services.tasks = {
         tools:(server,project,session) => registerTaskTools(server,tasks,project,session),
         briefing:tasks.briefing,
+        work:tasks.work,
     };
     /** Without the history, which `taskRead` has. */
     const listed = ({log,request,asked,...task}: ShownTask, project: string) => ({...task,project});

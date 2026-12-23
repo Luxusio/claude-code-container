@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 import { action, reading, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
-import { checkMapping, decide, type Issue } from "../domain/index.js";
+import { checkMapping, decide, issueId, issueKey, type Connection, type Issue } from "../domain/index.js";
 import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
@@ -26,6 +26,18 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
         const issues = page.issues.map((issue: Issue, i) => ({...issue,record:known[i]?.id,decision:decide(mapping,issue,c.id)}));
         return {complete:page.complete,issues};
     }
+    const tracked = (c: Connection, {key,title,status,url}: Issue) => ({item:issueId(c,key),key,title,status,url});
+    context.services.issues = {
+        search:(name,query) => translated(async () => {
+            const c = integration.choose(name,integration.tracks), {issues,complete} = await integration.open(c).search(query,integration.wanted(c.id),200);
+            return {connection:c.id,complete,issues:issues.map(i => tracked(c,i))};
+        }),
+        item:(name,key) => translated(() => { const c = integration.choose(name,integration.tracks); return issueId(c,issueKey(c.kind,key)); }),
+        get:(name,key) => translated(async () => {
+            const c = integration.choose(name,integration.tracks), issue = await integration.open(c).get(issueKey(c.kind,key),integration.wanted(c.id));
+            return {...tracked(c,issue),data:{issue,connection:c.id}};
+        }),
+    };
     return {
         actions:{
             integrationState:asked(input.none,() => integration.state()),

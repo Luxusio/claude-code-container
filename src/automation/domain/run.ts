@@ -228,6 +228,17 @@ export function status(run: Run): {status: Status; step?: string; wait?: Wait} {
     if (!run.admitted) return {status:"queued"};
     return {status:run.retried ? "resumed" : "running",step:all.find(a => a.state === "started" || a.state === "ready")?.path};
 }
+/** For whoever started the run: how it goes, and the sessions that its steps opened, oldest first. */
+export function lookOf(run: Run) {
+    const {status:now,step,wait} = status(run), all = Object.values(run.activities), sessions: {project: string; session: string}[] = [];
+    for (const {output,session} of all) {
+        const made = isObject(output) ? output : {}, id = typeof made.session === "string" ? made.session : session;
+        const project = typeof made.project === "string" ? made.project : run.project;
+        if (id && project && !sessions.some(s => s.session === id)) sessions.push({project,session:id});
+    }
+    const text = wait?.question ?? (step ? run.activities[step]?.error?.message : undefined) ?? run.ended?.message;
+    return {status:now as string,ended:!!run.ended,asks:asks(wait),sessions,...(text ? {text} : {})};
+}
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !Object.values(run.activities).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
 /** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */

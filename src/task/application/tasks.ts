@@ -40,6 +40,14 @@ export function createTasks({store,look,now,id,changed}: Ports) {
             const seen = await look(project);
             return followed(project,seen).map(t => shown(t,seen));
         },
+        /** What the sessions do now, and their tasks. */
+        async work(project: string, sessions: string[]) {
+            const seen = await look(project), tasks = followed(project,seen).map(t => shown(t,seen));
+            return sessions.map(id => {
+                const session = seen?.now(id) ?? id;
+                return {session,project,runs:seen?.runs(session),asks:!!seen && (seen.waits(session) || seen.questions(session).length > 0),tasks:tasks.filter(t => t.session === session)};
+            });
+        },
         async add(project: string, by: Actor, {start = true,request,...content}: Addition) {
             const seen = await look(project);
             const {task,fresh} = store(project).update(tasks => {

@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { ServerError } from "../../server/adapters/errors.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
+import { requestId } from "../adapters/platform.js";
+import { startStore } from "../adapters/store.js";
+import { createStarts } from "../application/index.js";
+import type { Opened, SessionWork } from "../domain/index.js";
+
+const connection = z.string().max(200), issueKey = z.string().min(1).max(300);
+
+/** Lists of issues whose rows start an automation and show how its work goes. */
+export const createBoardFeature: FeatureFactory = context => {
+    const {services,events,report} = context;
+    const automations = () => {
+        const found = services.automations;
+        if (!found?.look || !found.made || !found.rules) throw new ServerError("unavailable","자동화 기능을 사용할 수 없습니다.");
+        return {...found,look:found.look,made:found.made,rules:found.rules};
+    };
+    const issues = () => { if (!services.issues) throw new ServerError("unavailable","이슈 연동을 사용할 수 없습니다."); return services.issues; };
+    async function work(opened: Opened[]): Promise<SessionWork[]> {
+        const found = new Map<string,SessionWork>(), key = (project: string, session: string) => project + " " + session;
+        await Promise.all([...new Set(opened.map(o => o.project))].map(async project => {
+            const own = opened.filter(o => o.project === project).map(o => o.session);
+            try { (await services.tasks?.work(project,own))?.forEach((w,i) => found.set(key(project,own[i]),w)); } catch (error) { report(error); }
+        }));
+        return opened.map(o => found.get(key(o.project,o.session)) ?? {...o,asks:false,tasks:[]});
+    }
+    const starts = createStarts({store:startStore(),now:Date.now,request:requestId,work,
+        start:(rule,request,input) => automations().start(rule,request,input),made:(rule,request) => automations().made(rule,request),run:id => automations().look(id)});
+    let stop: (() => void) | undefined;
+    return {
+        actions:{
+            boardIssues:reading(z.strictObject({connection,query:z.string().max(5000),limit:z.int().min(1).max(100).default(20)}),async ({connection,query,limit}) => {
+                const found = await issues().search(connection,query), shown = found.issues.slice(0,limit), progress = await starts.look(shown.map(i => i.item));
+                return {connection:found.connection,more:!found.complete || found.issues.length > limit,issues:shown.map(({item,...i}) => ({...i,progress:progress.get(item)}))};
+            }),
+            /** Without asking the service, so it can follow every step of the work. */
+            boardProgress:reading(z.strictObject({connection,keys:z.array(issueKey).max(100)}),async ({connection,keys}) => {
+                const items = await Promise.all(keys.map(key => issues().item(connection,key))), progress = await starts.look(items);
+                return {progress:Object.fromEntries(keys.flatMap((key,i) => { const found = progress.get(items[i]); return found ? [[key,found]] : []; }))};
+            }),
+            /** The page names the issue only. What the automation gets is read from the service. */
+            boardStart:action(z.strictObject({connection,key:issueKey,automation:z.string().min(1).max(200),again:z.string().max(200).optional()}),
+                async ({connection,key,automation,again}) => {
+                    const rule = automations().rules().find(r => r.id === automation);
+                    if (!rule) throw new ServerError("not-found","삭제된 자동화입니다. 다른 자동화를 고르세요.");
+                    if (!rule.enabled) throw new ServerError("disabled","꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.");
+                    const {item,data} = await issues().get(connection,key), progress = await starts.begin(item,automation,data,again);
+                    events.publish({type:"board.changed"});
+                    return {progress};
+                }),
+        },
+        start() {
+            stop = events.subscribe(e => {
+                if (e.type === "automation.run" && typeof e.data?.run === "string") try { starts.noted(e.data.run); } catch (error) { report(error); }
+            });
+        },
+        stop() { stop?.(); },
+    };
+};
