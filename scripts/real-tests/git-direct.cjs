@@ -80,7 +80,13 @@ sandbox(async t => {
         if (route.request().postDataJSON()?.request?.kind === "commit" && route.request().postDataJSON().action === "gitPreview") git("add","secret.txt");
         await route.fallback();
     });
-    await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
+    await until(async () => {
+        await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
+        // While the last change is still being finished the page refuses the next one, and says so.
+        const [opened,busy] = [sheet.first(),page.getByText("다른 변경을 처리하는 중입니다",{exact:false}).first()];
+        await opened.or(busy).first().waitFor();
+        return await opened.isVisible();
+    },"the question");
     await sheet.getByText("새로 포함됨",{exact:false}).waitFor();
     assert.equal(git("rev-parse","HEAD"),before);
     await page.unroute("**/api");
