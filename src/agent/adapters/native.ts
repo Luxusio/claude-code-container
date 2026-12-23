@@ -81,7 +81,9 @@ const codexHooks: Record<string, HookGroup[]> = {
     Stop: activityOnly,
     Interrupt: [{hook: interrupt}],
 };
-const claudeSettings = {hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
+/** They only write into the user's own list of tasks. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
+const unasked = ["task_list","task_add","task_update"];
+const claudeSettings = {permissions: {allow: unasked.map(name => "mcp__ccc_agent__" + name)}, hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
     [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))};
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
@@ -98,6 +100,7 @@ const codexSettings = [
     ...Object.entries(codexHooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
     "hooks.state={" + Object.entries(codexHooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
         `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,hook)}"}`)).join(",") + "}",
+    ...unasked.map(name => `mcp_servers.ccc_agent.tools.${name}.approval_mode="approve"`),
 ].flatMap(setting => ["-c",setting]);
 
 /** Text that CCC or the user wrote. `terminal` opens the usual screen with it, `job` ends with the answer. */

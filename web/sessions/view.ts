@@ -12,6 +12,7 @@ import { button, empty, h } from "../ui";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
 import { reopens, reopenSession } from "./stop";
+import { createTaskLine } from "../tasks/line";
 import { createWork } from "./work";
 import "./view.css";
 
@@ -69,8 +70,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const surface = createSurface(app);
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
-    const path = h("div",{hidden:true}), work = createWork(app);
-    const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
+    const path = h("div",{hidden:true}), work = createWork(app), tasks = createTaskLine(app);
+    const terminal = h("div",{class:"term"},path,bar,tasks.root,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
 
@@ -113,6 +114,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             path.hidden = true;
             work.show();
+            tasks.show();
             bar.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
@@ -121,6 +123,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
+        tasks.show({project:s.project,session:s.id});
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
@@ -130,8 +133,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw);
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); if (next) draw(); },
+        setVisible(next) { visible = next; surface.setVisible(next); tasks.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { off(); work.dispose(); surface.dispose(); },
+        dispose() { off(); work.dispose(); tasks.dispose(); surface.dispose(); },
     };
 };

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
@@ -14,6 +15,15 @@ export interface Services {
     delegation?: DelegationService;
     environments?: EnvironmentService;
     plugins?: PluginService;
+    tasks?: TaskService;
+}
+
+/** src/task. The tasks that sessions report and the user follows. */
+export interface TaskService {
+    /** Offers a session its tools for tasks. The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
+    /** What the session hears with its next prompt: how to report, if its conversation has not heard it, and its open tasks. "" if there is nothing to say. */
+    briefing(project: string, session: string, first: boolean): string;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */

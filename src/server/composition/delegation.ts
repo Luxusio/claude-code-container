@@ -11,7 +11,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, DelegationService, PluginService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -26,6 +26,7 @@ interface DelegationPorts {
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
     plugins?(): PluginService | undefined;
+    tasks?(): TaskService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
@@ -174,6 +175,10 @@ export function delegation(ports: DelegationPorts) {
             plugins:{
                 names:() => ports.plugins?.()?.names(project) ?? [],
                 answer:async (name,session,req,res,body) => await ports.plugins?.()?.answer(name,{session,project},req,res,body) ?? false,
+            },
+            tasks:{
+                tools:(server,session) => ports.tasks?.()?.tools(server,project,session),
+                briefing:(session,first) => ports.tasks?.()?.briefing(project,session,first) ?? "",
             },
             commits,
         });

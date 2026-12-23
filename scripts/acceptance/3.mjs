@@ -80,7 +80,7 @@ async function call(name,input){const r=await fetch(url+"/mcp",{method:"POST",he
  fs.mkdirSync(place,{recursive:true});fs.writeFileSync(place+"/"+self+".raw","");
  const log=(kind,data)=>fs.appendFileSync(place+"/"+self+".jsonl",JSON.stringify({kind,...data})+"\n");
  async function prompt(text){
-  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext.replace(/^.*automatic commits.*\\n?/,"")}
+  let context="";for(const command of hooks){const o=await shell(command,JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit",prompt:text}));if(o)context+=JSON.parse(o).hookSpecificOutput.additionalContext.replace(/^.*automatic commits.*\\n?/,"").replace(/^CCC keeps a list of tasks.*\\n?/m,"")}
   fs.appendFileSync(talk,JSON.stringify({text})+"\n");const now=login();
   log("prompt",{text,context,...now});out("["+now.account+"] "+text+(context?"\r\n  + "+(context.match(/"from":/g)||[]).length+" messages":""));
  }

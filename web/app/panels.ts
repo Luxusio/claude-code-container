@@ -5,6 +5,7 @@ export const panels: PanelEntry[] = [
     {id:"git",title:"변경",place:"right",entry:"session",load:() => import("../git/panel")},
     {id:"repositories",title:"저장소",place:"right",entry:"session",load:() => import("../repositories/panel")},
     {id:"dashboard",title:"대시보드",place:"center",entry:"page",load:() => import("../dashboard/panel")},
+    {id:"tasks",title:"작업",place:"center",entry:"page",load:() => import("../tasks/panel")},
     {id:"inbox",title:"알림",place:"center",entry:"page",load:() => import("../inbox/panel")},
     {id:"automation",title:"자동화",place:"center",entry:"page",load:() => import("../automation/panel")},
     {id:"plugins",title:"플러그인",place:"settings",entry:"settings",load:() => import("../plugins/panel")},

@@ -7,26 +7,34 @@ const rule = "The user has turned on automatic commits in CCC. If this folder is
 const reminder = "CCC: automatic commits are on. Commit each finished unit of your own work locally, only the paths you changed, and never push.";
 const ended = "The user has turned off automatic commits in CCC. From now on commit only when the user asks.";
 
-/** One per coordinator. The whole rule goes out with the first prompt of a conversation, then one line, which also outlives a summary of the conversation. */
-export function commitRule(enabled: () => boolean) {
+/** Whether a conversation of a session hears something for the first time. */
+export function firstTime() {
     const told = new Set<string>(), conversations = new Map<string,string>();
     return {
-        /** For the next prompt of a session. "" if there is nothing to say. */
-        text(session: string) {
-            const known = told.has(session);
-            if (!enabled()) {
-                told.delete(session);
-                return known ? ended : "";
-            }
+        first(session: string) {
+            const fresh = !told.has(session);
             told.add(session);
-            return known ? reminder : rule;
+            return fresh;
         },
-        /** The CLI shows another conversation, which has not heard the rule. The first one is reported together with its first prompt. */
+        forget:(session: string) => told.delete(session),
+        /** The CLI shows another conversation, which has heard nothing. The first one is reported together with its first prompt. */
         conversation(session: string, id: string) {
             const before = conversations.get(session);
             conversations.set(session,id);
             if (before !== undefined && before !== id) told.delete(session);
         },
+    };
+}
+/** One per coordinator. The whole rule goes out with the first prompt of a conversation, then one line, which also outlives a summary of the conversation. */
+export function commitRule(enabled: () => boolean) {
+    const told = firstTime();
+    return {
+        /** For the next prompt of a session. "" if there is nothing to say. */
+        text(session: string) {
+            if (enabled()) return told.first(session) ? rule : reminder;
+            return told.forget(session) ? ended : "";
+        },
+        conversation:told.conversation,
     };
 }
 /** Room that a prompt keeps for it. */

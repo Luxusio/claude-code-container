@@ -193,6 +193,7 @@ const writers: Record<string,string[]> = {
     // Only the store itself, locks, folders, and reading.
     "repository/adapters/store.ts":[],
     "server/adapters/json-store.ts":[],
+    "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],

@@ -463,6 +463,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));
         },
+        /** When the user last gave this session a prompt. */
+        prompted:(id: string) => find(id)?.prompted,
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
             const a = find(id), b = find(other);
@@ -506,7 +508,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** `confirm`: the runtime will name what it really took, see `received`. `fits` bounds one delivery, `left` counts what stays behind. */
         inbox(id: string, confirm = false, fits: (messages: Delivered[], provider: Provider) => boolean = () => true) {
             const {provider} = lookup(undefined, id), given = messages.take(id,confirm,list => fits(list,provider));
-            return {messages:given,left:messages.waiting(id).length - (confirm ? given.length : 0)};
+            return {messages:given,provider,left:messages.waiting(id).length - (confirm ? given.length : 0)};
         },
         received(id: string, ids: string[]) { lookup(undefined, id); messages.received(id,ids); },
         report(caller: string, id: string, outcome: "processed" | "failed") { const m = messages.report(caller,id,outcome); return {id:m.id,state:m.state}; },

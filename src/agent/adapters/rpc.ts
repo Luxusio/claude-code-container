@@ -21,8 +21,8 @@ export function send(registry: Registry, caller: string | undefined, params: unk
     return Message.toJSON(Message.fromJSON({messageId: id, contextId: message.contextId, role: "ROLE_AGENT", parts: [{text: state}]}));
 }
 
-/** `save` stores what changed before the agent hears that it happened. */
-export async function agentTools(registry: Registry, caller: string, req: IncomingMessage, res: ServerResponse, body: unknown, save: () => void) {
+/** `save` stores what changed before the agent hears that it happened. `more` adds the tools of other parts of CCC. */
+export async function agentTools(registry: Registry, caller: string, req: IncomingMessage, res: ServerResponse, body: unknown, save: () => void, more?: (server: McpServer) => void) {
     const server = new McpServer({name: "ccc-agent", version: "1.0.0"});
     const transport = new StreamableHTTPServerTransport({sessionIdGenerator: undefined, enableJsonResponse: true});
     const text = (data: unknown) => { save(); return {content: [{type: "text" as const, text: JSON.stringify(data)}]}; };
@@ -67,6 +67,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
     }, ({message_id, outcome}) => text(registry.report(caller, message_id, outcome)));
     server.registerTool("get_message_states", {description: "How far the messages you sent got. queued: not read yet. received: its CLI took it. processed or failed: the receiver said so. undeliverable: it will not arrive. unconfirmed: its CLI fetched it, but it is not known whether it was read. Do not assume either."},
         () => text(registry.messages(caller).filter(m => m.from === caller).map(({id, to, state, reason, at, changed}) => ({id, to, state, reason, at, changed}))));
+    more?.(server);
     res.once("close", () => { void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, body);

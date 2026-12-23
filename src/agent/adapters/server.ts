@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
-import { commitRule, longestCommitRule } from "../domain/commits.js";
+import { commitRule, firstTime, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -79,14 +80,19 @@ export interface Surroundings {
         /** Answers a request of a session. False: its project has no plugin of this name. */
         answer(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
     };
+    tasks?: {
+        tools(server: McpServer, session: string): void;
+        /** For the next prompt of a session. `first`: its conversation has heard nothing yet. */
+        briefing(session: string, first: boolean): string;
+    };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
 }
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugins,commits = () => false,...around}: Surroundings = {}) {
-    const admin = secret(), saving = commitRule(commits);
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugins,tasks,commits = () => false,...around}: Surroundings = {}) {
+    const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
@@ -172,6 +178,17 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         external.delete(id);
         save();
     }
+    /** A list of tasks that cannot be read must not keep a prompt from its messages. */
+    function brief(id: string, fits: (text: string) => boolean) {
+        const first = told.first(id);
+        try {
+            const text = tasks?.briefing(id, first) ?? "";
+            if (fits(text)) return text;
+        } catch (error) { continuity?.report?.(error); }
+        // Messages go first. The rule comes with the next prompt that has room for it.
+        if (first) told.forget(id);
+        return "";
+    }
     /** The key of a new session. Refused if the next server would not know the session. */
     function admit(id: string) {
         const key = grant(id);
@@ -209,14 +226,16 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return;
             }
             if (caller && req.url === "/mcp") {
-                await agentTools(registry, caller, req, res, data, save);
+                await agentTools(registry, caller, req, res, data, save, server => tasks?.tools(server, caller));
                 return save();
             }
             if (caller && req.url === "/inbox") {
-                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
+                const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
                 // The hook of an agent that an earlier version started expects only the messages.
                 if (data?.confirm !== true) return reply(messages);
-                return reply({context: [saving.text(caller),promptContext(messages, left)].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
+                const delivered = promptContext(messages, left);
+                const tasksNow = brief(caller, text => fitsContext(provider, delivered + " ".repeat(longestCommitRule) + text + "\n"));
+                return reply({context: [saving.text(caller),tasksNow,delivered].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
             }
             if (caller && req.url === "/received") {
                 registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
@@ -240,6 +259,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/conversation") {
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
+                told.conversation(caller, id);
                 conversation?.(caller, id);
                 return reply({});
             }
