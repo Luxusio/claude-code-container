@@ -4,7 +4,7 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { copies, decodePackage, encodePackage, packageLimit, readFolder } from "../adapters/copies.js";
 import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createInstalled, type PluginOptions } from "../composition/installed.js";
-import { kit } from "../composition/kit.js";
+import { kit, shipped } from "../composition/kit.js";
 import {
     changedFiles, confirmed, PluginError, isDoubtfulPath, kinds, versionOf, type Installed, type Plugin, type Version,
 } from "../domain/index.js";
@@ -58,7 +58,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
         const contributed = (items: Registration[]) => items.map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
         const owners = new Map(kinds.flatMap(kind => service.list(kind)).filter(c => !c.plugin.revision).map(c => [c.plugin.id,c.plugin.version]));
         return {
-            kit:kit(),projects:context.projects.list().map(({id,name}) => ({id,name})),
+            kit:kit(),shipped:shipped(process.platform).filter(({id}) => !all.some(e => e.id === id)),projects:context.projects.list().map(({id,name}) => ({id,name})),
             builtin:[...owners].map(([id,version]) => ({id,version,contributions:contributed(registry.ofBuiltin(id)),settings:settings(id)})),
             plugins:await Promise.all(all.map(async e => {
                 const current = versionOf(e,e.active) ?? e.versions.at(-1)!, waiting = versionOf(e,e.waiting), failed = e.problem?.revision;

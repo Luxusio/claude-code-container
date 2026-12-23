@@ -18,7 +18,9 @@ await sandbox(async t => {
     const run = (cwd, ...args) => spawnSync(process.execPath,args,{cwd,env,encoding:"utf8"});
 
     // Both ways to install contain the same kit.
-    const npm = realpathSync(execFileSync("/usr/bin/which",["npm"],{encoding:"utf8"}).trim()), packs = t.folder("packs");
+    // A tool manager may put a shell script in place of npm.
+    const beside = join(dirname(process.execPath),"../lib/node_modules/npm/bin/npm-cli.js");
+    const npm = existsSync(beside) ? beside : realpathSync(execFileSync("/usr/bin/which",["npm"],{encoding:"utf8"}).trim()), packs = t.folder("packs");
     const packed = run(source,npm,"pack","--ignore-scripts","--json","--pack-destination",packs);
     assert.equal(packed.status,0,packed.stderr);
     execFileSync("/usr/bin/tar",["-xzf",join(packs,JSON.parse(packed.stdout)[0].filename),"-C",packs]);
@@ -67,6 +69,7 @@ await sandbox(async t => {
     const server = await t.serve(t.folder("project")), {browser} = await t.browser();
     const page = await t.page(await browser.newContext(),server.url + "#v/plugins");
     await page.getByRole("button",{name:"플러그인 추가"}).click();
+    await page.getByRole("tab",{name:"폴더"}).click();
     await page.getByText("직접 만들려면").click();
     await page.getByText(kit).waitFor();
     await page.locator("[name=path]").fill(plugin);

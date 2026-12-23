@@ -37,7 +37,7 @@ await sandbox(async t => {
     for (const damage of ["gone","broken"]) {
         const source = join(t.home,"plugin-" + damage);
         cpSync("packages/plugin-sdk/example",source,{recursive:true});
-        const {plugins:[{waiting}]} = await api("pluginConnect",{path:source}), plugin = "example.session-notes";
+        const plugin = "notes", {waiting} = (await api("pluginConnect",{path:source})).plugins.find(p => p.id === plugin);
         await api("pluginApprove",{plugin,revision:waiting.revision,permissions:waiting.permissions});
         if (damage === "gone") rmSync(source,{recursive:true});
         else writeFileSync(join(source,"main.mjs"),"this is no code");

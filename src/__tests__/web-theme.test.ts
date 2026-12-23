@@ -279,7 +279,7 @@ it.each(themes)("the ring of the focus is not drawn inside of a filled button wi
 });
 
 /** The thin line around a button and a field is a hint beside its place and text. Whoever asks the system for more contrast sees a strong one. */
-const edgeLines = new Map([...(/@media\(prefers-contrast:more\)\{:root:root,\.theme-dark\{([^}]*)\}/.exec(bare(files.get(tokenFiles[0])!))?.[1] ?? "")
+const edgeLines = new Map([...(/@media\(prefers-contrast:more\)\{:root:root:root,\.theme-dark\{([^}]*)\}/.exec(bare(files.get(tokenFiles[0])!))?.[1] ?? "")
     .matchAll(/--(edge[a-z-]*):var\(--([a-z-]+)\)/g)].map(([,name,line]) => [name,line]));
 it.each(themes)("the edge of every button and field has a contrast of 3 in the %s theme once more contrast is wanted", (_name,tokens) => {
     expect([...edgeLines.keys()].sort()).toEqual([...tokens.keys()].filter(name => name.startsWith("edge")).concat(tokens === light ? ["edge"] : []).sort());
