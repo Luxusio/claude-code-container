@@ -23,6 +23,7 @@ import { createQueue } from "../application/queue.js";
 import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
+const notAllowed = "이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
 /** The shared part for working copies speaks to several pages, so it only gives a code and the words of Git. */
 async function inKorean<T>(work: () => Promise<T>): Promise<T> {
     try { return await work(); }
@@ -165,7 +166,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
-        if (!trusted(repo)) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
+        if (!trusted(repo)) return stop("untrusted",notAllowed);
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
@@ -224,9 +225,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }};
     /** Only adds commits to a branch of its own. Whatever would need an answer of the user is refused. A repetition finds its commits there and sends nothing. */
     context.services.git.publish = async (project,checkout) => {
-        const place = {project,checkout}, {id,repo} = await locate(place), now = await look(repo);
+        const place = {project,checkout}, {id,repo} = await locate(place);
+        // Even the question which branch is the default one goes to an address that these settings name.
+        if (!trusted(repo)) throw new ServerError("untrusted",notAllowed);
+        const now = await look(repo);
         if (!now.branch || !now.head) throw new ServerError("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.");
-        const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true};
+        const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true,unattended:true};
         if (now.branch === base) throw new ServerError("not-permitted","기본 브랜치 " + base + "에는 바로 올리지 않습니다. 따로 만든 브랜치에서 작업하세요.");
         const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length > 0};
         if (blocked?.code === "up-to-date") return sent;

@@ -125,7 +125,8 @@ export type Request =
     | {kind: "stage-lines" | "unstage-lines"; file: string; lines: number[]}
     | {kind: "commit"; message: string; amend?: boolean; rewrite?: boolean}
     | {kind: "fetch"; remote: string}
-    | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean}
+    /** `unattended`: nobody looks at it. No hook runs then, because a session can write hooks and nobody agreed to them. The page cannot ask for it. */
+    | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean; unattended?: boolean}
     | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean; loose?: boolean}
     | {kind: "branch-rename"; branch: string; name: string}
     | {kind: "branch-delete"; branch: string; unmerged?: boolean}

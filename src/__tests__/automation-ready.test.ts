@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { github, jira } from "../../scripts/real-tests/integration-standins.mjs";
@@ -114,19 +114,20 @@ it.each([true,false])("answers an alert in its thread, and proposes a fix only f
     if (fixable) expect(posted[1].input.text).toContain(g.url);
 });
 
+/** Runs only the step that sends the branch. */
+const push = async () => {
+    await on({trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"push",type:"git.push",input:{}}]});
+    const [{id}] = (await call("automationList")).rules.slice(-1);
+    await call("automationStart",{rule:id,requestId:randomUUID()});
+    return vi.waitFor(async () => {
+        const all = (await call("automationRuns",{rule:id})).runs, r = await call("automationRun",{run:all[0].id});
+        expect(["done","failed"]).toContain(r.status);
+        return r;
+    },{interval:30,timeout:10000});
+};
 it("never sends the default branch, commits of others or nothing at all", async () => {
     await hub();
     agent = () => ({answer:""});
-    const push = async () => {
-        await on({trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"push",type:"git.push",input:{}}]});
-        const [{id}] = (await call("automationList")).rules.slice(-1);
-        await call("automationStart",{rule:id,requestId:randomUUID()});
-        return vi.waitFor(async () => {
-            const all = (await call("automationRuns",{rule:id})).runs, r = await call("automationRun",{run:all[0].id});
-            expect(["done","failed"]).toContain(r.status);
-            return r;
-        },{interval:30,timeout:10000});
-    };
     expect(JSON.stringify(await push())).toContain("기본 브랜치 main에는 바로 올리지 않습니다");
     git("switch","-qc","work"); git("fetch","-q",bare,"+refs/heads/*:refs/remotes/origin/*");
     writeFileSync(join(root,"left"),"");
@@ -139,4 +140,20 @@ it("never sends the default branch, commits of others or nothing at all", async 
     const there = run(bare,"rev-parse","work");
     expect((await push()).status).toBe("failed");
     expect(run(bare,"rev-parse","work")).toBe(there);
+});
+
+it("starts no hook of the repository, and leaves a push that a hook checks to the user", async () => {
+    await hub();
+    agent = () => ({answer:""});
+    const ran = join(root,"..","ran"), hook = (name: string) => writeFileSync(join(root,".git/hooks",name),"#!/bin/sh\necho x >> '" + ran + "'\n",{mode:0o755});
+    git("switch","-qc","work"); git("commit","-q","--allow-empty","-m","mine");
+    mkdirSync(join(root,".git/hooks"),{recursive:true});
+    hook("pre-push");
+    expect(JSON.stringify(await push())).toContain("pre-push 훅");
+    expect(() => run(bare,"rev-parse","--verify","-q","work")).toThrow();
+    rmSync(join(root,".git/hooks/pre-push"));
+    hook("reference-transaction");
+    expect((await push()).status).toBe("done");
+    expect(run(bare,"rev-parse","work")).toBe(git("rev-parse","HEAD"));
+    expect(existsSync(ran)).toBe(false);
 });
