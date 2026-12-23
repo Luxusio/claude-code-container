@@ -6,6 +6,7 @@ import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
 import { containerActions, containerStates, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
+import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
@@ -54,6 +55,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let projects: Project[] = [], offered: List | undefined;
     /** `profile` is only what the user chose, or the one of a container whose notice led the user here. */
     let {project,checkout,profile} = first, looks = 0;
+    const repair = repairs(app);
     const reading = createReading(app), load = async () => { await reading.refresh(); };
     /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
     const usual = ({effective}: List) => effective.profile;
@@ -227,7 +229,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
             found.push(said);
         }
-        if (now?.state === "unavailable") found.push(notice(explainCode(now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable"),{again:load}));
+        if (now?.state === "unavailable") {
+            const code = now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable";
+            found.push(notice(explainCode(code),{again:load,...(repairable(code) && project ? {next:{label:repairLabel,run:() => repair(project!)}} : {})}));
+        }
         if (now?.state === "unverified") found.push(notice({kind:"state",title:"컨테이너를 확인하지 못했습니다",
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
         return found;

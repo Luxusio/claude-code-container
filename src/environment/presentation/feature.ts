@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
 import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { ProjectError } from "../../project/domain/registry.js";
+import { portableSettings } from "../../home/presentation/settings.js";
+import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { inside } from "../../server/adapters/session-folders.js";
@@ -12,6 +15,7 @@ import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
 import { createEnvironments } from "../application/environments.js";
+import { repairText } from "../domain/repair.js";
 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const target = {project:z.uuid(),checkout:z.uuid().optional(),profile:profile.optional()};
@@ -21,7 +25,7 @@ const choice = z.strictObject({environment:z.string().min(1).max(200),profile:pr
 
 export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
     const {projects,sessions,events,operations,report} = context;
-    const processes = worker(launcher), store = operationStore();
+    const processes = worker(launcher), store = operationStore(), client = randomUUID();
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
@@ -72,6 +76,18 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
                 newSocket:hostSocketAllowed()})),
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
+            /** Opens a session of the user on this computer, because without Docker there is no other place. */
+            environmentRepair:action(z.strictObject({project:z.uuid(),requestId}),async ({project,requestId}) => {
+                const {container:{state,reason}} = await environments.state({project});
+                const problem = state !== "unavailable" ? undefined : reason === "engine-missing" ? reason : reason === "engine-unsupported" ? undefined : "engine-unavailable";
+                if (!problem) throw new ServerError("changed","Docker does not need this. Look at the container again.");
+                const missing = new Set<string>(missingAgents()), usual = portableSettings().defaultTool;
+                const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;
+                if (!runtime) throw new ServerError("no-agent","Claude and Codex are not installed on this computer.");
+                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",client,cols:120,rows:32,requestId,title:"Docker 해결",
+                    prompt:{text:repairText(problem),mode:"terminal"}});
+                return {session:id};
+            }),
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),
             environmentStop:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.stop(input,requestId,{container,accepted})),
             environmentReplace:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.replace(input,requestId,{container,accepted})),
