@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import { TerminalReplay } from "../terminal/domain/replay.js";
 
+const noScreen = () => { throw new Error("Nothing prints that much here."); };
+
 it("bounds replay, preserves Unicode packet boundaries and reports history loss", () => {
     const replay = new TerminalReplay();
     const text = "a".repeat(65535) + "😀한글" + "한".repeat(32);
@@ -24,10 +26,10 @@ it("limits open and retained sessions and wakes blocked readers during shutdown"
     const exits: Array<() => void> = [];
     const cancel = vi.fn();
     const manager = terminalSessions({
-        id:randomUUID, now:()=>1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone",
+        id:randomUUID, now:()=>1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone", screen:noScreen,
         open(_command,_size,_output,exit) {
             exits.push(exit);
-            return {pid:exits.length,write:vi.fn(),resize:vi.fn(),kill:close};
+            return {pid:exits.length,write:vi.fn(),resize:vi.fn(),pause:vi.fn(),resume:vi.fn(),kill:close};
         },
         timeout:()=>cancel,
     });
@@ -62,8 +64,8 @@ it("limits open and retained sessions and wakes blocked readers during shutdown"
 it("removes the oldest ended session for a new one, but never an archived one", async () => {
     const exits: Array<() => void> = [];
     const manager = terminalSessions({
-        id:randomUUID, now:() => 1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone", timeout:() => vi.fn(),
-        open(_command,_size,_output,exit) { exits.push(exit); return {pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}; },
+        id:randomUUID, now:() => 1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone", screen:noScreen, timeout:() => vi.fn(),
+        open(_command,_size,_output,exit) { exits.push(exit); return {pid:1,write:vi.fn(),resize:vi.fn(),pause:vi.fn(),resume:vi.fn(),kill:async () => true}; },
     });
     const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
     const ended = () => {
@@ -89,9 +91,9 @@ it("removes the oldest ended session for a new one, but never an archived one", 
 it("gives the input to a window that asks by itself only if the holder is gone", async () => {
     let now = 1000;
     const manager = terminalSessions({
-        id:randomUUID, now:() => now, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone",
+        id:randomUUID, now:() => now, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone", screen:noScreen,
          timeout:wake => { setTimeout(wake); return () => undefined; },
-        open:() => ({pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}),
+        open:() => ({pid:1,write:vi.fn(),resize:vi.fn(),pause:vi.fn(),resume:vi.fn(),kill:async () => true}),
     });
     const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
     const {id} = manager.start({project:"p",client:"old",size:{cols:80,rows:24},label:"Shell",refs,command:{file:"/bin/sh",args:[],cwd:"/",env:{},mode:"pty"}});

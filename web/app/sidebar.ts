@@ -119,7 +119,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         if (pressed) return;
         const query = search.value.trim().toLowerCase();
         const state = JSON.stringify([chosen(),query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
-        if (state === drawn) return;
+        // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
+        if (state === drawn) return mark();
         drawn = state;
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects(), hidden = projects.filter(p => p.archived);

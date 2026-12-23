@@ -19,7 +19,7 @@ vi.mock("../../runtime/adapters/container-runtime-invocation.js", async original
     ...await original<typeof import("../../runtime/adapters/container-runtime-invocation.js")>(),
     bindNativeRuntimeInvocation: (...args: Parameters<typeof import("../../runtime/adapters/container-runtime-invocation.js").bindNativeRuntimeInvocation>) => native.bind(...args),
 }));
-vi.mock("../../device-lab-admin.js", () => ({ cleanupOwnerDevices: vi.fn() }));
+vi.mock("../../device-lab-cleanup.js", () => ({ cleanupOwnerDevices: vi.fn() }));
 vi.mock("../../session.js", () => ({
     getSessionLockClaimsForContainer: vi.fn(), withContainerLifecycleLock: vi.fn(), withProjectFamilyLifecycleLock: vi.fn(),
 }));

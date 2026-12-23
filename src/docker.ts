@@ -85,7 +85,7 @@ import { separateFolder } from "./account/adapters/profile-settings.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./credentials/adapters/ssh-material.js";
-import { cleanupOwnerDevices } from "./device-lab-admin.js";
+import { cleanupOwnerDevices } from "./device-lab-cleanup.js";
 import { deviceLabContainerName, deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
 import { getAllCredentialMounts } from "./tool-registry.js";
 import type { CredentialMount } from "./tool-registry.js";

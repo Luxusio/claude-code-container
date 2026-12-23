@@ -93,7 +93,7 @@ vi.mock("../../container-runtime.js", async original => {
         runWithNativeRuntimeInvocation: <T>(_invocation: unknown, operation: () => T): T => operation() };
 });
 vi.mock("../../tool-registry.js", () => ({ getAllCredentialMounts: () => [] }));
-vi.mock("../../device-lab-admin.js", () => ({ cleanupOwnerDevices: vi.fn() }));
+vi.mock("../../device-lab-cleanup.js", () => ({ cleanupOwnerDevices: vi.fn() }));
 vi.mock("../../session.js", () => ({
     getSessionLockClaimsForContainer: () => [],
     withContainerLifecycleLock: (_prefix: string, operation: () => unknown) => operation(),

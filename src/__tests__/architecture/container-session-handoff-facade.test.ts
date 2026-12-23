@@ -89,7 +89,7 @@ vi.mock("../../container/application/container-session-handoff.js", async origin
     };
 });
 vi.mock("../../tool-registry.js", () => ({ getAllCredentialMounts: () => [] }));
-vi.mock("../../device-lab-admin.js", () => ({ cleanupOwnerDevices: vi.fn() }));
+vi.mock("../../device-lab-cleanup.js", () => ({ cleanupOwnerDevices: vi.fn() }));
 vi.mock("../../session.js", () => ({
     getSessionLockClaimsForContainer: () => [],
     withContainerLifecycleLock: (_prefix: string, operation: () => unknown) => operation(),

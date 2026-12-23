@@ -363,7 +363,7 @@ vi.mock("fs", async (importOriginal) => {
 });
 
 const mockCleanupOwnerDevices = vi.fn();
-vi.mock("../device-lab-admin.js", () => ({
+vi.mock("../device-lab-cleanup.js", () => ({
     cleanupOwnerDevices: (...args: unknown[]) => mockCleanupOwnerDevices(...args),
 }));
 

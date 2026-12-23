@@ -139,8 +139,9 @@ it("gives a new container the Docker socket only for the one documented value", 
 });
 
 it("answers with exactly the documented fields of a session", async () => {
-    const shell = {pid:7,started:"private",write:() => undefined,resize:() => undefined,kill:async () => true};
+    const shell = {pid:7,started:"private",write:() => undefined,resize:() => undefined,pause:() => undefined,resume:() => undefined,kill:async () => true};
     const host: TerminalHost = {id:randomUUID,now:() => 1,open:() => shell,
+        screen:() => { throw new Error("Nothing is printed here."); },
         reclaim:async () => true,survivor:() => "alive",timeout:() => () => undefined,changed:() => undefined,requests:{has:() => false,add:() => undefined}};
     const sessions = terminalSessions(host), project = randomUUID();
     const command = {file:"sh",args:["private"],cwd:"/p",env:{KEY:"private"},mode:"pty" as const,cleanup:{file:"docker",args:["private"]}};

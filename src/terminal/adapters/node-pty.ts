@@ -8,6 +8,7 @@ import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/
 import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
+import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
 
 const graceMs = 1000;
@@ -139,6 +140,8 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
         pid, started:readStableProcessStart(pid) ?? undefined,
         write() { throw new TerminalError("invalid","This session does not accept terminal input."); },
         resize() { /* no terminal */ },
+        pause:() => { child.stdout.pause(); },
+        resume:() => { child.stdout.resume(); },
         async kill() {
             const cleaned = await clean(command);
             // Let CCC release its container claim. Its helpers end with it.
@@ -190,6 +193,8 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 pid:pty.pid, started:readStableProcessStart(pty.pid) ?? undefined,
                 write:text => pty.write(text),
                 resize:(width,height) => pty.resize(width,height),
+                pause:() => pty.pause(),
+                resume:() => pty.resume(),
                 async kill() {
                     const cleaning = clean(command);
                     const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
@@ -199,6 +204,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 },
             };
         },
+        screen:headlessScreen,
         async reclaim(record: SessionRecord) {
             const cleaned = await clean(record);
             const state = survivor(record);

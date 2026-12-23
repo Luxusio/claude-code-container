@@ -30,8 +30,9 @@ function world(): World {
             open(_command,_size,_data,exit) {
                 const pid = ++ids;
                 running.set(pid,{exit});
-                return {pid,write() {},resize() {},kill:() => kill(pid)};
+                return {pid,write() {},resize() {},pause() {},resume() {},kill:() => kill(pid)};
             },
+            screen:() => { throw new Error("Nothing is printed here."); },
             reclaim:({pid}) => kill(pid),
             survivor,
             requests:used,

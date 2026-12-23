@@ -56,7 +56,7 @@ sandbox(async t => {
     const panel = l(".git-panel2");
     const tab = panel.getByRole("tab",{name:"변경"});
     if (await tab.isVisible()) await tab.click();
-    const changed = panel.locator(".git-row .name",{hasText:"login.ts"}).first();
+    const changed = panel.locator(".git-row .file",{hasText:"login.ts"}).first();
     // The first reading of a repository takes long on a busy computer.
     await changed.waitFor({timeout:30000});
     await changed.click();
@@ -358,7 +358,7 @@ sandbox(async t => {
         for (const tool of ["git","files","terminal","repositories","messages"]) {
             await t.tool(page,tool);
             await l(`[data-panel="${tool}"] .panel-body`).waitFor();
-            if (tool === "git") await panel.locator(".git-row .name").first().waitFor();
+            if (tool === "git") await panel.locator(".git-row .file").first().waitFor();
             await lookAt(tool,width);
         }
         for (const name of ["inbox","dashboard","graph","automation","settings-file","settings"]) {

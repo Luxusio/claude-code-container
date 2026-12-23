@@ -168,8 +168,12 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await show(page,s1);
     await t.sees(page,"finished");
     assert(Number(await page.locator(center + " .term-screen:not([hidden])").getAttribute("data-missing")) > 100000);
-    await page.locator(center + " .note").getByText(/보관 한도를 넘어 빠졌습니다/).waitFor();
-    console.log("PASS the missing range is shown");
+    // Everything that a terminal keeps is there: the oldest rows follow each other, and nothing on the screen speaks of a gap.
+    assert.equal(await page.locator(center + " .note",{hasText:"보관 한도"}).count(),0);
+    await t.toTop(page,center);
+    const oldest = await t.until(async () => { const found = (await t.screen(page)).split("\n").map(line => line.trim()).filter(line => /^8\d{4}$/.test(line)).map(Number); return found.length > 10 && found[0] < 89000 && found; },"the oldest rows");
+    assert(oldest.every((n,i) => n === oldest[0] + i) && oldest[0] < 85200,"oldest rows: " + oldest[0] + " to " + oldest.at(-1));
+    console.log("PASS more output than is kept: the screen and the last 5000 rows are whole, the missing range is known");
 
     // The browser dies. Nothing is typed twice and no shell is started by coming back.
     const count = (await all()).length;
