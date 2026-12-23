@@ -21,8 +21,6 @@ function fixture(legacy: ManagedHomeEntry[] = ["codex"]) {
     const legacyEntries = new Set(legacy);
     const targets = new Set<ManagedHomeEntry>();
     const receipts: unknown[] = [];
-    const config: Record<string, unknown> = {};
-    const remote = new Map<string, string>();
     let receiptIndex = 0;
     const ports: FixturePorts = {
         homeExists: () => true,
@@ -34,10 +32,6 @@ function fixture(legacy: ManagedHomeEntry[] = ["codex"]) {
         targetEntryExists: entry => targets.has(entry),
         startupSlotExists: () => false,
         clipboardPortIsRegular: () => true,
-        listLegacyRemoteNames: () => [...remote.keys()],
-        legacyRemoteDirectoryIsEmpty: () => false,
-        remoteEntryKey: name => `native-remote/${name}`,
-        readLegacyRemoteText: name => remote.get(name)!,
         acquireMigrationLock: () => true,
         releaseMigrationLock: () => undefined,
         ensureRuntimeDirectory: () => undefined,
@@ -46,9 +40,6 @@ function fixture(legacy: ManagedHomeEntry[] = ["codex"]) {
         renameDefaultProfile: () => undefined,
         ensureDefaultProfileDirectory: () => undefined,
         moveEntry: entry => { legacyEntries.delete(entry); targets.add(entry); return undefined; },
-        updateConfig: mutate => { expect(mutate(config)).toBeUndefined(); return undefined; },
-        removeLegacyRemoteFile: name => { remote.delete(name); return undefined; },
-        removeEmptyLegacyRemoteDirectory: () => undefined,
         recordReportedConflicts: () => undefined,
         hasLiveSessions: () => false,
         hasContainerMounts: () => false,
@@ -63,7 +54,7 @@ function fixture(legacy: ManagedHomeEntry[] = ["codex"]) {
             return original(...args);
         }) });
     }
-    return { ports, calls, notices, reported, legacyEntries, targets, receipts, config, remote,
+    return { ports, calls, notices, reported, legacyEntries, targets, receipts,
         run: () => createHomeLayoutMigration(ports)() };
 }
 
@@ -82,36 +73,23 @@ describe("home layout migration explicit application ports", () => {
         expect(missing.run()).toEqual({ status: "not-needed" });
         expect(missing.calls).toEqual([]);
         const f = fixture(["codex"]); f.targets.add("codex"); f.reported.add("codex");
-        f.remote.set("bad.json", "invalid"); f.reported.add("native-remote/bad.json");
         expect(f.run()).toEqual({ status: "not-needed" });
         expect(f.calls).not.toContain("currentTime");
         expect(f.calls).not.toContain("hasLiveSessions");
-        expect(f.calls).toContain("legacyRemoteDirectoryIsEmpty");
     });
-    it.each(["empty-directory", "legacy-startup", "json"])("recognizes pending %s independently of moved entries", reason => {
+    it("recognizes a pending legacy startup slot independently of moved entries", () => {
         const f = fixture([]);
-        if (reason === "empty-directory") f.ports.legacyRemoteDirectoryIsEmpty = () => true;
-        if (reason === "legacy-startup") f.ports.startupSlotExists = slot => slot.namespace === "legacy";
-        if (reason === "json") f.remote.set("only.json", "null");
-        expect(f.run().status).toBe(reason === "legacy-startup" ? "busy" : "migrated");
+        f.ports.startupSlotExists = slot => slot.namespace === "legacy";
+        expect(f.run().status).toBe("busy");
         expect(f.calls).toContain("currentTime");
     });
-    it("filters .json itself in both pending and merge listing", () => {
-        const f = fixture([]); f.remote.set("ignored.JSON", "not json"); f.remote.set("ignored.txt", "not json");
-        expect(f.run()).toEqual({ status: "not-needed" });
-        expect(f.ports.readLegacyRemoteText).not.toHaveBeenCalled();
-        f.remote.set("kept.json", "42");
-        expect(f.run()).toEqual({ status: "migrated", moved: ["native-remote/kept.json"], failed: [] });
-        expect(f.ports.readLegacyRemoteText).toHaveBeenCalledExactlyOnceWith("kept.json");
-        expect([...f.remote.keys()]).toEqual(["ignored.JSON", "ignored.txt"]);
-    });
-    it("orders claim, preflight, profile, clipboard-first moves, remote and acquisition-order finally", () => {
-        const f = fixture(entries); f.receipts.push(0, false, null, undefined); f.remote.set("a.json", "{} ");
-        expect(f.run()).toEqual({ status: "migrated", moved: [...entries, "native-remote/a.json"], failed: [] });
-        const effectCalls = f.calls.filter(call => /^(currentTime|acquireMigrationLock|hasLiveSessions|hasContainerMounts|ensureRuntimeDirectory|claimStartupSlot|ensureDefaultProfileDirectory|moveEntry|updateConfig|removeLegacyRemoteFile|removeEmptyLegacyRemoteDirectory|releaseStartupReceipt|releaseMigrationLock)/.test(call));
+    it("orders claim, preflight, profile, clipboard-first moves and acquisition-order finally", () => {
+        const f = fixture(entries); f.receipts.push(0, false, null, undefined);
+        expect(f.run()).toEqual({ status: "migrated", moved: entries, failed: [] });
+        const effectCalls = f.calls.filter(call => /^(currentTime|acquireMigrationLock|hasLiveSessions|hasContainerMounts|ensureRuntimeDirectory|claimStartupSlot|ensureDefaultProfileDirectory|moveEntry|releaseStartupReceipt|releaseMigrationLock)/.test(call));
         expect(effectCalls).toEqual(["currentTime", "acquireMigrationLock:1234", "hasLiveSessions", "hasContainerMounts", "ensureRuntimeDirectory",
             ...slots.map(slot => `claimStartupSlot:${slotKey(slot)}`), "ensureDefaultProfileDirectory",
-            ...entries.map(entry => `moveEntry:${entry}`), "updateConfig", "removeLegacyRemoteFile:a.json", "removeEmptyLegacyRemoteDirectory",
+            ...entries.map(entry => `moveEntry:${entry}`),
             "releaseStartupReceipt:0", "releaseStartupReceipt", "releaseStartupReceipt", "releaseStartupReceipt", "releaseMigrationLock"]);
         expect(vi.mocked(f.ports.releaseStartupReceipt).mock.calls).toEqual([[0], [false], [null], [undefined]]);
         expect(vi.mocked(f.ports.startupSlotExists).mock.calls).toEqual(slots.map(slot => [slot]));
@@ -159,7 +137,7 @@ describe("home layout migration explicit application ports", () => {
         const clipboard = fixture(entries); clipboard.ports.moveEntry = vi.fn(() => { throw null; });
         expect(clipboard.run()).toEqual({ status: "migrated", moved: [], failed: ["clipboard.port"] });
         expect(clipboard.notices).toEqual([{ kind: "clipboard-move-failed" }]);
-        expect(clipboard.ports.moveEntry).toHaveBeenCalledOnce(); expect(clipboard.ports.updateConfig).not.toHaveBeenCalled();
+        expect(clipboard.ports.moveEntry).toHaveBeenCalledOnce();
         const f = fixture(["claude", "codex", "bin"]); const failure = Symbol("rename");
         f.ports.moveEntry = vi.fn(entry => { if (entry === "codex") throw failure; return undefined; });
         expect(f.run()).toEqual({ status: "migrated", moved: ["claude", "bin"], failed: ["codex"] });
@@ -176,34 +154,6 @@ describe("home layout migration explicit application ports", () => {
         expect(caught(thrown.run)).toBe(failure); expect(thrown.reported.size).toBe(0);
         expect(thrown.ports.recordReportedConflicts).not.toHaveBeenCalled(); expect(thrown.ports.releaseMigrationLock).toHaveBeenCalledOnce();
     });
-    it("accepts primitive and array JSON while preserving existing and inherited remote keys", () => {
-        const f = fixture([]);
-        for (const [name, text] of [["a", "null"], ["b", "false"], ["c", "3"], ["d", '"text"'], ["e", "[1,2]"], ["existing", "99"], ["inherited", "99"], ["toString", "99"], ["__proto__", '{"hidden":true}']]) f.remote.set(`${name}.json`, text);
-        const remote = Object.assign(Object.create({ inherited: "prototype" }) as Record<string, unknown>, { existing: "current" });
-        f.config.remote = remote;
-        const result = f.run();
-        expect(result).toEqual({ status: "migrated", moved: [...["a", "b", "c", "d", "e", "existing", "inherited", "toString", "__proto__"].map(name => `native-remote/${name}.json`)], failed: [] });
-        expect(f.config.remote).toBe(remote);
-        expect(Object.entries(remote)).toEqual([["existing", "current"], ["a", null], ["b", false], ["c", 3], ["d", "text"], ["e", [1, 2]]]);
-        expect(remote.inherited).toBe("prototype"); expect(Object.hasOwn(remote, "toString")).toBe(false); expect(Object.hasOwn(remote, "hidden")).toBe(false);
-    });
-
-    it("publishes once before ordered unlink; later unlink failure keeps earlier deletions without partial remote moved names", () => {
-        const f = fixture([]); f.remote.set("first.json", "1"); f.remote.set("later.json", "2"); const failure = { unlink: true };
-        f.ports.removeLegacyRemoteFile = vi.fn(name => { expect(f.config.remote).toEqual({ first: 1, later: 2 }); if (name === "later.json") throw failure; f.remote.delete(name); return undefined; });
-        expect(f.run()).toEqual({ status: "migrated", moved: [], failed: ["remote"] });
-        expect([...f.remote.keys()]).toEqual(["later.json"]);
-        expect(vi.mocked(f.ports.removeLegacyRemoteFile).mock.calls).toEqual([["first.json"], ["later.json"]]);
-        expect(f.notices).toEqual([{ kind: "remote-merge-failed", error: failure }]); expect(f.ports.removeEmptyLegacyRemoteDirectory).not.toHaveBeenCalled();
-    });
-    it("keeps all parsed sources when publishing fails and reports invalid JSON only once", () => {
-        const f = fixture([]); f.remote.set("bad.json", "{"); f.remote.set("good.json", "1"); const failure = { publish: true };
-        f.ports.updateConfig = () => { throw failure; };
-        expect(f.run()).toEqual({ status: "migrated", moved: [], failed: ["remote"] });
-        expect(f.notices).toEqual([{ kind: "invalid-remote", name: "bad.json" }, { kind: "remote-merge-failed", error: failure }]);
-        expect(f.ports.removeLegacyRemoteFile).not.toHaveBeenCalled(); expect([...f.remote.keys()]).toEqual(["bad.json", "good.json"]);
-        f.run(); expect(f.notices.filter(notice => notice.kind === "invalid-remote")).toHaveLength(1);
-    });
     it.each(["hasLiveSessions", "hasContainerMounts", "ensureRuntimeDirectory"] as const)("preserves thrown value from %s and always releases the migration lock", key => {
         for (const failure of [null, Symbol(key), { phase: key }]) { const f = fixture(); f.ports[key] = () => { throw failure; };
             expect(caught(f.run)).toBe(failure); expect(f.ports.releaseMigrationLock).toHaveBeenCalledOnce(); expect(f.ports.claimStartupSlot).not.toHaveBeenCalled(); }
@@ -216,18 +166,12 @@ describe("home layout migration explicit application ports", () => {
         expect(observed).toEqual([{ kind: "default-profile-renamed", name: "default-pre-layout" }, { kind: "profile-prepare-failed", error: first }]);
         expect(f.ports.ensureDefaultProfileDirectory).not.toHaveBeenCalled(); expect(f.ports.moveEntry).not.toHaveBeenCalled(); expect(f.ports.releaseStartupReceipt).toHaveBeenCalledTimes(4);
     });
-    it("routes invalid-file warning failure to outer remote catch before any conflict key is added", () => {
-        const f = fixture([]); f.remote.set("bad.json", "{"); const first = { invalid: true }; const second = { remote: true }; const notices: HomeLayoutMigrationNotice[] = [];
-        f.ports.report = notice => { notices.push(notice); throw notice.kind === "invalid-remote" ? first : second; };
-        expect(caught(f.run)).toBe(second); expect(notices).toEqual([{ kind: "invalid-remote", name: "bad.json" }, { kind: "remote-merge-failed", error: first }]);
-        expect(f.reported.size).toBe(0); expect(f.ports.recordReportedConflicts).not.toHaveBeenCalled(); expect(f.ports.releaseMigrationLock).toHaveBeenCalledOnce();
-    });
     it("does not read diagnostic error operands in the application", () => {
         const f = fixture(["codex"]); const failure = {};
         Object.defineProperties(failure, { code: { get() { throw new Error("application read code"); } }, message: { get() { throw new Error("application read message"); } } });
-        f.ports.moveEntry = () => { throw failure; }; f.remote.set("a.json", "1"); f.ports.updateConfig = () => { throw failure; };
-        expect(f.run()).toEqual({ status: "migrated", moved: [], failed: ["codex", "remote"] });
-        expect(f.notices).toEqual([{ kind: "entry-move-failed", entry: "codex", error: failure }, { kind: "remote-merge-failed", error: failure }]);
+        f.ports.moveEntry = () => { throw failure; };
+        expect(f.run()).toEqual({ status: "migrated", moved: [], failed: ["codex"] });
+        expect(f.notices).toEqual([{ kind: "entry-move-failed", entry: "codex", error: failure }]);
     });
     it("relays opaque receipt objects without inspecting native identity or then fields", () => {
         const f = fixture(); const receipt = {};
@@ -244,14 +188,5 @@ describe("home layout migration explicit application ports", () => {
         const f = fixture([entry]); const failure = { warning: entry }; f.ports.moveEntry = () => { throw { move: true }; };
         f.ports.report = () => { throw failure; };
         expect(caught(f.run)).toBe(failure); expect(f.ports.releaseStartupReceipt).toHaveBeenCalledTimes(4); expect(f.ports.releaseMigrationLock).toHaveBeenCalledOnce();
-        expect(f.ports.removeEmptyLegacyRemoteDirectory).not.toHaveBeenCalled();
-    });
-
-    it("contains per-file read failures in the parse catch and still publishes other files", () => {
-        const f = fixture([]); f.remote.set("bad.json", "1"); f.remote.set("good.json", "2");
-        f.ports.readLegacyRemoteText = name => { if (name === "bad.json") throw null; return f.remote.get(name)!; };
-        expect(f.run()).toEqual({ status: "migrated", moved: ["native-remote/good.json"], failed: [] });
-        expect(f.notices).toEqual([{ kind: "invalid-remote", name: "bad.json" }]); expect(f.config.remote).toEqual({ good: 2 });
-        expect([...f.remote.keys()]).toEqual(["bad.json"]);
     });
 });

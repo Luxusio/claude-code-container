@@ -38,6 +38,7 @@ beforeEach(() => {
     writeFileSync(join(home,"entry.cjs"),standIn);
     preparePrivateDirectory(serverDirectory());
     const projects = nativeProjects(), {project:opened} = projects.open(join(home,"app"));
+    projects.trust(opened.id,true);
     project = opened.id; checkout = opened.checkouts[0].id;
     more = projects.connect(project,join(home,"lib")).checkouts[1].id;
 });

@@ -27,9 +27,7 @@ export type HomeLayoutMigrationNotice =
     | { kind: "profile-prepare-failed"; error: unknown }
     | { kind: "entry-conflict"; entry: ManagedHomeEntry }
     | { kind: "clipboard-move-failed" }
-    | { kind: "entry-move-failed"; entry: ManagedHomeEntry; error: unknown }
-    | { kind: "invalid-remote"; name: string }
-    | { kind: "remote-merge-failed"; error: unknown };
+    | { kind: "entry-move-failed"; entry: ManagedHomeEntry; error: unknown };
 export interface HomeLayoutMigrationPorts<StartupReceipt> {
     readonly homeExists: () => boolean;
     readonly readReportedConflicts: () => Set<string>;
@@ -40,10 +38,6 @@ export interface HomeLayoutMigrationPorts<StartupReceipt> {
     readonly targetEntryExists: (entry: ManagedHomeEntry) => boolean;
     readonly startupSlotExists: (slot: ClipboardStartupSlot) => boolean;
     readonly clipboardPortIsRegular: (namespace: ClipboardNamespace) => boolean;
-    readonly listLegacyRemoteNames: () => string[];
-    readonly legacyRemoteDirectoryIsEmpty: () => boolean;
-    readonly remoteEntryKey: (name: string) => string;
-    readonly readLegacyRemoteText: (name: string) => string;
     readonly acquireMigrationLock: (now: number) => boolean;
     readonly releaseMigrationLock: () => undefined;
     readonly ensureRuntimeDirectory: () => undefined;
@@ -52,9 +46,6 @@ export interface HomeLayoutMigrationPorts<StartupReceipt> {
     readonly renameDefaultProfile: (name: string) => undefined;
     readonly ensureDefaultProfileDirectory: () => undefined;
     readonly moveEntry: (entry: ManagedHomeEntry) => undefined;
-    readonly updateConfig: (mutate: (config: Record<string, unknown>) => undefined) => undefined;
-    readonly removeLegacyRemoteFile: (name: string) => undefined;
-    readonly removeEmptyLegacyRemoteDirectory: () => undefined;
     readonly recordReportedConflicts: (reported: Set<string>) => undefined;
     readonly hasLiveSessions: () => boolean;
     readonly hasContainerMounts: () => boolean;

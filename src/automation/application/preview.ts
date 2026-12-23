@@ -1,6 +1,6 @@
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, isObject, type Json, type JsonObject } from "../domain/json.js";
-import { reviewText, scope, type Definition, type StepDefinition } from "../domain/rule.js";
+import { reviewText, scope, withProfile, type Definition, type StepDefinition } from "../domain/rule.js";
 import type { RunEvent } from "../domain/run.js";
 import { holds, references, resolve } from "../domain/template.js";
 import type { CodeRunner, Operation } from "../ports/engine.js";
@@ -25,6 +25,8 @@ export interface PreviewPorts {
     reviewed(text: string): boolean;
     aborter(): AbortController;
     now(): number;
+    /** The saved rule, if it is one. */
+    rule?: string;
 }
 class Unknown extends Error {}
 class Waits extends Error {}
@@ -35,9 +37,9 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
     const lookup = (path: string[]): Json | undefined => {
         // Undefined in the map: this step has a result only in a real run.
         if (path[0] === "steps" && outputs.has(path[1]) && outputs.get(path[1]) === undefined) throw new Unknown();
-        return scope(event,project,step => outputs.get(step))(path);
+        return scope(event,project,step => outputs.get(step),d)(path);
     };
-    const context = (operation: Operation, step: string, signal: AbortSignal) => ({run:"preview",step,requestId:"preview",project,settings:ports.settings(operation.id),signal,
+    const context = (operation: Operation, step: string, signal: AbortSignal) => ({run:"preview",...(ports.rule ? {automation:ports.rule} : {}),event:{id:event.id,at:event.at},step,requestId:"preview",project,settings:ports.settings(operation.id),signal,
         call:() => Promise.reject(new AutomationError("not-allowed","미리보기에서는 실행하지 않습니다."))});
     async function show(operation: Operation, input: Json, step: string): Promise<Json | undefined> {
         if (!operation.preview) return undefined;
@@ -99,6 +101,7 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
                 continue;
             }
             if (!operation) throw new AutomationError("step-missing","단계를 찾을 수 없습니다: " + step.type);
+            input = withProfile(d,input,operation);
             const problem = ports.invalid(operation.input,input);
             if (problem) throw new AutomationError("input",problem);
             const shows = await show(operation,input,step.id);

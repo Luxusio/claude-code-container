@@ -11,7 +11,7 @@ import { nativeFolders } from "./folders.js";
 
 const text = z.string().min(1).max(4096);
 const registry = z.object({version:z.literal(1), projects:z.array(z.object({
-    id:z.uuid(), name:text, createdAt:z.number(), archived:z.boolean(), loose:z.literal(true).optional(),
+    id:z.uuid(), name:text, createdAt:z.number(), archived:z.boolean(), loose:z.literal(true).optional(), trusted:z.literal(true).optional(),
     checkouts:z.array(z.object({id:z.uuid(),path:text,identity:z.object({device:text,inode:text,born:text}),earlier:z.array(text).optional()})).min(1),
 }))});
 

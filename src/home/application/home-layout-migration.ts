@@ -12,10 +12,9 @@ const STARTUP_SLOTS: readonly ClipboardStartupSlot[] = [
 export function createHomeLayoutMigration<StartupReceipt>(ports: HomeLayoutMigrationPorts<StartupReceipt>): () => HomeLayoutMigrationResult {
     for (const name of [
         "homeExists", "readReportedConflicts", "defaultProfileExists", "defaultProfileMarkerExists", "profileNameExists",
-        "legacyEntryExists", "targetEntryExists", "startupSlotExists", "clipboardPortIsRegular", "listLegacyRemoteNames",
-        "legacyRemoteDirectoryIsEmpty", "remoteEntryKey", "readLegacyRemoteText", "acquireMigrationLock", "releaseMigrationLock",
+        "legacyEntryExists", "targetEntryExists", "startupSlotExists", "clipboardPortIsRegular", "acquireMigrationLock", "releaseMigrationLock",
         "ensureRuntimeDirectory", "claimStartupSlot", "releaseStartupReceipt", "renameDefaultProfile", "ensureDefaultProfileDirectory",
-        "moveEntry", "updateConfig", "removeLegacyRemoteFile", "removeEmptyLegacyRemoteDirectory", "recordReportedConflicts",
+        "moveEntry", "recordReportedConflicts",
         "hasLiveSessions", "hasContainerMounts", "currentTime", "report",
     ] as const) {
         if (typeof ports?.[name] !== "function") throw new TypeError(`Home layout migration requires a callable ${name} port.`);
@@ -26,51 +25,13 @@ export function createHomeLayoutMigration<StartupReceipt>(ports: HomeLayoutMigra
             && DEFAULT_PROFILE_ENTRIES.some((entry) => ports.legacyEntryExists(entry));
     }
 
-    function legacyRemoteFiles(): string[] {
-        return ports.listLegacyRemoteNames().filter((name) => name.endsWith(".json"));
-    }
-
     function pendingWork(reported: Set<string>): boolean {
         if (unmarkedDefaultProfile()) return true;
         for (const entry of MOVES) {
             if (!ports.legacyEntryExists(entry)) continue;
             if (!ports.targetEntryExists(entry) || !reported.has(entry)) return true;
         }
-        if (STARTUP_SLOTS.slice(0, 2).some((slot) => ports.startupSlotExists(slot))) return true;
-        if (legacyRemoteFiles().some((name) => !reported.has(ports.remoteEntryKey(name)))) return true;
-        return ports.legacyRemoteDirectoryIsEmpty();
-    }
-
-    function mergeLegacyRemoteConfigs(reported: Set<string>): string[] {
-        const merged: string[] = [];
-        const parsed: Record<string, unknown> = {};
-        for (const name of legacyRemoteFiles()) {
-            try {
-                parsed[name.slice(0, -".json".length)] = JSON.parse(ports.readLegacyRemoteText(name));
-                merged.push(name);
-            } catch {
-                const key = ports.remoteEntryKey(name);
-                if (!reported.has(key)) {
-                    ports.report({ kind: "invalid-remote", name });
-                    reported.add(key);
-                }
-            }
-        }
-        if (merged.length > 0) {
-            ports.updateConfig((config) => {
-                const remote = config.remote && typeof config.remote === "object" && !Array.isArray(config.remote)
-                    ? config.remote as Record<string, unknown>
-                    : {};
-                for (const [hash, value] of Object.entries(parsed)) {
-                    if (!(hash in remote)) remote[hash] = value;
-                }
-                config.remote = remote;
-                return undefined;
-            });
-            for (const name of merged) ports.removeLegacyRemoteFile(name);
-        }
-        ports.removeEmptyLegacyRemoteDirectory();
-        return merged.map((name) => ports.remoteEntryKey(name));
+        return STARTUP_SLOTS.slice(0, 2).some((slot) => ports.startupSlotExists(slot));
     }
 
     return () => {
@@ -137,12 +98,6 @@ export function createHomeLayoutMigration<StartupReceipt>(ports: HomeLayoutMigra
                     }
                     ports.report({ kind: "entry-move-failed", entry, error });
                 }
-            }
-            try {
-                moved.push(...mergeLegacyRemoteConfigs(reported));
-            } catch (error) {
-                failed.push("remote");
-                ports.report({ kind: "remote-merge-failed", error });
             }
             return { status: "migrated", moved, failed };
         } finally {

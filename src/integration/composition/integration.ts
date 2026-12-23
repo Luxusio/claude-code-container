@@ -4,13 +4,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { WaitingReview } from "../../server/presentation/services.js";
-import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
+import { assignments, createMergeCreation, createRoom, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
 import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
-import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
+import { trustText } from "../../automation/domain/index.js";
+import { recordStore, roomStore, secretStore, settingsStore } from "../adapters/store.js";
 import { checkMapping, decide, fieldsOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
     type Repair, type StartPlan, type Watch } from "../domain/index.js";
@@ -37,7 +38,7 @@ const mostReviews = 20;
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
-export interface IssueWatch { connection(): Connection; query: string; everySeconds: number }
+export interface IssueWatch { connection(): Connection; /** In the language of the service. */ query: string | ((at: Connection) => string); everySeconds: number }
 
 /** Connects trackers, mapping and the services of this server. Idle until the user configures something. */
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
@@ -147,6 +148,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     function shared(r: IssueRecord | undefined) {
         const own = r?.origin === "manual" || r?.watch !== undefined;
         if (r?.reason === "service") return r.repair && own ? repairKey(r.connection,r.repair) : undefined;
+        if (r?.reason === "trust") return own && r.plan ? "integration:trust:" + r.plan.project : undefined;
         return r?.plan && (r.reason === "environment" || r.reason === "account" && own) ? "integration:" + r.reason + ":" + r.plan.project + ":" + (r.text ?? "").slice(0,300) : undefined;
     }
     /** `id` waits for `name`, or for nothing any more. The first one that waits raises the notice, the last one closes it. */
@@ -190,11 +192,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const common = shared(after);
             attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
                 : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",
-                    text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
+                    text:after!.text + (after!.reason === "trust" ? "" : " 준비되면 대기 중인 이슈를 시작합니다."),source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }
     const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && c.state === "ready") === true;
+    const untrusted = (id: string) => {
+        const found = projects.list(true).find(p => p.id === id);
+        return found && !found.trusted ? trustText(found.name) + " 프로젝트 화면에서 허용하면 이어서 진행합니다." : undefined;
+    };
     const starter = createStarter({
         trackers:{connection,get:(id,key) => { const c = connection(id); return open(c).get(issueKey(c.kind,key),wanted(id),ending.signal); }},
         records,config:() => settings.read(),prepare,
@@ -205,7 +211,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                     state:s.state === "exited" || s.state === "lost" ? "ended" as const : "completed" in s && s.completed ? "completed" as const : "running" as const}));
             } catch { return undefined; }
         },
-        connected,
+        connected,untrusted,
         async continued(plan,branch) {
             const known = (await repositories(plan.project)).repositories;
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
@@ -236,6 +242,30 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed:notify,ended:() => ending.signal.aborted,report,now:Date.now,id:randomUUID,
     });
 
+    /** Who is asked to look at it. The merge request exists already, so a refusal is told and does not fail the step. */
+    async function askReviewers(c: Connection, repository: string, {id}: {id: string}, people: string[] | undefined, signal?: AbortSignal): Promise<{note?: string}> {
+        if (!people?.length) return {};
+        const none = (why: string) => ({note:"리뷰어를 지정하지 못했습니다: " + why});
+        try {
+            const service = forge(c,signal);
+            if (!service.review) return none(c.name + "에서는 지정할 수 없습니다.");
+            await service.review(repository,id,people);
+            return {};
+        } catch (error) {
+            if (!(error instanceof IntegrationError)) throw error;
+            return none(error.message);
+        }
+    }
+    const rooms = roomStore(), room = createRoom({read:() => rooms.read(),update:change => rooms.update(change),
+        async state({connection:at,repository,id,source,target}) {
+            try { return (await forge(connection(at)).list(repository,source,target)).find(m => m.id === id)?.state ?? "gone"; }
+            catch (error) {
+                if (!(error instanceof IntegrationError)) report(error);
+                return undefined;
+            }
+        },
+        working(run) { const now = services.automations?.look?.(run); return !!now && !now.ended && now.status !== "failed"; }});
+
     /** The only watch of issues, for the page and for the trigger of automations. */
     function watchIssues(watch: IssueWatch, signal: AbortSignal, found: (at: Connection, page: IssuePage) => Promise<void>, told: (state: WatchState) => void) {
         let current = signal;
@@ -247,7 +277,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 current = AbortSignal.any([signal,life(at.id)]);
                 return at;
             },
-            search:at => open(at).search(watch.query,wanted(at.id),shown,signal),
+            search:at => open(at).search(typeof watch.query === "string" ? watch.query : watch.query(at),wanted(at.id),shown,signal),
             wait:milliseconds => pause(milliseconds,current),ended:() => signal.aborted,
             retryAt:error => error instanceof IntegrationError ? error.retryAt : undefined,now:Date.now,random:Math.random});
     }
@@ -291,6 +321,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const look = (force = false) => void starter.pump(force).catch(report);
     const stopEvents = events.subscribe(e => {
         if (e.type === "session.ended" && !ending.signal.aborted) look();
+        if (e.type === "project.changed" && !ending.signal.aborted
+            && records.read().some(r => r.state === "waiting" && r.reason === "trust" && r.plan && untrusted(r.plan.project) === undefined)) look(true);
         // Its settings may have changed. The list of contributions says nothing about that.
         if (e.type === "plugin.changed") pluginsChanged();
     });
@@ -413,7 +445,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,reviews,starter,watchIssues,mergeRequest,forge,
-        creation,beforeLook,
+        creation,beforeLook,room,askReviewers,ruleOf:(run: string) => services.automations?.look?.(run)?.rule,
         config:() => settings.read(),
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
@@ -535,6 +567,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
                 if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
             });
+        },
+        /** The repository of a folder at its service, and the branch that is checked out. */
+        async placeOf(project: string | undefined, checkout: string): Promise<{connection: Connection; repository: string; branch: string}> {
+            if (project === undefined) throw new IntegrationError("refused","프로젝트가 있는 실행에서만 작업 폴더를 쓸 수 있습니다.");
+            const {connection:at,repository,branch,off} = await hosted(project,checkout);
+            if (!at || !repository) throw off ?? new IntegrationError("not-configured",missing);
+            if (!branch) throw new IntegrationError("refused","브랜치에 있지 않습니다.");
+            return {connection:at,repository,branch};
         },
         /** What a finished issue can propose for merging, folder by folder. `note` says why one is left out, `error` why nobody can tell now.
          *  `off`: a connection that cannot be used now could still be the missing one. */

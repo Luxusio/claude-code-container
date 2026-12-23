@@ -95,9 +95,6 @@ behavior. On older versions, remove the anonymous volumes by name instead.
   composition. Core/facade/type and Docker behavioral tests cover calls and
   outcomes; they do not certify every host through end-to-end execution.
 
-- Known ceiling: `ccc remote` starts its container with `sleep infinity` and no
-  init, so remote containers can still accumulate zombies.
-
 ## Verification cues
 
 - `docker inspect <container> --format '{{.HostConfig.Init}}'` prints `true`.

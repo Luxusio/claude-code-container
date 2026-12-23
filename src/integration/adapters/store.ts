@@ -1,5 +1,6 @@
 import { blockedReasons } from "../../account/domain/index.js";
 import { z } from "zod";
+import type { Place } from "../application/index.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { emptyMapping, type Connection, type IssueRecord, type Mapping, type Watch } from "../domain/index.js";
 
@@ -40,7 +41,7 @@ export const settingsStore = () => jsonStore<Settings>({file:"integration/settin
 
 const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().optional(),key:z.string(),title:z.string().optional(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
     state:z.enum(["waiting","starting","started","failed","dismissed","left"]),url:z.string().optional(),at:z.number(),
-    reason:z.enum(["mapping","copy","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
+    reason:z.enum(["mapping","copy","trust","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
     // An earlier CCC knew more reasons.
     account:z.enum(blockedReasons).optional().catch(undefined),
     copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),
@@ -49,6 +50,9 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
         repositories:z.array(z.object({repository:z.string(),mode:z.enum(["shared","fork"]),base:z.string().optional()}))}).optional(),
     checkouts:z.array(z.object({repository:z.string(),checkout:z.string(),branch:z.string().optional(),base:z.string().optional()})).optional(),
 }) satisfies z.ZodType<IssueRecord>;
+const text = z.string().max(500);
+export const roomStore = () => jsonStore<Place[]>({file:"integration/rooms.json",version:1,initial:() => [],crowded:true,
+    schema:z.array(z.strictObject({rule:z.uuid(),run:z.string(),made:z.array(z.strictObject({connection:z.uuid(),repository:text,id:text,source:text,target:text}))}))});
 export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:1,initial:() => [],schema:z.array(record)});
 
 /** Tokens stay in their own private file, so nothing that shows the settings can show them.

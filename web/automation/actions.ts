@@ -22,6 +22,8 @@ export interface ActionPorts {
     started(run: string, free: boolean): void;
     /** The Work has a new secret. */
     renewed(w: Work): void;
+    /** What is on screen is no longer what the server has. */
+    replaced(rule: string): void;
     /** The server knows that the sender has the new address. */
     moved(w: Work): void;
     removed(w: Work, rule: string, send: Send): Promise<void>;
@@ -127,7 +129,7 @@ export function ruleActions(ports: ActionPorts) {
             if (!agreed) return undefined;
             rule = await send<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
         }
-        const next = await send<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision,...(on ? {} : {enabled:false})});
+        const {id,revision} = rule, next = await send<RuleDetail>("automationActivate",{rule:id,revision,...(on ? {} : {enabled:false})});
         // Shown last, because the new buttons would have to wait while this one still works.
         await list(send);
         stored(w,next,sent);
@@ -191,6 +193,13 @@ export function ruleActions(ports: ActionPorts) {
         ports.moved(w);
         return {there:"새 주소로 바꾼 것을 기록했습니다."};
     }
+    /** Back to what the rule was before an agent changed it. */
+    async function undo(w: Work, {id,revision}: RuleDetail, send: Send): Promise<End> {
+        await send("automationUndo",{rule:id,revision});
+        await list(send);
+        if (onScreen(w)) ports.replaced(id);
+        return {there:"되돌렸습니다.",here:"되돌렸습니다."};
+    }
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
     return {
@@ -212,6 +221,7 @@ export function ruleActions(ports: ActionPorts) {
         attempt:whole(attempt),
         start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),
         remove:(w: Work, rule: RuleDetail) => once(w,send => remove(w,rule,send)),
+        undo:(w: Work, rule: RuleDetail) => once(w,send => undo(w,rule,send)),
         enable:(w: Work, rule: RuleDetail) => once(w,send => enable(w,rule,send)),
         renew:(w: Work) => once(w,send => renew(w,w.rule!,send)),
         moved:(w: Work) => once(w,send => moved(w,w.rule!,send)),

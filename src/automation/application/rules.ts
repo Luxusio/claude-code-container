@@ -1,5 +1,5 @@
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, needsProject, reviews, scope, type Catalog, type Definition, type Rule } from "../domain/rule.js";
+import { activeVersion, check, needsProject, needsTrust, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
 import { holds } from "../domain/template.js";
 
 export interface RulePorts {
@@ -11,6 +11,8 @@ export interface RulePorts {
     now(): number;
     /** Runs of one rule that may wait for a place. More events are refused. */
     maxQueued: number;
+    /** Name of the project if the user has not said that automations may work in it. */
+    untrusted(project: string): string | undefined;
 }
 export interface Incoming { id: string; type: string; project?: string; data: Json }
 const maxChain = 5, maxRules = 500;
@@ -26,18 +28,28 @@ export function createRules(ports: RulePorts) {
     const same = (rule: Rule, revision: number) => {
         if (rule.revision !== revision) throw new AutomationError("changed","다른 곳에서 바뀌었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.",{revision:rule.revision});
     };
+    /** Asked when the user turns a rule on or starts it. A rule for every project is asked about when it gets to one. */
+    function trusted(rule: Rule, d: Definition, project = rule.project) {
+        const name = project && needsTrust(d) ? ports.untrusted(project) : undefined;
+        if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project});
+    }
     const list = () => store.read().filter(r => !r.deleted);
     const unread = (rule: Rule, d: Definition) => reviews(d,ports.catalog).map(({of,text}) => ({...of,hash:hash(text)})).filter(r => !rule.reviewed.includes(r.hash));
     return {
         list,
         read: (id: string) => known(store.read(),id),
-        unread,
+        unread,trusted,
+        /** Refused with `trust-needed` until the user lets automations work in this project. */
+        allowed(project: string) {
+            const name = ports.untrusted(project);
+            if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project});
+        },
         check: (d: Definition, project: string | undefined) => check(d,ports.catalog,ports.codeError,project),
         needsProject: (d: Definition) => needsProject(d,ports.catalog).length > 0,
         /** A deleted rule has none. Its open runs keep the limit they were created with. */
         limit: (id: string) => { const rule = list().find(r => r.id === id); return rule && activeVersion(rule)?.definition.limit; },
         /** Repeating a request creates one rule. */
-        create(requestId: string, value: {name: string; project?: string; draft: Definition}) {
+        create(requestId: string, value: {name: string; project?: string; draft: Definition; origin?: Origin}) {
             const id = ports.uuid("rule|" + requestId);
             return store.update(rules => {
                 const earlier = rules.find(r => r.id === id);
@@ -57,6 +69,8 @@ export function createRules(ports: RulePorts) {
                 // A version runs in the project it was activated for.
                 if (rule.project !== value.project) { rule.project = value.project; rule.enabled = false; }
                 rule.draft = value.draft;
+                // The user has taken it over.
+                delete rule.by;
                 rule.revision++;
                 return rule;
             });
@@ -80,6 +94,7 @@ export function createRules(ports: RulePorts) {
                 if (!d) throw new AutomationError("invalid","저장한 내용이 없습니다.");
                 const problems = check(d,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning);
                 if (problems.length) throw new AutomationError("invalid","먼저 표시된 문제를 고치세요.",{problems});
+                if (on) trusted(rule,d);
                 const open = unread(rule,d);
                 if (open.length) throw new AutomationError("review-needed","코드와 허용한 작업, 비밀 값과 함께 보내는 값을 확인해야 켤 수 있습니다.",{steps:open});
                 const current = activeVersion(rule);
@@ -89,10 +104,41 @@ export function createRules(ports: RulePorts) {
                     rule.active = version;
                 }
                 rule.draft = undefined;
-                if (on) { rule.enabled = true; rule.since = now(); }
+                if (on) {
+                    const start = (of: Definition | undefined) => canonical((of?.trigger ?? null) as unknown as Json);
+                    if (!rule.enabled || start(current?.definition) !== start(d)) rule.on = now();
+                    rule.enabled = true;
+                    delete rule.stopped;
+                    rule.since = now();
+                }
                 rule.revision++;
                 return rule;
             });
+        },
+        /** Notes that an agent set it up like this, right after it did. `before` stays that of the first change for the same session, so that one step takes all of it back. */
+        made(id: string, session: string, words: string, before: NonNullable<Rule["by"]>["before"]) {
+            return store.update(rules => {
+                const rule = known(rules,id);
+                rule.by = {session,words:words.slice(0,1000),at:now(),...(before ? {before} : {})};
+                return rule;
+            });
+        },
+        /** Takes back what an agent did last. False: there was nothing before, so the rule itself has to go. */
+        undo(id: string, revision: number) {
+            return store.update(rules => {
+                const rule = known(rules,id);
+                same(rule,revision);
+                if (!rule.by) throw new AutomationError("changed","되돌릴 변경이 없습니다.");
+                const {before} = rule.by;
+                if (!before) return false;
+                Object.assign(rule,{name:before.name,active:before.active,enabled:before.enabled,draft:undefined,since:now(),on:now(),revision:rule.revision + 1});
+                delete rule.by;
+                return true;
+            });
+        },
+        /** CCC itself turns it off. Whoever turns it on again starts the count anew. */
+        stop(id: string, why: string) {
+            store.update(rules => { const rule = known(rules,id); Object.assign(rule,{enabled:false,since:now(),stopped:why,revision:rule.revision + 1}); });
         },
         /** Open runs keep going. Only new events are affected. */
         enable(id: string, enabled: boolean) {
@@ -103,7 +149,9 @@ export function createRules(ports: RulePorts) {
                 // The project may have changed since the version was applied.
                 const problems = enabled && !rule.enabled ? check(active!.definition,ports.catalog,ports.codeError,rule.project).filter(p => !p.warning) : [];
                 if (problems.length) throw new AutomationError("invalid",problems[0].text,{problems});
-                if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = now(); rule.revision++; }
+                if (enabled && !rule.enabled) trusted(rule,active!.definition);
+                if (enabled) delete rule.stopped;
+                if (rule.enabled !== enabled) { rule.enabled = enabled; rule.since = rule.on = now(); rule.revision++; }
                 return rule;
             });
         },
@@ -118,7 +166,9 @@ export function createRules(ports: RulePorts) {
         },
         /** Rules an event starts, and the run each one gets. The run ID follows from rule and event, so it exists once.
          *  `full`: rules that cannot take it, because too many of their runs wait already. `off`: the user starts a rule that is not turned on. */
-        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string, off = false) {
+        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string, off = false,
+            /** Told about each rule that waits for such events, before its conditions are looked at. */
+            heard: (rule: string, project: string | undefined) => void = () => undefined) {
             const matched: {rule: Rule; run: string; version: number; definition: Definition; project?: string}[] = [], full: Rule[] = [];
             let chain: string[] | undefined;
             for (const rule of list()) {
@@ -131,7 +181,8 @@ export function createRules(ports: RulePorts) {
                 chain ??= chainOf();
                 if (chain.includes(rule.id) || chain.length >= maxChain) continue;
                 const project = event.project ?? rule.project;
-                try { if (!holds(when ?? [],scope({...event,at:now()},project,() => undefined))) continue; }
+                if (rule.enabled) heard(rule.id,project);
+                try { if (!holds(when ?? [],scope({...event,at:now()},project,() => undefined,active.definition))) continue; }
                 catch (error) { if (error instanceof AutomationError) continue; throw error; }
                 const run = runOf(rule.id,event.id);
                 if (waiting(rule.id,run) >= maxQueued) full.push(rule);

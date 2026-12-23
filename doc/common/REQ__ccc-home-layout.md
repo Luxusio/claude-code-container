@@ -14,7 +14,7 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 
 ```
 ~/.ccc/
-├── config.json            # settings, including remote configs under "remote"
+├── config.json            # settings
 ├── profiles/
 │   ├── default/           # the account used without CCC_PROFILE
 │   │   ├── claude/        # mounted at /home/ccc/.claude
@@ -29,7 +29,6 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 ├── repositories/          # repositories that CCC Web cloned
 ├── projects/              # folders of projects that began empty in CCC Web
 ├── sessions/              # folders of sessions without a project, by day
-├── remote-runtime/        # only on a host used by `ccc remote`: locks
 ├── devices/               # device lab state (unchanged)
 └── device-broker-private/ # host-only broker state (unchanged)
 ```
@@ -61,18 +60,11 @@ Paths inside the container do not change.
      `run/bin/clipboard-helper-darwin-<source-sha256-first-16-hex>`. A new helper
      is staged and published without replacing an older binary. A code update
      or rollback does not authorize deleting files used by an existing daemon.
-4. `ccc remote` saves a project's remote config in `config.json` under
-   `remote.<project-hash>`. Configs saved by older versions in
-   `remote/<project-hash>.json` are still read.
-5. A new `ccc remote` container mounts a Claude folder that the remote host resolves
-   with the same rule as the local one. For the default profile, that is
-   `~/.ccc/profiles/default/claude` when that folder is marked as the no-profile
-   account, or when the remote host has no older `~/.ccc/claude`, `claude.json` or
-   `codex`. Otherwise it is the older `~/.ccc/claude`. A named profile always uses
-   `~/.ccc/profiles/<name>/claude`. The remote host's `~/.ccc/remote-runtime` stays
-   where it is: it holds the lock that clients of different ccc versions share.
+4. CCC no longer has `ccc remote`. It neither reads nor changes what that command left:
+   `remote` in `config.json`, `remote/<project-hash>.json`, and `remote-runtime/` on a
+   computer that it connected to.
 
-6. Profile names contain 1..64 ASCII characters: a lowercase letter or digit
+5. Profile names contain 1..64 ASCII characters: a lowercase letter or digit
    first, then lowercase letters, digits, `.`, `_`, or `-`. Names are never
    trimmed, normalized, or interpreted as filesystem paths.
    - Invalid names make existence and built-in membership queries return false
@@ -96,7 +88,6 @@ working ([retained bind users](../changes/2026-10-19-global-bind-user-authority.
 | `claude.json` | `profiles/default/claude.json` |
 | `codex/` | `profiles/default/codex/` |
 | `locks/`, `clipboard-files/`, `bin/` | `run/…` |
-| `remote/<hash>.json` | `config.json` → `remote.<hash>` |
 | `clipboard.port` | renamed to `run/clipboard.port`, retaining its inode |
 | `clipboard.starting`, `clipboard.starting.v2` | active ownership defers migration; never removed by migration |
 
@@ -127,11 +118,8 @@ working ([retained bind users](../changes/2026-10-19-global-bind-user-authority.
   happens, the no-profile account keeps using the older `~/.ccc/claude`,
   `claude.json` and `codex`. ccc marks the folder
   it owns with `profiles/default/.ccc-default-profile`.
-- A `remote/<hash>.json` that is not valid JSON is kept, reported once, and not used.
-- If `config.json` is not valid JSON, ccc never overwrites it. The remote configs
-  stay in `remote/` and keep working, `ccc --default <tool>` and saving a new
-  remote config fail with an error naming the file, and the migration warns on each
-  start until the file is fixed or removed.
+- If `config.json` is not valid JSON, ccc never overwrites it. `ccc --default <tool>`
+  fails with an error naming the file until the file is fixed or removed.
 - Two ccc starts at the same time do not both migrate: one holds
   `~/.ccc/.layout-migration.lock`.
 - Existing containers keep their credential mount sources. Migration waits until
@@ -173,7 +161,7 @@ legacy file bind; no general mount-source substitution is allowed.
 ### Layout checks
 
 - After one start, `~/.ccc` contains `config.json`, `profiles/`, `run/`, and the
-  device folders, and no `claude/`, `claude.json`, `codex/`, `locks/` or `remote/`.
+  device folders, and no `claude/`, `claude.json`, `codex/` or `locks/`.
 - `ccc profile list` includes `default`.
 - `docker inspect <container>` shows `/home/ccc/.codex` mounted from
   `~/.ccc/profiles/<profile>/codex`.

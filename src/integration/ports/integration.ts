@@ -20,6 +20,8 @@ export interface StartPorts {
     sessions(project: string): Promise<{id: string; requestId?: string; state: MainSession}[] | undefined>;
     /** Whether this folder still belongs to the project and can be used. */
     connected(project: string, checkout: string): boolean;
+    /** What to tell the user while automations may not work in this project. */
+    untrusted(project: string): string | undefined;
     /** Earlier work on this branch: connected folders that have it checked out, and repositories where only the branch exists. */
     continued(plan: StartPlan, branch: string): Promise<{checkouts: PreparedCheckout[]; existing: string[]}>;
     /** Both calls are safe to repeat with the same ID. `existing`: repositories that continue their branch without a base. */
@@ -40,4 +42,18 @@ export interface MergeRequests {
     /** Newest first, all states. A service that can only tell the latest one of a branch may name another target. */
     list(repository: string, source: string, target?: string): Promise<MergeRequest[]>;
     create(request: NewMergeRequest): Promise<MergeRequest>;
+    /** Asks these people for a review. Safe to repeat. */
+    review?(repository: string, id: string, people: string[]): Promise<void>;
+}
+/** `status` and `assign` tell what is true afterwards, and change nothing if it is so already. */
+export interface IssueChanges {
+    /** The name of a status of the service, or `progress`, `done` or `open` for whatever the service calls that. */
+    status(key: string, wanted: string): Promise<string>;
+    /** Without a person it is the account of the connection. */
+    assign(key: string, person?: string): Promise<string>;
+    comment(key: string, body: string): Promise<void>;
+    /** What the issue says below its title. Text of whoever wrote it. */
+    text(key: string): Promise<string>;
+    /** Whether the account of the connection wrote exactly this after `since`. */
+    commented(key: string, body: string, since: number): Promise<boolean>;
 }

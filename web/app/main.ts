@@ -111,7 +111,7 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
+const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => store.project(id)?.name,
     tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));

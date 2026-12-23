@@ -4,7 +4,7 @@ import { ensureMergeRequest, findCreated } from "../integration/application/inde
 import { serviceAddress } from "../integration/adapters/http.js";
 import { addedService } from "../integration/adapters/contributed.js";
 import { service } from "../integration/adapters/service.js";
-import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
+import { createdQuery, IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
 const open: {close(): void}[] = [];
 afterEach(() => { for (const s of open.splice(0)) s.close(); });
@@ -271,4 +271,58 @@ it("reads what waits for the review of the user, with the number of files where 
     expect(await connect("github",hub.url).reviews!(20)).toEqual(path(hub.url,"team/app","/pull/"));
     expect(hub.requests[0].query.get("q")).toContain("review-requested:@me");
     expect(await connect("gitlab",lab.url).reviews!(20)).toEqual(path(lab.url,"group/sub/app","/-/merge_requests/"));
+});
+
+it.each([false,true])("changes the status, person and comments of a Jira issue (cloud: %s)", async cloud => {
+    const s = await jira(token,[{key:"AB-1",created:"2026-12-01T09:00:00.000+0900"}],cloud);
+    open.push(s);
+    s.people.push({...(cloud ? {accountId:"kim-1"} : {name:"kim"}),displayName:"김하나",emailAddress:"kim@example.com"},{...(cloud ? {accountId:"kim-2"} : {name:"kim2"}),displayName:"김하나둘"});
+    const c = connect(cloud ? "jira-cloud" : "jira-server",s.url), at = c.changes!(), [one] = s.issues, writes = () => s.requests.filter(r => /transitions$/.test(r.path) && r.method === "POST").length;
+    expect(await c.get("AB-1",fields)).toMatchObject({created:Date.parse("2026-12-01T00:00:00Z"),fields:{reporter:[cloud ? "boss-1" : "boss"]}});
+    expect(await at.text("AB-1")).toBe("");
+    one.text = "첫 줄\n둘째 줄";
+    expect(await at.text("AB-1")).toBe(one.text);
+    // The project has its own words for it.
+    expect(await at.status("AB-1","progress")).toBe("개발 중");
+    expect([await at.status("AB-1","progress"),await at.status("AB-1","개발 중"),writes()]).toEqual(["개발 중","개발 중",1]);
+    one.stuck = ["끝남"];
+    await expect(at.status("AB-1","done")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("Open")});
+    expect([await at.assign("AB-1"),one.assignee]).toEqual(cloud ? ["me-1","me-1"] : ["me","me"]);
+    expect(await at.assign("AB-1","김하나")).toBe(cloud ? "kim-1" : "kim");
+    await expect(at.assign("AB-1","김")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("여럿")});
+    const text = "끝냈습니다.\n자세한 내용: https://example.com/a?b=1", from = Date.now() - 1000;
+    expect(await at.commented("AB-1",text,from)).toBe(false);
+    s.faults.push({match:"POST /rest/api/" + (cloud ? 3 : 2) + "/issue/AB-1/comment",lose:true});
+    await expect(at.comment("AB-1",text)).rejects.toMatchObject({code:"unconfirmed"});
+    expect([await at.commented("AB-1",text,from),await at.commented("AB-1",text,Date.now() + 5000),one.comments!.length]).toEqual([true,false,1]);
+    if (cloud) expect(one.comments![0].body.content[1].content[1]).toMatchObject({text:"https://example.com/a?b=1",marks:[{type:"link"}]});
+});
+it("changes issues of GitHub and GitLab, where any other status is a label", async () => {
+    const hub = await github(token), lab = await gitlab(token);
+    open.push(hub,lab);
+    hub.issues.push({number:1,title:"t",repository:"team/app",user:{login:"boss"},body:"내용"});
+    lab.issues.push({iid:2,title:"t",state:"opened",description:"내용",references:{full:"a/b#2"}});
+    lab.people.push({id:9,username:"kim"});
+    const since = Date.now() - 1000;
+    for (const [s,key,closed,opened] of [[connect("github",hub.url),"team/app#1","closed","open"],[connect("gitlab",lab.url),"a/b#2","closed","opened"]] as const) {
+        const at = s.changes!();
+        expect([await at.status(key,"done"),(await s.get(key,[])).status,await at.status(key,"progress"),(await s.get(key,[])).status]).toEqual([closed,closed,opened,opened]);
+        expect(await at.text(key)).toBe("내용");
+        await at.status(key,"검토 중");
+        expect((await s.get(key,[])).fields.labels).toContain("검토 중");
+        expect([await at.assign(key),await at.assign(key,"kim")]).toEqual(["me","kim"]);
+        expect((await s.get(key,[])).fields.assignee).toContain("kim");
+        await expect(at.assign(key,"stranger")).rejects.toMatchObject({code:"refused"});
+        await at.comment(key,"안녕\n둘째 줄");
+        expect([await at.commented(key,"안녕\n둘째 줄",since),await at.commented(key,"다른 글",since)]).toEqual([true,false]);
+    }
+});
+it("asks for the new issues of one place, and refuses to watch everything", () => {
+    const at = Date.parse("2026-12-21T00:00:00Z");
+    const iso = (ms: number) => new Date(ms).toISOString();
+    expect(createdQuery({kind:"jira-cloud"},"SHOP","labels = x",at,iso)).toBe('project = "SHOP" AND (labels = x) AND created >= -7d ORDER BY created DESC');
+    expect(createdQuery({kind:"github"},"team/app","label:bug",at,iso)).toBe("repo:team/app label:bug created:>=2026-12-14 sort:created-desc");
+    const lab = new URLSearchParams(createdQuery({kind:"gitlab"},"a/b","labels=bug&project=c/d",at,iso));
+    expect([lab.getAll("project").at(-1),lab.get("labels"),lab.get("scope")]).toEqual(["a/b","bug","all"]);
+    for (const kind of ["jira-cloud","github","gitlab"] as const) expect(() => createdQuery({kind},"  ","",at,iso)).toThrow(/정하세요/);
 });

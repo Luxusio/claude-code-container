@@ -5,7 +5,7 @@ import type { HomeLayoutMigrationOptions as PublicOptions, HomeLayoutMigrationRe
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type Keys = "homeExists" | "readReportedConflicts" | "defaultProfileExists" | "defaultProfileMarkerExists" | "profileNameExists" | "legacyEntryExists" | "targetEntryExists" | "startupSlotExists" | "clipboardPortIsRegular" | "listLegacyRemoteNames" | "legacyRemoteDirectoryIsEmpty" | "remoteEntryKey" | "readLegacyRemoteText" | "acquireMigrationLock" | "releaseMigrationLock" | "ensureRuntimeDirectory" | "claimStartupSlot" | "releaseStartupReceipt" | "renameDefaultProfile" | "ensureDefaultProfileDirectory" | "moveEntry" | "updateConfig" | "removeLegacyRemoteFile" | "removeEmptyLegacyRemoteDirectory" | "recordReportedConflicts" | "hasLiveSessions" | "hasContainerMounts" | "currentTime" | "report";
+type Keys = "homeExists" | "readReportedConflicts" | "defaultProfileExists" | "defaultProfileMarkerExists" | "profileNameExists" | "legacyEntryExists" | "targetEntryExists" | "startupSlotExists" | "clipboardPortIsRegular" | "acquireMigrationLock" | "releaseMigrationLock" | "ensureRuntimeDirectory" | "claimStartupSlot" | "releaseStartupReceipt" | "renameDefaultProfile" | "ensureDefaultProfileDirectory" | "moveEntry" | "recordReportedConflicts" | "hasLiveSessions" | "hasContainerMounts" | "currentTime" | "report";
 type ExactPorts = Assert<Equal<keyof HomeLayoutMigrationPorts<string>, Keys>>;
 type ExactOptions = Assert<Equal<HomeLayoutMigrationOptions, {
     hasLiveSessions: () => boolean;
@@ -29,9 +29,7 @@ type ExactNotice = Assert<Equal<HomeLayoutMigrationNotice,
     | { kind: "profile-prepare-failed"; error: unknown }
     | { kind: "entry-conflict"; entry: ManagedHomeEntry }
     | { kind: "clipboard-move-failed" }
-    | { kind: "entry-move-failed"; entry: ManagedHomeEntry; error: unknown }
-    | { kind: "invalid-remote"; name: string }
-    | { kind: "remote-merge-failed"; error: unknown }>>;
+    | { kind: "entry-move-failed"; entry: ManagedHomeEntry; error: unknown }>>;
 function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStartupSlot) {
     const run: () => HomeLayoutMigrationResult = createHomeLayoutMigration(ports);
     const receipt: number = ports.claimStartupSlot(slot);
@@ -47,12 +45,6 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
     createHomeLayoutMigration();
     // @ts-expect-error New effects cannot return void.
     createHomeLayoutMigration({ ...ports, moveEntry: (): void => {} });
-    // @ts-expect-error Config mutators must finish with undefined.
-    ports.updateConfig((_config): void => {});
-    // @ts-expect-error Config mutators cannot be asynchronous.
-    ports.updateConfig(async _config => {});
-    // @ts-expect-error Config mutators receive unknown values.
-    ports.updateConfig(config => { const host: string = config.host; void host; return undefined; });
     // @ts-expect-error Receipt remains the caller's opaque numeric token.
     ports.releaseStartupReceipt({ dev: 1, ino: 2 });
     // @ts-expect-error Observation returns a boolean rather than native stats.
@@ -60,7 +52,7 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
     // @ts-expect-error Notice union is closed.
     ports.report({ kind: "unknown" });
     // @ts-expect-error Raw diagnostic is required.
-    ports.report({ kind: "remote-merge-failed" });
+    ports.report({ kind: "profile-prepare-failed" });
     // @ts-expect-error Managed entry excludes arbitrary native paths.
     ports.moveEntry("/private/home/.ccc/auth");
     // @ts-expect-error Native paths are not startup slots.
@@ -122,30 +114,6 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
         // @ts-expect-error clipboardPortIsRegular is required.
         createHomeLayoutMigration(remaining);
     }
-    // @ts-expect-error listLegacyRemoteNames is readonly.
-    ports.listLegacyRemoteNames = ports.listLegacyRemoteNames;
-    { const { listLegacyRemoteNames: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error listLegacyRemoteNames is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error legacyRemoteDirectoryIsEmpty is readonly.
-    ports.legacyRemoteDirectoryIsEmpty = ports.legacyRemoteDirectoryIsEmpty;
-    { const { legacyRemoteDirectoryIsEmpty: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error legacyRemoteDirectoryIsEmpty is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error remoteEntryKey is readonly.
-    ports.remoteEntryKey = ports.remoteEntryKey;
-    { const { remoteEntryKey: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error remoteEntryKey is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error readLegacyRemoteText is readonly.
-    ports.readLegacyRemoteText = ports.readLegacyRemoteText;
-    { const { readLegacyRemoteText: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error readLegacyRemoteText is required.
-        createHomeLayoutMigration(remaining);
-    }
     // @ts-expect-error acquireMigrationLock is readonly.
     ports.acquireMigrationLock = ports.acquireMigrationLock;
     { const { acquireMigrationLock: omitted, ...remaining } = ports; void omitted;
@@ -192,24 +160,6 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
     ports.moveEntry = ports.moveEntry;
     { const { moveEntry: omitted, ...remaining } = ports; void omitted;
         // @ts-expect-error moveEntry is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error updateConfig is readonly.
-    ports.updateConfig = ports.updateConfig;
-    { const { updateConfig: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error updateConfig is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error removeLegacyRemoteFile is readonly.
-    ports.removeLegacyRemoteFile = ports.removeLegacyRemoteFile;
-    { const { removeLegacyRemoteFile: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error removeLegacyRemoteFile is required.
-        createHomeLayoutMigration(remaining);
-    }
-    // @ts-expect-error removeEmptyLegacyRemoteDirectory is readonly.
-    ports.removeEmptyLegacyRemoteDirectory = ports.removeEmptyLegacyRemoteDirectory;
-    { const { removeEmptyLegacyRemoteDirectory: omitted, ...remaining } = ports; void omitted;
-        // @ts-expect-error removeEmptyLegacyRemoteDirectory is required.
         createHomeLayoutMigration(remaining);
     }
     // @ts-expect-error recordReportedConflicts is readonly.
@@ -260,14 +210,6 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
     createHomeLayoutMigration({ ...ports, startupSlotExists: async (...args: Parameters<typeof ports.startupSlotExists>) => ports.startupSlotExists(...args) });
     // @ts-expect-error clipboardPortIsRegular cannot be implemented asynchronously.
     createHomeLayoutMigration({ ...ports, clipboardPortIsRegular: async (...args: Parameters<typeof ports.clipboardPortIsRegular>) => ports.clipboardPortIsRegular(...args) });
-    // @ts-expect-error listLegacyRemoteNames cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, listLegacyRemoteNames: async (...args: Parameters<typeof ports.listLegacyRemoteNames>) => ports.listLegacyRemoteNames(...args) });
-    // @ts-expect-error legacyRemoteDirectoryIsEmpty cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, legacyRemoteDirectoryIsEmpty: async (...args: Parameters<typeof ports.legacyRemoteDirectoryIsEmpty>) => ports.legacyRemoteDirectoryIsEmpty(...args) });
-    // @ts-expect-error remoteEntryKey cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, remoteEntryKey: async (...args: Parameters<typeof ports.remoteEntryKey>) => ports.remoteEntryKey(...args) });
-    // @ts-expect-error readLegacyRemoteText cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, readLegacyRemoteText: async (...args: Parameters<typeof ports.readLegacyRemoteText>) => ports.readLegacyRemoteText(...args) });
     // @ts-expect-error acquireMigrationLock cannot be implemented asynchronously.
     createHomeLayoutMigration({ ...ports, acquireMigrationLock: async (...args: Parameters<typeof ports.acquireMigrationLock>) => ports.acquireMigrationLock(...args) });
     // @ts-expect-error releaseMigrationLock cannot be implemented asynchronously.
@@ -282,12 +224,6 @@ function contracts(ports: HomeLayoutMigrationPorts<number>, slot: ClipboardStart
     createHomeLayoutMigration({ ...ports, ensureDefaultProfileDirectory: async (...args: Parameters<typeof ports.ensureDefaultProfileDirectory>) => ports.ensureDefaultProfileDirectory(...args) });
     // @ts-expect-error moveEntry cannot be implemented asynchronously.
     createHomeLayoutMigration({ ...ports, moveEntry: async (...args: Parameters<typeof ports.moveEntry>) => ports.moveEntry(...args) });
-    // @ts-expect-error updateConfig cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, updateConfig: async (...args: Parameters<typeof ports.updateConfig>) => ports.updateConfig(...args) });
-    // @ts-expect-error removeLegacyRemoteFile cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, removeLegacyRemoteFile: async (...args: Parameters<typeof ports.removeLegacyRemoteFile>) => ports.removeLegacyRemoteFile(...args) });
-    // @ts-expect-error removeEmptyLegacyRemoteDirectory cannot be implemented asynchronously.
-    createHomeLayoutMigration({ ...ports, removeEmptyLegacyRemoteDirectory: async (...args: Parameters<typeof ports.removeEmptyLegacyRemoteDirectory>) => ports.removeEmptyLegacyRemoteDirectory(...args) });
     // @ts-expect-error recordReportedConflicts cannot be implemented asynchronously.
     createHomeLayoutMigration({ ...ports, recordReportedConflicts: async (...args: Parameters<typeof ports.recordReportedConflicts>) => ports.recordReportedConflicts(...args) });
     // @ts-expect-error hasLiveSessions cannot be implemented asynchronously.

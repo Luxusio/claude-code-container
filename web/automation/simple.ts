@@ -1,24 +1,20 @@
-import type { Task } from "./parts/task";
-import type { Definition, JsonObject, StepDefinition } from "./model";
+import { job, type Catalog, type Definition, type JsonObject, type StepDefinition } from "./model";
 
 /** The issue of the event, below what the user wrote. */
-const issuePart = "\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}";
-const job = "session.delegate", byMapping = "issue.start";
+export const issuePart = "\n\n이슈 {{issue.key}}: {{issue.title}}\n{{issue.url}}";
+const byMapping = "issue.start";
 const aboutIssue = (d: Definition) => d.trigger.type === "issue.assigned";
-const chooses = (step: StepDefinition) => step.type === byMapping && step.input.issue === "{{issue.key}}" && Object.keys(step.input).every(k => k === "issue" || k === "connection");
 
-/** One job without conditions, so three lines say all of it. Anything else is shown step by step. */
-export function isSimple({when,steps}: Definition) {
-    const [step] = steps;
-    return !when && steps.length === 1 && !step.when && (chooses(step) || step.type === job
-        && Object.entries(step.input).every(([key,value]) => key === "minutes" || key === "checkouts" || typeof value === "string"));
+/** What an agent is asked to do. */
+export interface Task {
+    tool: string;
+    text: string;
+    /** `local` or `docker`. */
+    environment: string;
+    /** Tool, text and project come from the settings of the integrations, by the issue. */
+    mapped?: boolean;
 }
-export function taskOf(d: Definition, project: string | undefined): Task {
-    const [{type,input}] = d.steps, text = String(input.prompt ?? "");
-    return {tool:String(input.runtime ?? "claude"),text:text.endsWith(issuePart) ? text.slice(0,-issuePart.length) : text,project,mapped:type === byMapping,
-        environment:String(input.environment ?? "local")};
-}
-/** Keeps every value that the three lines do not show. */
+/** Makes this the only block. */
 export function setTask(d: Definition, {tool,text,mapped,environment}: Task) {
     const [step] = d.steps as (StepDefinition | undefined)[], {connection} = d.trigger.settings;
     if (mapped) {
@@ -30,12 +26,6 @@ export function setTask(d: Definition, {tool,text,mapped,environment}: Task) {
     else delete input.prompt;
     d.steps = [{...(step?.type === job ? step : {id:"session-delegate",type:job}),input}];
 }
-/** After another start was chosen: only an issue has a project of its own and values to pass on. */
-export function follow(d: Definition, project: string | undefined) {
-    const task = taskOf(d,project);
-    setTask(d,{...task,mapped:task.mapped && aboutIssue(d)});
-}
-
 const letters = "일월화수목금토";
 function daysText(days: unknown) {
     const list = Array.isArray(days) ? days as number[] : [], key = [...list].sort().join("");
@@ -46,7 +36,7 @@ function daysText(days: unknown) {
 }
 const lasting = (minutes: number) => minutes % 60 ? minutes + "분" : minutes / 60 + "시간";
 /** When it starts, in the words of the user, and what else is worth knowing about that. */
-export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string): [string,string] {
+export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers">): [string,string] {
     if (type === "schedule") return settings.every !== undefined ? [lasting(Number(settings.every)) + "마다","CCC가 켜져 있는 동안 실행합니다"]
         : [daysText(settings.days) + " " + String(settings.time ?? ""),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
     if (type === "issue.assigned") {
@@ -55,5 +45,7 @@ export function whenText({trigger:{type,settings}}: Definition, title: (id: stri
     }
     if (type === "manual") return ["직접 시작할 때","스스로 시작하지 않습니다"];
     if (type === "webhook") return ["외부 서비스가 알려 오면","Webhook"];
+    const own = catalog?.triggers.find(t => t.id === type)?.settings?.flatMap(s => settings[s.key] === undefined || settings[s.key] === "" ? [] : [s.title + ": " + (settings[s.key] === "*" ? "모두" : String(settings[s.key]))]);
+    if (own?.length) return [title(type),own.join(" · ")];
     return [title(type === "event" ? String(settings.event) : type),type === "event" ? "CCC 이벤트" : "확장이 알려 줍니다"];
 }

@@ -40,6 +40,7 @@ beforeEach(() => {
     for (const name of ["app","other"]) mkdirSync(join(home,name));
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    projects.trust(project,true);
     other = projects.connect(project,join(home,"other")).checkouts[1].id;
     clock = Date.parse("2026-12-21T00:00:00Z");
     sessions = []; notices = new Map(); raised = []; watched = 0;
@@ -556,6 +557,14 @@ it("keeps a run that waited for days after its end, before runs that ended earli
     expect(runsOf(next,rule)).toHaveLength(4);
 });
 
+it("a rule remembers the automation of a plugin that it was copied from, also after it was changed",async () => {
+    const feature = createAutomationFeature(context), run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; revision: number; rules: {id: string}[]}>;
+    const origin = {plugin:"alerts",automation:"cause",version:"1.0.0"}, draft = manual([step("a","ask",{question:"?"})]);
+    const {id,revision} = await run("automationCreate",{requestId:randomUUID(),name:"사본",project,draft,origin});
+    await run("automationSave",{rule:id,revision,name:"내 이름",project,draft});
+    expect(await run("automationRead",{rule:id})).toMatchObject({name:"내 이름",enabled:false,origin});
+    expect((await run("automationList",{})).rules.find(r => r.id === id)).toMatchObject({origin});
+});
 it("lists a run that ended just now first, however long it waited",async () => {
     const feature = createAutomationFeature(context), run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; run: string; runs: {id: string}[]}>;
     await feature.start!();

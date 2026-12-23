@@ -1,6 +1,6 @@
 # Conditions and code blocks
 
-Design. Nothing here is built, except where it says "today". It describes what the engine can do today, as read from the code on 2026-12-23, and what is missing.
+Design of 2026-12-23. Built since then: nested conditions, settings of a rule, counts and times (`events.count`, `time.check`), the account of an automation, the record of past events, and the trial. [The guide](GUIDE__automation-engine.md) says how they work. **Not built:** an AI that judges past events in the trial, the code block with QuickJS, and automations that start each other. "Today" below means before all that.
 
 The user agreed to these: sentences on the screen with exact rules underneath, and a trial over past events ("ㅇㅇ 좋은듯", 12-23). The user refused a new container for a code block ("이거 하나 하자고 컨테이너 새로 띄우면 또 무겁잖어", 12-23). Everything else is a proposal.
 

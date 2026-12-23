@@ -14,6 +14,8 @@ export interface MenuItem {
     checked?: boolean;
     /** Begins another group. */
     apart?: boolean;
+    /** Stands above the item, as the name of the group that begins with it. */
+    heading?: string;
     title?: string;
     data?: Record<string,string>;
     run(): unknown;
@@ -33,12 +35,12 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
-        list.replaceChildren(...items().map(item => h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),title:item.title ?? "",...(item.data ? {data:item.data} : {}),
+        list.replaceChildren(...items().flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),title:item.title ?? "",...(item.data ? {data:item.data} : {}),
             attrs:{role:item.checked === undefined ? "menuitem" : "menuitemradio",...(item.checked === undefined ? {} : {"aria-checked":String(item.checked)}),...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
             if (item.blocked) return;
             list.hidePopover();
             item.run();
-        }},item.checked === undefined ? item.icon && icon(item.icon) : icon(item.checked ? "check" : "none"),h("span",{},item.label,(item.blocked || item.detail) && h("small",{class:"ui-quiet"},item.blocked || item.detail)))));
+        }},item.checked === undefined ? item.icon && icon(item.icon) : icon(item.checked ? "check" : "none"),h("span",{},item.label,(item.blocked || item.detail) && h("small",{class:"ui-quiet"},item.blocked || item.detail)))]));
     });
     list.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;

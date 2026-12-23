@@ -1,5 +1,5 @@
 import type { ActivityState } from "../domain/activity.js";
-import type { Field, Report } from "../domain/assignment.js";
+import type { Field, Report, SkillCall } from "../domain/assignment.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { Beginning, Place, Provider } from "../domain/session.js";
 
@@ -15,7 +15,10 @@ export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "
 
 /** Where work without a parent runs. */
 export interface WorkPlace extends Place { account?: string; /** Only a name for the user. */ title?: string;
-    /** What the agent has to report besides its answer. */ fields?: Field[] }
+    /** What the agent has to report besides its answer. */ fields?: Field[];
+    /** The task is the input of this skill. */ skill?: SkillCall;
+    /** The ended session whose conversation goes on. */ continues?: string;
+    /** The user wrote the task on the page. */ said?: boolean }
 export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
 
 export interface AgentHost {
@@ -39,6 +42,6 @@ export interface AgentHost {
     fact?(fact: AgentFact): void;
     /** Ends the process of a session. Its end is heard like any other. */
     stop?(id: string): void;
-    /** `keep` throws if the report could not be stored. `read` throws if it cannot be read. */
-    reports?: {keep(id: string, report: Report): void; read(id: string): Report | undefined; drop(id: string): void};
+    /** `keep` throws if the report could not be stored. `read` throws if it cannot be read. `give` and `given`: the input of a task, the same way, until its report. */
+    reports?: {give(id: string, input: string): void; given(id: string): string | undefined; keep(id: string, report: Report): void; read(id: string): Report | undefined; drop(id: string): void};
 }

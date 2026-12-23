@@ -28,7 +28,7 @@ beforeEach(() => {
         if (shown) toasts.push(shown.text);
     };
     const say = (text: string) => { said.push(text); };
-    const change = createChange({failed,say,send:request as never,tell() {},projectName:id => id === "p1" ? "shop" : undefined});
+    const change = createChange({allow:async () => false,failed,say,send:request as never,tell() {},projectName:id => id === "p1" ? "shop" : undefined});
     app = {failed,say,request,confirm:async () => true,select() {},onEvents:() => () => undefined,change} as unknown as App;
     const store = {on:() => () => undefined,project:() => project,session:() => undefined,sessions:() => [],listed:() => "read",visits:() => 0,
         load:async () => undefined,loadSessions:async () => undefined,add() {}};

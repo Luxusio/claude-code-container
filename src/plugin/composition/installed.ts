@@ -10,11 +10,11 @@ import { featureDirectory } from "../../server/adapters/json-store.js";
 import { copies, readCopy, readFolder, revisionOf } from "../adapters/copies.js";
 import { coreOperations } from "../adapters/core-operations.js";
 import { folderWatches } from "../adapters/folder-watch.js";
-import { readYaml } from "../adapters/yaml.js";
 import { readRepository } from "../adapters/git-source.js";
 import { emptyHost, pluginHost } from "../adapters/host.js";
 import { defaultLimits, type Launcher, type Limits } from "../adapters/process.js";
 import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copies.js";
+import { readYaml } from "../adapters/yaml.js";
 import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
 import { admit, describeSkill, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
@@ -51,7 +51,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
     /** Rules and connections ask what the settings mean, so the declared ones are listed next to what the plugin registered. */
     const bind: LifecyclePorts["bind"] = (plugin,version,items,host) => [...version.manifest.settings.map(s => listed(plugin,version,"settings",s.key,s)),...items.map(({kind,id,data,methods}) => {
         const functions = Object.fromEntries(methods.map(method => [method,kind === "triggers"
-            ? (settings: unknown, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal) => lifecycle.watch(plugin,id,settings,emit,signal)
+            ? (settings: unknown, emit: (event: {id: string; data: unknown; at?: number}) => void, signal: AbortSignal) => lifecycle.watch(plugin,id,settings,emit,signal)
             : (...args: unknown[]) => {
                 const last = args.at(-1) as AbortSignal | StepContext | undefined;
                 const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
@@ -77,7 +77,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
             env:Object.fromEntries(plugin.settings.flatMap(({key,env}) => env && values[key] !== undefined ? [[env,String(values[key])]] : []))};
     }
     /** The plugins that are on in a project. */
-    const enabled = (project: string) => lifecycle.view().plugins.filter(e => e.projects === "all" || e.projects.includes(project)).flatMap(e => enabledOne(e.id) ?? []);
+    const enabled = (project?: string) => lifecycle.view().plugins.filter(e => e.projects === "all" || project !== undefined && e.projects.includes(project)).flatMap(e => enabledOne(e.id) ?? []);
     const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),report,
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
@@ -143,7 +143,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
     });
     return {service,registry,lifecycle,renew,servers,enabled,enabledOne,
         /** Every skill of the plugins that are on in this project. One that cannot be read is left out, and the card says why. */
-        async skillList(project: string): Promise<SkillEntry[]> {
+        async skillList(project?: string): Promise<SkillEntry[]> {
             const found: SkillEntry[] = [];
             for (const {plugin,revision} of enabled(project)) for (const skill of plugin.skills) try {
                 found.push(describeSkill(plugin.name,skill,await readCopy(plugin.name,revision,"skills/" + skill + "/SKILL.md"),readYaml));

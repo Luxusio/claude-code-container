@@ -68,12 +68,13 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `tasks/<project>.json` | Tasks with their steps, results and history | Text that agents and the user wrote for the list. [The tasks outlive their sessions](../task/GUIDE__tasks.md) |
 | `tasks/images/<project>/` | Pictures that an agent put on the page of a task | Copies of files from the folder of the session. [Removed with the last task that shows them](../task/GUIDE__tasks.md) |
 | `board/starts.json` | Which issue was started from a board, with its automation, run and sessions | Address and key of the issue, no title or text |
+| `integration/rooms.json` | Merge requests that an automation made, to count the open ones | Repository, number and branches |
 | `integration/issues.json` | State of each issue and its session | Key, title and link of the issue. [Assignments go on after a restart](../integration/GUIDE__integrations.md) |
 | `integration/secrets.json` | Tokens of connected services | Secret. [Issues are read while no page is open](../integration/GUIDE__integrations.md) |
 | `integration/settings.json` | Connections and mapping, without tokens | The start command of the user |
 | `operations/records.json` | Requests that change something, and their answers | Can hold text. [A repeated request must not run twice](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `operations/used-requests` | Hashes of the IDs of older requests | No |
-| `projects.json` | Projects and the paths of their folders | No |
+| `projects.json` | Projects, the paths of their folders, and whether automations may work in them | No |
 | `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |
 | `pty/used-requests`, `pty/spawn-helper`, `pty/owner.log` | Hashes of the IDs of older starts; a program of node-pty; output of the terminal owner | No |
@@ -86,5 +87,7 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `system/login.log` | Errors of a server that started at login | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
+| `automation-events/<rule>.json` | The latest events of a rule, for counting and for trying it out | Text of the events. The user can clear it, and it goes with the rule |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
 | `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |
+| `reports/<session>.input.json` | Input of a skill that an automation called, if it is more than plain words | Can hold text of messages and issues. Gone with the report |

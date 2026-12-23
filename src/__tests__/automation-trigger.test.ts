@@ -26,6 +26,7 @@ beforeEach(() => {
     mkdirSync(join(home,"app"));
     const projects = nativeProjects();
     project = projects.open(join(home,"app")).project.id;
+    projects.trust(project,true);
     clock = Date.parse("2026-12-21T00:00:00Z");
     notices = new Map();
     saved = {};

@@ -50,6 +50,7 @@ function repository(name: string, branches: string[]) {
 /** The real repository service with real Git. Trackers and sessions are stand-ins. A start answers with its end, however slow Git is. */
 async function world(folders: string[], issues: {key: string; cycle?: string}[], answerMs = 2 * waitLimit) {
     const projects = nativeProjects(), project = projects.open(folders[0]).project.id;
+    projects.trust(project,true);
     for (const folder of folders.slice(1)) projects.connect(project,folder);
     const list: {id: string; requestId: string; state: string; refs: {checkouts: string[]}}[] = [], starts: StartSession[] = [];
     const refusal: {code?: string} = {};

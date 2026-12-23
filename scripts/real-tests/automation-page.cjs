@@ -15,6 +15,7 @@ sandbox(async t => {
     t.program("codex",reporter('while(!require("node:fs").existsSync(process.env.HOME+"/go"))await new Promise(r=>setTimeout(r,50));'));
     let server = await t.serve(root);
     const project = (await server.api("projectList")).projects[0].id;
+    await server.api("projectTrust",{project,trusted:true});
     const make = async (name, draft) => { const {id,revision} = await server.api("automationCreate",{requestId:crypto.randomUUID(),name,project,draft}); return {id,revision}; };
     const ask = {trigger:{type:"manual",settings:{}},limit:1,steps:[step("ask","ask",{question:"배포할까요?",choices:[{id:"yes",label:"예"},{id:"no",label:"아니요"}]}),step("shell","session.start",{runtime:"shell",environment:"local"},{when:[{value:"{{steps.ask.choice}}",is:"exists"}]})]};
     const asking = await make("배포 확인",ask);
@@ -42,7 +43,23 @@ sandbox(async t => {
     const context = await browser.newContext({viewport:{width:1280,height:860}});
     const page = await t.page(context,server.url);
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"page-" + name + ".png")}) : undefined;
-    const main = page.locator(".auto-main"), rule = name => page.locator(".auto-rule",{hasText:name}).click();
+    const main = page.locator(".auto-main"), rule = async name => {
+        // Beside a rule in blocks there is no list.
+        const back = page.getByRole("button",{name:"← 자동화 목록"}), found = page.locator(".auto-rule",{hasText:name});
+        await found.or(back).filter({visible:true}).first().waitFor();
+        if (!await found.isVisible()) await back.click();
+        await found.click();
+        await page.locator(".auto-flow").waitFor();
+        await t.until(async () => await page.getByLabel("자동화 이름").inputValue().catch(() => "") === name,"rule " + name);
+        await advanced();
+    };
+    /** The form, the code and the preview stand behind one button. */
+    const advanced = async () => {
+        // Every rule opens in blocks, also one that was open in the form.
+        await page.locator(".auto-flow").waitFor();
+        const more = page.getByRole("button",{name:"고급",exact:true});
+        await more.click();
+    };
     const tab = name => page.getByRole("tab",{name,exact:true}).click();
     /** The answer that agrees stands last in every dialog. */
     const accept = () => page.locator("dialog .ui-actions button").last().click();
@@ -124,7 +141,7 @@ sandbox(async t => {
     await shot("code"); await fits("code");
 
     // The code to review is readable before it is allowed.
-    await page.getByRole("button",{name:"새 자동화"}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
+    await page.getByRole("button",{name:"새 자동화"}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click(); await advanced();
     await page.getByLabel("단계 추가").selectOption("code");
     await page.locator(".auto-code .cm-content").click();
     await page.keyboard.press("ControlOrMeta+a");
@@ -137,7 +154,7 @@ sandbox(async t => {
     await main.getByText("적용한 버전 1").waitFor();
 
     // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
-    await page.getByRole("button",{name:"새 자동화",exact:true}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
+    await page.getByRole("button",{name:"새 자동화",exact:true}).click(); await page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click(); await advanced();
     await main.getByText("적용한 버전",{exact:false}).waitFor({state:"detached"});
     await page.getByLabel("자동화 이름").fill("작업 맡기기");
     await main.getByLabel("프로젝트",{exact:true}).selectOption({index:1});
@@ -185,7 +202,7 @@ sandbox(async t => {
     require("node:fs").rmSync(join(t.home,"go"));
     await server.api("automationStart",{rule:timed.id,requestId:crypto.randomUUID()});
     await rule("시간 제한");
-    await main.getByRole("button",{name:"실행 기록",exact:true}).click();
+    await tab("실행 기록");
     await page.locator(".auto-runs button").first().click();
     await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
     await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});

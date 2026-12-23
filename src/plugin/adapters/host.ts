@@ -27,7 +27,7 @@ export interface HostOptions {
     limits: Limits;
 }
 const queued = 200, printedLimit = 8000;
-interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; off?: () => void }
+interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown; at?: number}): void; off?: () => void }
 
 const signalMark = {$signal:true};
 /** Signals cannot cross a process boundary. The other side puts its own in the same place. */

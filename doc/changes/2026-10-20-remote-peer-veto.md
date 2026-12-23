@@ -5,7 +5,7 @@ existing busy result instead of treating unreadable, malformed, incomplete,
 out-of-range or nonregular records as permission to stop the container. Valid
 expired peers still retire under the existing lifecycle guard, and stop still
 requires the own token and pinned container ID/name. See the
-[requirement](../remote/REQ__session-peer-veto.md). Separately, the QEMU lifecycle
+requirement. Separately, the QEMU lifecycle
 declaration now includes the already-implemented `reboot` method for typed callers.
 
 ## Known ceiling

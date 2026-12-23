@@ -5,16 +5,19 @@ export interface StartPorts {
     /** Where the user can go back to a list. */
     back?(): void;
     zone: string;
+    /** What the user wrote before. */
+    text?: string;
     /** Whether an example can work here. Without a connection it leads to the place to make one. */
     has(need: NonNullable<Example["needs"]>): "ready" | "connect" | "missing";
-    connect(): void;
+    connect(need: NonNullable<Example["needs"]>): void;
     said(text: string): void;
-    example(example: Example): void;
+    example(wish: NonNullable<Example["wish"]>): void;
     empty(): void;
 }
 /** Starts a new rule with one sentence. */
 export function startView(ports: StartPorts) {
     const text = textarea({rows:3,max:4000,label:"무엇을 자동으로 할까요?",placeholder:"예: 내 Jira 이슈가 새로 생기면 개발을 시작해 줘"});
+    text.value = ports.text ?? "";
     const make = () => { if (text.value.trim()) ports.said(text.value); else text.focus(); };
     text.addEventListener("keydown",event => {
         // Enter that ends a Korean syllable is no request.
@@ -27,7 +30,12 @@ export function startView(ports: StartPorts) {
         list.replaceChildren(...examples(ports.zone).flatMap(e => {
             const state = e.needs ? ports.has(e.needs) : "ready";
             if (state === "missing") return [];
-            return [row({title:e.title,detail:state === "connect" && "연결 필요",open:() => state === "connect" ? ports.connect() : ports.example(e)})];
+            return [row({title:e.title,detail:state === "connect" && "연결 필요",open:() => {
+                if (state === "connect") return ports.connect(e.needs!);
+                if (e.wish) return ports.example(e.wish);
+                text.value = e.said;
+                text.focus();
+            }})];
         }));
     }
     draw();

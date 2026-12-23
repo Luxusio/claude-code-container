@@ -8,11 +8,11 @@ import { createServer } from "node:http";
  * @typedef {{method: string, path: string, query: URLSearchParams, body: any}} Seen
  * @typedef {{match: string, status?: number, headers?: Record<string, string>, body?: unknown, delay?: number, until?: Promise<unknown>, lose?: boolean}} Fault
  * @typedef {{url: string, server: import("node:http").Server, close(): void, requests: Seen[], faults: Fault[], endless?: boolean}} Service
- * @typedef {{key: string, title?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[]}} JiraIssue
- * @typedef {{number: number, title: string, repository: string, [field: string]: unknown}} GithubIssue
+ * @typedef {{key: string, title?: string, text?: string, versions?: string[], cycle?: string, assignee?: string | null, labels?: string[], created?: string, status?: string, stuck?: string[], comments?: {body: any}[]}} JiraIssue
+ * @typedef {{number: number, title: string, body?: string, repository: string, [field: string]: unknown}} GithubIssue
  * @typedef {{title: string, iid?: number, id?: number, moved_to_id?: number | null, [field: string]: unknown}} GitlabIssue
  * @typedef {{number: number, title: string, repository: string, author: string, files?: number}} Review
- * @typedef {{state: string, source: string, target: string, title?: string, merged?: boolean, number?: number, iid?: number}} Merge
+ * @typedef {{state: string, source: string, target: string, title?: string, merged?: boolean, number?: number, iid?: number, reviewers?: (string | number)[]}} Merge
  */
 /** @returns {Promise<Service>} */
 async function serve(handle, accepts) {
@@ -42,13 +42,15 @@ async function serve(handle, accepts) {
 
 /** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues, or `page`.
  * @param {string} token @param {JiraIssue[]} issues @param {boolean} [cloud]
- * @returns {Promise<Service & {issues: JiraIssue[], page?: number}>} */
+ * @returns {Promise<Service & {issues: JiraIssue[], people: object[], page?: number}>} */
 export async function jira(token, issues, cloud = false) {
-    const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,status:{name:"Open"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
-        customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
+    const statuses = {Open:"new","개발 중":"indeterminate","끝남":"done"}, status = name => ({name,statusCategory:{key:statuses[name]}});
+    const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,...(i.text ? {description:cloud ? {type:"doc",content:i.text.split("\n").map(text => ({type:"paragraph",content:[{type:"text",text}]}))} : i.text} : {}),status:status(i.status ?? "Open"),created:i.created,reporter:cloud ? {accountId:"boss-1"} : {name:"boss"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
+        customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : i.assignee ? cloud ? {accountId:i.assignee} : {name:i.assignee} : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
     const expected = cloud ? "Basic " + Buffer.from("me@example.com:" + token).toString("base64") : "Bearer " + token;
     const api = cloud ? "/rest/api/3" : "/rest/api/2";
-    const state = await serve(({method,path,body},send) => {
+    const state = await serve(({method,path,query,body},send) => {
+        if (path === api + "/user/search") return send(200,state.people.filter(p => JSON.stringify(p).includes(query.get(cloud ? "query" : "username"))));
         if (path === api + "/myself") return send(200,cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",key:"JIRAUSER1",displayName:"Me"});
         if (path === api + "/field") return send(200,[{id:"fixVersions",name:"수정 버전"},{id:"customfield_10050",name:"Release Cycle"}]);
         if (method === "POST" && path === api + (cloud ? "/search/jql" : "/search")) {
@@ -57,10 +59,18 @@ export async function jira(token, issues, cloud = false) {
             const start = cloud ? Number(body.nextPageToken ?? 0) : body.startAt, part = state.issues.slice(start,start + Math.min(state.page ?? 2,body.maxResults)), next = start + part.length;
             return send(200,cloud ? {issues:part.map(raw),...(next < state.issues.length ? {nextPageToken:String(next)} : {isLast:true})} : {issues:part.map(raw),startAt:start,total:state.issues.length});
         }
+        const [,changed,what] = new RegExp("^" + api + "/issue/([^/]+)/(\\w+)$").exec(path) ?? [], one = state.issues.find(i => i.key === changed);
+        if (what && !one) return send(404,{errorMessages:["Issue does not exist"]});
+        if (what === "transitions" && method === "GET") return send(200,{transitions:Object.keys(statuses).filter(n => n !== (one.status ?? "Open") && !(one.stuck ?? []).includes(n)).map((n,i) => ({id:"1" + Object.keys(statuses).indexOf(n),name:"→ " + n,to:status(n)}))});
+        if (what === "transitions") { one.status = Object.keys(statuses)[Number(body.transition.id.slice(1))]; return send(204,""); }
+        if (what === "assignee") { one.assignee = cloud ? body.accountId : body.name; return send(204,""); }
+        if (what === "comment" && method === "POST") { (one.comments ??= []).push({author:cloud ? {accountId:"me-1"} : {name:"me"},body:body.body,created:new Date().toISOString()}); return send(201,{id:"1"}); }
+        if (what === "comment") return send(200,{comments:[...one.comments ?? []].reverse()});
         const found = path.startsWith(api + "/issue/") && state.issues.find(i => i.key === decodeURIComponent(path.slice(api.length + 7)));
         return found ? send(200,raw(found)) : send(404,{errorMessages:["Issue does not exist"]});
     },headers => headers.authorization === expected);
     state.issues = issues;
+    state.people = [];
     return state;
 }
 
@@ -81,8 +91,17 @@ export async function github(token) {
         if (away) return send(301,{message:"Moved Permanently"},{Location:origin + "/api/v3/repositories/" + away.id + "/issues/" + away.number});
         const there = /^\/repositories\/(\d+)\/issues\/(\d+)$/.exec(p), to = there && Object.values(state.moved).find(m => m.id === Number(there[1]) && m.number === Number(there[2]));
         if (to) return send(200,{...state.issues.find(i => i.repository === to.repository && i.number === to.number),state:"open",repository_url:origin + "/api/v3/repos/" + to.repository});
+        const deeper = p.split("/")[6], one = kind === "issues" && state.issues.find(i => i.repository === owner + "/" + name && i.number === Number(number));
+        if (one && deeper === "labels") { one.labels = [...one.labels ?? [],...body.labels.map(name => ({name}))]; return send(200,one.labels); }
+        // Whoever may not be assigned is left out without a word.
+        if (one && deeper === "assignees") { one.assignees = [...one.assignees ?? [],...body.assignees.filter(a => a !== "stranger").map(login => ({login}))]; return send(201,one); }
+        if (one && deeper === "comments" && method === "POST") { (one.said ??= []).push({user:{login:"me"},body:body.body,created_at:new Date().toISOString()}); return send(201,{id:1}); }
+        if (one && deeper === "comments") return send(200,one.said ?? []);
+        if (one && method === "PATCH") { Object.assign(one,body); return send(200,one); }
+        if (one) return send(200,{state:"open",...one});
         if (kind === "issues") { const i = state.issues.find(i => i.repository === owner + "/" + name && i.number === Number(number)); return i ? send(200,{...i,state:"open"}) : send(404,{}); }
         const pull = m => ({number:m.number,state:m.state,merged_at:m.merged ? "2026-01-01" : null,html_url:"javascript:alert(1)",head:{ref:m.source},base:{ref:m.target}});
+        if (kind === "pulls" && deeper === "requested_reviewers") { const m = state.merges.find(m => m.number === Number(number)); if (body.reviewers.includes("stranger")) return send(422,{message:"Reviews may only be requested from collaborators."}); m.reviewers = body.reviewers; return send(201,pull(m)); }
         if (kind === "pulls" && number) { const r = state.reviews.find(r => r.repository === owner + "/" + name && r.number === Number(number)); return r?.files === undefined ? send(404,{}) : send(200,{changed_files:r.files}); }
         if (kind === "pulls" && method === "GET") return send(200,state.merges.filter(m => owner + ":" + m.source === query.get("head") && (!query.get("base") || m.target === query.get("base"))).reverse().map(pull));
         if (kind === "pulls") {
@@ -99,12 +118,14 @@ export async function github(token) {
 }
 
 /** @param {string} token
- * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], reviews: Review[], fresh?: boolean}>} */
+ * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], reviews: Review[], people: {id: number, username: string}[], fresh?: boolean}>} */
 export async function gitlab(token) {
     const state = await serve(({method,path,query,body},send) => {
         const p = path.replace(/^\/api\/v4/,"");
         if (p === "/user") return send(200,{username:"me",name:"Me"});
-        if (p === "/issues") {
+        if (p === "/users") return send(200,state.people.filter(u => u.username === query.get("username")));
+        const inside = /^\/projects\/[^/]+\/issues$/.test(p);
+        if (p === "/issues" || inside) {
             if (query.get("in") === "title") return send(200,state.issues.filter(i => i.title.includes(query.get("search"))));
             const page = Number(query.get("page"));
             if (state.endless) return send(200,state.fresh ? [{iid:page,title:"t",state:"opened",references:{full:"a/b#" + page}}] : [],{"X-Next-Page":String(page + 1)});
@@ -115,6 +136,16 @@ export async function gitlab(token) {
         if (p === "/merge_requests") return send(200,query.get("reviewer_username") === "me" ? state.reviews.map(r => ({iid:r.number,title:r.title,author:{name:r.author},web_url:"javascript:1",references:{full:r.repository + "!" + r.number}})) : []);
         const [,,project,kind,iid] = p.split("/");
         if (kind === "merge_requests" && iid) { const r = state.reviews.find(r => r.repository === decodeURIComponent(project) && r.number === Number(iid)); return r?.files === undefined ? send(404,{}) : send(200,{changes_count:String(r.files)}); }
+        const deeper = p.split("/")[5], one = kind === "issues" && state.issues.find(i => i.iid === Number(iid));
+        if (one && deeper === "notes" && method === "POST") { (one.said ??= []).push({author:{username:"me"},body:body.body,created_at:new Date().toISOString()}); return send(201,{id:1}); }
+        if (one && deeper === "notes") return send(200,[...one.said ?? []].reverse());
+        if (one && method === "PUT") {
+            if (body.state_event) one.state = body.state_event === "close" ? "closed" : "opened";
+            if (body.add_labels) one.labels = [...one.labels ?? [],body.add_labels];
+            if (body.assignee_ids) one.assignees = state.people.filter(u => body.assignee_ids.includes(u.id));
+            return send(200,one);
+        }
+        if (kind === "merge_requests" && method === "PUT") { const m = state.merges.find(m => m.iid === Number(iid)); m.reviewers = body.reviewer_ids; return send(200,{iid:m.iid}); }
         if (kind === "issues") { const i = state.issues.find(i => i.iid === Number(iid)); return i ? send(200,i) : send(404,{}); }
         const merge = m => ({iid:m.iid,state:m.state,web_url:"https://evil.example",source_branch:m.source,target_branch:m.target});
         if (kind === "merge_requests" && method === "GET") return send(200,state.merges.filter(m => m.source === query.get("source_branch") && (!query.get("target_branch") || m.target === query.get("target_branch"))).reverse().map(merge));
@@ -126,5 +157,5 @@ export async function gitlab(token) {
         }
         send(404,{});
     },headers => headers["private-token"] === token);
-    return Object.assign(state,{issues:[],merges:[],reviews:[]});
+    return Object.assign(state,{issues:[],merges:[],reviews:[],people:[{id:7,username:"me"}]});
 }

@@ -3,9 +3,9 @@ import type { RuleDetail } from "./model";
 import type { View, Work } from "./work";
 
 const everyProject = {value:"",label:"모든 프로젝트"};
-const simple = {id:"simple",label:"간단히"}, views = [{id:"edit",label:"화면 편집"},{id:"code",label:"전체 코드"},{id:"preview",label:"미리보기"},{id:"runs",label:"실행 기록"}];
+const views = [{id:"blocks",label:"블록"},{id:"edit",label:"화면 편집"},{id:"code",label:"전체 코드"},{id:"preview",label:"미리보기"},{id:"runs",label:"실행 기록"}];
 
-export interface HeadState { work?: Work; view: View; run?: string; importing: boolean; /** The rule has one job, so three lines can say it. */ simple: boolean; projects: {id: string; name: string}[]; trouble?: string }
+export interface HeadState { work?: Work; view: View; run?: string; importing: boolean; projects: {id: string; name: string}[]; trouble?: string }
 export interface HeadPorts {
     /** What the tabs change. */
     panel: HTMLElement;
@@ -24,7 +24,8 @@ export interface HeadPorts {
 /** Name, state and actions of what is open. */
 export function workHead(ports: HeadPorts) {
     const root = h("header",{class:"auto-top"}), names = h("div",{class:"auto-bar auto-names"}), controls = h("div",{class:"auto-controls"});
-    const trouble = h("div",{attrs:{role:"status"}}), told = h("div"), state = h("div",{class:"auto-actions"});
+    const trouble = h("div",{attrs:{role:"status"}}), told = h("div"), state = h("div",{class:"auto-actions"}),
+        /** What can be done with the blocks. Their view fills it. */ bar = h("div",{class:"auto-actions"});
     const back = () => {
         const made = button("← 자동화 목록",ports.back,{kind:"quiet"});
         made.classList.add("auto-back");
@@ -56,7 +57,7 @@ export function workHead(ports: HeadPorts) {
     }
     function build(keepNames: boolean) {
         tell();
-        const {work:w,view,run,importing,simple:short,projects} = ports.now();
+        const {work:w,view,run,importing,projects} = ports.now();
         if (!w) return root.replaceChildren(back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
         const {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
         if (!keepNames) {
@@ -65,15 +66,15 @@ export function workHead(ports: HeadPorts) {
                 w.project = v || undefined;
                 ports.moved(w);
             }});
-            name.classList.toggle("auto-title",view === "simple");
-            names.replaceChildren(name,...view === "simple" ? [state] : [place]);
+            name.classList.toggle("auto-title",view === "blocks");
+            names.replaceChildren(name,...view === "blocks" ? [state] : [place]);
             root.replaceChildren(back(),names,controls);
         }
         const more = rule && iconButton("more","자동화 메뉴");
         if (more) menu(more,() => [{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
         const onOff = () => toggle("켜짐",{checked:!!rule?.enabled,onchange:() => ports.enable(w,rule!)});
-        if (view === "simple") {
-            state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),more].filter(n => !!n));
+        if (view === "blocks") {
+            state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),bar,more].filter(n => !!n));
             controls.replaceChildren(told,trouble);
             return drawTrouble();
         }
@@ -82,14 +83,14 @@ export function workHead(ports: HeadPorts) {
         const actions: Child[] = rule?.enabled ? starting(w,rule,options) : [];
         // Among the runs nothing is edited, and the main button is the one that a run waits for.
         if (view !== "runs") actions.push(button("저장",() => ports.save(w)),button("적용하고 켜기",() => ports.apply(w),{kind:"main"}));
-        const {root:shown} = tabs("자동화 보기",short ? [simple,...views] : views,{selected:view,panel:ports.panel,onselect:id => ports.turnTo(id as View),
+        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:ports.panel,onselect:id => ports.turnTo(id as View),
             onagain() { if (run) ports.runList(); }});
         controls.replaceChildren(h("div",{class:"auto-bar"},!!rule?.active && onOff(),
             h("span",{class:"ui-quiet"},version),h("div",{class:"auto-actions"},...actions,more)),told,trouble,shown);
         drawTrouble();
     }
     return {
-        root,tell,drawTrouble,
+        root,bar,tell,drawTrouble,
         /** Whether the user has to wait for an earlier request about the same rule. */
         wait(on: boolean) {
             if (on) told.replaceChildren(waiting);

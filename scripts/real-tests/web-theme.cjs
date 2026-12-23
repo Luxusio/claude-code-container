@@ -368,6 +368,9 @@ sandbox(async t => {
             await lookAt(name,width);
             if (name !== "automation") continue;
             await l(".auto-rule").first().click();
+            await l(".auto-flow").waitFor();
+            await lookAt("automation-blocks",width);
+            await l(".auto-main").getByRole("button",{name:"고급"}).click();
             await l(".auto-main").getByLabel("동시 실행").waitFor();
             await lookAt("automation-rule",width);
         }

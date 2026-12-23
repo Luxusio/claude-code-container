@@ -25,7 +25,7 @@ export const createPermission = permission.strict();
 const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
 const conversationEvent = z.object({id:z.guid()});
 /** The type of a notification is only compared, never kept. */
-const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200)});
+const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200),/** SHA-256 of a prompt. */ prompt:z.string().regex(/^[a-f0-9]{64}$/).optional()});
 /** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
 const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
 const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
@@ -52,8 +52,8 @@ const savedState = z.object({
         request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
         assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
-            at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
-        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
+            at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),wrong:z.number().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
+        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),turn:z.enum(["given","user","other"]).optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
@@ -116,6 +116,8 @@ export interface Surroundings {
         /** What its CLI asks through the link: `next` waits for an order, the others report. */
         link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
     };
+    /** With them the agent sets up automations for the user. */
+    automations?: { tools(server: McpServer, session: string, main: boolean): void };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
 }
@@ -125,7 +127,7 @@ const saveRetryMs = 2000;
 const linkMs = 20000;
 const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,main,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,main,automations,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -134,6 +136,19 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const askedLimits = new Map<string, number>();
     /** Linked CLIs that wait for a message. */
     const links = new Map<string, () => void>();
+    /** Prompts that CCC sent through the link, and whether the user wrote them. */
+    const sent = new Map<string, Map<string, boolean>>();
+    function noted(id: string, order: unknown) {
+        const {op,text,asUser} = (order ?? {}) as {op?: string; text?: string; asUser?: boolean};
+        if (op !== "prompt" || typeof text !== "string") return order;
+        const known = sent.get(id) ?? new Map<string, boolean>();
+        known.set(digest(text), asUser === true);
+        for (const old of [...known.keys()].slice(0,-20)) known.delete(old);
+        sent.set(id, known);
+        return order;
+    }
+    /** Nobody types into the main agent, so there only a prompt that CCC knows is from the user. Agents of an earlier version do not send what tells it. */
+    const wrote = (id: string, prompt: string | undefined, isMain: boolean) => prompt !== undefined && (sent.get(id)?.get(prompt) ?? !isMain);
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -213,6 +228,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     function close(id: string, end?: "closed" | "never" | "unknown") {
         registry.close(id, end);
         askedLimits.delete(id);
+        sent.delete(id);
         revoke(id);
         external.delete(id);
         save();
@@ -280,15 +296,18 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             if (caller && req.url === "/mcp") {
                 const isMain = await main?.is(caller) === true;
-                await agentTools(registry, caller, req, res, data, save, server => (isMain ? main! : tasks)?.tools(server, caller), isMain);
+                await agentTools(registry, caller, req, res, data, save, server => {
+                    (isMain ? main! : tasks)?.tools(server, caller);
+                    if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
+                }, isMain);
                 return save();
             }
             if (caller && req.url?.startsWith("/link/")) {
                 const gone = new AbortController();
                 res.on("close", () => gone.abort());
                 const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
-                if (await main?.is(caller)) return reply(await main!.link(path, caller, data, signal) ?? {});
-                if (path === "next") return reply(await nextOf(caller, data?.busy === true, signal));
+                if (await main?.is(caller)) return reply(noted(caller, await main!.link(path, caller, data, signal)) ?? {});
+                if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
                 reply({});
                 // What waits comes with its next question.
                 return links.get(caller)?.();
@@ -312,8 +331,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return reply({});
             }
             if (caller && req.url === "/activity") {
-                const {event, type} = activityEvent.parse(data);
-                registry.heard(caller, event, type);
+                const {event, type, prompt} = activityEvent.parse(data);
+                registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true));
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }

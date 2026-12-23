@@ -8,7 +8,6 @@ import type { HomeLayoutMigrationOptions } from "../home/ports/home-layout-migra
 const fixture = vi.hoisted(() => ({
     home: "", project: "", workspace: "", broken: false,
     profiles: new Set<string>(), runtime: vi.fn(), native: vi.fn(),
-    setup: vi.fn(), check: vi.fn(), terminate: vi.fn(), remote: vi.fn(),
     clean: vi.fn(), createProfile: vi.fn(), removeProfile: vi.fn(), listProfiles: vi.fn(),
     savedDefault: vi.fn(), readDefault: vi.fn(), launch: vi.fn(),
     prompt: vi.fn(), repair: vi.fn(), setAside: vi.fn(), migrate: vi.fn(),
@@ -21,7 +20,7 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Use a private native directory for cwd/content, but make every external effect
-// explicit. A dispatch regression must not reach a real engine, SSH, or profile.
+// explicit. A dispatch regression must not reach a real engine or profile.
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
 vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => fixture.native(...args) }));
 vi.mock("../utils.js", async original => ({
@@ -67,12 +66,6 @@ vi.mock("../docker.js", async original => ({
     ensureDockerRunning: (...args: unknown[]) => fixture.removalReady(...args),
     getManagedProjectContainerIdentity: (...args: unknown[]) => fixture.removalIdentity(...args),
     isContainerExists: (...args: unknown[]) => fixture.removalExists(...args),
-}));
-vi.mock("../remote.js", () => ({
-    remoteSetup: (...args: unknown[]) => fixture.setup(...args),
-    remoteCheck: (...args: unknown[]) => fixture.check(...args),
-    remoteTerminate: (...args: unknown[]) => fixture.terminate(...args),
-    remoteExec: (...args: unknown[]) => fixture.remote(...args),
 }));
 vi.mock("../clean.js", () => ({ cleanContainers: (...args: unknown[]) => fixture.clean(...args) }));
 vi.mock("../profile.js", async original => ({
@@ -223,60 +216,6 @@ function expectNoAlternativeEffects(): void {
 
 describe("normalized main command dispatch", () => {
     it.each([
-        ["--runtime", "podman", "remote", "setup"],
-        ["remote", "--runtime", "podman", "setup"],
-        ["remote", "setup", "--runtime", "podman"],
-        ["--env", "MODE=one", "remote", "setup"],
-        ["remote", "--env", "MODE=two", "setup"],
-        ["remote", "setup", "--env", "MODE=three"],
-    ])("routes remote setup after consuming global arguments: %j", async (...args) => {
-        await run(args);
-        expect(fixture.setup).toHaveBeenCalledExactlyOnceWith();
-        expect(fixture.check).not.toHaveBeenCalled();
-        expect(fixture.terminate).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
-        expectNoAlternativeEffects();
-    });
-
-    it.each(["check", "terminate"])("routes remote %s to the current project without inventing a host", async command => {
-        await run(["--runtime", "docker", "remote", "--env", "FLAG=one", command]);
-        const expected = command === "check" ? fixture.check : fixture.terminate;
-        expect(expected).toHaveBeenCalledExactlyOnceWith(fixture.project);
-        expect(command === "check" ? fixture.terminate : fixture.check).not.toHaveBeenCalled();
-        expect(fixture.setup).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
-        expectNoAlternativeEffects();
-    });
-
-    it.each([
-        ["--runtime", "podman", "remote", "dev.example", "codex", "--resume", "--env", "LOCAL=value"],
-        ["remote", "--env", "LOCAL=value", "dev.example", "codex", "--runtime", "podman", "--resume"],
-        ["remote", "dev.example", "--runtime", "podman", "codex", "--env", "LOCAL=value", "--resume"],
-    ])("forwards only remaining argv to the explicitly selected host: %j", async (...args) => {
-        await run(args);
-        expect(fixture.remote).toHaveBeenCalledExactlyOnceWith(fixture.project, "dev.example", ["codex", "--resume"]);
-        expect(fixture.runtime).toHaveBeenCalledExactlyOnceWith("podman");
-        expect(fixture.setup).not.toHaveBeenCalled();
-        expect(fixture.check).not.toHaveBeenCalled();
-        expect(fixture.terminate).not.toHaveBeenCalled();
-        expectNoAlternativeEffects();
-    });
-
-    it.each([
-        ["--runtime", "docker", "remote"],
-        ["remote", "--runtime", "docker"],
-        ["--env", "MODE=saved", "remote"],
-        ["remote", "--env", "MODE=saved"],
-    ])("uses saved remote configuration when normalized argv has no host: %j", async (...args) => {
-        await run(args);
-        expect(fixture.remote).toHaveBeenCalledExactlyOnceWith(fixture.project, undefined, []);
-        expect(fixture.setup).not.toHaveBeenCalled();
-        expect(fixture.check).not.toHaveBeenCalled();
-        expect(fixture.terminate).not.toHaveBeenCalled();
-        expectNoAlternativeEffects();
-    });
-
-    it.each([
         ["--runtime", "podman", "profile", "list"],
         ["profile", "--env", "MODE=list", "list"],
         ["profile", "list", "--runtime", "podman"],
@@ -297,7 +236,6 @@ describe("normalized main command dispatch", () => {
         await run(args);
         expect(fixture.createProfile).toHaveBeenCalledExactlyOnceWith("work", undefined);
         expect(fixture.removeProfile).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
     });
@@ -312,7 +250,6 @@ describe("normalized main command dispatch", () => {
         await run(args);
         expect(fixture.removeProfile).toHaveBeenCalledExactlyOnceWith("work");
         expect(fixture.createProfile).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
     });
@@ -360,7 +297,6 @@ describe("normalized main command dispatch", () => {
     ])("passes the selected clean flags as booleans: %j", async (...args) => {
         await run(args);
         expect(fixture.clean).toHaveBeenCalledExactlyOnceWith({ all: true, volumes: true, dryRun: true, yes: true });
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.removeProfile).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
     });
@@ -386,17 +322,15 @@ describe("normalized main command dispatch", () => {
         await run(args);
         expect(fixture.savedDefault).toHaveBeenCalledExactlyOnceWith("codex");
         expect(fixture.readDefault).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.launch).not.toHaveBeenCalled();
         expect(output()).toContain("Default tool set to: codex");
     });
 
     it("does not treat a consumed --default environment value as a preference command", async () => {
-        await run(["--env", "--default", "remote", "check"]);
-        expect(fixture.check).toHaveBeenCalledExactlyOnceWith(fixture.project);
+        await run(["--env", "--default", "profile", "list"]);
+        expect(fixture.listProfiles).toHaveBeenCalledExactlyOnceWith();
         expect(fixture.savedDefault).not.toHaveBeenCalled();
         expect(fixture.readDefault).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.launch).not.toHaveBeenCalled();
     });
 
@@ -437,13 +371,12 @@ describe("normalized main command dispatch", () => {
         expect(readFileSync(state, "utf8")).toBe("{");
     });
 
-    it("keeps help informational before runtime, profile, home layout or remote effects", async () => {
+    it("keeps help informational before runtime, profile or home layout effects", async () => {
         vi.stubEnv("CCC_PROFILE", "invalid/profile");
         await run(["--runtime", "unsupported", "--env", "MODE=one", "--help"]);
         expect(output()).toContain("USAGE:");
         expect(fixture.runtime).not.toHaveBeenCalled();
         expect(fixture.migrate).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expectNoAlternativeEffects();
     });
 });
@@ -478,9 +411,9 @@ describe("actual CLI home migration and default profile wiring", () => {
     it.each([false, true])("uses CCC_PROFILE=default without a named profile and keeps home migration host-side, inContainer=%s", async inContainer => {
         vi.stubEnv("CCC_PROFILE", "default");
         if (inContainer) vi.stubEnv("container", "docker");
-        await run(["remote", "check"]);
+        await run(["profile", "list"]);
         expect(fixture.profileLookup).not.toHaveBeenCalled();
-        expect(fixture.check).toHaveBeenCalledExactlyOnceWith(fixture.project);
+        expect(fixture.listProfiles).toHaveBeenCalledExactlyOnceWith();
         expect(fixture.migrate).toHaveBeenCalledTimes(inContainer ? 0 : 1);
         expect(console.error).not.toHaveBeenCalled();
         expect(process.exit).not.toHaveBeenCalled();
@@ -495,10 +428,6 @@ describe("actual CLI workspace removal composition", () => {
 
     function expectNoOtherCommandEffects(): void {
         expectNoAlternativeEffects();
-        expect(fixture.setup).not.toHaveBeenCalled();
-        expect(fixture.check).not.toHaveBeenCalled();
-        expect(fixture.terminate).not.toHaveBeenCalled();
-        expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.repair).not.toHaveBeenCalled();
         expect(fixture.setAside).not.toHaveBeenCalled();
         expect(fixture.prompt).not.toHaveBeenCalled();
@@ -692,8 +621,11 @@ describe("actual CLI workspace removal composition", () => {
 describe("actual CLI broken-worktree repair reporting", () => {
     async function repairFromMain(): Promise<void> {
         fixture.broken = true;
-        await run(["@feature", "remote", "check"]);
-        expect(fixture.check).toHaveBeenCalledExactlyOnceWith(fixture.workspace);
+        fixture.launch.mockResolvedValue(0);
+        preloadNativeRuntimeFixture(await import("../container-runtime.js"));
+        await run(["@feature", "shell"]).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
+        expect(fixture.launch).toHaveBeenCalledOnce();
+        expect(fixture.launch.mock.calls[0].slice(0, 2)).toEqual([fixture.workspace, ["bash"]]);
         expect(readFileSync(join(fixture.workspace, "user.txt"), "utf8")).toBe("uncommitted user data");
     }
 

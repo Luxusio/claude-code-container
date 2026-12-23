@@ -2,7 +2,7 @@ import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
-import type { Field, FieldValue } from "../../agent/domain/assignment.js";
+import type { Field, FieldValue, SkillCall } from "../../agent/domain/assignment.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
@@ -50,6 +50,8 @@ export interface IssueService {
     reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]>;
     /** The `item` of an issue. Asks nobody. */
     item(connection: string, key: string): Promise<string>;
+    /** The services that the user has connected, without addresses and tokens. */
+    connections?(): {id: string; name: string; kind: string; issues: boolean; mergeRequests: boolean}[];
 }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
@@ -98,6 +100,12 @@ export interface Work {
     account?: string;
     /** Reaches the CLI as one argument, with a line behind it that says how to report. Neither stored nor logged. */
     prompt: string;
+    /** `prompt` is the input of this skill, which the first message calls. Not for Antigravity. The caller has checked that the session gets it. */
+    skill?: SkillCall;
+    /** The conversation of this ended session goes on in the new one. Same CLI, place and account. Not for Antigravity. */
+    continues?: string;
+    /** The user wrote `prompt` on the page just now. The session counts as theirs. */
+    said?: boolean;
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
     /** Values that the agent has to report besides its answer. Not for Antigravity. */
@@ -106,7 +114,7 @@ export interface Work {
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
  *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
  *  `waiting`: it needs the user, who can answer in its terminal. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
@@ -117,6 +125,8 @@ export interface DelegationService {
     /** The session that a request started. For finding out what became of it after a crash. */
     find(project: string, requestId: string): Promise<string | undefined>;
     outcome(project: string, session: string): Promise<WorkOutcome>;
+    /** The user's own answer to a yes or no that the agent reported as `unknown`. */
+    decide(project: string, session: string, field: string, value: boolean): Promise<void>;
     /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
     /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
@@ -202,6 +212,9 @@ export interface GitService {
     /** The unfinished operation of a checkout, whether files still conflict, and the commit it is applying or merging.
      *  Cheap enough to ask regularly. Undefined: nothing is unfinished. */
     unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean; current?: string} | undefined>;
+    /** Sends the branch of a checkout to its remote, for a merge request into `base`. Never the default branch and never over commits of others.
+     *  `dirty`: some changes are in no commit and stay here. Harmless to repeat. */
+    publish?(project: string, checkout: string): Promise<{checkout: string; branch: string; base: string; head: string; dirty: boolean}>;
 }
 
 export interface NewNotice {
@@ -234,6 +247,9 @@ export interface InboxService {
 
 /** src/automation */
 export interface AutomationService {
+    /** The tools with which an agent sets up automations for the user. `asked`: whether the user began the present turn of its session.
+     *  With `project` it can only look at and change those of that project. */
+    tools?(server: McpServer, caller: {session: string; main: boolean; project?: string; asked(): boolean}): void;
     /** Feed an outside event. The same event ID starts at most one run per rule. */
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
@@ -241,7 +257,7 @@ export interface AutomationService {
     /** The run that this request already led to. */
     made?(rule: string, requestId: string): string | undefined;
     /** How a run goes and the sessions it opened. Undefined if it is not known any more. */
-    look?(run: string): RunState | undefined;
+    look?(run: string): RunState & {/** The automation it belongs to. */ rule?: string} | undefined;
     /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */

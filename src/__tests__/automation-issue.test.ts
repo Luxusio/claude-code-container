@@ -47,6 +47,7 @@ beforeEach(async () => {
     mkdirSync(join(home,"app"));
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    projects.trust(project,true);
     tracker = await jira(token,[1,2,3,4,5,6].map(n => ({key:"AB-" + n,versions:[n === 4 || n === 5 ? "Other" : "TMF 1"],cycle:"정기"})));
     clock = Date.now(); sessions = []; revision = 0;
     capacity = async () => ({available:true}); prepare = asking = async () => undefined; owner = "well";

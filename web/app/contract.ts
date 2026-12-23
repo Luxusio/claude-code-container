@@ -15,6 +15,8 @@ export interface Scope {
     task?: string;
     /** Only for the automations: starts with a new rule. */
     create?: true;
+    /** Only for the automations: shows all of them, also while one is open. */
+    list?: true;
 }
 interface Answered {
     /** The server decides it. An older server does not send it. */

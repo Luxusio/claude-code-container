@@ -78,7 +78,6 @@ ccc labs shell             # Open bash in the built-in lab-runner profile
 ccc clean                  # Clean stopped containers/images
 ccc runtime                # Print detected container runtime + flavor
 ccc profile list           # List accounts, see Profiles
-ccc remote <host>          # Run on another computer, `ccc remote setup` explains it
 ccc devices                # Test devices, see Real Device Lab Tests
 ccc agent serve            # Start CCC Web, add this folder and print the private link
 ```
@@ -594,7 +593,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 
 ```
 ~/.ccc/
-├── config.json            # settings, including `ccc remote` configs
+├── config.json            # settings
 ├── profiles/<name>/       # claude/, claude.json, codex/ — one folder per account
 ├── run/                   # locks and clipboard files; safe to delete when no session runs
 ├── server/                # CCC Web: projects, sessions, inbox, automations, plugins
@@ -603,7 +602,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 └── device-broker-private/ # host-only device broker state (keys, VM images)
 ```
 
-An older `~/.ccc` (with `claude/`, `codex/`, `locks/`, `remote/` at the top) keeps working at its old paths, so a login stays for example in `~/.ccc/claude`. ccc moves it into this layout only when no session runs and it can prove that no container uses the old paths. It cannot prove that for a folder that is older than its record of containers. For old containers see [After updating from an older version](#after-updating-from-an-older-version). Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
+An older `~/.ccc` (with `claude/`, `codex/`, `locks/` at the top) keeps working at its old paths, so a login stays for example in `~/.ccc/claude`. ccc moves it into this layout only when no session runs and it can prove that no container uses the old paths. It cannot prove that for a folder that is older than its record of containers. For old containers see [After updating from an older version](#after-updating-from-an-older-version). Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
 
 Profiles are for **credential directory isolation** only. For environment variables (API keys, backend URLs), use [mise environments](doc/mise-environments.md):
 

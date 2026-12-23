@@ -50,8 +50,7 @@ Match native tools as well as Node. Ubuntu 26.04's uutils `stat` can report a
 synthetic link's metadata for an unlinked standard-input descriptor unless GNU
 format calls explicitly dereference it with `-L`. Observe the retained descriptor,
 preserving all identity, ownership, type, mode, link-count and size checks;
-never fall back to reopening the original path. See
-[descriptor portability](../remote/REQ__descriptor-root-portability.md).
+never fall back to reopening the original path.
 BSD-format fixtures on a GNU-compatible host must also dereference retained
 stdin in their native translation and diagnostic probes. Continue forcing the
 BSD fallback and rejecting synthetic descriptor-path observations; otherwise

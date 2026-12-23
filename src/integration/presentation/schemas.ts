@@ -30,6 +30,14 @@ export const mergeCreate = z.strictObject({...id,connection:z.uuid(),repository:
 
 const name = z.string().max(200).optional();
 export const triggerInput = z.looseObject({connection:name,query,everySeconds:z.coerce.number().int().min(30).max(86400).default(300)});
+export const createdInput = z.looseObject({connection:name,place:z.string().max(500).default(""),query:query.default(""),everySeconds:z.coerce.number().int().min(30).max(86400).default(300)});
+const people = z.array(z.string().trim().min(1).max(200)).max(20).optional();
+export const statusInput = z.strictObject({issue:key,connection:name,status:z.string().trim().min(1).max(100)});
+export const assignInput = z.strictObject({issue:key,connection:name,person:z.string().trim().max(200).optional()});
+export const readInput = z.strictObject({issue:key,connection:name});
+export const commentInput = z.strictObject({issue:key,connection:name,text:z.string().trim().min(1).max(20000)});
+export const roomInput = z.strictObject({most:z.int().min(1).max(100)});
 export const stepInput = z.looseObject({issue:key,connection:name});
-export const issueMergeInput = z.strictObject({connection:name,issue:key,title:title.optional(),body:body.default("")});
-export const mergeInput = z.strictObject({connection:name,repository:z.string().min(1).max(500),source:branch,target:branch,title,body:body.default("")});
+export const issueMergeInput = z.strictObject({connection:name,issue:key,title:title.optional(),body:body.default(""),reviewers:people});
+export const mergeInput = z.strictObject({connection:name,repository:z.string().min(1).max(500).optional(),source:branch.optional(),checkout:z.uuid().optional(),target:branch,title,body:body.default(""),reviewers:people})
+    .refine(i => i.checkout !== undefined || i.repository !== undefined && i.source !== undefined,"작업 폴더, 또는 저장소와 작업 브랜치가 필요합니다.");

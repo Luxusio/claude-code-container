@@ -397,5 +397,5 @@ it("built-in modules use the same registry", async () => {
 
 it("marks exactly the requests that change nothing, so that an error of CCC there does not say that something may have changed", () => {
     const {actions} = server().feature, reading = Object.entries(actions!).filter(([,a]) => a.reads).map(([name]) => name).sort();
-    expect(reading).toEqual(["pluginAsk","pluginContributed","pluginExport","pluginFiles","pluginList","pluginOpen","pluginRead","pluginViews"]);
+    expect(reading).toEqual(["pluginAsk","pluginContributed","pluginExport","pluginFiles","pluginList","pluginOpen","pluginRead","pluginSkills","pluginViews"]);
 });

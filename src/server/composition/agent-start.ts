@@ -102,15 +102,15 @@ export function agentCommand(request: AgentCommand): Command {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main});
-        return {file:executable(name,env),args:[...args,...conversation],cwd,mode,env:{...env,...agentIdentity(key,url)}};
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,conversation});
+        return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
-    const command = containerAgent(entry,provider,port,key,task,prompt,{plugins,skills});
+    const command = containerAgent(entry,provider,port,key,task,prompt,{plugins,skills,conversation});
     const own = withProfile(env,profile);
     // A key of the host environment would silently replace the chosen account.
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
-    return {...command,args:[...command.args,...conversation],cwd,mode,env:{...login,...command.env,...joined}};
+    return {...command,cwd,mode,env:{...login,...command.env,...joined}};
 }
 
 interface AgentStartPorts {

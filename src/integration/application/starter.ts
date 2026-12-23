@@ -17,7 +17,7 @@ const meaning = (value: unknown) => JSON.stringify(value,(_key,v: unknown) => v 
 const line = (base: string | undefined) => base && (targetBranch(base,[]) ?? base).replace(/^origin\//,"");
 const full = (limit: number) => "동시에 개발할 수 있는 이슈는 " + limit + "개입니다. 자리가 나면 시작합니다.";
 /** Only an automation wants this issue, and it waits for the user. Its run let others go first, so it is started again only when the run has a place. */
-const held = (r: IssueRecord) => r.origin === "auto" && !r.watch && (r.reason === "mapping" || r.reason === "copy");
+const held = (r: IssueRecord) => r.origin === "auto" && !r.watch && (r.reason === "mapping" || r.reason === "copy" || r.reason === "trust");
 const place = (r: PlannedRepository) => r.mode === "shared" ? "연결된 폴더" : line(r.base) ?? "";
 /** `auto` is a step of an automation. It may try a failed issue again, a watch may not. `called`: the key that was asked for, which may be an earlier one. */
 interface Ask { connection: string; issue: Issue; called?: string; asked?: "manual" | "auto" | "watch"; watch?: string; choice?: CopyChoice }
@@ -229,7 +229,8 @@ export function createStarter(ports: StartPorts) {
             const decision = decide(mapping,issue,connection);
             // An active watch looks at it again by itself.
             if (decision.state === "waiting") return wait("mapping",decision.explanation.at(-1)!,active(watched) ? undefined : now + later);
-            const {plan} = decision;
+            const {plan} = decision, lacking = origin === "auto" && asked !== "manual" ? ports.untrusted(plan.project) : undefined;
+            if (lacking !== undefined) return {...wait("trust",lacking),plan:old?.checkouts ? old.plan : plan};
             // Folders that were prepared for this issue are used again, with their unfinished work.
             const usable = old?.plan?.project === plan.project ? (old.checkouts ?? []).filter(c => ports.connected(plan.project,c.checkout)) : [];
             const rows = plan.repositories.map(wanted => ({wanted,was:old?.plan?.repositories.find(r => r.repository === wanted.repository),copy:usable.find(c => c.repository === wanted.repository)}));
@@ -357,7 +358,7 @@ export function createStarter(ports: StartPorts) {
         let free = limit - all.filter(r => takesPlace(r,sessions.of(r))).length;
         for (const record of all.sort((a,b) => a.at - b.at)) {
             if (ports.ended()) return;
-            const needsUser = record.reason === "mapping" || record.reason === "copy";
+            const needsUser = record.reason === "mapping" || record.reason === "copy" || record.reason === "trust";
             // A run looks at its own issue by itself. Changed settings are worth telling it.
             const due = force || !held(record) && (record.until === undefined ? !needsUser : record.until <= ports.now());
             // It may have been given up while others were looked at.

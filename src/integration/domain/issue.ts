@@ -25,6 +25,8 @@ export interface Connection { id: string; kind: ConnectionKind; name: string; ba
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
 export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, string[]>;
+    /** Missing if the service does not tell it. */
+    created?: number;
     /** What the service itself calls this issue, wherever it is moved. */
     uid?: string;
     /** `uid` of the issue that took its place, when the service does not tell the new key. */
@@ -76,6 +78,8 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
     const {kind,id,source = id} = connection, named = isPlugin(kind) ? [kind,source,issue.key].join(" ") : issueId(connection,issue.key);
     return "issue-assigned:" + named + ":" + assignee(issue,me);
 }
+/** One ID for one issue of the service, whoever sees it. */
+export const creationId = (connection: Connection, issue: Issue) => "issue-created:" + (issue.uid ? serviceOf(connection) + " " + issue.uid : issueId(connection,issue.key));
 function assignee(issue: Issue, me: string | undefined) {
     const people = issue.fields.assignee ?? [];
     return me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
@@ -98,7 +102,14 @@ export function nextDelay(watch: {everySeconds: number}, failures: number, rando
 /** `base` is the branch that the work goes back to on the service. Absent when nobody named one. */
 export interface PreparedCheckout { repository: string; checkout: string; branch?: string; base?: string }
 /** `copy`: earlier work does not fit the mapping any more, so the user chooses. `environment`: something on this computer or on the way to a remote repository is not ready. */
-export type WaitReason = "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed";
+/** Kinds of status that every service has, whatever it calls them. */
+export const statusKinds = ["open","progress","done"] as const;
+export type StatusKind = typeof statusKinds[number];
+export const isStatusKind = (text: string): text is StatusKind => statusKinds.some(k => k === text);
+/** Whether two texts say the same, however a service changed the spaces and line ends. */
+export const sameText = (a: string, b: string) => a.replace(/\s+/g," ").trim() === b.replace(/\s+/g," ").trim();
+/** `trust`: automations may not work in the project yet. */
+export type WaitReason = "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed";
 export type CopyChoice = "keep" | "new";
 /** The lasting link between an issue and its only main session. Written before anything is started. */
 export interface IssueRecord {

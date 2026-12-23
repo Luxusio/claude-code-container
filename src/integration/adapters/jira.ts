@@ -1,9 +1,13 @@
-import { IntegrationError, issueKey, issueUrl, type Connection, type Issue } from "../domain/index.js";
-import { httpClient, maxPages, plain, readable, values, type HttpOptions } from "./http.js";
+import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, type Connection, type Issue, type StatusKind } from "../domain/index.js";
+import { httpClient, maxPages, plain, readable, timeOf, values, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { key?: unknown; fields?: Record<string,unknown> }
-const always = ["summary","status","assignee","fixVersions","labels"];
+const always = ["summary","status","assignee","reporter","created","fixVersions","labels"];
+/** Each status of Jira belongs to one of these, whatever the project calls it. */
+const categories: Record<StatusKind,string> = {open:"new",progress:"indeterminate",done:"done"};
+interface RawStatus { name?: unknown; statusCategory?: {key?: unknown} }
+interface RawPerson { accountId?: unknown; name?: unknown; key?: unknown }
 const fieldsMs = 10 * 60000;
 
 export function jira(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
@@ -27,21 +31,67 @@ export function jira(connection: Connection, token: () => string, options?: Http
     }
     function issue(raw: RawIssue, ids: Map<string,string[]>): Issue {
         const key = issueKey(connection.kind,raw?.key), f = raw.fields ?? {};
-        const assignee = f.assignee as {accountId?: unknown; name?: unknown; key?: unknown} | null | undefined;
+        const person = (value: unknown) => { const p = value as RawPerson | null | undefined; return p ? values(p.accountId ?? p.name ?? p.key) : []; };
         return {key,url:issueUrl(connection,key),title:plain(f.summary),status:plain((f.status as {name?: unknown} | undefined)?.name,100),
             // Several fields may share a name. Different values then count as ambiguous.
             fields:{fixVersions:values(f.fixVersions),labels:values(f.labels),
                 ...Object.fromEntries([...ids].map(([name,list]) => [name,[...new Set(list.flatMap(id => values(f[id])))]])),
-                assignee:assignee ? values(assignee.accountId ?? assignee.name ?? assignee.key) : []}};
+                assignee:person(f.assignee),reporter:person(f.reporter)},...timeOf(f.created)};
+    }
+    /** Jira Cloud wants a document instead of text. */
+    const written = (body: string) => !cloud ? body : {type:"doc",version:1,content:body.split("\n").map(line => ({type:"paragraph",
+        content:line.split(/(https?:\/\/[^\s<>"']+)/).filter(Boolean).map(text => ({type:"text",text,...(/^https?:\/\//.test(text) && URL.canParse(text) ? {marks:[{type:"link",attrs:{href:text}}]} : {})}))}))};
+    function said(body: unknown): string {
+        if (typeof body === "string") return body;
+        const {text,content,type} = (body ?? {}) as {text?: unknown; content?: unknown; type?: unknown};
+        return typeof text === "string" ? text : Array.isArray(content) ? content.map(said).join(type === "doc" ? "\n" : "") : "";
     }
     const asked = (ids: Map<string,string[]>) => [...new Set([...always,...[...ids.values()].flat()])];
+    async function me(signal?: AbortSignal) {
+        const {value} = await call({path:api + "/myself",signal});
+        const own = value as RawPerson & {displayName?: unknown}, [id] = values(own?.accountId ?? own?.name ?? own?.key);
+        if (!id) throw new IntegrationError("refused","Jira 계정을 확인할 수 없습니다.");
+        return {id,name:plain(own.displayName,100) || id};
+    }
+    /** A person by what a user knows: the e-mail address, the login or the name. */
+    async function personOf(text: string, signal?: AbortSignal) {
+        const {value} = await call({path:api + "/user/search",query:cloud ? {query:text,maxResults:"10"} : {username:text,maxResults:"10"},signal});
+        const all = (Array.isArray(value) ? value : []) as (RawPerson & {displayName?: unknown; emailAddress?: unknown})[];
+        const exact = all.filter(p => [p.accountId,p.name,p.displayName,p.emailAddress].some(v => typeof v === "string" && v.toLowerCase() === text.toLowerCase())), found = exact.length ? exact : all;
+        const [id] = found.length === 1 ? values(found[0].accountId ?? found[0].name ?? found[0].key) : [];
+        if (!id) throw new IntegrationError("refused",(found.length ? "이름이 같은 사람이 여럿입니다: " : "Jira에서 찾을 수 없는 사람입니다: ") + plain(text,100));
+        return id;
+    }
     return {
-        async me(signal) {
-            const {value} = await call({path:api + "/myself",signal});
-            const me = value as {accountId?: unknown; name?: unknown; key?: unknown; displayName?: unknown};
-            const [id] = values(me?.accountId ?? me?.name ?? me?.key);
-            if (!id) throw new IntegrationError("refused","Jira 계정을 확인할 수 없습니다.");
-            return {id,name:plain(me.displayName,100) || id};
+        me,
+        changes:signal => {
+            const path = api + "/issue/{0}", segments = (key: string) => [issueKey(connection.kind,key)];
+            return {
+                async status(key, wanted) {
+                    const fits = (s: RawStatus | undefined) => isStatusKind(wanted) ? s?.statusCategory?.key === categories[wanted] : plain(s?.name,100).toLowerCase() === wanted.trim().toLowerCase();
+                    const read = async () => ((await call({path,segments:segments(key),query:{fields:"status"},signal})).value as RawIssue)?.fields?.status as RawStatus | undefined;
+                    const now = await read();
+                    if (fits(now)) return plain(now?.name,100);
+                    const {value} = await call({path:path + "/transitions",segments:segments(key),signal});
+                    const ways = ((value as {transitions?: unknown})?.transitions ?? []) as {id?: unknown; name?: unknown; to?: RawStatus}[];
+                    const way = ways.find(t => fits(t.to)) ?? ways.find(t => !isStatusKind(wanted) && plain(t.name,100).toLowerCase() === wanted.trim().toLowerCase());
+                    if (!way) throw new IntegrationError("refused","이 이슈를 지금 상태에서 바로 바꿀 수 없습니다. 바꿀 수 있는 상태: " + (ways.map(t => plain(t.to?.name,100)).filter(Boolean).join(", ") || "없음"));
+                    await call({path:path + "/transitions",segments:segments(key),body:{transition:{id:way.id}},write:true,signal});
+                    return plain(way.to?.name,100) || plain((await read())?.name,100);
+                },
+                async assign(key, person) {
+                    const id = person ? await personOf(person,signal) : (await me(signal)).id;
+                    await call({path:path + "/assignee",segments:segments(key),method:"PUT",body:cloud ? {accountId:id} : {name:id},write:true,signal});
+                    return id;
+                },
+                async text(key) { return said(((await call({path,segments:segments(key),query:{fields:"description"},signal})).value as RawIssue)?.fields?.description); },
+                async comment(key, body) { await call({path:path + "/comment",segments:segments(key),body:{body:written(body)},write:true,signal}); },
+                async commented(key, body, since) {
+                    const {id} = await me(signal), {value} = await call({path:path + "/comment",segments:segments(key),query:{orderBy:"-created",maxResults:"100"},signal});
+                    return (((value as {comments?: unknown})?.comments ?? []) as {author?: RawPerson; body?: unknown; created?: unknown}[]).some(c =>
+                        values(c.author?.accountId ?? c.author?.name ?? c.author?.key).includes(id) && (timeOf(c.created).created ?? 0) >= since && sameText(said(c.body),body));
+                },
+            };
         },
         async search(jql, wanted, max, signal) {
             const ids = await resolve(wanted,signal), fields = asked(ids);

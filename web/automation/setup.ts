@@ -1,0 +1,75 @@
+import { RequestError, type App } from "../app/contract";
+import { button, h, loading, notice, select } from "../ui";
+
+export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; runtime: "claude" | "codex" }
+interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }
+export interface SetupPorts {
+    app: App;
+    projects: {id: string; name: string}[];
+    /** The agent has set up this rule and is done. */
+    made(rule: string): void;
+    /** Goes back to the question, with what the user wrote. */
+    again(text: string): void;
+    /** Makes a first version without an agent. */
+    alone(text: string): void;
+}
+/** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
+export function setupView({text,project,runtime}: Asked, {app,projects,made,again,alone}: SetupPorts) {
+    const requestId = crypto.randomUUID(), title = h("h2"), body = h("div",{attrs:{role:"status"}});
+    let session: string | undefined, gone = false, reading = false, stale = false;
+    const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
+    const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text),{kind:"quiet"}),seeSession());
+    /** Only the user knows it, and one answer is enough. */
+    function ask() {
+        title.textContent = "새 자동화";
+        const chosen = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
+        body.replaceChildren(h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = chosen.value; void start(); },{kind:"main"}),
+            button("문장 고치기",() => again(text),{kind:"quiet"})));
+    }
+    function draw(s: State) {
+        title.textContent = s.state === "running" || s.state === undefined ? "자동화를 만들고 있습니다" : "새 자동화";
+        if (s.state === "running" || s.state === undefined) return body.replaceChildren(s.waiting
+            ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 자동화를 만들고 지난 일로 시험하고 있습니다. 다른 화면을 봐도 계속합니다."),
+        h("div",{class:"auto-actions"},seeSession()));
+        body.replaceChildren(notice({kind:"state",title:"자동화를 만들지 않았습니다",text:s.answer ?? s.reason ?? "AI가 결과를 알리지 않고 끝났습니다."}),offers());
+    }
+    async function look() {
+        if (session === undefined || gone) return;
+        if (reading) { stale = true; return; }
+        reading = true;
+        try {
+            do {
+                stale = false;
+                const s = await app.request<State>("automationSetupState",{project,session});
+                if (gone) return;
+                if (s.rule && s.state !== "running") { dispose(); return made(s.rule); }
+                draw(s);
+            } while (stale);
+        } catch (error) { if (!gone) app.failed(error,{check:look}); }
+        finally { reading = false; }
+    }
+    async function start() {
+        draw({});
+        try {
+            const {value} = await app.change({about:"새 자동화",shown:() => !gone,done:() => "AI가 만들고 있습니다. 끝나면 자동화 목록에 나타납니다.",
+                run:send => send<{session: string}>("automationSetup",{requestId,project,text,runtime})});
+            ({session} = value);
+            draw({});
+            await look();
+        } catch (error) {
+            if (gone) return;
+            title.textContent = "새 자동화";
+            // They have just said no, so that is no failure.
+            const declined = error instanceof RequestError && error.code === "trust-needed";
+            if (!declined) app.failed(error);
+            body.replaceChildren(notice({kind:"state",text:declined ? "이 프로젝트에서 자동화를 허용하지 않아 AI를 시작하지 않았습니다." : "AI 세션을 시작하지 못했습니다."}),offers());
+        }
+    }
+    const stop = app.onEvents(["delegate.changed","session.ended","automation.rules","inbox.changed"],() => { void look(); });
+    function dispose() { gone = true; stop(); }
+    if (project !== undefined) void start();
+    else if (projects.length) ask();
+    else { title.textContent = "새 자동화"; body.replaceChildren(notice({kind:"state",text:"먼저 프로젝트를 추가하세요. 자동화는 프로젝트 안에서 일합니다."}),offers()); }
+    return {root:h("div",{class:"auto-start"},title,h("blockquote",{class:"auto-said"},text),body),
+        draw() { /* It reads its own state. */ },dirty:() => false,dispose};
+}

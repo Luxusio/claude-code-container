@@ -5,6 +5,10 @@ import type { Answer, Fact, NewFact, Run, Target, Wait } from "../domain/run.js"
 
 export interface StepCall {
     run: string;
+    /** The rule of the run. A preview of an unsaved one has none. */
+    automation?: string;
+    /** What started the run, and when it came. */
+    event: {id: string; at: number};
     step: string;
     requestId: string;
     project?: string;
@@ -15,6 +19,8 @@ export interface StepCall {
     session?: string;
     /** A wait under this request ID said that its time is over. */
     late?: boolean;
+    /** The last step of the same kind that this run has finished before this one. */
+    previous?: {input: JsonObject; output: Json};
     call(operation: string, input: unknown): Promise<unknown>;
 }
 export type StepOutcome = {output: unknown} | {wait: Omit<Wait,"id" | "reason"> & {reason: Exclude<Wait["reason"],"unconfirmed">}};

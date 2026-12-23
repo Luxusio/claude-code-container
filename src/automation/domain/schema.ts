@@ -14,6 +14,8 @@ export interface Schema {
     default?: Json;
     /** The text must begin with fixed words, so an event alone cannot choose the command. */
     "x-ccc-fixed-start"?: boolean;
+    /** The name of a field beside this one. If it is given, that names the command and this text is only its input. */
+    "x-ccc-command-in"?: string;
     /** The editor offers what the project has. */
     "x-ccc-choices"?: "checkouts" | "repositories" | "profiles" | "accounts";
     [key: string]: unknown;
@@ -58,12 +60,13 @@ function eventChoosesCommand(text: string) {
 const typeNames: Record<string,string> = {string:"글",integer:"정수",number:"숫자",boolean:"예/아니요",array:"목록",object:"여러 값의 묶음",null:"빈 값"};
 const typesOf = (types: string[]) => types.map(t => typeNames[t] ?? t).join(" 또는 ");
 /** Problems of one written input against the schema of its step. They name a field as the form does, by its title if it has one. */
-export function mismatches(value: Json, target: Schema, at: (path: string[]) => Schema | undefined, name = ""): string[] {
+export function mismatches(value: Json, target: Schema, at: (path: string[]) => Schema | undefined, name = "", beside: Record<string,Json> = {}): string[] {
     const label = name || "입력", actual = inferred(value,at);
     if (!fits(actual,target)) return [`${label}: 필요한 형식은 ${typesOf(kinds(target)!)}, 지금 값은 ${typesOf(kinds(actual)!)}입니다.`];
     const problems: string[] = [];
     if (target.enum && !references(value).length && !target.enum.includes(value)) problems.push(`${label}: 선택할 수 없는 값입니다.`);
-    if (target["x-ccc-fixed-start"] && typeof value === "string" && eventChoosesCommand(value))
+    const isInput = target["x-ccc-command-in"] !== undefined && isObject(beside[target["x-ccc-command-in"]]);
+    if (target["x-ccc-fixed-start"] && !isInput && typeof value === "string" && eventChoosesCommand(value))
         problems.push(`${label}: ${value.trimStart().startsWith("/") ? "/ 뒤의 명령 이름은 전부 직접 써야 합니다." : "고정된 문구로 시작해야 합니다."}`);
     if (isObject(value)) {
         const named = (key: string) => {
@@ -73,7 +76,7 @@ export function mismatches(value: Json, target: Schema, at: (path: string[]) => 
         for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(named(key) + ": 값이 필요합니다.");
         for (const [key,item] of Object.entries(value)) {
             const field = target.properties && Object.hasOwn(target.properties,key) ? target.properties[key] : undefined;
-            if (field) problems.push(...mismatches(item,field,at,named(key)));
+            if (field) problems.push(...mismatches(item,field,at,named(key),value));
             else if (target.properties && target.additionalProperties === false) problems.push(named(key) + ": 이 단계가 받지 않는 값입니다.");
         }
     }
