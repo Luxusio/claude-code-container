@@ -166,7 +166,7 @@ try {
     const choose = async buffer => { const chooser = page.waitForEvent("filechooser"); await by("파일 가져오기").click(); await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer}); };
     await choose(Buffer.from(JSON.stringify(content,null,2)));
     const box = page.getByRole("dialog"); await box.getByText("가져올 내용 확인").waitFor();
-    await box.getByText(/실행 버튼 · 실행할 자동화: 검토 시작/).waitFor(); await box.getByText("패널: Git").waitFor(); await box.getByText("패널: acme/x (이 컴퓨터에 없음)").waitFor();
+    await box.getByText(/실행 버튼 · 실행할 자동화: 검토 시작/).waitFor(); await box.getByText("패널: 변경").waitFor(); await box.getByText("패널: acme/x (이 컴퓨터에 없음)").waitFor();
     await box.locator("details summary").last().click(); await box.locator(".dash-scheme").last().waitFor();
     await shot("import-new");
     await by("적용").click(); await page.waitForFunction(() => window.said.some(s => s[0] === "설정을 적용했습니다."));
