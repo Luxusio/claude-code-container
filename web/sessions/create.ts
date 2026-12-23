@@ -88,6 +88,7 @@ export async function createLoose(app: App, back?: Element | null) {
 
 interface Accounts {
     accounts: {id: string; runtime: string; alias: string; blocked?: Blocked}[];
+    logins: {runtime: string; source: string; email?: string}[];
     profiles: {name: string; accounts: string[]}[];
 }
 
@@ -166,7 +167,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const profile = select([...profiles.map(p => ({value:p.id,label:p.name})),
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
-    const account = select([]), accountRow = field("계정",account,{hint:"자동 선택은 이 프로필에 연결한 계정 중에서 고릅니다. 실행 중에는 바꾸지 않습니다."}).root;
     const ready = project.checkouts.filter(c => c.state === "ready");
     const checkout = select(project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"})),
         {value:like?.refs.cwdRef});
@@ -177,7 +177,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     }));
     const folders = h("fieldset",{class:"together"},h("legend",{},"함께 사용할 폴더"),...[...others.values()].map(o => o.row),
         h("small",{class:"ui-quiet"},"위 작업 사본에서 시작하고, 선택한 폴더도 읽고 바꿀 수 있습니다."));
-    environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout"; account.name = "account";
+    environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout";
     const why = h("div",{class:"ui-stack why",hidden:true,attrs:{role:"status"}}), note = h("p",{class:"ui-quiet"});
 
     /** Until the user has chosen a place, one that does not work gives way to this computer. */
@@ -213,7 +213,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
 
     const profileRow = field("프로필",profile).root, checkoutRow = field("작업 사본",checkout).root, summary = h("span",{});
     const settings = button("실행 환경 열기",container.settings,{data:{action:"environments"}});
-    const further = details("",[field("실행 위치",environment).root,note,profileRow,accountRow,checkoutRow,folders,
+    const further = details("",[field("실행 위치",environment).root,note,profileRow,checkoutRow,folders,
         project.loose && h("p",{class:"ui-quiet"},"만든 파일은 " + project.checkouts[0].path + " 폴더에 저장됩니다."),settings].filter(n => !!n));
     further.classList.add("further");
     further.querySelector("summary")!.replaceChildren(summary,h("span",{class:"change"},"변경"));
@@ -222,26 +222,27 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const where = environment.value === "docker" ? "Docker에서 실행" : environment.value === "local" ? "이 컴퓨터에서 실행, 내 권한 전체"
             : environment.selectedOptions[0].text + "에서 실행";
         const path = checkout.value !== usualCheckout && project.checkouts.find(c => c.id === checkout.value)?.path, more = [...others.values()].filter(o => o.box.checked).length;
-        return [where,environment.value === "docker" && profile.value !== "default" && "프로필 " + profile.value,
-            environment.value === "docker" && account.value && account.selectedOptions[0]?.text,path && folderName(path),more && "폴더 " + more + "개 더"].filter(Boolean).join(" · ");
+        return [where,environment.value === "docker" && (profile.value !== "default" || profile.selectedOptions[0]?.text.includes("@")) && "프로필 " + profile.selectedOptions[0]?.text,
+            path && folderName(path),more && "폴더 " + more + "개 더"].filter(Boolean).join(" · ");
     }
 
-    // Looking at logins takes a moment, so only for a choice that needs it. Without an answer the profile chooses.
+    // Only for a choice that needs it. Without an answer the start finds out.
     const noAccount = h("p",{class:"ui-problem",hidden:true});
-    let connected: Accounts | undefined, looking = false, noneLeft = false;
+    let connected: Accounts | undefined, looking = false, account: string | undefined;
     const agent = () => agents.includes(runtime.value);
     function drawAccounts(docker: boolean) {
         const own = docker ? connected?.profiles.find(p => p.name === profile.value)?.accounts ?? [] : [];
-        const usable = own.flatMap(id => connected!.accounts.filter(a => a.id === id && a.runtime === runtime.value));
-        accountRow.hidden = !usable.length;
-        const problems = usable.map(a => a.blocked && accountProblem(a.blocked,a.alias + " 계정"));
-        setOptions(account,[{value:"",label:"자동 선택"},...usable.map((a,i) => ({value:a.id,
-            label:a.alias + (problems[i]?.usable ? " (" + problems[i].badge + ")" : ""),
-            blocked:problems[i]?.usable ? undefined : problems[i]?.badge}))]);
-        // Only if none is left. The start decides for itself, because this can have changed since.
-        noneLeft = problems.length > 0 && problems.every(p => p && !p.usable);
-        setText(noAccount,noneLeft ? problems.map(p => p!.text).join(" ") : "");
-        noAccount.hidden = !noneLeft;
+        // A profile has one login of each tool, so choosing the profile is choosing the account.
+        const used = connected?.accounts.find(a => own.includes(a.id) && a.runtime === runtime.value);
+        for (const option of profile.options) {
+            const login = connected?.logins.find(l => l.runtime === runtime.value && l.source === option.value);
+            const known = profiles.find(p => p.id === option.value);
+            if (known) option.textContent = known.name + (login?.email ? " · " + login.email : agent() && connected && !login ? " · 로그인 전" : "");
+        }
+        account = used?.id;
+        // The start decides for itself, because this can have changed since.
+        setText(noAccount,used?.blocked ? accountProblem(used.blocked,used.alias + " 계정").text : "");
+        noAccount.hidden = !noAccount.textContent;
     }
     const absent = () => names.get(runtime.value) + "가 이 컴퓨터에 설치되어 있지 않습니다.";
     const lacks = (id: string) => environment.value === "local" && missing.includes(id);
@@ -293,7 +294,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
     profile.addEventListener("change",() => { open = false; wanted.profile = profile.value; });
     // After the listeners above, which say what the user wants.
-    for (const input of [runtime.root,environment,profile,account,checkout,...[...others.values()].map(o => o.box)])
+    for (const input of [runtime.root,environment,profile,checkout,...[...others.values()].map(o => o.box)])
         input.addEventListener("change",() => { start = undefined; draw(); });
 
     return {
@@ -310,7 +311,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         async submit() {
             const chosen = [...others].filter(([,o]) => o.box.checked).map(([id]) => id);
             start ??= startSession({project:project.id,checkout:checkout.value,...(chosen.length ? {checkouts:chosen} : {}),
-                environment:environment.value,runtime:runtime.value,profile:profile.value,...(account.value ? {account:account.value} : {})});
+                environment:environment.value,runtime:runtime.value,profile:profile.value,...(account ? {account} : {})});
             try {
                 session = await (asked = start());
                 rememberChoice(base,{runtime:tool,place:{...wanted}});

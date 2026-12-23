@@ -141,3 +141,24 @@ it("tells the outcome of a rule that was left", async () => {
     await running;
     expect(failed).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({about:expect.stringContaining("‘a’")}));
 });
+
+it("tries a rule once with what is on screen, and neither turns it on nor applies the same version again", async () => {
+    const actions = setup(), w = saved("a");
+    onScreen = w;
+    w.name = "b";
+    let running = actions.attempt(w);
+    (await next("automationSave")).answer(rule("a",{revision:2}));
+    (await next("automationRead")).answer(rule("a",{revision:2}));
+    const activate = await next("automationActivate");
+    expect(activate.params).toEqual({rule:"a",revision:2,enabled:false});
+    activate.answer(rule("a",{revision:3,active:1}));
+    const start = await next("automationStart");
+    expect(start.params).toMatchObject({rule:"a",off:true});
+    start.answer({run:"r"});
+    await running;
+    calls = [];
+    running = actions.attempt(w);
+    (await next("automationStart")).answer({run:"s"});
+    await running;
+    expect(calls.map(c => c.action)).toEqual(["automationStart"]);
+});

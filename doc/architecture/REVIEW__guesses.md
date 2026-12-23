@@ -2,6 +2,9 @@
 
 Date: 2026-12-22. Scope: everything in `src/` and `web/` that this build added or changed since `d3587b7c`.
 
+Since 2026-12-23 CCC holds and renews no login any more ([decision](../account/GUIDE__profiles-and-accounts.md#logins)). The entries about
+that (1, 2, 7 to 7c, 8 and what names `mac-login.ts`) describe code and tests that are gone.
+
 Rule: code decides from a fact that CCC stored itself or that can be checked. What cannot be known is unknown. Unknown is a
 state of its own. It never leads to a deletion, a second write or a "done".
 
@@ -10,7 +13,7 @@ that it was started by hand, **read** means that it follows from the code and wa
 
 ## 1. Replaced here
 
-Sorted by damage. Unless another file is named, the tests are in `src/__tests__/account-facts.test.ts`.
+Sorted by damage. Unless another file is named, the tests are in `src/__tests__/account-feature.test.ts`.
 
 | # | Where | What was guessed | Concrete damage | Fact used now | Tried |
 |---|---|---|---|---|---|

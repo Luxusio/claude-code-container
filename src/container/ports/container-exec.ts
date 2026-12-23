@@ -4,15 +4,8 @@ import type { SessionAcquisitionRequest, SessionAcquisitionInspection, SessionAc
 import type { ClipboardSelection } from "../../clipboard/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
 
-interface MacLogin { tool: "claude" | "codex" | "agy"; identity: string;
-    /** Places on the host that hold this login. Default: the Mac. */
-    sources?: string[];
-    /** Keep the profile mounted for settings and conversations. Only the login is separate. */
-    shared?: boolean;
-    profile?: string;
-}
 export interface ContainerExecOptions {
-    macLogin?: MacLogin;
+    /** The user named the profile for this CLI. Keys of the host environment would replace its login. */
     routed?: boolean;
     interactive?: boolean;
     env?: Record<string, string>;
@@ -52,7 +45,6 @@ export interface ContainerExecEnvironmentFacts {
     observedTimezone?: string;
 }
 export interface ContainerExecCommandIntent {
-    macLogin?: MacLogin;
     routed?: boolean;
     runtime: "docker" | "podman";
     target: string;
@@ -128,7 +120,7 @@ export interface ContainerLifecyclePorts {
     sessionClaims(prefix: string, currentLockFile: string): string[];
     lockName(path: string): string;
     prepareDeviceBroker(path: string, profile?: string): Promise<void>;
-    prepareContainer(restriction?: { existingContainerId: string } | { omitProfiles?: true; joinedContainerId?: string }): { start: ContainerLifecyclePorts["startContainer"]; initialize(id: string): void };
+    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: ContainerLifecyclePorts["startContainer"]; initialize(id: string): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;

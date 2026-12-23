@@ -1,21 +1,19 @@
 import { antigravityLogins, sessionFolders } from "../domain/session-folder.js";
 import type { Tool } from "./login.js";
 
-// Shell scripts for the private folder of one session inside a container. Work of a session is never deleted: it moves into the
+// Shell scripts for what an earlier CCC left in containers. It gave each session with a connected account a private folder there, because it
+// handed the login over itself. Now every session works in its profile, and nothing makes such a folder any more.
+// Work of a session is never deleted: it moves into the
 // profile, under its own name or under a second one in `ccc-kept`. An interruption at any step leaves the source or the
 // finished copy, and the next run goes on from there. So whatever these scripts print is information, not a question.
-// Antigravity has no folder per session: it takes its folder from HOME, so all sessions of an account share one home.
+// Antigravity had no folder per session: it takes its folder from HOME, so all sessions of an account shared one home.
 
 const home = "/home/ccc", gemini = home + "/.gemini", cli = ".gemini/antigravity-cli";
 type FolderTool = Exclude<Tool, "agy">;
-/** Name of the login inside the folder in shared memory. */
-export const secret = "credential";
 /** The CLI finds its login here, below the session folder. */
-export const loginFiles: Record<Tool, string> = {agy:cli + "/antigravity-oauth-token",claude:".credentials.json",codex:"auth.json"};
+const loginFiles: Record<Tool, string> = {agy:cli + "/antigravity-oauth-token",claude:".credentials.json",codex:"auth.json"};
 /** Exit code of a cleanup that could not copy everything. The session folder then still holds the only copy of the rest. */
-export const unsaved = 29;
-/** Lines that are no path of kept work. Those start with /home. */
-export const stillUnsaved = "/unsaved", loginRemoved = "/login-removed";
+const unsaved = 29;
 /** Starts a line with the path of a hidden file that stays in the container, because it can hold a login. */
 export const leftOut = "/left-out";
 
@@ -25,18 +23,10 @@ const recognized: Record<FolderTool, string> = {claude:"projects",codex:"session
 /** The home of the Antigravity sessions of one account, below the folder that the container keeps per account. */
 const accountHome = "home";
 /** Folder in shared memory that all Antigravity sessions of one account use. It has one mark per session. */
-export const accountMemory = "/dev/shm/ccc-login-";
+const accountMemory = "/dev/shm/ccc-login-";
 
 const holdsPipes = (path: string) => `[ -n "$(/usr/bin/find -H "${path}" -maxdepth 2 '(' -type s -o -type p ')' 2>/dev/null)" ]`;
 const skipEnded = (tool: Tool) => `case "$n" in ${sessionFolders[tool].ended.join("|")}) continue;; esac; `;
-
-/** Links what the profile already has, unless the session folder has its own. Hidden files are never settings here.
- *  Whatever holds a socket or pipe belongs to a running process, which can use another account. */
-const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; `
-    + `if [ ! -e "$f" ] || [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then continue; fi; `
-    + skipEnded(tool)
-    + `if ${holdsPipes("$f")}; then continue; fi; `
-    + `/bin/ln -s "$f" "${to}/$n"; done`;
 
 // A folder without write permission cannot be emptied.
 const wipe = 'wipe() { if [ ! -e "$1" ] && [ ! -L "$1" ]; then return; fi; '
@@ -143,7 +133,7 @@ export const retryEarlier = prelude + forgetLogins
         + `if [ -z "$(/usr/bin/find "$session" -type f)" ]; then discard "$session"; exit 0; fi; `
         + Object.values(loginFiles).map(file => `/bin/rm -f -- "$session/${file}"; `).join("")
         + `/bin/mkdir -p "${home}/ccc-kept"; if /bin/mv -nT "$session" "${home}/ccc-kept/$id"; then echo "${home}/ccc-kept/$id"; fi`)
-    + `; if [ "$?" = ${unsaved} ]; then echo ${stillUnsaved}; fi; done; `
+    + "; done; "
     // Programs can have put logins of their own there. No session of that account runs.
     + `for f in ${home}/.ccc-mac-*; do if [ -d "$f/${accountHome}" ]; then `
         + `( /usr/bin/flock 9; if [ ! -d "${accountMemory}\${f##*.ccc-mac-}" ]; then `
@@ -191,64 +181,3 @@ export const emptyContainer = unlinkHome + settleFile + accountFunctions + retry
     + 'to=; if [ -d "$f/projects" ]; then to=.claude; elif [ -d "$f/sessions" ]; then to=.codex; elif [ -d "$f/conversations" ]; then to=.gemini; fi; '
     + `if [ -z "$to" ]; then continue; fi; to="${home}/$to/ccc-kept/$id"; `
     + 'save "$f" "" "$to" "" "account-${f##*.ccc-mac-}" copy_shown set_aside; done';
-
-/** Creates the folder with links, so a credential write cannot reach the shared profile.
- *  $1 the folder in shared memory with the login, $2 the folder of the session, $3 where the shared folders are. */
-export function prepareFolder(tool: FolderTool): string {
-    const {folders,files} = sessionFolders[tool];
-    return [
-        "umask 077",
-        '/bin/mkdir "$1"; /bin/mkdir "$2"; /bin/mkdir -p "$3"',
-        ...(tool === "codex" ? [`/bin/ln -s ${home}/.codex/packages "$2/packages"`] : []),
-        // A link of the user to a folder that the container does not have. Only the conversations are worth refusing the session.
-        `for d in ${folders.join(" ")}; do if [ "$d" != ${recognized[tool]} ] && [ -L "$3/$d" ] && [ ! -e "$3/$d" ]; then continue; fi; `
-            + `/bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "$2/$d"; done`,
-        `for f in ${files.join(" ")}; do /bin/ln -s "$3/$f" "$2/$f"; done`,
-        link('"$3"',"$2",tool),
-        `/bin/ln -s "$1/${secret}" "$2/${loginFiles[tool]}"`,
-    ].join("; ");
-}
-
-/** Removes the login at once, moves what the CLI created, then removes the rest. Until then the folder in shared memory
- *  tells other sessions that this one is still being cleaned up. Can run twice, also at the same time. Fails if something is left:
- *  with `unsaved` if it is work that could not be copied. The next start of a session in this container tries that again.
- *  Prints where it put work whose own name was taken. The arguments are those of `prepareFolder`. */
-export function endFolder(tool: FolderTool): string {
-    return [prelude + `/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,`if [ ! -e "$1/${secret}" ]; then echo ${loginRemoved}; fi`,
-        `session="$2"; store="$3"; ${named}` + locked("/usr/bin/flock 9",finish(tool)),"ended=$?",
-        '/bin/rm -rf -- "$1"',`if [ "$ended" = ${unsaved} ]; then exit ${unsaved}; fi`,'[ ! -e "$1" ] && [ ! -e "$2" ]'].join("; ");
-}
-
-/** The home that all Antigravity sessions of one account in this container share, like the terminals of one user. Nothing of it moves
- *  while the container exists, except the settings files that belong to the profile. Other settings that the account has no file for are links.
- *  $1 the folder of the account in shared memory, $2 the mark of the session in it, $3 the folder of the account, $4 a short name of
- *  the home: with the whole hash, the path of a socket in it would be longer than the 107 bytes that Linux allows. */
-export function prepareHome(shared: boolean): string {
-    const {folders,files} = sessionFolders.agy;
-    return [
-        "umask 077",
-        `h="$3/${accountHome}"; ${unlinkHome}${settleFile}/bin/mkdir -p "$h/${cli}"`,
-        // Starts and ends of the sessions of this account take turns.
-        '( ' + [
-            '/usr/bin/flock 9; /bin/mkdir -p "$1"',
-            "unlink_home dangling",
-            `/bin/ln -sfn "$h" "$4"; if [ ! -e "$h/.local" ]; then /bin/ln -s ${home}/.local "$h/.local"; fi`,
-            `for d in ${folders.join(" ")}; do /bin/mkdir -p "$3/$d"; if [ ! -e "$h/${cli}/$d" ]; then /bin/ln -s "$3/$d" "$h/${cli}/$d"; fi; done`,
-            ...(shared ? [`if [ -e ${home}/.agents ] && [ ! -e "$h/.agents" ]; then /bin/ln -s ${home}/.agents "$h/.agents"; fi`,
-                link(gemini,"$h/.gemini","agy"),link(gemini + "/antigravity-cli",`$h/${cli}`,"agy"),
-                // Without its folder in the profile, a CLI could not write a settings file for the first time.
-                `/bin/mkdir -p ${gemini}/antigravity-cli || :`,
-                `others="$(/usr/bin/find "$1" -name 'session-*')"`,
-                ...files.map(file => `if [ ! -e ${seenFile("$4",file)} ]; then : > ${seenFile("$4",file)}; fi`),settle("$4")] : []),
-            // The CLI can have replaced the link with a login of its own.
-            `/bin/ln -sfn "$1/${secret}" "$h/${loginFiles.agy}"`,
-            // Last, so a start that failed leaves no mark that would keep the login of the others for ever.
-            ': > "$2"',
-        ].join("; ") + ' ) 9<"$3"',
-    ].join("; ");
-}
-
-/** The last session of the account removes all logins and gives changed settings to the profile. Can run twice. The arguments are those of `prepareHome`. */
-export const endHome = "umask 077; set +e; " + wipe + "; " + forgetLogins + settleFile
-    + `( /usr/bin/flock 9 || exit 1; /bin/rm -f -- "$2"; if [ -n "$(/usr/bin/find "$1" -name 'session-*' 2>/dev/null)" ]; then exit 0; fi; `
-    + `/bin/rm -rf -- "$1"; h="$3/${accountHome}"; forget_logins; others=; ${settle("$4")}; [ ! -e "$1" ] ) 9<"$3" && [ ! -e "$2" ] && echo ${loginRemoved}`;

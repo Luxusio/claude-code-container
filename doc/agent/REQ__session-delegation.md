@@ -238,6 +238,18 @@ that do not know an event skip it; very old ones ignored all settings then.
 `agent-activity.test.ts` runs the real hook commands against a coordinator, and
 `scripts/real-tests/web-attention.cjs` runs them from stand-in CLIs in a browser.
 
+## Tasks of an automation
+
+Agent blocks of an automation run in ordinary sessions, because the user wants to see them and take part ("그리고 AI Session자동으로 실행해서 그냥 자동으로 메세지 넣어주면 되잖어", 2026-12-23).
+
+- The record of such a session has `assigned`: the wanted values and how far it got, never the task or the result. The result is in `~/.ccc/server/reports/<session>.json` until the session is forgotten or removed.
+- Only this session gets the tools `finish_task` and `ask_user`, one more Stop hook, and the permission to call these tools without a question. They only tell CCC something.
+- The user decides what matters and the agent the rest ("아키텍처적인 결정 필요한거면 사용자한테 확인 받도록 하고", 2026-12-23). While a question is open the Stop hook waits up to seven days. The CLI keeps text that the user sends meanwhile until the hook ends, so an Enter in the terminal ends the waiting.
+- The Stop hook asks CCC. CCC answers once with a reason to go on, as both CLIs document it for this hook. After that it asks the user.
+- A child that one session gives to another as a `job` still runs without a terminal.
+
+`agent-task.test.ts` runs the real hook commands and the tool from a stand-in CLI. The real CLIs were not run.
+
 ## Tests
 
 `agent-walk.test.ts`, `terminal-walk.test.ts` and `operations-walk.test.ts` let random steps, failed saves

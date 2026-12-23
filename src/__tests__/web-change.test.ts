@@ -125,7 +125,7 @@ describe("a change that outlives its panel", () => {
 describe("App.request", () => {
     /** Only looks for the user, but the server may change something of its own on the way: a login is renewed, a dead container is
      *  forgotten. Nobody who closed the panel waits for that. */
-    const lookups = new Set(["accountUsage","environmentLeft"]);
+    const lookups = new Set(["environmentLeft"]);
     let kinds: Map<string,"reading" | "action">;
     /** What the server says about each request. The features are created but not started, in a home folder of their own. */
     beforeAll(async () => {

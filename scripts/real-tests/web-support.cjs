@@ -62,6 +62,12 @@ async function section(page, id) {
     await entry.click();
 }
 
+/** Source of a stand-in for Claude or Codex that takes a task of an automation: it waits as `before` says, reports with the tool of CCC and ends. */
+const reporter = (before = "") => `(async()=>{const task=process.argv.at(-1).split("\\n\\n")[0];process.stdout.write("working on "+task+"\\r\\n");${before}
+const r=await fetch(process.env.CCC_AGENT_URL+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
+ body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: "+task}}})});
+if((await r.json()).result?.isError!==undefined&&!r.ok)process.exit(1);process.exit(0)})();`;
+
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
@@ -237,4 +243,4 @@ async function sandbox(run, extra = {}) {
 /** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
 const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,choose,chosen,unfold,section,accept,center,below,alive,small,staysOpen};
+module.exports = {reporter,sandbox,choose,chosen,unfold,section,accept,center,below,alive,small,staysOpen};

@@ -114,7 +114,7 @@ it("shows the same words for the same facts in tree, card and graph", () => {
         expect([small,card,graph],JSON.stringify(more)).toEqual([label,label,label]);
     }
     const open = session("a",{...outside,title:"Codex",label:"Codex",...agent("open",false)});
-    expect(inPage(sessionRow(open,options)[0]).all.find(e => e.tag === "small")?.textContent).toBe("외부 터미널");
+    expect(inPage(sessionRow(open,options)[0]).all.find(e => e.tag === "small")?.textContent).toBe("다른 터미널");
 });
 
 it("asks for a first message before a copy only while the session runs", () => {

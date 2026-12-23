@@ -1468,28 +1468,3 @@ describe("native clipboard session handoff", () => {
         expect(calls[1][1]).toEqual(["exec", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
 });
-
-it("keeps the profile prepared when only the login of the session is separate", async () => {
-    const f = fixture();
-    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
-    const macLogin = {tool: "codex" as const, identity: "fixture", sources: ["mac"], shared: true, profile: "work"};
-    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "work")).resolves.toBe(0);
-    expect(f.ports.prepareContainer).toHaveBeenCalledWith();
-    expect(f.ports.buildMcpConfig).toHaveBeenCalledWith("work", expect.any(Function));
-    expect(f.ports.prepareCodexConfig).toHaveBeenCalled();
-    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({routed: true, macLogin}));
-});
-
-it("pins Mac credentials to the final container and bypasses host profile preparation", async () => {
-    const f = fixture({replace: true});
-    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
-    const macLogin = {tool: "codex" as const, identity: "fixture"};
-    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "mac-codex-fixture")).resolves.toBe(0);
-    expect(f.ports.prepareContainer).toHaveBeenCalledWith({omitProfiles: true});
-    expect(f.ports.ensureDirectories).not.toHaveBeenCalled();
-    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({target: "final-id", macLogin}));
-    expect(f.ports.restoreConfig).not.toHaveBeenCalled();
-    expect(f.ports.buildMcpConfig).not.toHaveBeenCalled();
-    expect(f.ports.prepareCodexConfig).not.toHaveBeenCalled();
-    expect(f.ports.disposeCommand).toHaveBeenCalledOnce();
-});

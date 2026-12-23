@@ -121,11 +121,11 @@ const containers = (Object.keys(containerStates) as ContainerState[]).map(state 
 }), preparing = containerStatus();
 preparing.show("none",{action:"prepare",phase:"image",at},at + 12_000);
 const domain = [
-    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),remainingUsage({state:"failed",windows,checkedAt:at + 60_000,measuredAt:at}),
+    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),
         ...(Object.keys(usageProblems) as UsageState[]).map(state => remainingUsage({state,windows:[]})))),
-    part("accounts/row",wide(accountRow({service:"Claude",name:"회사",detail:"세션 2개 실행 중",usage:{state:"ready",windows,measuredAt:at}}),
+    part("accounts/row",wide(accountRow({service:"Claude",name:"회사",detail:"세션 2개 실행 중",usage:{state:"ready",windows,checkedAt:at}}),
         accountRow({service:"Codex",name:long,status:"로그인 필요",text:"이 계정이 로그인되어 있지 않습니다. 다시 로그인하세요.",actions:[button("로그인")]}),
-        accountRow({service:"Antigravity",waiting:true}))),
+        accountRow({service:"Antigravity",usage:{state:"unsupported",windows:[]}}))),
     part("accounts/profile",profilePicker([{name:"default"},{name:"work",login:true}],{label:"프로필"}),
         profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
     part("environments/container",wide(...containers,preparing.root)),

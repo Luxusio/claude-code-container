@@ -47,8 +47,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         ended:processes.ended,
         // The folder may have been moved since a session began. Its container has the name of the path where the session was opened.
         sessions:async at => (await sessions.list(at.project)).sessions.flatMap(s => s.source === "ccc" && s.state === "running" && s.refs.environment === "docker"
-            && getContainerName(s.cwd,normalizeProfile(s.refs.profile)) === at.container ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid,
-                account:context.services.accounts?.accountOf(s.id) !== undefined}] : []),
+            && getContainerName(s.cwd,normalizeProfile(s.refs.profile)) === at.container ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid}] : []),
         // Checked before anything is recorded. Reading asks for it in the worker.
         once:(id,meaning,write,reconcile) => operations.run(id,meaning,async () => { await requireHelper("environment"); return write(); },reconcile),
         refuse:(code,message,details) => new ServerError(code,message,details),

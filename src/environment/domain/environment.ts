@@ -16,8 +16,7 @@ export function usualChoice({standard,projects}: Settings, project?: string): Ch
     return {environment,profile:own?.profile ?? standard.profile ?? "default"};
 }
 
-/** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins,
- *  or `routed` if account variables of the user choose another profile and thereby another container. */
+/** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins. */
 export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
 
 /** One project folder with one profile. This pair is what a CCC container belongs to. */
@@ -82,34 +81,25 @@ export interface Files {
     groups: {path: string; count: number}[];
 }
 
-export interface PageSession { id: string; title: string; runtime: string; pid?: number;
-    /** It uses a connected account, so CCC knows where its conversation is. */
-    account?: boolean;
-}
+export interface PageSession { id: string; title: string; runtime: string; pid?: number }
 export interface Affected { key: string; /** What the process that stops or replaces the container compares. */ claims: string[]; session?: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
 
-/** Whether the conversation can be opened again. Stopping keeps every file of the container, replacing does not. */
-function conversation(tool: string | undefined, action: "stop" | "replace", account = false): Affected["conversation"] {
+/** Whether the conversation can be opened again. Every CLI keeps its own in a folder of this computer. */
+function conversation(tool: string | undefined): Affected["conversation"] {
     if (tool === undefined) return "unknown";
-    // Its folder is mounted. The page does not start this CLI.
-    if (tool === "opencode") return "kept";
-    const facts = factsOf(tool);
     // Everything else ends with its process.
-    if (!facts) return "lost";
-    if (action === "stop" || facts.survivesContainer) return "kept";
-    // Without a connected account the CLI may work in the mounted folder of the profile.
-    return account ? "lost" : "unknown";
+    return tool === "opencode" || factsOf(tool) ? "kept" : "lost";
 }
 
 /** One row per session. The claim of a page shell names the session, that of an agent only its `ccc` process. */
-export function affected(claims: Claim[], sessions: PageSession[], action: "stop" | "replace"): Affected[] {
+export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
     const own = sessions.map(s => ({s,held:claims.filter(c => c.session === s.id || (s.pid !== undefined && c.pid === s.pid))}));
     const page = new Set(own.flatMap(({held}) => held));
     return [
         ...own.map(({s,held}): Affected => ({key:s.id,claims:held.map(c => c.key),session:s.id,title:s.title,tool:s.runtime,from:"page",
-            conversation:conversation(s.runtime,action,s.account)})),
+            conversation:conversation(s.runtime)})),
         ...claims.filter(c => !page.has(c)).map(({key,tool}): Affected => ({key,claims:[key],...(tool ? {tool} : {}),from:"terminal",
-            conversation:conversation(tool,action)})),
+            conversation:conversation(tool)})),
     ];
 }
 /** Sessions the user has not seen. Ones that ended meanwhile do not matter. */

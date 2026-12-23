@@ -152,13 +152,13 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "") => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
-    function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string) {
+    function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
         if (Buffer.byteLength(text) > maxEvent) throw new AutomationError("too-large",`이벤트는 ${maxEvent / 1024}KB까지 받을 수 있습니다.`);
         const given = {...event,data:JSON.parse(text) as Json}, at = now();
         // Two processes may count the open runs at the same time. The storage still decides who creates a run.
-        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only);
+        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only,off);
         for (const rule of full) drop(rule,event.type);
         if (only !== undefined && full.length) throw new AutomationError("busy","기다리는 실행이 너무 많습니다: " + full[0].name);
         for (const m of matched) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
@@ -492,11 +492,13 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const trigger = activeVersion(rule)?.definition.trigger;
             return rule.enabled && trigger?.type === "schedule" ? nextDue(schedule(trigger.settings),now(),zoned) : undefined;
         },
-        start(rule: string, requestId: string, data: Json, project?: string) {
+        /** `off`: the user tries a rule that is not turned on. */
+        start(rule: string, requestId: string, data: Json, project?: string, off = false) {
             const found = rules.read(rule);
-            if (!found.enabled) throw new AutomationError("disabled","자동화가 꺼져 있습니다.");
+            if (!activeVersion(found)) throw new AutomationError("invalid","먼저 내용을 적용하세요.");
+            if (!found.enabled && !off) throw new AutomationError("disabled","자동화가 꺼져 있습니다.");
             if (!project && !found.project && rules.needsProject(activeVersion(found)!.definition)) throw new AutomationError("project-needed","프로젝트가 정해지지 않은 자동화입니다. 자동화 화면에서 프로젝트를 고른 뒤 시작하세요.");
-            const {runs:[run]} = begin({id:"manual:" + requestId,type:"manual",data,...(project ? {project} : {})},undefined,rule);
+            const {runs:[run]} = begin({id:"manual:" + requestId,type:"manual",data,...(project ? {project} : {})},undefined,rule,off);
             if (!run) throw new AutomationError("no-match","이 입력은 자동화의 조건에 맞지 않습니다.");
             return {run};
         },

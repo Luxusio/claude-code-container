@@ -124,7 +124,7 @@ const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled code commit-failed confirm conflicts
     container contribution-refused crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
-    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
+    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login lost-commits main
     manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
     not-allowed not-configured not-connected not-linked not-permitted not-saved nothing nothing-staged options
     others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
@@ -137,5 +137,5 @@ const withoutText = `
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(115);
+    expect(withoutText.length).toBeLessThanOrEqual(114);
 });

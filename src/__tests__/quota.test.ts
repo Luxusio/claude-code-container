@@ -4,73 +4,42 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { usageSummary } from "../../web/app/usage.js";
-import { windowsFrom } from "../credentials/adapters/quota-response.js";
-import type { Quota } from "../credentials/domain/quota.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
+import type { AccountService } from "../server/presentation/services.js";
 import { createPageFeature } from "../web/presentation/feature.js";
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(),"ccc-quota-")); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-function page(load: (providers?: ("claude" | "codex" | "agy")[]) => Promise<Quota[]>, services: Partial<FeatureContext["services"]> = {}, now = () => 1000) {
+function page(services: Partial<FeatureContext["services"]> = {}, refs: object = {}) {
     const project = randomUUID(), ids = Object.fromEntries(["claude","codex","antigravity","shell"].map(r => [r,randomUUID()]));
-    const sessions = {list:async () => ({sessions:Object.entries(ids).map(([runtime,id]) => ({id,refs:{runtime}}))})};
-    const actions = createPageFeature(load,now)({sessions,services} as unknown as FeatureContext).actions!;
+    const sessions = {list:async () => ({sessions:Object.entries(ids).map(([runtime,id]) => ({id,refs:{runtime,...refs}}))})};
+    const actions = createPageFeature(() => 1000)({sessions,services} as unknown as FeatureContext).actions!;
     const call = async (name: string, input: object): Promise<any> => actions[name].run(actions[name].input.parse(input) as never);
     return {call,ids,usage:(runtime: string) => call("pageUsage",{project,session:ids[runtime]})};
 }
 
-it("keeps only measured remaining quota and converts local reset timestamps", () => {
-    expect(windowsFrom("claude", {email:"private", five_hour:{ utilization:35, resets_at:"2026-12-21T08:27:53Z" },seven_day:{utilization:null}}))
-        .toEqual([{label:"5시간",remaining:65, reset:Date.parse("2026-12-21T08:27:53Z")}]);
-    expect(windowsFrom("codex",{rate_limit:{primary_window:{used_percent:100,limit_window_seconds:604800,reset_at:123}}}))
-        .toEqual([{label:"주간",remaining:0,reset:123000}]);
-    expect(windowsFrom("agy",{response:"Gemini Models\tWeekly Limit Remaining\t90%\t\nprivate\tFive Hour Limit Remaining\t22%\t"}))
-        .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined,models:"Gemini"}]);
-    expect(windowsFrom("codex",{})).toEqual([]);
-    expect(windowsFrom("claude",{seven_day:{utilization:110}})).toEqual([]);
-});
+it("shows only what the CLI of this session told, and passes no other account off as its own", async () => {
+    const windows = [{label:"5시간",remaining:80},{label:"주간",remaining:41}], ready = {state:"ready",windows};
+    const services = {accountOf:vi.fn((): object | undefined => undefined),usageOf:vi.fn(async (): Promise<object | undefined> => ready),usageAt:vi.fn(async (): Promise<object | undefined> => undefined)};
+    const accounts = services as unknown as AccountService, docker = page({accounts},{environment:"docker",profile:"work"});
+    const unknown = await docker.usage("codex");
+    expect([unknown.accounts,unknown.account,usageSummary(unknown)]).toEqual([[],undefined,undefined]);
+    expect(services.usageAt).toHaveBeenCalledExactlyOnceWith({runtime:"codex",profile:"work"});
+    services.usageAt.mockResolvedValue({label:"me@example.com",...ready});
+    expect(usageSummary(await docker.usage("codex"))).toBe("Codex · me@example.com · 주간 41% 남음");
+    await page({accounts},{environment:"local"}).usage("claude");
+    expect(services.usageAt).toHaveBeenLastCalledWith({runtime:"claude"});
+    await expect(docker.usage("shell")).rejects.toMatchObject({code:"unsupported"});
 
-it("collects only the runtime of the session and never passes another account off as its own", async () => {
-    const rows: Quota[] = [
-        {provider:"codex",profile:"spare",state:"ready",windows:[{label:"주간",remaining:3}]},
-        {provider:"codex",profile:"work",state:"ready",windows:[{label:"5시간",remaining:80},{label:"주간",remaining:41}]},
-        {provider:"claude",profile:"mac",state:"login",windows:[]},
-    ];
-    const load = vi.fn(async () => rows);
-    const unknown = page(load);
-    const usage = await unknown.usage("codex");
-    expect(load).toHaveBeenCalledExactlyOnceWith(["codex"]);
-    expect(usage.accounts.map((a: Quota) => a.profile)).toEqual(["spare","work"]);
-    expect(usage).not.toHaveProperty("account");
-    expect(usageSummary(usage)).toBe("Codex · 계정별 잔여량");
-    await expect(unknown.usage("shell")).rejects.toMatchObject({code:"unsupported"});
-
-    const accountOf = () => ({account:"work",label:"회사",runtime:"codex"});
-    const accounts = {accountOf,profiles:() => [],capacity:vi.fn(),assign:vi.fn(),usageOf:vi.fn(async (): Promise<{state: string; windows: Quota["windows"]} | undefined> => rows[1])};
-    const known = page(load,{accounts});
-    expect(usageSummary(await known.usage("codex"))).toBe("Codex · 회사 · 주간 41% 남음");
-    expect(accounts.usageOf).toHaveBeenCalledWith("work");
-    // Its account is known but cannot be read. Other accounts are not offered instead.
-    accounts.usageOf.mockResolvedValueOnce(undefined);
-    const unread = await known.usage("codex");
-    expect(usageSummary(unread)).toBeUndefined();
-    expect(unread.accounts).toEqual([]);
-    expect(load).toHaveBeenCalledOnce();
-});
-
-it("shares one read for a minute and tries again after a failure", async () => {
-    let time = 0;
-    const load = vi.fn(async (): Promise<Quota[]> => [{provider:"agy",profile:"mac",state:"ready",windows:[]}]);
-    const {usage} = page(load,{},() => time);
-    await Promise.all([usage("antigravity"),usage("antigravity")]);
-    expect(load).toHaveBeenCalledOnce();
-    time = 60001;
-    load.mockRejectedValueOnce(new Error("offline"));
-    await expect(usage("antigravity")).rejects.toThrow();
-    expect((await usage("antigravity")).accounts).toHaveLength(1);
-    expect(load).toHaveBeenCalledTimes(3);
+    services.accountOf.mockReturnValue({account:"work",label:"회사",runtime:"codex"});
+    expect(usageSummary(await docker.usage("codex"))).toBe("Codex · 회사 · 주간 41% 남음");
+    expect(services.usageOf).toHaveBeenCalledWith("work");
+    services.usageOf.mockResolvedValue({state:"waiting",windows:[]});
+    expect(usageSummary(await docker.usage("codex"))).toBeUndefined();
+    services.usageOf.mockResolvedValue(undefined);
+    expect((await docker.usage("codex")).accounts).toEqual([]);
 });
 
 it("previews settings without writing and rejects stale or untrusted changes", async () => {
@@ -78,7 +47,7 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     mkdirSync(join(home,".ccc"));
     const original = {defaultTool:"claude",remote:{token:"keep private"},custom:7};
     writeFileSync(config,JSON.stringify(original));
-    const {call} = page(async () => []);
+    const {call} = page();
     const current = await call("pageSettings",{});
     expect(current).toEqual({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}});
     const candidate = {...current,defaultTool:"codex"};
@@ -103,7 +72,7 @@ it("previews settings without writing and rejects stale or untrusted changes", a
 });
 
 it.skipIf(process.platform === "win32")("names the agents that a start on this computer would not find", async () => {
-    const {call} = page(async () => []);
+    const {call} = page();
     vi.stubEnv("PATH",join(home,"bin"));
     expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","antigravity"]);
     mkdirSync(join(home,"bin"));
@@ -114,7 +83,7 @@ it.skipIf(process.platform === "win32")("names the agents that a start on this c
 });
 
 it("says that the saved settings could not be read, instead of passing the defaults off as them", async () => {
-    const {call} = page(async () => []);
+    const {call} = page();
     expect(await call("pageSettings",{})).not.toHaveProperty("problem");
     mkdirSync(join(home,".ccc"),{recursive:true});
     for (const text of ['{"defaultTool":"cod',"[]",""]) {

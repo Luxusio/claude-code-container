@@ -51,8 +51,8 @@ it("lets an agent of the page join only the prepared container, without replacin
     const n = native(), ports = preparedContainerPorts(n.ports,id,() => true);
     expect(ports.containerStatus("ccc-app").containerId).toBe(id);
     // Its own image is good enough, so no newer one is downloaded for it.
-    ports.prepareContainer({omitProfiles:true});
-    expect(n.prepareContainer).toHaveBeenLastCalledWith({omitProfiles:true,joinedContainerId:id});
+    ports.prepareContainer();
+    expect(n.prepareContainer).toHaveBeenLastCalledWith({joinedContainerId:id});
     ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",replacementGuard(recreate) { recreate(); return true; },onReady:() => undefined,onStarted:() => undefined});
     const options = n.start.mock.calls[0][2] as ContainerStartOptions, recreate = vi.fn();
     expect(options.profile).toBe("work");
@@ -188,8 +188,11 @@ it("starts a Docker agent only if its container already runs, and hands its ID o
     expect([open,close].map(f => f.mock.calls.length)).toEqual([0,0]);
     const started = await make(() => ({containerId:id})).start({...request,requestId:randomUUID()}) as unknown as {command: {env: Record<string,string>}};
     expect(started.command.env[preparedContainerVariable]).toBe(id);
+    // The profile of a session on the page counts, not the one named for `ccc claude` in a terminal.
     vi.stubEnv("CCC_CLAUDE_ACCOUNTS","work");
-    const routed = await make(container).start({...request,requestId:randomUUID()}) as unknown as {command: {env: Record<string,string>}};
-    expect(routed.command.env[preparedContainerVariable]).toBe("routed");
+    await expect(make(container).start({...request,requestId:randomUUID()})).rejects.toMatchObject({code:"environment-not-ready"});
+    expect(started.command.env).not.toHaveProperty("CCC_CLAUDE_ACCOUNTS");
+    vi.stubEnv("CCC_CODEX_ACCOUNTS","work");
+    await expect(make(container).start({...request,runtime:"codex",requestId:randomUUID()})).rejects.toMatchObject({code:"environment-not-ready"});
     expect(agentCommand({environment:"docker",provider:"claude",cwd:home,profile:"default",port:1,key:"k",entry:"/ccc.js"}).env).not.toHaveProperty(preparedContainerVariable);
 });

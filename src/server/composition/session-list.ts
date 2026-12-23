@@ -7,16 +7,19 @@ import { TerminalError, type LaterReferences } from "../../terminal/domain/sessi
 import { activityOf } from "../../agent/domain/shown.js";
 import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
-import { forks, livesInContainer, reports, type Conversations } from "./conversations.js";
-import { labels } from "./session-title.js";
+import { forks, reports, type Conversations } from "./conversations.js";
+import { labelOf, labels } from "./session-title.js";
 
 type Terminal = OwnerReplies["start"];
 type Agent = ReturnType<Coordinator["registry"]["list"]>[number];
+/** `ccc` commands that run in a folder, in whichever terminal. */
+export type ElsewherePort = (root: string) => {session: string; pid: number; profile: string; tool?: string}[];
 interface Ports {
     projects: Pick<Projects,"list">;
+    elsewhere?: ElsewherePort;
     owner: OwnerClient;
     agentsOf(project: string): Coordinator["registry"] | undefined;
-    conversations: Pick<Conversations,"of" | "replacedContainers">;
+    conversations: Pick<Conversations,"of">;
     names?: SessionNames;
     closed?: Pick<ClosedSessions,"of">;
     restored?: Pick<RestoredSessions,"followed">;
@@ -28,7 +31,7 @@ const hasEnded = ({state}: Terminal) => state === "exited" || state === "lost";
 const showsAgent = ({refs,mode}: Terminal) => isProvider(refs.runtime) && mode === "pty";
 
 /** One list of the terminals that CCC opened and of the agents that run elsewhere. */
-export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,lost,report}: Ports) {
+export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,lost,report,elsewhere:commandsIn}: Ports) {
     /** What cannot be read must not hide the sessions. */
     function known<T>(read: () => Map<string,T> | undefined): Map<string,T> {
         try { return read() ?? new Map<string,T>(); }
@@ -56,6 +59,12 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkout !== undefined && (a.over || a.phase === "completed");
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
+    /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
+    function commands(project: string) {
+        const folders = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => c.state === "ready") ?? [];
+        try { return commandsIn ? folders.flatMap(({id,path}) => commandsIn(path).map(command => ({...command,checkout:id}))) : []; }
+        catch (error) { report?.(error); return []; }
+    }
     function stateOf(a: Agent) {
         // Nobody confirmed yet that its terminal opened.
         if (a.unconfirmed) return "unknown" as const;
@@ -65,8 +74,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
     /** Whether the user can continue or copy the conversation of a terminal. */
     function offers(hosted: Terminal[]) {
         const ofAgents = hosted.filter(showsAgent), known = ofAgents.length ? conversations.of(ofAgents) : new Map<string,string>();
-        const ended = ofAgents.filter(hasEnded), gone = ended.some(s => livesInContainer(s.refs)) ? conversations.replacedContainers() : undefined;
-        const resumable = new Set(ended.filter(s => (!reports(s.refs.runtime) || known.has(s.id)) && !gone?.has(s.id)).map(s => s.id));
+        const ended = ofAgents.filter(hasEnded);
+        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
         return (s: Terminal, origin?: Beginning["origin"]) => {
             const resume = resumable.has(s.id) ? {resumable:true as const} : {};
             // An agent's own session is not theirs to copy.
@@ -77,10 +86,12 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
 
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
-        const hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
+        const claimed = commands(project), hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
         const elsewhere = agentsElsewhere(project,agents,hosted), about = new Map(agents.map(a => [a.id,a])), offered = offers(hosted);
+        const isKnown = (c: typeof claimed[number]) => about.has(c.session) || hosted.some(s => s.id === c.session || s.pid === c.pid);
+        const outside = claimed.filter(c => !isKnown(c));
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
-        const listed = agentsOf(project) && new Set([...hosted,...elsewhere].map(s => s.id));
+        const listed = agentsOf(project) && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
         const given = names?.read(project,listed) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
         const shut = known(() => closed?.of(project,listed || undefined)), next = known(() => restored?.followed(project));
         const before = new Map([...next].map(([earlier,id]) => [id,earlier]));
@@ -104,7 +115,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
                 ...(agent?.subagents?.length ? {subagents:agent.subagents} : {}),
             };
         }
-        const link = ({phase,mode,peers,queued,lost = 0}: Agent) => ({phase,job:mode === "job",peers,queued,lost});
+        // A task in a terminal has a result as well, once that is closed.
+        const link = ({phase,mode,assigned,peers,queued,lost = 0}: Agent) => ({phase,job:mode === "job" || assigned === true && phase !== "open",peers,queued,lost});
 
         const shown = hosted.map(s => {
             const agent = about.get(s.id), related = relations(s.id,s.refs), {program,...terminal} = s;
@@ -139,7 +151,22 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
             state:stateOf(a),
             agent:link(a),
         }));
-        return {sessions:[...shown,...others]};
+        /** Their screen is in that terminal, so the page only says that they are there. */
+        const typed = outside.map(({session:id,tool,profile,checkout}) => {
+            const runtime = tool === "agy" ? "antigravity" : tool !== undefined && Object.hasOwn(labels,tool) ? tool : "shell";
+            return {
+                id,
+                project,
+                source:"external" as const,
+                ...wording(id,runtime === tool || tool === "agy" ? labelOf(runtime) : "ccc",false),
+                refs:{runtime,environment:"docker",profile,cwdRef:checkout,checkouts:[checkout],startFolder:undefined,otherFolders:undefined},
+                state:"running" as const,
+                parent:undefined,
+                forkOf:undefined,
+                agent:undefined,
+            };
+        });
+        return {sessions:[...shown,...others,...typed]};
     }
     return {list,terminals,terminalsForStart};
 }

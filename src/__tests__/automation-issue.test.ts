@@ -400,8 +400,8 @@ it("tells a run why the account of its issue cannot be used, and goes on when it
         await until(() => expect(s.run(run).activities.start.withdrawn).toBe(true));
         return wait;
     };
-    expect(await waits({reason:"missing",profiles:["work"]})).toMatchObject({reason:"limit",cause:"login",account:"missing"});
-    expect(await waits({reason:"unread"})).toMatchObject({reason:"limit",cause:"login",account:"unread"});
+    expect(await waits({reason:"login"})).toMatchObject({reason:"limit",cause:"login",account:"login"});
+    expect(await waits({reason:"changed"})).toMatchObject({reason:"limit",cause:"login",account:"changed"});
     expect(await waits({reason:"limit"})).toMatchObject({reason:"limit",cause:"account",account:"limit"});
     capacity = async () => ({available:true});
     expect(shown(await begin(rule,"AB-1"))).toEqual(["done",undefined]);

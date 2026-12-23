@@ -1,4 +1,4 @@
-export type Provider = "claude" | "codex" | "agy";
+/** What a CLI told about the limits of its account. CCC asks nobody. */
 export interface QuotaWindow {
     label: string;
     remaining: number;
@@ -7,11 +7,9 @@ export interface QuotaWindow {
     models?: string;
 }
 export interface Quota {
-    provider: Provider;
-    profile: string;
     windows: QuotaWindow[];
-    /** `limited`: the usage service refused this lookup. That says nothing about the account. */
-    state: "ready" | "unsupported" | "failed" | "login" | "limited";
+    /** `waiting`: the CLI has told nothing yet. `unsupported`: this CLI tells CCC nothing. */
+    state: "ready" | "unsupported" | "login" | "waiting";
 }
 
 /** Whether a new session would hit a limit now. Missing or outdated usage is not exhaustion. */

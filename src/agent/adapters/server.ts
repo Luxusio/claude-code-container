@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
+import { maximumFields } from "../domain/assignment.js";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import { commitRule, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
-import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
+import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
@@ -24,6 +25,19 @@ const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),i
 const conversationEvent = z.object({id:z.guid()});
 /** The type of a notification is only compared, never kept. */
 const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200)});
+/** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
+const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
+const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
+/** Of the app server of Codex: the window in minutes, the reset in seconds. */
+const codexLimitsEvent = z.object({windows:z.array(z.object({usedPercent:z.number().min(0).max(100),windowDurationMins:z.number().positive().optional(),
+    resetsAt:z.number().positive().optional()})).max(10),email:z.string().max(254).optional()});
+/** Each question starts a program. */
+const codexLimitsPause = 3 * 60_000;
+function windowName(minutes: number | undefined) {
+    if (minutes === undefined) return "한도";
+    if (minutes === 7 * 24 * 60) return "주간";
+    return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
+}
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
@@ -36,6 +50,8 @@ const savedState = z.object({
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
+        assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
+            at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
         activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
@@ -65,13 +81,19 @@ export interface Naming {
     /** The first line of a prompt. It is untrusted and may hold a secret. */
     offer(session: string, line: string): void;
 }
+/** What is left of one limit, in percent. */
+export interface LimitWindow { label: string; remaining: number; reset?: number }
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
     place?(parent?: string, wanted?: string): Promise<string>;
     checkProject?(): void;
     fact?(fact: AgentFact): void;
+    stop?(session: string): void;
+    reports?: AgentHost["reports"];
     conversation?(session: string, id: string): void;
+    /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
+    limits?(session: string, windows: LimitWindow[], email?: string): void;
     naming?: Naming;
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
@@ -79,11 +101,13 @@ export interface Surroundings {
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits);
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
+    /** When each session was last asked for the limits of Codex. */
+    const askedLimits = new Map<string, number>();
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -162,6 +186,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     housekeeping.unref();
     function close(id: string, end?: "closed" | "never" | "unknown") {
         registry.close(id, end);
+        askedLimits.delete(id);
         revoke(id);
         external.delete(id);
         save();
@@ -220,6 +245,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
+            if (caller && req.url === "/stopping") {
+                const waiting = typeof data?.waiting === "string" ? data.waiting : undefined;
+                const {messages, left, ...answer} = registry.stopping(caller, data?.busy === true, waiting, (list, provider) => fitsContext(provider, promptContext(list, 99)));
+                return reply(messages ? {reason: promptContext(messages, left ?? 0), ids: messages.map(m => m.id)} : answer);
+            }
             if (caller && req.url === "/name") {
                 naming?.offer(caller, firstLine.parse(data).line);
                 return reply({});
@@ -228,6 +258,25 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
                 conversation?.(caller, id);
+                return reply({});
+            }
+            if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "codex") {
+                const told = codexLimitsEvent.safeParse(data);
+                if (!told.success) {
+                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= codexLimitsPause;
+                    if (wanted) askedLimits.set(caller, now);
+                    return reply({wanted});
+                }
+                const windows = told.data.windows.map(w => ({label:windowName(w.windowDurationMins),remaining:100 - w.usedPercent,
+                    ...(w.resetsAt === undefined ? {} : {reset:w.resetsAt * 1000})}));
+                if (windows.length) limits?.(caller, windows, told.data.email);
+                return reply({});
+            }
+            if (caller && req.url === "/limits") {
+                const {five_hour,seven_day} = limitsEvent.parse(data);
+                const windows = [{label:"5시간",of:five_hour},{label:"주간",of:seven_day}].flatMap(({label,of}) => of
+                    ? [{label,remaining:Math.floor((100 - of.used_percentage) * 10) / 10,...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
+                if (windows.length) limits?.(caller, windows);
                 return reply({});
             }
             if (caller && req.url === "/notify") {

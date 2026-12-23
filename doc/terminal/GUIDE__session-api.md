@@ -27,11 +27,11 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
 
-`resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. If either container is not known, for example because the record is missing or was pushed out by 256 later ones, the answer is `conversation-unverified`: the CLI names no conversation, so CCC cannot ask the container for it. The page asks the user and repeats the request with `evenIfGone`, because the CLI begins an empty conversation if the old one is gone.
+`resumeOf` in `sessionStart` answers `conversation-gone` for an Antigravity conversation that an earlier version kept in a container per account. Everything else is on this computer and outlives the container, see [continuing a conversation](../account/GUIDE__profiles-and-accounts.md#continuing-a-conversation).
 
 `activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md), or from what a program in a shell says about itself; that can also be `failed`. See [the life of a session](GUIDE__session-life.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, `session.renamed` and `session.pinned`.
 
-`sessionStart` also takes `account?` (a connected account, otherwise the profile chooses), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
+`sessionStart` also takes `account?` (the connected account of the profile, if the page wants exactly that one), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
 
 An owner of an earlier version refuses `open`. The page then keeps the button.
 
