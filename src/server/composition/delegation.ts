@@ -1,5 +1,5 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
-import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { coordinator, type Coordinator, type LimitWindow, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
@@ -143,11 +143,19 @@ export function delegation(ports: DelegationPorts) {
         });
         return id;
     }
-    /** A CLI reported which conversation it shows. Only sessions of CCC count. */
-    async function noteConversation(project: string, session: string, id: string) {
+    /** Whose login a session uses. Only sessions of CCC count. */
+    async function loginPlace(project: string, session: string) {
         const refs = (await ports.sessions().list(project)).sessions.find(s => s.id === session && s.source === "ccc")?.refs;
-        if (!refs || !("environment" in refs)) return;
-        ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
+        return refs && "environment" in refs ? {runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})} : undefined;
+    }
+    /** A CLI reported which conversation it shows. */
+    async function noteConversation(project: string, session: string, id: string) {
+        const place = await loginPlace(project,session);
+        if (place) ports.accounts()?.conversation?.(session,id,place);
+    }
+    async function noteLimits(project: string, session: string, windows: LimitWindow[]) {
+        const place = await loginPlace(project,session);
+        if (place) ports.accounts()?.reported?.(place,windows);
     }
     function publish(project: string, fact: AgentFact) {
         if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
@@ -169,6 +177,7 @@ export function delegation(ports: DelegationPorts) {
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
+            limits:(session,windows) => void noteLimits(project,session,windows).catch(report),
             fact:fact => publish(project,fact),
             commits,
         });

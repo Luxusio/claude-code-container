@@ -44,6 +44,7 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `account/copied-servers.json` | Names of copied MCP servers | No |
 | `account/logins/<profile>/` | Codex login of a connected profile, with its refresh token | Login. [Containers must not reach it, and only the host renews it](../account/GUIDE__profiles-and-accounts.md#who-renews) |
 | `account/sessions.json` | Account of each session | No |
+| `account/usage.json` | What Claude last said about the limits of an account: percent and reset time, by login hash | No |
 | `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |

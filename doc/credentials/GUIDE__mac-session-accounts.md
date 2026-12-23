@@ -6,6 +6,9 @@ Reuse a Mac login from CCC without asking the user to log in again at token
 expiry. A profile identifies credentials. It is not the owner of a workspace.
 Start with Claude and Codex. Drop profile binds only for verified login paths.
 
+**Changed on 2026-12-23 by the user: CCC leaves Claude logins to Claude.** Everything below is about Codex
+and Antigravity. What holds for Claude: [Claude logins](../account/GUIDE__profiles-and-accounts.md#claude-logins).
+
 ## Implementation
 
 The optional pools in [README](../../README.md#optional-account-routing) compare
@@ -25,7 +28,7 @@ login that is connected on the web page. CCC holds that one on the host.
 On macOS both default logins were recognized by the installed Linux CLIs in an
 isolated container without profile binds. The [rotation test](../../scripts/test-login-rotation.py)
 uses real CLI processes and a synthetic OAuth service. Both second turns
-succeeded in the same processes. In a separate probe Codex usage reads could
+succeeded in the same processes. Its Claude half shows a route that CCC no longer has. In a separate probe Codex usage reads could
 return 401 before its next model turn reloaded the login. Requesting forced
 refresh on an expired Codex token could trigger a second rotation, so use
 account/read with refreshToken false.

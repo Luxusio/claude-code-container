@@ -12,6 +12,9 @@ import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "
 
 export { loginIdentity, type Login } from "./kept-login.js";
 export type Tool = "claude" | "codex" | "agy";
+/** The logins that CCC handles itself. Claude is not among them: CCC never reads, renews or copies a Claude token. Claude signs in, renews
+ *  and keeps its login itself, on this computer and in each profile. */
+export type HeldTool = Exclude<Tool, "claude">;
 export type LoginResult = {state: "ready"; login: Login} | {state: "changed" | "unavailable"}
     /** A place gave no answer, such as a locked Keychain. Nobody knows whether the login is there. */
     | {state: "unreadable"}
@@ -57,16 +60,14 @@ const program = (host: LoginHost, tool: Tool) => host.binaries.map(dir => join(d
 
 /** CCC can renew this login on the host. Otherwise only the CLI inside the profile's container does. */
 export function renewsOnHost(tool: Tool, source: string, host = nativeLoginHost()): boolean {
-    // Claude moves a file login into the Keychain on macOS, so a container profile would lose it.
-    return (source === "mac" ? host.platform === "darwin" : tool === "codex") && program(host, tool) !== undefined;
+    return tool !== "claude" && (source === "mac" ? host.platform === "darwin" : tool === "codex") && program(host, tool) !== undefined;
 }
 
 // Only the installed CLI renews credentials. Never parse a refresh response or
 // write to Keychain/auth.json ourselves.
-function renew(host: LoginHost, tool: Tool, source: string, file: string, expiresAt: number): Promise<Renewal | undefined> {
+function renew(host: LoginHost, tool: HeldTool, source: string, file: string, expiresAt: number): Promise<Renewal | undefined> {
     const binary = program(host, tool)!, options = { cwd: host.home, env: cleanEnvironment(host) as Record<string, string> };
     if (tool === "agy") return startRenewal(file, expiresAt, [binary, "--no-server", "usage", "--json"], options);
-    if (tool === "claude") return startRenewal(file, expiresAt, [binary, "auth", "status"], options);
     if (source !== "mac") options.env.CODEX_HOME = keptDirectory(source);
     const input = [
         { method: "initialize", id: 1, params: { clientInfo: { name: "ccc", title: "CCC", version: "1.0.0" } } },
@@ -83,22 +84,25 @@ export async function readAntigravityUsage(host = nativeLoginHost()): Promise<un
     return JSON.parse(await run(host, binary, ["--no-server", "usage", "--json"]));
 }
 
-const claudeRecord = (home: string) => {
-    const data = JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount;
-    return { identity: loginIdentity(data.accountUuid, data.organizationUuid), ...shownEmail(data.emailAddress) };
-};
-const claudeAccount = (home: string) => claudeRecord(home).identity;
+/** Which account Claude recorded on this computer. The record holds no token. Undefined if there is none. */
+export function claudeRecord(host = nativeLoginHost()): { identity: string; email?: string } | undefined {
+    try {
+        const data = JSON.parse(readFileSync(join(host.home, ".claude.json"), "utf8")).oauthAccount;
+        return { identity: loginIdentity(data.accountUuid, data.organizationUuid), ...shownEmail(data.emailAddress) };
+    } catch { return undefined; }
+}
 const codexFile = (home: string) => JSON.parse(readFileSync(join(home, ".codex/auth.json"), "utf8"));
 /** These make a CLI use something else than the login of this computer. */
 const redirected = { claude: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/, codex: /^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/ };
-/** The account that a CLI started directly on this computer uses now. Reads no token from the Keychain. Undefined if CCC cannot tell. */
+/** The account that a CLI started directly on this computer uses now. Undefined if CCC cannot tell. */
 export function computerAccount(tool: Tool, host = nativeLoginHost(), env: NodeJS.ProcessEnv = process.env): string | undefined {
     if (tool === "agy" || Object.keys(env).some(name => env[name] && redirected[tool].test(name))) return undefined;
-    try { return tool === "claude" ? claudeAccount(host.home) : codexLogin(codexFile(host.home)).identity; }
+    if (tool === "claude") return claudeRecord(host)?.identity;
+    try { return codexLogin(codexFile(host.home)).identity; }
     catch { return undefined; }
 }
 
-export async function readLoginSnapshot(tool: Tool, source: string, host = nativeLoginHost()): Promise<Login> {
+export async function readLoginSnapshot(tool: HeldTool, source: string, host = nativeLoginHost()): Promise<Login> {
     if (source === "mac" && host.platform !== "darwin") throw new Error("No macOS login here");
     if (tool === "agy") {
         if (source !== "mac") throw new Error("Unsupported login");
@@ -110,17 +114,6 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
         required(access_token);
         return { identity: loginIdentity(id_token_email, "agy"), ...shownEmail(id_token_email), expiresAt: Date.parse(required(expiry)),
             payload: JSON.stringify({ token: { access_token, token_type, expiry }, auth_method, unified, id_token_email }) };
-    }
-    if (tool === "claude") {
-        if (source !== "mac") throw new Error("Unsupported login");
-        const { identity, ...email } = claudeRecord(host.home);
-        const stored = await keychain(host, "-s", "Claude Code-credentials", "-a", host.username);
-        // The token and the account name live in two places. Refuse a pair read across a login change.
-        if (identity !== claudeAccount(host.home)) throw new Error("Login changed while reading");
-        const { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } = JSON.parse(stored).claudeAiOauth;
-        required(accessToken);
-        if (!Number.isSafeInteger(expiresAt)) throw new Error("Claude expiration missing");
-        return { identity, ...email, expiresAt, payload: JSON.stringify({ claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }) };
     }
     const file = source === "mac" ? codexFile(host.home) : keptCodexFile(source) ?? mountedCodexFile(source);
     return codexLogin(file);
@@ -215,7 +208,7 @@ export async function plainLogin(profile: string, tool: string | undefined, args
  * Current access of one real login, renewed at most once for all processes of this user.
  * `sources` are places that may hold the same login: "mac" or a profile name. If one copy cannot be renewed, the next one is tried.
  */
-export async function readLogin(tool: Tool, expected?: string, sources: readonly string[] = ["mac"], host = nativeLoginHost()): Promise<LoginResult> {
+export async function readLogin(tool: HeldTool, expected?: string, sources: readonly string[] = ["mac"], host = nativeLoginHost()): Promise<LoginResult> {
     const margin = marginOf(tool);
     const renewalWindow = tool === "agy" ? margin + 90_000 : 4 * 60_000;
     // The user's own login first. A copy that once lay in a container must not replace it while it works.

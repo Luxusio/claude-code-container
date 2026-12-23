@@ -2,7 +2,9 @@ import type { Quota } from "../../credentials/domain/index.js";
 import type { Account, BlockedReason, Candidate, Connections, Renewal, Runtime } from "../domain/index.js";
 
 /** A login found on this computer. `stable` is false until its CLI recorded which account it is. */
-export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal; expiresAt: number;
+export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal;
+    /** Unknown for Claude, which keeps its login to itself. */
+    expiresAt?: number;
     /** Address of the account, only to show it. */
     email?: string;
     /** When the last renewal of this login failed. */
@@ -11,8 +13,8 @@ export interface FoundLogin { identity: string; stable: boolean; renewal: Renewa
      *  the same account, `stays` leaves it because the profile has a sign-in to another one. `mounted` is that later sign-in. */
     held?: "returns" | "newer" | "stays";
     mounted?: FoundLogin }
-/** `state` belongs to the latest lookup. If that failed, `windows` are the last known ones, measured at `measuredAt`. */
-export interface Usage { state: Quota["state"]; windows: Quota["windows"]; checkedAt: number; measuredAt?: number }
+/** `state` belongs to the latest lookup, `waiting` to a Claude account that has reported nothing yet. If that failed, `windows` are the last known ones, measured at `measuredAt`. */
+export interface Usage { state: Quota["state"]; windows: Quota["windows"]; checkedAt?: number; measuredAt?: number }
 /** Which account a session started with. Kept after its end, so it can be resumed with the same one. */
 export interface Binding { session: string; account: string; label: string; identity: string; runtime: Runtime; profile: string; usable: "host" | "cli" }
 /** The conversation that a CLI reported last. `identity`: the account that had it first, if CCC knew it. */
@@ -53,7 +55,9 @@ export interface AccountPorts {
     /** Never starts a model. `within` limits the wait; undefined means not known yet. */
     usage: {
         known(runtime: Runtime, identity: string): Usage | undefined;
-        /** `sources`: every place with this login. Any that works will do. */
+        /** What Claude said itself about an account. False: nothing new. */
+        report(identity: string, windows: Usage["windows"]): boolean;
+        /** `sources`: every place with this login. Any that works will do. For Claude the last report, without a question to anybody. */
         read(runtime: Runtime, sources: string[], identity: string, within?: number): Promise<Usage | undefined>;
     };
     sessions: {

@@ -575,7 +575,7 @@ CCC_PROFILE=work ccc       # Run with profile
 ### Optional account routing
 
 ```bash
-export CCC_CLAUDE_ACCOUNTS=mac,work
+export CCC_CLAUDE_ACCOUNTS=work
 export CCC_CODEX_ACCOUNTS=mac,work
 export CCC_AGY_ACCOUNTS=mac
 ccc agy
@@ -583,13 +583,18 @@ ccc claude
 ccc codex
 ```
 
-Use `mac` alone for the default macOS login, or list existing CCC profiles such as
+**Claude:** name one profile. You sign in to Claude in that profile once, on Claude's own screen.
+CCC never reads, copies or renews a Claude login and never chooses among Claude accounts. With several
+names `ccc claude` stops and lists them. `mac`, from earlier versions, now means the profile `default`,
+which asks for its own sign-in if it has none.
+
+**Codex and Antigravity:** use `mac` alone for the default macOS login, or for Codex list existing CCC profiles such as
 `default` and `work`. Each new launch chooses the eligible account with the fewest
 active routed sessions for that tool. Order breaks ties. Explicit `CCC_PROFILE`
 wins. The pool does not measure remaining quota or move running sessions.
 Use `CCC_PROFILE=work` for account administration or to resume a specific profile.
 
-The Mac route reads the Claude Code or Antigravity Keychain login, or Codex's default
+The Mac route reads the Antigravity Keychain login, or Codex's default
 ChatGPT file login. The host CLI handles renewal. Only short-lived access
 credentials and required account metadata enter container shared memory.
 Use only trusted projects and runtimes. Antigravity supports the Mac account only in this pool. Mac sessions omit the Claude, Antigravity and Codex

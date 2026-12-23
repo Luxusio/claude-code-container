@@ -15,5 +15,8 @@ export const connectionStore = jsonStore<Connections>({file:"account/connections
 export const conversationStore = jsonStore<Conversation[]>({file:"account/conversations.json",version:1,initial:() => [],schema:z.array(z.object({session:z.uuid(),conversation:z.guid(),identity:identity.optional()}))});
 /** Names of the MCP servers that the last start copied from the home folder into each profile. */
 export const copiedStore = jsonStore<Record<string, string[]>>({file:"account/copied-servers.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.array(z.string()))});
+/** What Claude reported about the limits of each account, by its hash. Numbers and times only. */
+export const reportedUsageStore = jsonStore<Record<string, {windows: {label: string; remaining: number; reset?: number}[]; at: number}>>({file:"account/usage.json",version:1,initial:() => ({}),
+    schema:z.record(identity,z.object({windows:z.array(z.object({label:text,remaining:z.number().min(0).max(100),reset:z.number().optional()})).max(10),at:z.number()}))});
 export const bindingStore = jsonStore<Binding[]>({file:"account/sessions.json",version:1,initial:() => [],schema:z.array(z.object({
     session:z.uuid(),account:z.uuid(),label:text,identity,runtime,profile:text,usable:z.enum(["host","cli"])}))});

@@ -31,9 +31,9 @@ const soon = () => Date.now() + 60_000, together = () => Date.now() + 4000;
 const {now} = Date, later = (milliseconds: number) => { vi.spyOn(Date,"now").mockImplementation(() => now() + milliseconds); };
 
 it("ten sessions of one expiring account cause exactly one refresh", async () => {
-    logins.claude("A",Date.now() - 1000);
+    logins.codex("mac","A",Date.now() - 1000);
     const at = together();
-    const results = await Promise.all(Array.from({length:10},() => session("claude","A","org",["mac"],at)));
+    const results = await Promise.all(Array.from({length:10},() => session("codex","A","A",["mac"],at)));
     expect(logins.refreshes).toHaveLength(1);
     expect(logins.refreshes[0].accepted).toBe(true);
     for (const result of results) expect(result).toMatchObject({state:"ready",leaked:false});
@@ -75,11 +75,11 @@ it("recovers when the refreshing process and its CLI were killed", async () => {
 });
 
 it("refuses the new account when the user signs in to another one during the refresh", async () => {
-    logins.claude("A",soon());
-    const release = logins.hold(), waiting = [1,2,3].map(() => session("claude","A","org",["mac"],together()));
+    logins.codex("mac","A",soon());
+    logins.fail(true);
+    const release = logins.hold(), waiting = [1,2,3].map(() => session("codex","A","A",["mac"],together()));
     await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1));
-    // The stand-in CLI then writes tokens for whatever account it read. The account file already names B.
-    logins.claude("B",Date.now() + 3600_000);
+    logins.codex("mac","B",Date.now() + 3600_000);
     release();
     for (const result of await Promise.all(waiting)) expect(result).toEqual({state:"changed"});
     expect(logins.refreshes.map(r => r.account)).toEqual(["A"]);
@@ -98,16 +98,16 @@ it("does not mistake a refresh problem or an old container login for a missing l
     logins.codex("mac","A",Date.now() - 1000);
     logins.fail(true);
     expect(await quota("codex","mac",logins.host)).toMatchObject({state:"failed"});
-    logins.claudeProfile("work","A",Date.now() - 1000);
-    expect(await quota("claude","work",logins.host)).toMatchObject({state:"failed"});
-    expect(await quota("claude","empty",logins.host)).toMatchObject({state:"login"});
+    logins.codex("work","B",Date.now() - 1000);
+    expect(await quota("codex","work",logins.host)).toMatchObject({state:"failed"});
+    expect(await quota("codex","empty",logins.host)).toMatchObject({state:"login"});
     expect(await quota("agy","work",logins.host)).toMatchObject({state:"unsupported"});
     // No Antigravity CLI is installed for this home.
     expect(await quota("agy","mac",{...logins.host,binaries:[]},undefined,undefined,[])).toMatchObject({state:"unsupported"});
     // A closed folder says nothing about the login in it.
-    const folder = join(home,".ccc/profiles/work/claude");
+    const folder = join(home,".ccc/profiles/work/codex");
     chmodSync(folder,0);
-    try { expect(await quota("claude","work",logins.host)).toMatchObject({state:"failed"}); }
+    try { expect(await quota("codex","work",logins.host)).toMatchObject({state:"failed"}); }
     finally { chmodSync(folder,0o700); }
 });
 
@@ -332,7 +332,7 @@ it("a forged login in one profile reaches no session of another", async () => {
 });
 
 it("never returns the refresh token", async () => {
-    logins.claude("A",Date.now() + 3600_000);
+    logins.antigravity("a@example.invalid",Date.now() + 3600_000);
     logins.codex("mac","A",Date.now() + 3600_000);
-    for (const tool of ["claude","codex"] as const) expect((await readLoginSnapshot(tool,"mac",logins.host)).payload).not.toContain("refresh-");
+    for (const tool of ["agy","codex"] as const) expect((await readLoginSnapshot(tool,"mac",logins.host)).payload).not.toContain("refresh-");
 });

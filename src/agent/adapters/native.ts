@@ -55,6 +55,31 @@ try:
   if lines: tell("/name",{"line":lines[0][:200]})
 except Exception: pass'`;
 
+/** Claude tells a status line, and nothing else, what is left of its account. This one passes only that on. Then it shows the status line that
+ *  the user has set up, which the one of CCC takes the place of: the same settings files in the same order as in the documentation. */
+const statusLine = `/usr/bin/python3 -I -c 'import os,sys,json,subprocess,threading,urllib.request as u
+raw=sys.stdin.buffer.read()
+def report():
+ try:
+  limits=json.loads(raw).get("rate_limits") or {}
+  data={k:limits[k] for k in ("five_hour","seven_day") if limits.get(k)}
+  if data: u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/limits",data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2).read()
+ except Exception: pass
+t=threading.Thread(target=report)
+t.start()
+def own():
+ try: root=json.loads(raw)["workspace"]["project_dir"]
+ except Exception: root=os.getcwd()
+ home=os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+ for f in (root+"/.claude/settings.local.json",root+"/.claude/settings.json",home+"/settings.json"):
+  try:
+   with open(f) as s: line=json.load(s).get("statusLine")
+   if line: return line.get("command")
+  except Exception: pass
+command=own()
+if command: subprocess.run(["/bin/sh","-c",command],input=raw)
+t.join()'`;
+
 interface Hook { command: string; timeout?: number; async?: boolean }
 interface HookGroup { matcher?: string; hook: Hook }
 /** In the background, so that no CLI waits for CCC. */
@@ -81,7 +106,7 @@ const codexHooks: Record<string, HookGroup[]> = {
     Stop: activityOnly,
     Interrupt: [{hook: interrupt}],
 };
-const claudeSettings = {hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
+const claudeSettings = {statusLine: {type: "command", command: statusLine}, hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
     [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))};
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();

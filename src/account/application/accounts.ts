@@ -1,5 +1,5 @@
 import { exhausted } from "../../credentials/domain/index.js";
-import { accountsOf, applyChange, canPass, chooseAccount, existing, profileOf, resumeRanges, unusedSources, type Account, type Blocked, type Candidate, type Change, type Connections, type Renewal, type Runtime, type UsableCandidate } from "../domain/index.js";
+import { accountsOf, applyChange, canPass, chooseAccount, existing, placesOf, profileOf, resumeRanges, unusedSources, type Account, type Blocked, type Candidate, type Change, type Connections, type Renewal, type Runtime, type UsableCandidate } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const runtimes: Runtime[] = ["claude","codex","antigravity"];
@@ -17,6 +17,8 @@ export interface Preview {
         | "own-folders" | "container-replaced" | "folder-created" | "antigravity-separate" | "replaces-login"; values?: string[]}[];
 }
 export interface AssignRequest { session: string; profile: string; runtime: Runtime; account?: string; resumeOf?: string; signIn?: boolean }
+/** Whose login a session uses: that of a profile in Docker, or without one that of this computer. */
+export interface LoginPlace { profile?: string; runtime: Runtime }
 export interface Assignment {
     account: string;
     label: string;
@@ -51,7 +53,7 @@ export function createAccounts(ports: AccountPorts) {
     }
     /** Removed profiles count no more, whoever removed them. */
     const connected = () => existing(connections.read(),profiles.list());
-    const expired = (login: FoundLogin) => login.expiresAt <= ports.now();
+    const expired = (login: FoundLogin) => login.expiresAt !== undefined && login.expiresAt <= ports.now();
     /** A login used up at the last successful lookup stays used up until its reset, also if later lookups fail. */
     function limitOf(measured: Usage | undefined): Blocked | undefined {
         if (!measured) return undefined;
@@ -61,8 +63,8 @@ export function createAccounts(ports: AccountPorts) {
     }
     /** Profiles that this account takes its login from, but whose folder is missing now. It can come back, so nobody knows about the login there. */
     function missingSources(account: Account) {
-        const names = profiles.list(), saved = connections.read().accounts.find(a => a.id === account.id);
-        return (saved?.sources ?? []).filter(source => source !== "mac" && !names.includes(source));
+        const names = profiles.list(), state = connections.read(), saved = state.accounts.find(a => a.id === account.id);
+        return (saved ? placesOf(state,saved) : []).filter(source => source !== "mac" && !names.includes(source));
     }
     async function places(account: Account) {
         const missing = missingSources(account);
@@ -86,7 +88,9 @@ export function createAccounts(ports: AccountPorts) {
     }
     async function candidate(account: Account, profile: string, within?: number, early?: (found: Candidate) => void): Promise<Candidate> {
         const found = await logins.usable(account,profile);
-        if (!found.usable) return {account,blocked:found.reason === "renewal" ? {reason:"renewal"} : absent(found.reason,missingSources(account))};
+        if (!found.usable) return {account,blocked:found.reason === "renewal" ? {reason:"renewal"}
+            // Another profile cannot lend its Claude login, whether its folder is there or not.
+            : account.runtime === "claude" ? {reason:found.reason} : absent(found.reason,missingSources(account))};
         const {usable} = found, facts = (blocked: Blocked | undefined): Candidate => ({account,usable,...(blocked ? {blocked} : {})});
         early?.(facts(limitOf(usage.known(account.runtime,account.identity))));
         return facts(limitOf(await usageOf(account,within)));
@@ -203,14 +207,14 @@ export function createAccounts(ports: AccountPorts) {
             if (place!.mounted?.identity === place!.identity && place!.held === "stays")
                 throw refuse("account-login","CCC cannot tell which of two logins of this account is later. Sign in there again, then try once more.");
             // Also accounts of profiles whose folder is missing now. The change finds and keeps them too.
-            const {accounts} = connections.read();
+            const saved = connections.read(), {accounts} = saved;
             const same = accounts.find(a => a.runtime === change.runtime && a.identity === login!.identity);
-            const replaced = accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
+            const replaced = accounts.find(a => a !== same && a.runtime === change.runtime && placesOf(saved,a).includes(change.source));
             if (same) effects.push({fact:"same-login",values:[same.alias]});
             if (replaced) effects.push({fact:"replaces-login",values:[replaced.alias]});
             // Left there by an earlier disconnect, and another sign-in takes its place. Next to an API key the held login itself is connected.
             else if (place!.mounted && place!.held === "stays" && login.renewal === "host") effects.push({fact:"login-dropped",values:[change.source]});
-            if (!accountsOf(state,change.profile,change.runtime).length) effects.push({fact:"chooses-connected",values:[names[change.runtime]]});
+            if (change.runtime !== "claude" && !accountsOf(state,change.profile,change.runtime).length) effects.push({fact:"chooses-connected",values:[names[change.runtime]]});
             effects.push({fact:login.renewal === "host" ? "renewal-host" : "renewal-cli"});
             effects.push(...(change.source !== "mac" && login.renewal === "host" && !login.held ? [{fact:"login-moves" as const,values:[change.source]},{fact:"login-copy" as const},{fact:"login-back" as const}] : [{fact:"login-stays" as const}]),{fact:"running-stay"});
         } else if (change.kind === "disconnect") {
@@ -330,11 +334,14 @@ export function createAccounts(ports: AccountPorts) {
         }
 
         // A start does not wait long for usage. Unknown usage is not a limit.
-        const fixed = usable.find(a => a.id === (request.account ?? earlier?.account));
+        // A profile has one Claude login, so there is nothing to choose, and Claude itself says when a limit is reached.
+        const signedIn = runtime === "claude" ? logins.own(runtime,profile) : undefined;
+        const explicit = request.account ?? (earlier || !signedIn ? undefined : usable.find(a => a.identity === signedIn)?.id);
+        const fixed = usable.find(a => a.id === (explicit ?? earlier?.account));
         const options = fixed ? [await candidate(fixed,profile,3000)] : await candidates(usable,profile,3000);
         let chosen!: UsableCandidate;
         const lease = sessions.reserve(runtime,session,active => {
-            const choice = chooseAccount(options,active,{explicit:request.account,previous:earlier?.account});
+            const choice = chooseAccount(options,active,{explicit,previous:earlier?.account});
             if ("blocked" in choice) throw refusalOf(choice.blocked);
             chosen = choice.candidate;
             return chosen.account.identity;
@@ -383,6 +390,17 @@ export function createAccounts(ports: AccountPorts) {
             all.splice(0,Math.max(0,all.length - remembered));
         });
     }
+    /** Claude told in a session what is left of its account. */
+    function reported({profile,runtime}: LoginPlace, windows: Usage["windows"]) {
+        const identity = runtime === "claude" ? logins.own(runtime,profile) : undefined;
+        if (identity !== undefined && usage.report(identity,windows)) ports.changed();
+    }
+    /** For a session without a connected account. Undefined if CCC cannot tell whose login it uses. */
+    async function usageAt({profile,runtime}: LoginPlace) {
+        const identity = logins.own(runtime,profile), found = identity === undefined ? undefined : await logins.find(runtime,profile ?? "mac");
+        if (!found || found === "unread" || found.identity !== identity) return undefined;
+        return {label:found.email ?? names[runtime],...usage.known(runtime,found.identity) ?? {state:"failed" as const,windows:[]}};
+    }
     const conversationsOf = (sessions: string[]) => new Map(conversations.read().filter(c => sessions.includes(c.session)).map(c => [c.session,c.conversation]));
     /** Puts back logins that CCC still holds although no account uses them, for example after a crash. One of a profile whose folder is
      *  missing stays, because the folder can come back and this can be the only complete login.
@@ -426,6 +444,6 @@ export function createAccounts(ports: AccountPorts) {
         const choice = chooseAccount(await candidates(accounts,profile),sessions.active(runtime),{});
         return "candidate" in choice ? {available:true} : {available:false,...timed(choice.blocked)};
     }
-    return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,checkComputer,freshen:logins.freshen,binding,conversation,conversationsOf,settle,recount,ended,capacity};
+    return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,checkComputer,freshen:logins.freshen,binding,conversation,conversationsOf,reported,usageAt,settle,recount,ended,capacity};
 }
 export type Accounts = ReturnType<typeof createAccounts>;

@@ -29,7 +29,8 @@ export const agentProfile = (profile: string | undefined, environment: string) =
 
 /** What `ccc` in this session uses must be what the session says. */
 export function withProfile(env: Record<string,string>, profile: string) {
-    const {CCC_PROFILE:_server, ...rest} = env;
+    // The user chose the profile of a session here, so the one named for terminals does not count.
+    const {CCC_PROFILE:_server, CCC_CLAUDE_ACCOUNTS:_terminal, ...rest} = env;
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 

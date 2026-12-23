@@ -1,4 +1,6 @@
 export type Provider = "claude" | "codex" | "agy";
+/** CCC asks these for the usage. Claude reports its own while it runs. */
+export type AskedProvider = Exclude<Provider, "claude">;
 export interface QuotaWindow {
     label: string;
     remaining: number;
@@ -10,8 +12,8 @@ export interface Quota {
     provider: Provider;
     profile: string;
     windows: QuotaWindow[];
-    /** `limited`: the usage service refused this lookup. That says nothing about the account. */
-    state: "ready" | "unsupported" | "failed" | "login" | "limited";
+    /** `limited`: the usage service refused this lookup. That says nothing about the account. `waiting`: Claude has not reported it yet. */
+    state: "ready" | "unsupported" | "failed" | "login" | "limited" | "waiting";
 }
 
 /** Whether a new session would hit a limit now. Missing or outdated usage is not exhaustion. */

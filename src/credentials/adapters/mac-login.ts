@@ -3,16 +3,13 @@ import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import type { BoundNativeRuntimeRunner } from "../../container-runtime.js";
-import { profileClaudeJsonFile } from "../../home-layout.js";
-import { sessionClaudeState } from "../domain/session-account.js";
 import { reportKept, reportUnsaved } from "./kept-work.js";
-import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
-import { readProfileJson } from "./private-file.js";
+import { nativeLoginHost, readLogin, type LoginHost, type HeldTool, type LoginResult } from "./login.js";
 import { accountMemory, endFolder, endHome, loginFiles, loginRemoved, prepareFolder, prepareHome, retryEarlier, secret, stillUnsaved,
     unsaved } from "./session-folder.js";
 
 export interface StagedLogin {
-    tool: Tool;
+    tool: HeldTool;
     identity: string;
     /** Where this login is stored on the host. Default: the login of the Mac. */
     sources?: string[];
@@ -23,7 +20,6 @@ export interface StagedLogin {
 const noRoom = "The container has no space left. Free its /dev/shm or its disk, or restart it.";
 const layouts = {
     agy: {variable:"HOME",home:""},
-    claude: {variable:"CLAUDE_CONFIG_DIR",home:"/home/ccc/.claude"},
     codex: {variable:"CODEX_HOME",home:"/home/ccc/.codex"},
 };
 
@@ -100,7 +96,7 @@ function retry(runner: BoundNativeRuntimeRunner, target: string) {
  * credential write cannot reach the shared profile.
  */
 export async function stageLogin(request: StagedLogin, target: string, runner: BoundNativeRuntimeRunner, host: LoginHost = nativeLoginHost()) {
-    const { tool, identity, sources = ["mac"], shared = false, profile } = request;
+    const { tool, identity, sources = ["mac"], shared = false } = request;
     const layout = layouts[tool], id = sessionName(), ofAccount = tool === "agy";
     const memory = accountMemory + (ofAccount ? identity : id);
     const directory = ofAccount ? "/home/ccc/.ccc-agy-" + identity.slice(0, 16) : "/home/ccc/.ccc-session-" + id;
@@ -123,12 +119,10 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     if (opened.state !== "ready") throw new Error(opened.state === "changed" ? "The selected account is no longer signed in there. Choose the account again."
         : "Could not stage the login. Sign in to the selected account again and restart CCC.");
     const first = opened.login;
-    // Contains MCP servers, never the account.
-    const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
     const release = await hold(runner, target, prepare, end, places)
         .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
     retry(runner, target);
-    const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
+    const written = await putLogin(first.payload);
     if (written !== 0) {
         release();
         throw new Error("Could not stage the login. " + (written === full ? noRoom : "Check the container and restart CCC."));

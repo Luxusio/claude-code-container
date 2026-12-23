@@ -192,10 +192,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!taken(profile)) return {profile,made:false};
         }
     }
-    async function add() {
+    async function add(wanted: Runtime = "claude") {
         const data = accounts.value()?.data;
         if (!data) return;
-        const service = select(all.map(value => ({value,label:names[value]})),{onchange:() => draw()}), signal = question.next();
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => draw()}), signal = question.next();
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
@@ -233,15 +233,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const problem = account?.blocked && accountProblem(account.blocked);
         const lost = !account && (real.renewalFailedAt !== undefined || left?.state === "login");
         const profile = (account?.sources ?? places).find(source => source !== "mac"), helps = lost || !!problem?.signIn;
+        // A profile has one Claude login. A sign-in there would end the one of the other account.
+        const taken = runtime === "claude" && account?.blocked?.reason === "changed";
         const {email} = real, name = called(real,account);
-        const text = [problem && problem.text,helps && !profile && elsewhere(runtime),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
+        const text = [taken ? "이 프로필에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
         const items = (): MenuItem[] => [...(account ? [{label:"이름 변경",run:() => rename(account)}] : []),
             ...(profile ? [{label:"다시 로그인",run:() => signIn(profile,runtime)}] : [])];
         return accountRow({service:names[runtime],name,detail:[name === email ? undefined : email,
             // The same address can belong to two accounts, and an unknown one has none.
             (!name || !alone) && places.map(place).join(", "),account?.sessions && "세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label].filter(Boolean).join(" · "),
             status:problem?.badge ?? (lost ? "로그인 필요" : undefined),text:text.filter(Boolean).join(" "),usage:left,warning,waiting,
-            actions:[helps && profile && button("로그인",() => signIn(profile,runtime),{data:{key:"login:" + real.key}}),
+            actions:[taken ? button("새 프로필에 로그인",() => add(runtime),{data:{key:"add:" + real.key}}) : helps && profile && button("로그인",() => signIn(profile,runtime),{data:{key:"login:" + real.key}}),
                 (account || profile) && more((name ?? names[runtime]) + " 계정 메뉴","real:" + real.key,items)]});
     }
     function accountItem(data: List, profile: Profile, account: Account, index: number) {

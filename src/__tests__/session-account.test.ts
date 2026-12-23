@@ -1,12 +1,10 @@
 import { expect, it } from "vitest";
-import { accountEnvironment, sessionPool } from "../credentials/domain/session-account.js";
+import { accountEnvironment, claudeProfile, sessionPool } from "../credentials/domain/session-account.js";
 
 it("uses opt-in pools and preserves explicit profiles and account management", () => {
-    const env = { CCC_CLAUDE_ACCOUNTS: "mac,team", CCC_CODEX_ACCOUNTS: "mac" };
-    expect(sessionPool("claude", [], env)?.pool).toBe("mac,team");
+    const env = { CCC_CODEX_ACCOUNTS: "mac" };
     expect(sessionPool("codex", ["exec", "test"], env)?.pool).toBe("mac");
     expect(sessionPool("codex", [], { ...env, CCC_PROFILE: "default" })).toBeUndefined();
-    expect(sessionPool("claude", ["auth", "logout"], env)).toBeUndefined();
     expect(sessionPool("codex", ["login"], env)).toBeUndefined();
     const agy = { CCC_AGY_ACCOUNTS: "mac" };
     expect(sessionPool("agy", ["-p", "hi"], agy)?.pool).toBe("mac");
@@ -14,6 +12,17 @@ it("uses opt-in pools and preserves explicit profiles and account management", (
     expect(sessionPool("agy", ["logout"], agy)).toBeUndefined();
     expect(sessionPool("antigravity", [], env)).toBeUndefined();
     expect(sessionPool("codex", [], {})).toBeUndefined();
+});
+
+it("takes the one Claude profile that the user named and never chooses among several", () => {
+    const named = (pool: string) => claudeProfile({ CCC_CLAUDE_ACCOUNTS: pool });
+    expect(sessionPool("claude", [], { CCC_CLAUDE_ACCOUNTS: "work" })).toBeUndefined();
+    expect(named("work")).toEqual({ profile: "work", mac: false });
+    expect(named("mac, work,work")).toEqual({ profile: "work", mac: true });
+    expect(named("mac")).toEqual({ mac: true });
+    expect(named("work,team")).toEqual({ choose: ["work", "team"], mac: false });
+    expect(named("")).toBeUndefined();
+    expect(claudeProfile({ CCC_CLAUDE_ACCOUNTS: "work", CCC_PROFILE: "team" })).toBeUndefined();
 });
 
 it("drops ambient account overrides for routed CLI commands", () => {

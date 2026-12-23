@@ -24,6 +24,9 @@ const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),i
 const conversationEvent = z.object({id:z.guid()});
 /** The type of a notification is only compared, never kept. */
 const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200)});
+/** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
+const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
+const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
@@ -65,6 +68,8 @@ export interface Naming {
     /** The first line of a prompt. It is untrusted and may hold a secret. */
     offer(session: string, line: string): void;
 }
+/** What is left of one limit, in percent. */
+export interface LimitWindow { label: string; remaining: number; reset?: number }
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
@@ -72,6 +77,8 @@ export interface Surroundings {
     checkProject?(): void;
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
+    /** Hears what Claude says about the limits of its account. */
+    limits?(session: string, windows: LimitWindow[]): void;
     naming?: Naming;
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
@@ -79,7 +86,7 @@ export interface Surroundings {
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits);
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -228,6 +235,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
                 conversation?.(caller, id);
+                return reply({});
+            }
+            if (caller && req.url === "/limits") {
+                const {five_hour,seven_day} = limitsEvent.parse(data);
+                const windows = [{label:"5시간",of:five_hour},{label:"주간",of:seven_day}].flatMap(({label,of}) => of
+                    ? [{label,remaining:Math.floor((100 - of.used_percentage) * 10) / 10,...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
+                if (windows.length) limits?.(caller, windows);
                 return reply({});
             }
             if (caller && req.url === "/notify") {

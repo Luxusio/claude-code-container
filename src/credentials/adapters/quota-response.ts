@@ -1,7 +1,7 @@
-import type { Provider, QuotaWindow } from "../domain/quota.js";
+import type { AskedProvider, QuotaWindow } from "../domain/quota.js";
 
 // Project only known numeric fields. Never render upstream error text, identifiers or email.
-export function windowsFrom(provider: Provider, data: unknown): QuotaWindow[] {
+export function windowsFrom(provider: AskedProvider, data: unknown): QuotaWindow[] {
     const result: QuotaWindow[] = [];
     const add = (label: string, percent: unknown, reset: unknown, used = true, models?: string) => {
         if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return;
@@ -11,12 +11,7 @@ export function windowsFrom(provider: Provider, data: unknown): QuotaWindow[] {
     };
     if (!data || typeof data !== "object") return [];
     const raw = data as Record<string, unknown>;
-    if (provider === "claude") {
-        for (const [field, label, models] of [["five_hour","5시간"],["seven_day","주간"],["seven_day_opus","Opus 주간","Opus"],["seven_day_sonnet","Sonnet 주간","Sonnet"]]) {
-            const value = raw[field] as Record<string, unknown> | undefined;
-            add(label, value?.utilization, value?.resets_at, true, models);
-        }
-    } else if (provider === "codex") {
+    if (provider === "codex") {
         const limits = raw.rate_limit as Record<string, Record<string, unknown>> | undefined;
         for (const [key, fallback] of [["primary_window","기본"],["secondary_window","추가"]]) {
             const w = limits?.[key];

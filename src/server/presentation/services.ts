@@ -97,6 +97,10 @@ export interface AccountService {
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
     /** A CLI reported the conversation it shows now. `place` says whose login may be in use: of a profile in Docker, or without one of this computer. */
     conversation?(session: string, id: string, place?: {profile?: string; runtime: string}): void;
+    /** Claude said in a session what is left of the account it uses there. */
+    reported?(place: {profile?: string; runtime: string}, windows: UsageRow["windows"]): void;
+    /** What is known about the account that is signed in at such a place, with its name for the user. Undefined if CCC cannot tell which one it is. */
+    usageAt?(place: {profile?: string; runtime: string}): Promise<Pick<UsageRow, "state" | "windows"> & {label: string} | undefined>;
     /** Before a conversation continues directly on this computer. Refuses with `other-account` if the login there is known to have changed since. */
     checkComputer?(resumeOf: string, runtime: string): void;
     /** Before a Docker shell of this profile opens. Renews the access that Codex inside it uses. Takes a few seconds at most and never fails. */

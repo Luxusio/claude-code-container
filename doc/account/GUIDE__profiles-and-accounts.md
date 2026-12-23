@@ -3,12 +3,33 @@
 A profile holds settings. An account is one real login. A profile can use several
 accounts at the same time, and one account can serve several profiles.
 
+## Claude logins
+
+Decision of the user, 2026-12-23. CCC does not read, copy, renew or send a Claude token.
+
+- **Sign-in:** each profile signs in once, on the screen of Claude Code. The login stays in the folder of the profile
+  that its containers mount. CCC looks only at whether the file with it exists, and at the account name in `claude.json`.
+  The login of this computer stays with this computer: sessions of a profile cannot use it.
+- **Choice:** Claude has one login in a profile, so a profile has one Claude account. Another account needs another
+  profile. CCC never moves to an account that has quota left. A used-up limit does not refuse a start of the user;
+  only work that starts by itself waits.
+- **Usage:** Claude Code tells its [status line](https://code.claude.com/docs/en/statusline) what is left. CCC sets a
+  status line for the sessions it starts, takes the two windows from it (`/limits`) and then runs the status line
+  that the user has set up. So usage appears after the first answer of a session, and only for subscriptions.
+  A value is forgotten at its reset time. Not carried over: other fields of the user's `statusLine`, such as `padding`.
+- **From earlier versions:** an account that was connected from the Mac stays in the list. Where the profile has no login,
+  it says `login`, and **로그인** opens Claude there. With another account in the profile it says `changed`.
+  Nothing is deleted.
+
+Codex and Antigravity still work as described below, with logins that CCC holds or hands over.
+
 ## What is stored where
 
 | Data | Place |
 | --- | --- |
 | Which account belongs to which profile, order, separate settings | `~/.ccc/server/account/connections.json`. Hashes and names, no credential |
 | Account of each session | `~/.ccc/server/account/sessions.json`, the newest 1000 |
+| What Claude last said about its limits | `~/.ccc/server/account/usage.json`. Percent and reset time by login hash |
 | Conversation each session showed | `~/.ccc/server/account/conversations.json`. IDs and login hashes, the newest 1000 |
 | Codex login of a connected profile | `~/.ccc/server/account/logins/<profile>/`. No container mounts it. The profile keeps a copy without the refresh token |
 | MCP servers copied from the home folder | `~/.ccc/server/account/copied-servers.json`. Names only |
@@ -19,10 +40,12 @@ accounts at the same time, and one account can serve several profiles.
 | Work of a session whose own name was taken | `ccc-kept/` in the profile folder |
 
 A connected profile chooses among its connected accounts only. Without a connection
-it behaves as before: the CLI uses the login inside the profile. The pool variables
-of the terminal command stay valid for profiles without connections.
+it behaves as before: the CLI uses the login inside the profile. `CCC_CODEX_ACCOUNTS`
+and `CCC_AGY_ACCOUNTS` of the terminal command stay valid for profiles without connections. `CCC_CLAUDE_ACCOUNTS` names one profile.
 
 ## Choosing
+
+For Codex and Antigravity. For Claude it is the login of the chosen profile.
 
 1. The account the user picked.
 2. The account of the conversation that is resumed.
@@ -175,9 +198,9 @@ move it away: then no profile is separate and the accounts have to be connected 
 
 | Login | Renewed by | One refresh for all sessions |
 | --- | --- | --- |
-| Mac: Claude, Codex, Antigravity | Official CLI on the host | Yes, per login hash |
+| Mac: Codex, Antigravity | Official CLI on the host | Yes, per login hash |
 | Codex login of a connected profile | Official Codex CLI on the host, if installed | Yes, per login hash. Plain `ccc codex` sessions of that profile get it from the host too |
-| Claude login of a profile | Claude inside the container | Not guaranteed. Only its own profile can use it |
+| Claude login of a profile | Claude itself, inside the container | A matter of Claude. Only its own profile can use it |
 | Any other login without a connection | The CLI itself | Not guaranteed |
 
 Connecting moves the Codex login out of the profile folder. Containers can write to that
@@ -215,11 +238,6 @@ server does not stop it, and nobody starts a second one meanwhile. Callers wait 
 20 seconds. Only a CLI that takes longer than five minutes is stopped. If one copy of an
 account cannot be renewed, the next copy is tried. A CLI that leaves a login alone while it
 still works has not failed; CCC asks it again once the login has expired.
-
-A Claude login of a profile cannot serve another profile. On macOS the CLI moves such a
-login into the Keychain, and no other way to renew it was verified. So two Claude
-accounts in one profile work only if one of them is the login of the Mac. This part of the
-request is not met. It needs a check with two real accounts before CCC may offer it.
 
 ## Continuing a conversation
 
@@ -265,7 +283,7 @@ neither checked nor blocked.
   [built page with resuming](../../scripts/real-tests/account-page.cjs).
 - Real CLIs reading a replaced login: [earlier rotation test](../credentials/GUIDE__mac-session-accounts.md#evidence-and-limits).
 
-Not verified: that the real Claude and Codex run the reporting hook as documented and accept
+Not verified: that the real Claude runs the status line as documented, that the real Claude and Codex run the reporting hook as documented and accept
 its trust entry, what Codex does with a login file without a refresh token near expiry, separate
 Codex daemons of two real accounts in one profile, natural expiry of a real account, renewal of a profile's Codex login by the
 real host CLI, real CLIs that read their login through a link or resume from the linked

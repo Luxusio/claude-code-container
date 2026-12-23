@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { reserveAccount } from "./credentials/adapters/account-routing.js";
+import { profileLogin, reserveAccount } from "./credentials/adapters/account-routing.js";
 import { plainLogin, readLogin } from "./credentials/adapters/login.js";
 import { isAgentAction } from "./agent/domain/actions.js";
 import { checkForgettable, forgetProfile, remembersProfile } from "./account/adapters/forget.js";
-import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
+import { ownLogin, claudeProfile, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
 import { preparedContainerVariable } from "./environment/domain/environment.js";
@@ -354,6 +354,17 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
         if (options.tool?.name !== chosen.tool) throw new Error("The chosen account belongs to another CLI. Start the session again.");
         options.macLogin = { ...chosen, shared: true, profile };
         options.routed = true;
+    }
+    const named = given === undefined && options.tool?.name === "claude" ? claudeProfile(process.env) : undefined;
+    if (named) {
+        if (named.choose) throw new Error("CCC does not choose between Claude accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc claude").join(" or "));
+        const wanted = normalizeProfile(named.profile ?? DEFAULT_PROFILE_NAME), name = wanted ?? DEFAULT_PROFILE_NAME;
+        if (!listProfiles().includes(name)) throw new Error(`Unknown profile in CCC_CLAUDE_ACCOUNTS: ${name}. See "ccc profile list".`);
+        profile = wanted;
+        options.routed = true;
+        console.error(`[ccc] claude profile: ${name}`);
+        if (named.mac && !profileLogin("claude", name))
+            console.error("[ccc] CCC no longer hands the Claude login of this Mac to containers. Sign in once on the screen of Claude. It stays in this profile.");
     }
     const selection = given === undefined && options.tool && cmd !== options.tool.updateCommand
         ? sessionPool(options.tool.name, cmd.slice(1), process.env) : undefined;
@@ -813,9 +824,9 @@ TOOLS:
 
 PROFILES (separate Claude and Codex logins; "default" is used without CCC_PROFILE):
     CCC_PROFILE=<name> ccc      Run with profile (overrides automatic account routing)
-    CCC_CLAUDE_ACCOUNTS=mac,work ccc claude   Choose an available account at launch
+    CCC_CLAUDE_ACCOUNTS=work ccc claude       Same for Claude only. CCC never chooses among Claude accounts
     CCC_AGY_ACCOUNTS=mac ccc agy             Use Antigravity login on macOS
-    CCC_CODEX_ACCOUNTS=mac,work ccc codex     Same for Codex
+    CCC_CODEX_ACCOUNTS=mac,work ccc codex     Choose an available account at launch
     ccc profile list            List all profiles
     ccc profile add <name>      Create profile
     ccc profile rm <name>       Remove profile

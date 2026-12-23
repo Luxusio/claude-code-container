@@ -2,7 +2,7 @@ import "./usage.css";
 import { h, timeText } from "../../ui";
 
 export interface UsageWindow { label: string; remaining: number; reset?: number }
-export type UsageState = "ready" | "unsupported" | "failed" | "login" | "limited";
+export type UsageState = "ready" | "unsupported" | "failed" | "login" | "limited" | "waiting";
 export interface Remaining {
     state: UsageState;
     windows: UsageWindow[];
@@ -16,6 +16,7 @@ export const usageProblems: Record<Exclude<UsageState,"ready">,[short: string, l
     unsupported:["잔여량 미제공","이 로그인으로는 사용량을 조회할 수 없습니다."],
     failed:["조회 실패","사용량을 조회하지 못했습니다. 한도에 도달했다는 뜻은 아닙니다."],
     login:["로그인 필요","다시 로그인해야 사용량을 조회할 수 있습니다."],
+    waiting:["첫 답 뒤에 표시","사용량은 이 계정의 Claude 세션이 첫 답을 받은 뒤에 나타납니다."],
     limited:["조회가 잠시 제한됨","사용량을 너무 자주 조회했습니다. 잠시 뒤 다시 확인하세요."],
 };
 

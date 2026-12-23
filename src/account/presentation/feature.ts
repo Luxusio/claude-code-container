@@ -32,6 +32,8 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
             return {account:found.account,label:found.label,runtime:found.runtime};
         },
         conversation(session,id,place) { accounts.conversation(session,id,place && isRuntime(place.runtime) ? {...place,runtime:place.runtime} : undefined); },
+        reported({profile,runtime},windows) { if (isRuntime(runtime)) accounts.reported({runtime,profile},windows); },
+        usageAt:async ({profile,runtime}) => isRuntime(runtime) ? accounts.usageAt({runtime,profile}) : undefined,
         checkComputer(resumeOf,kind) { if (isRuntime(kind)) accounts.checkComputer(resumeOf,kind); },
         freshen:name => accounts.freshen(name),
         conversationsOf:sessions => accounts.conversationsOf(sessions),

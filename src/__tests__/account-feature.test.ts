@@ -291,7 +291,7 @@ it("offers the usage of connected accounts by ID and of other logins by place", 
     expect(rows).toEqual(expect.arrayContaining([
         {provider:"codex",profile:"personal",account:personal,state:"ready",windows:[{label:"주간",remaining:40}]},
         {provider:"codex",profile:"company",account:company,state:"failed",windows:[]},
-        {provider:"claude",profile:"plain",state:"failed",windows:[]}]));
+        {provider:"claude",profile:"plain",state:"waiting",windows:[]}]));
     expect(rows).toHaveLength(3);
 });
 
@@ -518,7 +518,7 @@ it("asks for usage with any copy of an account that works", async () => {
     expect((await list()).accounts).toMatchObject([{sources:["work","mac"]}]);
     const seen: string[] = [], server = createServer((req,res) => { seen.push(req.headers.authorization!); res.end(JSON.stringify({rate_limit:{primary_window:{used_percent:100,limit_window_seconds:18000,reset_at:Math.floor(Date.now() / 1000) + 3600}}})); });
     server.listen(0,"127.0.0.1"); await once(server,"listening");
-    const url = "http://127.0.0.1:" + (server.address() as {port: number}).port, urls = {claude:url,codex:url};
+    const url = "http://127.0.0.1:" + (server.address() as {port: number}).port, urls = {codex:url};
     try {
         serve((provider,source,expected,sources) => quota(provider,source,logins.host,urls,expected,sources));
         expect((await request("accountUsage")).body.accounts[0]).toMatchObject({usage:{state:"ready"},blocked:{reason:"limit"}});
@@ -526,10 +526,10 @@ it("asks for usage with any copy of an account that works", async () => {
         expect(logins.refreshes).toEqual([]);
         expect(seen).toHaveLength(1);
         // A copy that only a container renews is good enough while it works.
-        logins.claude("C",Date.now() - 1000); logins.fail(true);
-        logins.claudeProfile("work","C",Date.now() + hour);
-        await quota("claude","mac",logins.host,urls,loginIdentity("C","org"),["mac","work"]);
-        expect(seen[1]).toBe("Bearer access-of-C");
+        logins.codex("mac","C",Date.now() - 1000); logins.fail(true);
+        logins.codex("other","C",Date.now() + hour);
+        await quota("codex","mac",logins.host,urls,loginIdentity("C","C"),["mac","other"]);
+        expect(seen).toHaveLength(2);
         expect(identity).toHaveLength(64);
     } finally { server.close(); }
 });

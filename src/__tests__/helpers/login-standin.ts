@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import type { LoginHost } from "../../credentials/adapters/login.js";
@@ -33,12 +33,13 @@ export async function standinLogins(home: string, delay = 300) {
         chmodSync(join(bin,name),0o700);
     };
     const renew = `async function renew(account,refresh){const r=await fetch(${JSON.stringify(url)},{method:"POST",body:JSON.stringify({account,refresh})});if(!r.ok)process.exit(1);return r.json();}\n`;
-    // Like the real program: 44 if there is no such item, another code for a locked Keychain.
-    script("security",`if(fs.existsSync(${JSON.stringify(join(home,"locked"))}))process.exit(36);if(!fs.existsSync(${JSON.stringify(keychain)}))process.exit(44);
-const k=JSON.parse(fs.readFileSync(${JSON.stringify(keychain)}));process.stdout.write(JSON.stringify({claudeAiOauth:{accessToken:k.access,refreshToken:k.refresh,expiresAt:k.expiresAt,scopes:["user:inference"]}}));`);
-    script("claude",renew + `if(process.argv.slice(2).join(" ")!=="auth status")process.exit(2);
-const file=${JSON.stringify(keychain)},k=JSON.parse(fs.readFileSync(file));
-renew(k.account,k.refresh).then(n=>fs.writeFileSync(file,JSON.stringify({...k,...n,expiresAt:Date.now()+3600000})));`);
+    const gemini = join(home,"gemini.json"), touched = join(home,"claude-touched");
+    // Like the real program: 44 if there is no such item, another code for a locked Keychain. Nobody may ask it for the login of Claude.
+    script("security",`if(!process.argv.includes("gemini")){fs.writeFileSync(${JSON.stringify(touched)},"");process.stdout.write(fs.readFileSync(${JSON.stringify(keychain)}));process.exit(0);}
+if(fs.existsSync(${JSON.stringify(join(home,"locked"))}))process.exit(36);if(!fs.existsSync(${JSON.stringify(gemini)}))process.exit(44);
+process.stdout.write(fs.readFileSync(${JSON.stringify(gemini)}));`);
+    // CCC starts Claude for no login either.
+    script("claude",`fs.writeFileSync(${JSON.stringify(touched)},"");`);
     const jwt = `const jwt=(a,exp,id)=>"x."+Buffer.from(JSON.stringify({exp,iat:exp-3600,jti:id,"https://api.openai.com/auth":{chatgpt_account_id:a,chatgpt_user_id:a}})).toString("base64url")+".x";\n`;
     script("codex",renew + jwt + `const file=path.join(process.env.CODEX_HOME||path.join(process.env.HOME,".codex"),"auth.json"),d=JSON.parse(fs.readFileSync(file)),a=d.tokens.account_id;
 if(fs.existsSync(${JSON.stringify(join(home,"lazy"))})&&JSON.parse(Buffer.from(d.tokens.access_token.split(".")[1],"base64url")).exp*1000>Date.now()+Number(fs.readFileSync(${JSON.stringify(join(home,"lazy"))},"utf8")))process.exit(0);
@@ -64,7 +65,7 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
         },
         /** From now on the OAuth server needs this long. */
         slow(milliseconds: number) { delay = milliseconds; },
-        /** The Claude login of the stand-in Mac. */
+        /** The Claude login of the stand-in Mac. CCC may read only whose it is. */
         claude(account: string, expiresAt: number) {
             write(join(home,".claude.json"),{oauthAccount:{accountUuid:account,organizationUuid:"org"}});
             write(keychain,{account,access:"access-of-" + account,refresh:start(account),expiresAt});
@@ -85,7 +86,15 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
             write(join(home,".ccc/profiles",profile,"claude/.credentials.json"),{claudeAiOauth:{accessToken:"access-of-" + account,refreshToken:start(account),expiresAt}});
             write(join(home,".ccc/profiles",profile,"claude.json"),{oauthAccount:{accountUuid:account,organizationUuid:"org"}});
         },
-        keychain:() => JSON.parse(readFileSync(keychain,"utf8")) as {access: string; refresh: string; expiresAt: number},
+        /** The Antigravity login of the stand-in Mac, and its CLI. */
+        antigravity(email: string, expiresAt: number) {
+            script("agy","process.exit(1);");
+            write(gemini,{token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",expiry:new Date(expiresAt).toISOString()},id_token_email:email});
+        },
+        /** Signs out of Antigravity. */
+        noAntigravity() { rmSync(gemini,{force:true}); },
+        /** Whether anybody asked for the Claude login of the Mac or started Claude because of it. */
+        claudeTouched:() => existsSync(touched),
         close() { server.closeAllConnections(); server.close(); },
     };
 }

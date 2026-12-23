@@ -88,6 +88,7 @@ export async function createLoose(app: App, back?: Element | null) {
 
 interface Accounts {
     accounts: {id: string; runtime: string; alias: string; blocked?: Blocked}[];
+    logins: {runtime: string; source: string; email?: string}[];
     profiles: {name: string; accounts: string[]}[];
 }
 
@@ -166,7 +167,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const profile = select([...profiles.map(p => ({value:p.id,label:p.name})),
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
-    const account = select([]), accountRow = field("계정",account,{hint:"자동 선택은 이 프로필에 연결한 계정 중에서 고릅니다. 실행 중에는 바꾸지 않습니다."}).root;
+    const account = select([]), accountHint = "자동 선택은 이 프로필에 연결한 계정 중에서 고릅니다. 실행 중에는 바꾸지 않습니다.", accountRow = field("계정",account,{hint:accountHint}).root;
     const ready = project.checkouts.filter(c => c.state === "ready");
     const checkout = select(project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"})),
         {value:like?.refs.cwdRef});
@@ -222,7 +223,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const where = environment.value === "docker" ? "Docker에서 실행" : environment.value === "local" ? "이 컴퓨터에서 실행, 내 권한 전체"
             : environment.selectedOptions[0].text + "에서 실행";
         const path = checkout.value !== usualCheckout && project.checkouts.find(c => c.id === checkout.value)?.path, more = [...others.values()].filter(o => o.box.checked).length;
-        return [where,environment.value === "docker" && profile.value !== "default" && "프로필 " + profile.value,
+        return [where,environment.value === "docker" && (profile.value !== "default" || profile.selectedOptions[0]?.text.includes("@")) && "프로필 " + profile.selectedOptions[0]?.text,
             environment.value === "docker" && account.value && account.selectedOptions[0]?.text,path && folderName(path),more && "폴더 " + more + "개 더"].filter(Boolean).join(" · ");
     }
 
@@ -233,7 +234,14 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     function drawAccounts(docker: boolean) {
         const own = docker ? connected?.profiles.find(p => p.name === profile.value)?.accounts ?? [] : [];
         const usable = own.flatMap(id => connected!.accounts.filter(a => a.id === id && a.runtime === runtime.value));
-        accountRow.hidden = !usable.length;
+        // A profile has one Claude login, so choosing the profile is choosing the account.
+        const claude = runtime.value === "claude";
+        accountRow.hidden = !usable.length || claude;
+        for (const option of profile.options) {
+            const login = connected?.logins.find(l => l.runtime === runtime.value && l.source === option.value);
+            const known = profiles.find(p => p.id === option.value);
+            if (known) option.textContent = known.name + (login?.email ? " · " + login.email : claude && connected && !login ? " · 로그인 전" : "");
+        }
         const problems = usable.map(a => a.blocked && accountProblem(a.blocked,a.alias + " 계정"));
         setOptions(account,[{value:"",label:"자동 선택"},...usable.map((a,i) => ({value:a.id,
             label:a.alias + (problems[i]?.usable ? " (" + problems[i].badge + ")" : ""),

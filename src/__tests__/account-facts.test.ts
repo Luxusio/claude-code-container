@@ -1,9 +1,10 @@
 // What CCC knows about logins, and what it must not conclude from a missing or old answer.
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetProfile, remembersProfile } from "../account/adapters/forget.js";
+import { connectionStore } from "../account/adapters/store.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { keptDirectory, returnOf } from "../credentials/adapters/kept-login.js";
@@ -92,26 +93,83 @@ it("keeps the login that was issued later, not the one that lies in the profile"
 });
 
 it("does not take a locked Keychain for a missing login", async () => {
-    logins.claude("A",Date.now() + hour);
+    logins.antigravity("a@example.invalid",Date.now() + hour);
     createProfile("work");
-    const {ask,apply,service} = accounts(), identity = loginIdentity("A","org");
-    const connect = {kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"};
-    const start = () => service.assign({session:randomUUID(),profile:"work",runtime:"claude"});
+    const {ask,apply,service} = accounts(), identity = loginIdentity("a@example.invalid","agy");
+    const connect = {kind:"connect",profile:"work",runtime:"antigravity",source:"mac",alias:"personal"};
+    const start = () => service.assign({session:randomUUID(),profile:"work",runtime:"antigravity"});
     await apply(connect);
     logins.lock();
-    expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unreadable"});
+    expect(await readLogin("agy",identity,["mac"],logins.host)).toEqual({state:"unreadable"});
     expect((await ask("accountList")).accounts).toMatchObject([{blocked:{reason:"unread"}}]);
     await expect(start()).rejects.toMatchObject({code:"account-unread",details:{retryAt:expect.any(Number)}});
-    expect(await service.capacity("work","claude")).toMatchObject({available:false,reason:"unread",retryAt:expect.any(Number)});
+    expect(await service.capacity("work","antigravity")).toMatchObject({available:false,reason:"unread",retryAt:expect.any(Number)});
     await expect(ask("accountPreview",{change:connect})).rejects.toMatchObject({code:"not-readable"});
-    expect(await quota("claude","mac",logins.host)).toMatchObject({state:"failed"});
+    expect(await quota("agy","mac",logins.host)).toMatchObject({state:"failed"});
     logins.lock(false);
     expect((await start())!.label).toBe("personal");
     // Here the Keychain itself says that there is no item.
-    rmSync(join(home,"keychain.json"));
-    expect(await readLogin("claude",identity,["mac"],logins.host)).toEqual({state:"unavailable"});
+    logins.noAntigravity();
+    expect(await readLogin("agy",identity,["mac"],logins.host)).toEqual({state:"unavailable"});
     expect((await ask("accountList")).accounts[0].blocked).toEqual({reason:"login"});
     await expect(start()).rejects.toMatchObject({code:"account-login"});
+});
+
+/** What an earlier version left: this Claude login came from the Mac. */
+function fromMac(profile: string, account = "A") {
+    connectionStore.update(state => {
+        const id = randomUUID();
+        state.accounts.push({id,runtime:"claude",alias:"personal",identity:loginIdentity(account,"org"),sources:["mac"]});
+        state.profiles.push({name:profile,accounts:[id],separate:false});
+    });
+}
+it("leaves the Claude login to Claude: a profile needs its own sign-in, and only Claude says what is left", async () => {
+    // Whoever runs the tests can have an API key for Claude. Then nobody knows the account on this computer.
+    for (const name of Object.keys(process.env)) if (/^(?:ANTHROPIC|CLAUDE)_/.test(name)) vi.stubEnv(name,"");
+    logins.claude("A",Date.now() + hour);
+    createProfile("work");
+    fromMac("work");
+    const {ask,service} = accounts(), start = () => service.assign({session:randomUUID(),profile:"work",runtime:"claude"});
+    expect((await ask("accountList")).accounts).toMatchObject([{sources:["work"],blocked:{reason:"login"},usage:{state:"waiting",windows:[]}}]);
+    expect(await service.capacity("work","claude")).toEqual({available:false,reason:"login"});
+    await expect(start()).rejects.toMatchObject({code:"account-login"});
+
+    logins.claudeProfile("work","A",Date.now() - hour);
+    // Nobody but Claude opens this file.
+    chmodSync(join(home,".ccc/profiles/work/claude/.credentials.json"),0);
+    expect((await start())!.env).toEqual({CCC_PROFILE:"work"});
+    expect(await service.capacity("work","claude")).toEqual({available:true});
+    const reset = Date.now() + hour, windows = [{label:"5시간",remaining:0,reset}];
+    service.reported!({profile:"work",runtime:"claude"},windows);
+    service.reported!({profile:"work",runtime:"codex"},windows);
+    await ask("accountUsage");
+    expect((await ask("accountList")).accounts).toMatchObject([{blocked:{reason:"limit",retryAt:reset},usage:{state:"ready",windows}}]);
+    expect(await service.usageAt!({profile:"work",runtime:"claude"})).toMatchObject({label:"Claude",state:"ready",windows});
+    // The same account on this computer.
+    expect(await service.usageAt!({runtime:"claude"})).toMatchObject({state:"ready",windows});
+    // Work that starts by itself waits. A start of the user does not: Claude says itself what is possible.
+    expect(await service.capacity("work","claude")).toEqual({available:false,reason:"limit",retryAt:reset});
+    expect(await start()).toBeDefined();
+    vi.useFakeTimers({toFake:["Date"],now:reset + 1});
+    expect((await ask("accountList")).accounts[0]).toMatchObject({usage:{state:"waiting",windows:[]}});
+    expect(logins.claudeTouched()).toBe(false);
+    expect(logins.refreshes).toEqual([]);
+});
+
+it("keeps one Claude account in a profile, because Claude has one login there", async () => {
+    createProfile("work");
+    fromMac("work");
+    logins.claudeProfile("work","B",Date.now() + hour);
+    const {ask,apply,service} = accounts(), start = () => service.assign({session:randomUUID(),profile:"work",runtime:"claude"});
+    expect((await ask("accountList")).accounts).toMatchObject([{alias:"personal",blocked:{reason:"changed"}}]);
+    await expect(start()).rejects.toMatchObject({code:"account-changed"});
+    const change = {kind:"connect",profile:"work",runtime:"claude",source:"work",alias:"office"};
+    expect((await ask("accountPreview",{change})).effects.map((e: {fact: string}) => e.fact)).toEqual(["replaces-login","renewal-cli","login-stays","running-stay"]);
+    await apply(change);
+    expect((await ask("accountList")).accounts).toMatchObject([{alias:"office",sources:["work"]}]);
+    expect((await start())!.label).toBe("office");
+    logins.claude("A",Date.now() + hour);
+    await expect(ask("accountPreview",{change:{...change,source:"mac"}})).rejects.toMatchObject({code:"unsupported"});
 });
 
 it("finds the command of Codex where Codex reads it, not in a prompt or in the value of an option", async () => {
@@ -219,28 +277,28 @@ it("keeps the complete login of a profile whose folder is missing at a start, un
 });
 
 it("does not call a login missing whose usage could not be asked for", async () => {
-    logins.claude("A",Date.now() + hour);
+    logins.antigravity("a@example.invalid",Date.now() + hour);
     createProfile("work");
     const {apply,service} = accounts();
-    await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
+    await apply({kind:"connect",profile:"work",runtime:"antigravity",source:"mac",alias:"personal"});
     logins.lock();
-    expect(await service.usage!()).toMatchObject([{provider:"claude",profile:"personal",state:"failed"}]);
+    expect(await service.usage!()).toMatchObject([{provider:"agy",profile:"personal",state:"failed"}]);
     logins.lock(false);
-    rmSync(join(home,"keychain.json"));
-    expect(await service.usage!()).toMatchObject([{provider:"claude",profile:"personal",state:"login"}]);
+    logins.noAntigravity();
+    expect(await service.usage!()).toMatchObject([{provider:"agy",profile:"personal",state:"login"}]);
 });
 
 it("does not keep the answer from before a sign-out as the present state", async () => {
-    logins.claude("A",Date.now() + hour);
+    logins.antigravity("a@example.invalid",Date.now() + hour);
     createProfile("work");
     const windows = [{label:"5h",remaining:70}];
     const {apply,service} = accounts(async (provider,source) => ({provider,profile:source,windows,state:"ready"}));
-    await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
+    await apply({kind:"connect",profile:"work",runtime:"antigravity",source:"mac",alias:"personal"});
     expect(await service.usage!()).toMatchObject([{state:"ready",windows}]);
     logins.lock();
     expect(await service.usage!()).toMatchObject([{state:"failed",blocked:{reason:"unread"},windows}]);
     logins.lock(false);
-    rmSync(join(home,"keychain.json"));
+    logins.noAntigravity();
     expect(await service.usage!()).toMatchObject([{state:"login",blocked:{reason:"login"},windows}]);
 });
 

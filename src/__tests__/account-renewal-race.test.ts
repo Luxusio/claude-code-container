@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loginIdentity, readLogin } from "../credentials/adapters/login.js";
+import { loginIdentity, readLogin, readLoginSnapshot } from "../credentials/adapters/login.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -22,20 +22,22 @@ beforeEach(async () => { home = temporaryHome(); vi.stubEnv("HOME",home); logins
 afterEach(() => { logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
 it.skipIf(process.platform === "win32").each([["had expired",-1000],["still works",60_000]])("does not renew again if the running renewal of a login that %s ends while CCC looks it up", async (_name,left) => {
-    logins.claude("A",Date.now() + left);
-    const keychain = join(home,"keychain.json"), old = JSON.parse(readFileSync(keychain,"utf8")), next = join(home,"next.json");
-    writeFileSync(next,JSON.stringify({...old,access:"renewed",expiresAt:Date.now() + 3600_000}));
-    const folder = join(home,".ccc/run/logins"), file = join(folder,"claude-" + loginIdentity("A","org") + "-mac.renewal");
+    const auth = join(home,".codex/auth.json"), next = join(home,"next.json");
+    logins.codex("mac","A",Date.now() + 3600_000);
+    renameSync(auth,next);
+    logins.codex("mac","A",Date.now() + left);
+    const old = await readLoginSnapshot("codex","mac",logins.host), renewed = JSON.parse(readFileSync(next,"utf8")).tokens.access_token;
+    const folder = join(home,".ccc/run/logins"), file = join(folder,"codex-" + loginIdentity("A","A") + "-mac.renewal");
     mkdirSync(folder,{recursive:true,mode:0o700});
     // Stands for a run that another CCC process started. It stores the new login and ends once CCC has read the old one.
     // Not a direct child, because this test blocks while it ends and could not collect it.
     const work = `printf '%s\\n%s\\n' "$$" ${old.expiresAt} > "$1"; echo ready; while [ ! -e "$4" ]; do sleep 0.01; done; mv "$2" "$3"; echo ended >> "$1"`;
-    const run = spawn("/bin/sh",["-c",'/bin/sh -c "$0" "$@" &',work,"run",file,next,keychain,join(home,"go")],{stdio:["ignore","pipe","ignore"]});
+    const run = spawn("/bin/sh",["-c",'/bin/sh -c "$0" "$@" &',work,"run",file,next,auth,join(home,"go")],{stdio:["ignore","pipe","ignore"]});
     await once(run.stdout,"data");
     const up = vi.spyOn(looked,"up").mockImplementation(() => writeFileSync(join(home,"go"),""));
-    const result = await readLogin("claude",loginIdentity("A","org"),["mac"],logins.host);
+    const result = await readLogin("codex",loginIdentity("A","A"),["mac"],logins.host);
     expect(up).toHaveBeenCalled();
     expect(logins.refreshes).toEqual([]);
     expect(result).toMatchObject({state:"ready"});
-    expect(JSON.stringify(result)).toContain("renewed");
+    expect(JSON.stringify(result)).toContain(renewed);
 });

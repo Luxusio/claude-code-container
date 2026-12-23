@@ -22,14 +22,14 @@ function page(load: (providers?: ("claude" | "codex" | "agy")[]) => Promise<Quot
 }
 
 it("keeps only measured remaining quota and converts local reset timestamps", () => {
-    expect(windowsFrom("claude", {email:"private", five_hour:{ utilization:35, resets_at:"2026-12-21T08:27:53Z" },seven_day:{utilization:null}}))
+    expect(windowsFrom("codex",{email:"private",rate_limit:{primary_window:{used_percent:35,limit_window_seconds:18000,reset_at:"2026-12-21T08:27:53Z"},secondary_window:{used_percent:null}}}))
         .toEqual([{label:"5시간",remaining:65, reset:Date.parse("2026-12-21T08:27:53Z")}]);
     expect(windowsFrom("codex",{rate_limit:{primary_window:{used_percent:100,limit_window_seconds:604800,reset_at:123}}}))
         .toEqual([{label:"주간",remaining:0,reset:123000}]);
     expect(windowsFrom("agy",{response:"Gemini Models\tWeekly Limit Remaining\t90%\t\nprivate\tFive Hour Limit Remaining\t22%\t"}))
         .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined,models:"Gemini"}]);
     expect(windowsFrom("codex",{})).toEqual([]);
-    expect(windowsFrom("claude",{seven_day:{utilization:110}})).toEqual([]);
+    expect(windowsFrom("codex",{rate_limit:{primary_window:{used_percent:110}}})).toEqual([]);
 });
 
 it("collects only the runtime of the session and never passes another account off as its own", async () => {
@@ -42,6 +42,8 @@ it("collects only the runtime of the session and never passes another account of
     const unknown = page(load);
     const usage = await unknown.usage("codex");
     expect(load).toHaveBeenCalledExactlyOnceWith(["codex"]);
+    // Nobody is asked about Claude. Without a report there is nothing to show.
+    expect(await unknown.usage("claude")).toMatchObject({accounts:[]});
     expect(usage.accounts.map((a: Quota) => a.profile)).toEqual(["spare","work"]);
     expect(usage).not.toHaveProperty("account");
     expect(usageSummary(usage)).toBe("Codex · 계정별 잔여량");

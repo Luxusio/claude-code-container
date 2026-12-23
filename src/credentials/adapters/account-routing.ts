@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, profileClaudeDir, profileClaudeJsonFile, runDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { discoverAccounts } from "../application/account-routing.js";
 import { leastBusyAccount, type AccountCandidate } from "../domain/account-routing.js";
-import { codexEmail, keptCodexFile, mountedCodexFile, shownEmail } from "./kept-login.js";
+import { codexEmail, keptCodexFile, loginIdentity, mountedCodexFile, shownEmail } from "./kept-login.js";
 import type { Tool } from "./login.js";
 import { ownedDirectory, readProfileJson } from "./private-file.js";
 import { processStarts, sameProcess } from "./process-start.js";
@@ -21,20 +21,23 @@ function present(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
 }
 
+/** The account that Claude recorded in this profile. The record holds no token. */
+function claudeAccount(name: string) {
+    try {
+        const account = readProfileJson(profileClaudeJsonFile(name), 2 ** 24)?.oauthAccount;
+        return { identity: loginIdentity(account?.accountUuid, account?.organizationUuid), ...shownEmail(account?.emailAddress) };
+    } catch { return undefined; }
+}
 /** The login that a plain session of this profile uses. Undefined unless it can start a session. `stable` is false if the account behind it is not recorded yet. */
-export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; expiresAt: number; email?: string} | undefined {
+export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; /** Unknown for Claude. */ expiresAt?: number; email?: string} | undefined {
     try {
         if (tool === "agy") return;
         if (tool === "claude") {
-            const login = readProfileJson(join(profileClaudeDir(name), ".credentials.json"))?.claudeAiOauth;
-            if (!present(login?.accessToken) || !Number.isFinite(login.expiresAt)
-                || (login.expiresAt <= Date.now() && !present(login.refreshToken))) return;
+            // Only whether Claude keeps a login there. CCC does not open the file with the token.
+            if (!lstatSync(join(profileClaudeDir(name), ".credentials.json"), { throwIfNoEntry: false })?.isFile()) return;
             // A missing account record is possible before the first interactive run.
-            let account;
-            try { account = readProfileJson(profileClaudeJsonFile(name), 2 ** 24)?.oauthAccount; }
-            catch { /* Group exact copies of the credential instead. */ }
-            const stable = present(account?.accountUuid) && present(account.organizationUuid);
-            return {stable,...shownEmail(account?.emailAddress),expiresAt:login.expiresAt,identity:digest(stable ? account.accountUuid + ":" + account.organizationUuid : login.accessToken)};
+            const account = claudeAccount(name);
+            return account ? { stable: true, ...account } : { stable: false, identity: digest("claude profile " + name) };
         }
         const login = mountedCodexFile(name) ?? keptCodexFile(name);
         const tokens = login?.tokens;

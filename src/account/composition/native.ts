@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
 import { keptLogin, keptProfiles, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
-import { computerAccount, failedRenewal, giveLogin, isLoginBusy, LoginUnreadable, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
-    renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { claudeRecord, computerAccount, failedRenewal, giveLogin, isLoginBusy, LoginUnreadable, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
+    renewsOnHost, takeLogin, type HeldTool, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
@@ -11,14 +11,16 @@ import { createProfile, listProfiles, validateProfileName } from "../../profile.
 import { ServerError } from "../../server/adapters/errors.js";
 import { forgetProfile } from "../adapters/forget.js";
 import { dropHomeMcpServers, homeMcpServers, mcpServersOf } from "../adapters/profile-settings.js";
-import { bindingStore, connectionStore, conversationStore } from "../adapters/store.js";
+import { bindingStore, connectionStore, conversationStore, reportedUsageStore } from "../adapters/store.js";
 import type { Runtime } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const toolOf = (runtime: Runtime): Tool => runtimeFacts[runtime].tool;
-const fresh = 60_000;
+const fresh = 60_000, rememberedReports = 100;
 const emailOf = ({email}: {email?: string}) => email === undefined ? {} : {email};
-type AskQuota = (tool: Tool, source: string, identity: string, sources: string[]) => Promise<Quota>;
+/** Claude signs in and renews by itself. CCC neither reads its login nor asks anybody about it. */
+const isHeld = (tool: Tool): tool is HeldTool => tool !== "claude";
+type AskQuota = (tool: HeldTool, source: string, identity: string, sources: string[]) => Promise<Quota>;
 
 export function nativeAccountPorts(changed: () => void, host: LoginHost = nativeLoginHost(),
     ask: AskQuota = (tool,source,identity,sources) => quota(tool,source,host,undefined,identity,sources)): AccountPorts {
@@ -26,9 +28,10 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
     const key = (runtime: Runtime, identity: string) => runtime + ":" + identity;
     /** Aliases of one account share its limits, so they share the answer too. */
     function read(runtime: Runtime, sources: string[], identity: string): Promise<Usage> {
-        const name = key(runtime,identity), known = answers.get(name);
-        if (known && Date.now() - known.checkedAt < fresh) return Promise.resolve(known);
-        const running = asking.get(name) ?? ask(toolOf(runtime),sources[0],identity,sources).then(({state,windows}) => {
+        const tool = toolOf(runtime), name = key(runtime,identity), known = answers.get(name);
+        if (!isHeld(tool)) return Promise.resolve(reported(identity));
+        if (known?.checkedAt !== undefined && Date.now() - known.checkedAt < fresh) return Promise.resolve(known);
+        const running = asking.get(name) ?? ask(tool,sources[0],identity,sources).then(({state,windows}) => {
             const at = Date.now(), last = answers.get(name);
             // A failed lookup says nothing about the limit. What was measured before stays valid until its reset.
             const usage: Usage = state === "ready" || !last?.measuredAt ? {state,windows,checkedAt:at,...(state === "ready" ? {measuredAt:at} : {})}
@@ -39,14 +42,24 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         asking.set(name,running);
         return running;
     }
+    /** What Claude said last about this account. A window that was reset since says nothing any more. */
+    function reported(identity: string): Usage {
+        const last = reportedUsageStore.read()[identity], windows = last?.windows.filter(w => w.reset === undefined || w.reset > Date.now()) ?? [];
+        return windows.length ? {state:"ready",windows,checkedAt:last.at,measuredAt:last.at} : {state:"waiting",windows:[]};
+    }
+    const known = (runtime: Runtime, identity: string) => isHeld(toolOf(runtime)) ? answers.get(key(runtime,identity)) : reported(identity);
     async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread"> {
         const tool = toolOf(runtime);
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
-        const described = (login: {identity: string; expiresAt: number; email?: string}): FoundLogin => {
-            const failedAt = failedRenewal(tool,source,login);
-            return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...emailOf(login),...(failedAt === undefined ? {} : {failedAt})};
+        const described = (login: {identity: string; expiresAt?: number; email?: string}): FoundLogin => {
+            const {expiresAt} = login, failedAt = expiresAt === undefined ? undefined : failedRenewal(tool,source,{...login,expiresAt});
+            return {identity:login.identity,...(expiresAt === undefined ? {} : {expiresAt}),stable:true,renewal,...emailOf(login),...(failedAt === undefined ? {} : {failedAt})};
         };
-        if (source === "mac") {
+        if (source === "mac" && !isHeld(tool)) {
+            const record = claudeRecord(host);
+            return record && described(record);
+        }
+        if (source === "mac" && isHeld(tool)) {
             try { return described(await readLoginSnapshot(tool,source,host)); }
             catch (error) { return error instanceof LoginUnreadable ? "unread" : undefined; }
         }
@@ -76,6 +89,12 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             find,
             async usable(account,profile) {
                 const tool = toolOf(account.runtime);
+                if (!isHeld(tool)) {
+                    // Claude in the container uses the login of the profile itself, whoever that is.
+                    const own = profileLogin(tool,profile);
+                    if (own?.stable && own.identity === account.identity) return {usable:"cli"};
+                    return {reason:own?.stable ? "changed" : "login"};
+                }
                 const shared = account.sources.filter(source => onHost(tool,source,account.identity));
                 // Connected before Codex was installed here, or after `codex logout` and a new sign-in.
                 for (const source of shared) if (source !== "mac" && !keptLogin(source) && mountedLogin(source)?.identity === account.identity)
@@ -119,12 +138,23 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(toolOf(runtime),[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
         },
         usage:{
-            known:(runtime,identity) => answers.get(key(runtime,identity)),
+            known,
+            report(identity,windows) {
+                const at = Date.now(), last = reportedUsageStore.read()[identity];
+                // Claude repeats itself after every answer.
+                if (last && at - last.at < fresh && JSON.stringify(last.windows) === JSON.stringify(windows)) return false;
+                reportedUsageStore.update(all => {
+                    all[identity] = {windows,at};
+                    const oldest = Object.entries(all).sort(([,a],[,b]) => b.at - a.at).slice(rememberedReports);
+                    for (const [id] of oldest) delete all[id];
+                });
+                return true;
+            },
             read(runtime,sources,identity,within) {
                 const answer = read(runtime,sources,identity);
                 if (within === undefined) return answer;
                 return new Promise((done,failed) => {
-                    const timer = setTimeout(() => done(answers.get(key(runtime,identity))),within);
+                    const timer = setTimeout(() => done(known(runtime,identity)),within);
                     answer.then(done,failed).finally(() => clearTimeout(timer));
                 });
             },
@@ -145,8 +175,11 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                     release:() => lease.dispose(),
                 };
             },
-            variables:(profile,{account,usable}) => ({CCC_PROFILE:profile,...(usable === "host" ? {[sessionAccountVariable]:formatSessionAccount({
-                tool:toolOf(account.runtime),identity:account.identity,sources:account.sources.filter(source => onHost(toolOf(account.runtime),source,account.identity))})} : {})}),
+            variables(profile,{account,usable}) {
+                const tool = toolOf(account.runtime);
+                return {CCC_PROFILE:profile,...(usable === "host" && isHeld(tool) ? {[sessionAccountVariable]:formatSessionAccount({
+                    tool,identity:account.identity,sources:account.sources.filter(source => onHost(tool,source,account.identity))})} : {})};
+            },
             ownVariables:profile => ({CCC_PROFILE:profile,[sessionAccountVariable]:ownLogin}),
         },
         digest:value => createHash("sha256").update(value).digest("hex"),

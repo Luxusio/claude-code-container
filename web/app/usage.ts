@@ -3,11 +3,11 @@ import { button, h, setButton, timeText } from "../ui";
 import { runtimes } from "./labels";
 
 interface Window { label: string; remaining: number; reset?: number }
-interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "failed" | "login" | "limited" }
+interface Quota { profile: string; windows: Window[]; state: "ready" | "unsupported" | "failed" | "login" | "limited" | "waiting" }
 interface Answer { runtime: string; at: number; warningPercent: number; 
     /** Only the own account if it is known. Otherwise every account of the runtime. */
     accounts: Quota[]; account?: string }
-const unread = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["limited","조회가 잠시 제한됨"]]);
+const unread = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["waiting","Claude가 첫 답을 한 뒤에 나타납니다."],["limited","조회가 잠시 제한됨"]]);
 
 /** The short text of the bar, or nothing if it would not help the user. Numbers appear only for an account that is known to serve this session. */
 export function usageSummary(usage: Answer) {

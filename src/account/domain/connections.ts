@@ -34,11 +34,16 @@ export const profileOf = (state: Connections, name: string): Profile =>
 export const accountsOf = (state: Connections, profile: string, runtime: Runtime): Account[] =>
     profileOf(state,profile).accounts.map(id => state.accounts.find(a => a.id === id)).filter(a => a !== undefined).filter(a => a.runtime === runtime);
 
+/** Where the login of an account is. Claude keeps its own in each profile, so that is every profile which uses the account. Before, CCC could
+ *  take a Claude login from the Mac. Such a connection stays, and its profile needs a sign-in of its own. */
+export const placesOf = (state: Connections, account: Account): string[] => account.runtime === "claude"
+    ? state.profiles.filter(p => p.accounts.includes(account.id)).map(p => p.name) : account.sources;
+
 /** Leaves out profiles that no longer exist, and accounts that no profile uses. */
 export function existing(state: Connections, names: readonly string[]): Connections {
     const profiles = state.profiles.filter(p => names.includes(p.name));
     return {accounts:state.accounts.filter(a => profiles.some(p => p.accounts.includes(a.id)))
-        .map(a => ({...a,sources:a.sources.filter(s => s === "mac" || names.includes(s))})),profiles};
+        .map(a => ({...a,sources:placesOf(state,a).filter(s => s === "mac" || names.includes(s))})),profiles};
 }
 export const withoutProfile = (state: Connections, name: string) => existing(state,state.profiles.map(p => p.name).concat(state.accounts.flatMap(a => a.sources)).filter(n => n !== name));
 
@@ -64,6 +69,8 @@ export function applyChange(state: Connections, change: Change, login?: {id: str
         for (const other of state.accounts) if (other.runtime === change.runtime) other.sources = other.sources.filter(s => s !== change.source);
         account.sources.push(change.source);
         const profile = editable(state,change.profile);
+        // A profile has one Claude login, so another account cannot stay there.
+        if (change.runtime === "claude") profile.accounts = profile.accounts.filter(id => id === account.id || !state.accounts.some(a => a.id === id && a.runtime === "claude"));
         if (!profile.accounts.includes(account.id)) profile.accounts.push(account.id);
     } else if (change.kind === "disconnect") {
         const profile = editable(state,change.profile);

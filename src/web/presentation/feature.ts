@@ -48,6 +48,11 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
                 const own = await services.accounts?.usageOf?.(account.account);
                 return {runtime,at:now(),warningPercent,account:account.label,accounts:own ? [{profile:account.label,state:own.state,windows:own.windows}] : []};
             }
+            // Claude says this itself, so there is nobody to ask and no other account to show.
+            if (provider === "claude") {
+                const {environment,profile} = "environment" in found.refs ? found.refs : {}, own = environment && await services.accounts?.usageAt?.({runtime,...(environment === "docker" ? {profile} : {})});
+                return {runtime,at:now(),warningPercent,...(own ? {account:own.label,accounts:[{profile:own.label,state:own.state,windows:own.windows}]} : {accounts:[]})};
+            }
             const {rows,at} = await quota(provider);
             return {runtime,at,warningPercent,accounts:rows.map(({profile,state,windows}) => ({profile,state,windows}))};
         }),

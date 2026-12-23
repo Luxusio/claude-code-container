@@ -28,8 +28,9 @@ createProfile("company");
 logins.codex("mac","A",hour); logins.codex("company","B",hour); logins.claudeProfile("company","C",hour); logins.claude("D",hour);
 let lookups = 0;
 const ask = async (provider,profile) => {
+    assert.notEqual(provider,"claude","CCC asks nobody about a Claude account");
     lookups++;
-    if (profile === "company") return {provider,profile,windows:[],state:provider === "claude" ? "limited" : "failed"};
+    if (profile === "company") return {provider,profile,windows:[],state:"failed"};
     return {provider,profile,state:"ready",windows:[{label:"5시간",remaining:72,reset:hour},{label:"주간",remaining:0,reset:hour}]};
 };
 const projects = nativeProjects(), starts = [];
@@ -81,8 +82,16 @@ try {
         await button("계속").click();
         await preview.waitFor();
     };
-    await page.getByText("조회가 잠시 제한됨").first().waitFor();
+    // Claude says itself what is left, once it runs.
+    await page.getByText("첫 답 뒤에 표시").first().waitFor();
     await page.getByText("조회 실패").first().waitFor();
+    // The same answer, as a service gives it that was asked too often.
+    const often = await browser.newPage();
+    await often.addInitScript(() => { window.edit = (action,answer) => { if (/^account(List|Usage)$/.test(action)) for (const row of [...answer.accounts ?? [],...answer.real ?? [],...answer.logins ?? []])
+        if (row.usage?.state === "failed") row.usage.state = "limited"; }; });
+    await often.goto(page.url());
+    await often.getByText("조회가 잠시 제한됨").first().waitFor();
+    await often.close();
     // Profiles are for few users, so they are folded away.
     await page.locator(".acct > details > summary").click();
 

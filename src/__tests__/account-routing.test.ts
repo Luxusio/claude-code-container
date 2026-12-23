@@ -19,17 +19,12 @@ afterEach(() => {
 
 const unavailable = async () => undefined;
 const mac = async () => ({ identity: createHash("sha256").update("A:user").digest("hex"), expiresAt: Date.now() + 60000 });
-function claude(name: string, expiresAt = Date.now() + 60000, refreshToken?: string) {
-    const dir = join(cccHome(), "profiles", name, "claude");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "synthetic-" + name, expiresAt, refreshToken } }));
-}
-function codex(name: string, account: string, exp = Date.now() / 1000 + 600) {
+function codex(name: string, account: string, exp = Date.now() / 1000 + 600, refresh?: string) {
     const dir = join(cccHome(), "profiles", name, "codex");
     mkdirSync(dir, { recursive: true });
     const claims = { exp, "https://api.openai.com/auth": { chatgpt_account_id: account, chatgpt_user_id: "user" } };
     const token = "fake." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture";
-    writeFileSync(join(dir, "auth.json"), JSON.stringify({ tokens: { account_id: account, access_token: token, id_token: token } }));
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ tokens: { account_id: account, access_token: token, id_token: token, refresh_token: refresh } }));
 }
 
 describe("CLI account routing", () => {
@@ -47,9 +42,9 @@ describe("CLI account routing", () => {
         expect(readdirSync(join(runDir(), "accounts-codex"))).toEqual([]);
     });
     it("ignores bad login material and considers native refresh eligibility", async () => {
-        claude("expired", 1);
-        claude("ok", 1, "refresh");
-        const selected = await reserveAccount("claude", "missing,expired,mac,ok", async () => { throw new Error("sensitive"); });
+        codex("expired", "A", 1);
+        codex("ok", "A", 1, "refresh");
+        const selected = await reserveAccount("codex", "missing,expired,mac,ok", async () => { throw new Error("sensitive"); });
         expect(selected.name).toBe("ok");
         selected.dispose();
         codex("expired", "B", 1);
@@ -63,20 +58,20 @@ describe("CLI account routing", () => {
         expect(reader).not.toHaveBeenCalled();
     });
     it("rejects symlinked credentials and scrubs corrupt parser errors", async () => {
-        claude("fixture");
+        codex("fixture", "A");
         symlinkSync("fixture", join(cccHome(), "profiles", "linked"));
-        await expect(reserveAccount("claude", "linked", unavailable)).rejects.toThrow("No eligible");
-        writeFileSync(join(cccHome(), "profiles", "fixture", "claude", ".credentials.json"), "sensitive");
-        await expect(reserveAccount("claude", "linked,fixture", unavailable)).rejects.toThrow("No eligible");
+        await expect(reserveAccount("codex", "linked", unavailable)).rejects.toThrow("No eligible");
+        writeFileSync(join(cccHome(), "profiles", "fixture", "codex", "auth.json"), "sensitive");
+        await expect(reserveAccount("codex", "linked,fixture", unavailable)).rejects.toThrow("No eligible");
     });
     it("reclaims only dead PID reservations", async () => {
-        const first = await reserveAccount("claude", "mac", mac);
-        const dir = join(runDir(), "accounts-claude");
+        const first = await reserveAccount("codex", "mac", mac);
+        const dir = join(runDir(), "accounts-codex");
         const lease = readdirSync(dir)[0];
         const stale = lease.replace(/^\d+/, "2147483647");
         writeFileSync(join(dir, stale), "");
         writeFileSync(join(dir, "other"), "");
-        const next = await reserveAccount("claude", "mac", mac);
+        const next = await reserveAccount("codex", "mac", mac);
         next.dispose();
         expect(readdirSync(dir).sort()).toEqual([lease, "other"].sort());
         first.dispose();

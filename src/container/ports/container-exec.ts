@@ -4,7 +4,7 @@ import type { SessionAcquisitionRequest, SessionAcquisitionInspection, SessionAc
 import type { ClipboardSelection } from "../../clipboard/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
 
-interface MacLogin { tool: "claude" | "codex" | "agy"; identity: string;
+interface MacLogin { tool: "codex" | "agy"; identity: string;
     /** Places on the host that hold this login. Default: the Mac. */
     sources?: string[];
     /** Keep the profile mounted for settings and conversations. Only the login is separate. */
