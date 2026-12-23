@@ -399,6 +399,12 @@ describe("buildDockerRunArgs — structure", () => {
         expect(args[nameIdx + 1]).toBe("ccc-test-123456789012");
     });
 
+    it("joins the isolated network instead of the host network", () => {
+        const args = buildDockerRunArgs(makeOpts({ isolatedNetwork: "ccc-isolated" }));
+        expect(args.filter(arg => arg === "--network")).toHaveLength(1);
+        expect(args[args.indexOf("--network") + 1]).toBe("ccc-isolated");
+    });
+
     it("contains --network host", () => {
         const args = buildDockerRunArgs(makeOpts());
         const netIdx = args.indexOf("--network");

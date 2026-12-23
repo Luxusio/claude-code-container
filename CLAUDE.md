@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Session-based auto-cleanup (stops container when last session exits)
 - mise-based tool version management per project
 - Chromium included for headless testing
-- `--network host` for direct port access
+- Own network and virtual display per container on Docker Desktop, `--network host` on native Linux
 
 ## Architecture
 

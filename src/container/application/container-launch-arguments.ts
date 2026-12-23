@@ -65,7 +65,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         if (opts.deviceLabMountIdentity) operations.push({ kind: "label", key: ports.readDeviceLabMountIdentityLabel(), value: opts.deviceLabMountIdentity });
         return {
             containerName: opts.containerName, hostname: opts.containerName.slice(0, 63),
-            imageName: opts.imageName, network: "host", init: true, seccomp: "unconfined",
+            imageName: opts.imageName, network: opts.isolatedNetwork ?? "host", init: true, seccomp: "unconfined",
             capabilities: ["NET_ADMIN"], operations,
         };
     }

@@ -87,6 +87,7 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("../wsl-bind-source-proof.js", () => ({
     proveWslBindSourceIdentity: (...args: unknown[]) => mockProveWslBindSourceIdentity(...args),
 }));
@@ -2778,6 +2779,27 @@ describe("docker.ts module exports", () => {
             expect(exactIndex).toBeGreaterThan(runIndex);
             expect(mockBeginRuntimeBindCreation.mock.invocationCallOrder[0]).toBeLessThan(spawnSyncMock.mock.invocationCallOrder[runIndex]);
             expect(spawnSyncMock.mock.invocationCallOrder[exactIndex]).toBeLessThan(mockSettleRuntimeBindCreation.mock.invocationCallOrder[0]);
+        });
+
+        it.each([
+            ["Docker Desktop", { runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true }, "darwin", "", "ccc-isolated"],
+            ["Docker Desktop without the proxy", { runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true }, "darwin", "1", "host"],
+            ["native Linux Docker", { runtime: "docker" }, "linux", "", "host"],
+            ["Podman machine", { runtime: "podman", flavor: "podman-machine", remote: true }, "darwin", "", "host"],
+        ] as const)("chooses the network of a new container on %s", (_name, runtime, platform, disableProxy, network) => {
+            vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+            vi.stubEnv("CCC_DISABLE_PROXY", disableProxy);
+            _setRuntimeInfoForTest(runtime);
+            let run: string[] = [];
+            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                const args = argsValue as string[];
+                if (args[0] === "ps") return makeResult(0, "");
+                if (args[0] === "run") { run = args; return makeResult(1); }
+                return makeResult(0);
+            });
+            try { expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow(); }
+            finally { vi.unstubAllEnvs(); }
+            expect(run[run.indexOf("--network") + 1]).toBe(network);
         });
 
         it("does not settle a fresh creation when the native client times out without an exact returned target", () => {
