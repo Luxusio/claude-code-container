@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "slack",
   "version": "0.1.0",
-  "description": "자동화가 Slack에 알림과 답글을 보내고 새 글을 보고 시작합니다. 에이전트는 봇이 초대된 채널을 읽습니다",
+  "description": "자동화가 Slack에 알림과 답글을 보내고 새 글을 보고 시작합니다. 에이전트는 봇이 초대된 채널을 읽습니다.",
   "author": {"name": "CCC"},
   "extensions": {
     "io.github.luxusio.ccc": {
