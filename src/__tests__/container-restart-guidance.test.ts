@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProjectError } from "../project/domain/registry.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError, formatContainerLifecycleCommandHint, formatContainerStartupError, remoteSocketAccessGuidance } from "../container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -70,22 +70,6 @@ describe("container restart guidance", () => {
         expect(message).not.toMatch(/keep this container/);
         expect(message).not.toContain("--force");
         expect(formatContainerStartupError(error, true, "linux")).toBe(error);
-    });
-
-    it("says the same of a container on another computer, with a command for this one", () => {
-        const name = "ccc-app-0123456789ab--p--work", message = remoteSocketAccessGuidance("me@mini", name);
-        const {root} = shellFixture(), calls = join(root, "ssh");
-        writeFileSync(join(root, "bin", "ssh"), `#!/bin/sh\nprintf '%s|' "$@" > '${calls}'\n`, { mode: 0o700 });
-        const command = /\n```\n(.+)\n```\n/.exec(message)![1];
-        expect(spawnSync("/bin/sh", ["-c", command], { env: { PATH: join(root, "bin") } }).status).toBe(0);
-        expect(readFileSync(calls, "utf8")).toBe(`me@mini|docker stop ${name} && docker rm ${name}|`);
-        expect(message).toContain("can control Docker on me@mini");
-        expect(message).toContain("not synchronized yet");
-        const local = String(formatContainerStartupError(new ContainerSocketAccessError("/projects/a", "docker"), false, "linux"));
-        const access = "To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead.";
-        expect(local).toContain(access);
-        // `ccc remote` only starts a container that exists, so nothing is recreated there.
-        expect(message.endsWith(access)).toBe(true);
     });
 
     it("labels PowerShell and statically preserves literal location, profile presence/value and finally restoration", () => {

@@ -11,7 +11,7 @@ const interception = vi.hoisted(() => ({
 }));
 vi.mock("fs", async original => {
     const actual = await original<typeof import("node:fs")>();
-    const names = ["lstatSync", "statSync", "openSync", "closeSync", "unlinkSync", "mkdirSync", "renameSync", "readFileSync", "writeFileSync", "readdirSync", "rmdirSync"];
+    const names = ["lstatSync", "statSync", "openSync", "closeSync", "unlinkSync", "mkdirSync", "renameSync", "readFileSync", "writeFileSync"];
     return { ...actual, ...Object.fromEntries(names.map(name => {
         const native = (actual as unknown as Record<string, (...args: unknown[]) => unknown>)[name]!;
         return [name, (...args: unknown[]) => {
@@ -150,17 +150,8 @@ describe("home layout migration actual native facade", () => {
         expect(caught(() => layout.migrateHomeLayout(supplied))).toBe(failure); expect(fs.existsSync(path(".layout-migration.lock"))).toBe(false); expect(fs.existsSync(path("codex"))).toBe(true);
     });
 
-
-    it("retains the invalid-warning outer remote catch and second-warning exception identity", () => {
-        fs.mkdirSync(path("remote"), { recursive: true }); fs.writeFileSync(path("remote", "bad.json"), "{");
-        const first = { message: "first warning" }; const second = { second: true }; const warn = vi.fn((message: string) => { if (message.includes("not valid JSON")) throw first; throw second; });
-        expect(caught(() => layout.migrateHomeLayout({ ...options, warn }))).toBe(second);
-        expect(warn.mock.calls.map(([message]) => message)).toEqual([expect.stringContaining("not valid JSON"), expect.stringContaining("(first warning)")]);
-        expect(fs.existsSync(path("run", "layout-conflicts"))).toBe(false); expect(fs.readFileSync(path("remote", "bad.json"), "utf8")).toBe("{");
-    });
-    it("retains native broad listing and presence fallbacks and best-effort releases", () => {
-        seed(); hook("readdirSync", (args, native) => { if (args[0] === path("remote")) throw { unavailable: true }; return native(...args); });
-        hook("lstatSync", (args, native) => { if (args[0] === path("profiles", "default")) throw { unavailable: true }; return native(...args); });
+    it("retains native presence fallbacks and best-effort releases", () => {
+        seed(); hook("lstatSync", (args, native) => { if (args[0] === path("profiles", "default")) throw { unavailable: true }; return native(...args); });
         hook("unlinkSync", () => { throw { release: true }; });
         expect(layout.migrateHomeLayout(options)).toEqual({ status: "migrated", moved: ["codex"], failed: [] });
         expect(fs.existsSync(path(".layout-migration.lock"))).toBe(true);

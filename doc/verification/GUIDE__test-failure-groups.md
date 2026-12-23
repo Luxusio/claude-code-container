@@ -38,8 +38,6 @@ Do not assume a fixed localhost port is closed. Unit refusal cases inject their 
 
 The failed-dial holder must use socket observations supported by the tested host. Its controlled program can report the completed bind phase and portable socket type while retaining the same descriptor, address and nonce through close. Verify the actual failure while that allocation is held: Linux refuses the dial, while Darwin drops a SYN to the bound, closed socket and reaches the existing connection timeout. Keep the unit assertion for forwarding `ECONNREFUSED`; do not claim that the Darwin native fixture produces it. A test covering two native timeout attempts needs a test duration longer than their existing combined limit, without changing either product timeout.
 
-Use the [descriptor root requirements](../remote/REQ__descriptor-root-portability.md) for remote lifecycle and bind tests. macOS directory descriptors are not Linux `/proc` namespaces; a portable implementation must retain each admitted root and its cleanup ownership.
-
 Seed dead-process fixtures with synchronously reaped, privately created child PIDs and require the production liveness observer to report stale before publishing each record. A successful `kill(pid, 0)` absence check does not establish that another observer accepts the numeric PID: Apple's [native PID parser](https://github.com/apple-oss-distributions/adv_cmds/blob/adv_cmds-237/ps/ps.c#L835-L859) rejects values above its supported range. Preserve unknown-observation refusal in production.
 
 Container cleanup mocks must implement the exact captured-runtime enumeration before stop: `ps -aq --no-trunc -f id=<full-ID>`. Emit only the owned full ID when the fixture represents an existing container. Successful empty output confirms absence and intentionally omits stop. Reject unrelated arguments, and assert enumeration then stop with the captured runtime selectors; do not bypass the new observation to restore an old call count.
@@ -69,16 +67,6 @@ CCC_E2E_SKIP_BUILD=1 npm test -- \
   src/__tests__/device-lab-file-policy.test.ts \
   src/__tests__/install-global.test.ts \
   src/__tests__/installed-mcp-diagnostic.test.ts --maxWorkers=2
-```
-
-Qualify receiving-host lifecycle and bind authority on the host being tested:
-
-```sh
-CCC_E2E_SKIP_BUILD=1 npm test -- \
-  src/__tests__/architecture/remote-shell-native.test.ts \
-  src/__tests__/remote-lifecycle-lock.integration.test.ts \
-  src/__tests__/remote-bind-authority.integration.test.ts \
-  src/__tests__/remote-cache-identity.integration.test.ts --maxWorkers=2
 ```
 
 Collect unresolved Mac lifetime, process-group and terminal evidence separately:

@@ -53,8 +53,6 @@ No known failure is left. These tests already failed at `d3587b7c`, before this 
 
 | Test | Cause |
 |---|---|
-| `remote-bind-authority.integration` | Limits of 3 to 10 seconds for real shells |
-| `remote-lifecycle-lock`, replaced runtime | Guessed when the other process waits for the lock |
 | `clipboard-native-helper`, missing helper | Limit for the real compiler |
 | `device-lab-ios-wait-budget`, partial output | The child was stopped before it wrote |
 | `device-lab-hyper-v-setup`, VMMS only | A `HOME` with a link in its path |

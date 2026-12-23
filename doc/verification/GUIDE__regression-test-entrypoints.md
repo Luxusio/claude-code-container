@@ -27,14 +27,6 @@ do not establish native macOS or Windows acceptance. The older predecessor
 recovery descriptions in the session requirement documents need separate
 reconciliation with that implementation change.
 
-Remote bind-authority failures preserve bounded, fixture-owned cancellation
-diagnostics under `results/ci/remote-bind-authority-*.json` before cleanup. CI's
-two Linux unit jobs upload only these files on failure; they do not publish
-arbitrary temporary trees, host process inventories or credential stores.
-This captures the refusal phase when a timeout prevents an assertion from
-printing its diagnostic. It does not classify an unexplained timeout as fixed
-or permit weaker process-identity checks.
-
 ## Level 3 broker preflight failures
 
 `npm run test:level3` builds its artifacts, then verifies the host broker before starting provider tests. The `CCC host broker repair preflight failed` diagnostic preserves both available output streams from the broker status command, followed by its exit status, signal, spawn error, and configured timeout. Protocol mismatch and later attestation failures have separate diagnostics. `error=none` means the child had no spawn error; `timeoutMs=180000` states the limit and does not mean a timeout occurred.
@@ -329,8 +321,7 @@ an unverified process remains a refusal. The earlier observation script targets
 17373 and must not be used unchanged to diagnose this isolated endpoint.
 
 For keyboard events leaking after an interactive client exits, use the existing
-`container-command.test.ts` and `architecture/remote-services-facade.test.ts`
-owners. Check normal zero-status closure as well as failure/signal cleanup, and
+`container-command.test.ts` owner. Check normal zero-status closure as well as failure/signal cleanup, and
 interpret keyboard flags separately for main and alternate screens. The shared
 cleanup disables Kitty progressive flags and xterm `modifyOtherKeys` on the
 active screen and after alternate-screen exit. Preserve pending input and
