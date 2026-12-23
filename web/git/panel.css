@@ -25,6 +25,10 @@
 .git-main:not(.chosen)>.git-chosen,.git-main.chosen>.git-work{display:none}
 .git-head{flex:none;padding:4px 8px;border-bottom:1px solid var(--border);min-height:37px}.git-head>input{flex:1 1 90px}
 .git-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0;font-weight:600}
+/* The lines of a file: what it is, what can be done with it, and what there is to know about it. */
+.git-diff>.git-head{display:grid;grid-template-columns:fit-content(50%) minmax(0,1fr) auto;align-items:center;column-gap:9px}
+.git-diff>.git-head>.note{grid-area:1/2;overflow-wrap:anywhere}.git-diff>.git-head>.git-tools{grid-area:1/3}
+:is(.git-tools,.git-picked,.git-view){display:flex;align-items:center;gap:4px}.git-tools>.git-view>.ui-button{padding:4px 8px}
 .git-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .git-scroll{flex:1;min-height:0;overflow:auto}
 .git-pad{padding:10px;display:flex;flex-direction:column;gap:9px}.git-pad .git-pad{padding:0}
@@ -60,9 +64,9 @@
 .git-code .gutter.can{cursor:pointer}.git-code .gutter.can:hover{background:var(--selected);color:var(--text-strong)}
 .git-code .cell>b{flex:none;width:16px;text-align:center;font-weight:400}.git-code .plus{background:var(--diff-added);color:var(--on-diff-added)}.git-code .minus{background:var(--diff-removed);color:var(--on-diff-removed)}.git-code .empty{padding:0;background:var(--diff-none)}
 .git-code .chosen{box-shadow:inset 3px 0 var(--focus)}.git-code .chosen .gutter{background:var(--selected);color:var(--text-strong)}
-.git-code .git-row.hunk{background:var(--info);color:var(--on-info);gap:12px;padding:0 9px}.git-code .git-row.remark{padding-left:104px;color:var(--muted)}
+.git-code .git-row.hunk{background:var(--info);color:var(--on-info);gap:12px;padding:0 0 0 9px}.git-code .git-row.remark{padding-left:104px;color:var(--muted)}
 /* The line is lower than a button has to be, so the button reaches over its neighbors where nobody sees it. */
-.git-code .hunk .ui-button{position:sticky;right:9px;min-height:0;height:18px;padding:0 9px;border-color:currentColor;background:var(--info);font:var(--size-small)/1 var(--font)}.git-code .hunk .ui-button::before{content:"";position:absolute;inset:-6px 0}
+.git-code .hunk .ui-button{position:sticky;right:0;margin-left:auto;min-height:0;height:20px;padding:0 9px;border:0;border-radius:0;color:inherit;background:var(--info);font:600 var(--size-small)/1 var(--font)}.git-code .hunk .ui-button:hover{text-decoration:underline}.git-code .hunk .ui-button::before{content:"";position:absolute;inset:-6px 0}
 .git-code .git-row.hunk{z-index:1}
 
 .git-conflict{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px}
@@ -86,6 +90,9 @@
 @container git (max-width:760px){
 .git-panel2 .git-tabs{display:flex}.git-main,.git-main.nofile{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.git-main>section{border-right:0}
 .git-main>.git-diff{grid-column:auto}
+.git-diff>.git-head{grid-template-columns:minmax(0,1fr) auto}.git-diff>.git-head>.note{grid-area:2/1/auto/-1;padding-bottom:3px}.git-diff>.git-head>.git-tools{grid-area:1/2}
+/* What can be done with the chosen lines takes the place of the ways to look at them, so the lines stay where they are. */
+.git-picked:not([hidden])+.git-view{display:none}
 .git-main[data-tab=refs]>:not(.git-refs),.git-main[data-tab=graph]>:not(.git-history),.git-main[data-tab=work]>:not(.git-work):not(.git-diff){display:none}
 .git-main[data-tab=work]>.git-work{display:flex}
 .git-main.chosen[data-tab=graph]>.git-chosen{display:flex;border-top:1px solid var(--border-strong)}

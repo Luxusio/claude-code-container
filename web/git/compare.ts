@@ -1,5 +1,5 @@
 import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/model";
-import { button, h, setButton } from "../ui";
+import { button, h, iconButton, setButton } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
 import { DiffView } from "./diff";
@@ -26,17 +26,17 @@ export class Compare {
             beside = !beside;
             setButton(split,{pressed:beside});
             this.view.setSplit(beside);
-        },{pressed:false});
+        },{kind:"quiet",pressed:false});
         const blank: HTMLButtonElement = button("공백 무시",() => {
             this.whitespace = !this.whitespace;
             setButton(blank,{pressed:!this.whitespace});
             this.git.choices.change("file");
             return this.load();
-        },{pressed:false});
-        this.tools = h("span",{class:"git-line"},split,blank);
+        },{kind:"quiet",pressed:false});
+        this.tools = h("span",{class:"git-view"},split,blank);
         this.root = h("section",{class:"git-diff",ariaLabel:"파일 비교"},
-            h("div",{class:"git-head git-line"},this.title,this.note,h("span",{class:"git-space"}),this.view.bar,this.tools,
-                button("닫기",() => this.close(),{kind:"quiet"})),
+            h("div",{class:"git-head"},this.title,h("div",{class:"git-tools"},this.view.bar,this.tools,
+                iconButton("close","파일 비교 닫기",() => this.close())),this.note),
             h("div",{class:"git-body"},this.view.body,this.conflicts.root));
     }
     get isOpen() { return this.shown !== undefined; }

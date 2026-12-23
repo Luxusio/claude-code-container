@@ -40,6 +40,10 @@ sandbox(async t => {
     // One tab each, with the text in the middle, and no text of a button cut off.
     const tabs = await panel.locator(".git-tabs button").evaluateAll(all => all.map(b => { const r = document.createRange(); r.selectNodeContents(b); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.left - y.left - (y.right - x.right)); })); assert(await panel.locator(".git-group button").evaluateAll(all => all.every(b => b.offsetHeight <= b.closest(".git-row").offsetHeight)),"buttons fit into their rows"); assert(tabs.length === 3 && tabs.every(off => off < 3),"tabs " + tabs);
     await row("login.ts").click(); await panel.locator(".git-code .plus",{hasText:"mine"}).waitFor(); await fits("diff"); await shot("side-diff");
+    // Choosing a line changes the buttons above the lines and moves nothing.
+    { const head = panel.locator(".git-diff .git-head"), line = panel.locator(".git-code .plus",{hasText:"mine"}), places = async () => [(await box(head)).height,(await box(line)).y], was = await places();
+      await line.locator(".gutter").click(); await button("선택한 1줄 스테이징").waitFor(); await fits("chosen line"); assert.deepEqual(await places(),was,"the lines stay where they are"); assert(was[0] < 60,"head of " + was[0]); await shot("side-chosen");
+      await button("선택 해제").click(); await button("나란히").waitFor(); }
     await panel.getByRole("tab",{name:"기록"}).click(); await panel.locator(".git-graph .subject",{hasText:"처음 버전"}).waitFor();
     const lane = await panel.locator(".git-graph .lanes svg").evaluateAll(all => all.map(s => { const r = s.getBoundingClientRect(); return [Math.round(r.width) === Number(s.getAttribute("width")),Math.round(r.height) === Number(s.getAttribute("height"))]; }).flat()); assert(lane.length && lane.every(Boolean),"lines of the graph have their own size, not that of icons");
     await fits("graph"); await shot("side-graph"); await panel.getByRole("tab",{name:"브랜치"}).click(); await panel.locator(".git-refs .git-row",{hasText:"feature/login"}).waitFor(); await fits("branches"); await shot("side-branches");

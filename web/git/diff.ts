@@ -71,7 +71,7 @@ export class DiffView {
     readonly body = h("div",{class:"git-code",tabIndex:0,attrs:{role:"grid","aria-label":"변경 내용"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,20,i => this.draw(i));
     private readonly pick = button("",() => this.actions.apply?.([...this.chosen].sort((a,b) => a - b)));
-    readonly bar = h("span",{class:"git-line",hidden:true},this.pick,button("선택 해제",() => {
+    readonly bar = h("span",{class:"git-picked",hidden:true},this.pick,button("선택 해제",() => {
         this.chosen.clear();
         this.refresh();
         this.body.focus();
@@ -128,7 +128,7 @@ export class DiffView {
         const pair = this.rows[i], [line] = pair, {apply,verb} = this.actions;
         if (pair.length === 1 && line && (line.type === "hunk" || line.type === "note")) return h("div",{class:line.type === "note" ? "remark" : line.type,attrs:{role:"row"}},
             h("span",{class:"text",attrs:{role:"gridcell"}},line.text),
-            line.type === "hunk" && apply && button("이 부분 " + verb,() => apply(this.lines.filter(l => l.hunk === line.hunk).flatMap(changed))));
+            line.type === "hunk" && apply && button("이 부분 " + verb,() => apply(this.lines.filter(l => l.hunk === line.hunk).flatMap(changed)),{kind:"quiet"}));
         return h("div",{attrs:{role:"row"}},...pair.map((l,side) => this.cell(i,l,pair.length === 1 ? [l?.old,l?.now] : [side ? l?.now : l?.old])));
     }
     private cell(i: number, line: Line | undefined, places: (number | undefined)[]) {
