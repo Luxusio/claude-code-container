@@ -11,7 +11,7 @@ sandbox(async t => {
     t.program("codex","console.log('agent-ready');setInterval(() => {},1000);");
     const server = await t.serve(t.folder("app"));
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = page.locator(center + " [data-action=stop]");
+    const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = t.inMenu(page,"stop");
     const [project] = (await server.api("projectList")).projects;
     /** The message panel says the same as the list, also about a session that has ended. */
     const told = async (where, id, label) => {
@@ -118,7 +118,7 @@ sandbox(async t => {
 
     await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
     await t.sees(page,"agent-ready");
-    const beside = page.locator(".msgs"), archive = page.locator(center + " [data-action=archive]");
+    const beside = page.locator(".msgs"), archive = t.inMenu(page,"archive");
     if (!await beside.isVisible()) await page.locator('.dv-default-tab[data-tab="messages"]').click();
     await archive.click();
     await beside.getByText("완료로 표시함. 메시지를 받을 수 없습니다.").waitFor();
@@ -191,7 +191,7 @@ sandbox(async t => {
     await row.click();
     await old.locator(center).getByText("CCC는 이 세션이 끝났는지 모릅니다.").waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown.png"});
-    await old.locator(center + " [data-action=stop]").click();
+    await t.inMenu(old,"stop").click();
     await ask.getByText(/끝났는지 모릅니다/).waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown-remove.png"});
     await ask.getByRole("button",{name:"제거",exact:true}).click();
@@ -209,7 +209,7 @@ sandbox(async t => {
     await state.getByText("상태 미확인",{exact:true}).waitFor();
     assert(alive(stubborn.pid));
     await old.locator(`.tree [data-key="s:${stubborn.id}"]`).click();
-    await old.locator(center + " [data-action=stop]").click();
+    await t.inMenu(old,"stop").click();
     await ask.getByRole("button",{name:"종료",exact:true}).click();
     await state.getByText("종료됨",{exact:true}).waitFor();
     assert(!alive(stubborn.pid));

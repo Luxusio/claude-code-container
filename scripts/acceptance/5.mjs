@@ -344,7 +344,7 @@ await sandbox(async t => {
         await t.start(page,"app");
         const extra = (await sessions()).find(s => ![shell.id,tool.id].includes(s.id));
         own(extra.pid);
-        await l(center + " [data-action=stop]").click();
+        await t.inMenu(page,"stop").click();
         await l("dialog button",{hasText:"종료"}).last().click();
         await t.until(() => facts("heard").some(f => f.session === extra.id && f.type === "session.ended"),"the end is heard");
         await t.delay(300);
@@ -371,7 +371,7 @@ await sandbox(async t => {
         await show(tool);
         await t.sees(page,"memo-tool-1.0.0");
         assert(alive(tool.pid));
-        await l(center + " [data-action=stop]").click();
+        await t.inMenu(page,"stop").click();
         await l("dialog button",{hasText:"종료"}).last().click();
         await t.until(() => processes().length === 1,"the earlier version ends with its session");
         assert.deepEqual((await beating()).map(b => b.version),["1.1.0"]);

@@ -91,7 +91,10 @@ sandbox(async t => {
         await kept("window of " + width);
     }
     // Covered by another panel in the same place, by a page, and back.
-    await drag(await tab("test.kit/board").boundingBox(),{x:(await tab("session").boundingBox()).x + 20,y:(await tab("session").boundingBox()).y + 10});
+    // The session alone shows no tab. Dropped in its middle, the other one joins it, and both have one.
+    assert.equal(await tab("session").isVisible(),false);
+    const area = await l('[data-panel="session"]').boundingBox();
+    await drag(await tab("test.kit/board").boundingBox(),{x:area.x + area.width / 2,y:area.y + area.height / 2});
     await t.until(async () => await l(".dv-groupview").count() === 1,"both in one group");
     await tab("session").click();
     await t.until(async () => !await panel.isVisible(),"covered");

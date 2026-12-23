@@ -1,6 +1,6 @@
 @import "./tokens.css";
 *{box-sizing:border-box}
-body{margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 28px;height:100dvh;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font);word-break:keep-all;overflow-wrap:break-word}
+body{margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100dvh;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font);word-break:keep-all;overflow-wrap:break-word}
 [hidden]{display:none!important}
 button,input,textarea,select{font:inherit;color:inherit;border:0;background:none;min-width:0}
 button{padding:6px 9px;cursor:pointer;border-radius:var(--radius);display:flex;align-items:center;gap:8px;text-align:left}
@@ -22,33 +22,37 @@ body>aside button{height:32px;color:var(--text-side);width:100%}
 body>aside .icon{width:28px;height:28px;flex:none;color:var(--muted)}
 body>aside [aria-current]{background:var(--active);color:var(--text-strong)}
 .brand{height:49px;display:flex;align-items:center;gap:9px;font-weight:650;font-size:var(--size-title);padding:0 9px}.brand svg{width:21px;height:21px}
-.filter{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border-field);background:var(--bg-filter);border-radius:var(--radius);color:var(--muted);margin-bottom:10px}
+/* A line like the ones below it, until the user types there. */
+.filter{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border:1px solid transparent;border-radius:var(--radius);color:var(--muted)}
+.filter:hover{background:var(--hover)}.filter:focus-within{border-color:var(--border-field);background:var(--bg-filter)}
 .filter:focus-within{outline:2px solid var(--focus);outline-offset:-2px}.filter input{flex:1;outline:none;border:0;background:none;padding:0;color:var(--text)}
 kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .group{margin:18px 0 4px 8px;color:var(--muted);font-size:var(--size-small);font-weight:550;display:flex;align-items:center;justify-content:space-between}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
-.project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--folder)}
+.project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}
 .tree .session,.tree .archive{height:var(--target);font-size:var(--size-small);gap:7px}
 .tree .archive{color:var(--muted);padding-left:24px}
 .session small{margin-left:auto;font-size:var(--size-small);white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:var(--size-small);background:var(--yellow-soft);color:var(--yellow);padding:0 6px;border-radius:var(--radius-small)}
-.account-nav{border-top:1px solid var(--border-faint);padding:8px 0}#settings{height:38px;font-weight:500}
+.account-nav{padding:6px 0 0}#settings{height:38px;font-weight:500}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--off);flex:none}
 .dot.running{background:var(--green)}.dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
 .logo.claude:after{content:"✳";color:var(--claude);font:20px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
 .logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.extension:after{content:"◆";color:var(--extension);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
-main>header{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);min-width:0}
+main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}
 .alerts{grid-row:2}.alerts>div{padding:7px 14px;background:var(--alert);color:var(--on-alert);border-bottom:1px solid var(--alert-line)}
 .content{grid-row:3;min-height:0;min-width:0;position:relative}
 .pages,.page,.panel-body,.dock-panel{height:100%;min-width:0;overflow:auto}
 .panel-failed{padding:18px}
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:var(--text);margin-bottom:6px}
-body>footer{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 12px;border-top:1px solid var(--border);font-size:var(--size-small);background:var(--bg-bar);color:var(--muted);min-width:0}
-body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1}
-@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}}
-@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
+/* The last line of the side bar. Without the side bar it goes below the page. */
+body>footer{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px;padding:0 10px 4px 18px;border-right:1px solid var(--border-side);font-size:var(--size-small);background:var(--bg-side);color:var(--muted);min-width:0}
+body>main{grid-area:1/2/-1}
+body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1 1 0}#status:empty{display:none}
+@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0}}
+@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
 body>aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}
 @media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}body>footer .line span{display:none}}

@@ -8,6 +8,8 @@ export interface MenuItem {
     danger?: boolean;
     /** Why it cannot be used now. Shown below the label. */
     blocked?: string;
+    title?: string;
+    data?: Record<string,string>;
     run(): unknown;
 }
 /** Opens a list of actions below a button. The items are asked for anew each time. */
@@ -25,7 +27,7 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
-        list.replaceChildren(...items().map(item => h("button",{type:"button",tabIndex:-1,class:item.danger ? "danger" : "",
+        list.replaceChildren(...items().map(item => h("button",{type:"button",tabIndex:-1,class:item.danger ? "danger" : "",title:item.title ?? "",...(item.data ? {data:item.data} : {}),
             attrs:{role:"menuitem",...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
             if (item.blocked) return;
             list.hidePopover();

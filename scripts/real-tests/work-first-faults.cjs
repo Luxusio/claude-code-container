@@ -216,20 +216,21 @@ sandbox(async t => {
     });
     await clear();
 
-    const end = page => page.locator(center + " [data-action=stop]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
+    const end = page => t.inMenu(page,"stop").entry, menu = page => page.locator(center + " [data-action=session-menu]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
     /** Another page of the same session. */
     const another = async () => {
         const other = await context.newPage();
         other.setDefaultTimeout(30000);
         extra.add(other);
         await other.goto(page.url());
-        await end(other).waitFor();
+        await menu(other).waitFor();
         return other;
     };
     await check("a double click asks one question, also right after the page was opened",async () => {
         for (const [name,button] of [["end",end],["pencil",pencil]]) {
             const other = await another();
             // As soon as the button is there.
+            if (button === end) await menu(other).click();
             await button(other).dblclick({force:true});
             await other.locator("dialog").first().waitFor();
             await t.delay(500);
@@ -247,6 +248,7 @@ sandbox(async t => {
         await off(system).waitFor();
         await server.end("SIGTERM");
         for (const [where,button] of [[other,end],[other,pencil],[system,off]]) {
+            if (button === end) await menu(where).click();
             await button(where).click();
             await where.locator("dialog").waitFor({timeout:1000});
             await where.keyboard.press("Escape");

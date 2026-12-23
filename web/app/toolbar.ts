@@ -32,6 +32,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     menu.addEventListener("keydown",event => { moveFocus(event,[...menu.querySelectorAll("button")]); });
     menu.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "open") menu.querySelector("button")?.focus(); });
     const more = make("more","더보기");
+    more.classList.add("bare");
     more.popoverTargetElement = menu;
     const changes = h("span",{class:"count",ariaHidden:"true",hidden:true}), git = buttons.get("git"), messages = buttons.get("messages");
     git?.append(changes);

@@ -15,7 +15,11 @@ export class StandInElement extends EventTarget {
         this.children = [];
         this.append(...nodes);
     }
-    after() { /* no parent */ }
+    after(...nodes: StandInElement[]) {
+        if (!this.parent) return;
+        for (const n of nodes) n.parent = this.parent;
+        this.parent.children.splice(this.parent.children.indexOf(this) + 1,0,...nodes);
+    }
     remove() {
         this.isConnected = false;
         if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);

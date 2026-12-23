@@ -424,7 +424,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const survived = await clause("The parent ends and the child goes on with the same process","real",async () => {
             const pid = log(helper).find(e => e.kind === "start").pid, up = () => inside(containers.work,"sh","-c","test -d /proc/" + pid + " && tr '\\0' ' ' < /proc/" + pid + "/cmdline | grep -c codex");
             assert.equal(up(),"1");
-            await show(again); await l(center + " [data-action=stop]").click(); await picture("end-parent"); await dialog.getByRole("button",{name:"종료",exact:true}).click(); await dialog.waitFor({state:"detached"});
+            await show(again); await t.inMenu(page,"stop").click(); await picture("end-parent"); await dialog.getByRole("button",{name:"종료",exact:true}).click(); await dialog.waitFor({state:"detached"});
             await until(async () => { const list = (await post("sessionList",{project:(await post("projectList")).projects[0].id})).sessions, parent = list.find(s => s.id === again); return !parent || parent.state !== "running"; },"end of the parent");
             const before = ticks(); await until(() => ticks() > before + 5,"the child works on"); assert.equal(up(),"1");
             await show(helper); await picture("orphan");

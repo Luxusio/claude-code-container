@@ -25,7 +25,10 @@ function shown(more: Partial<Session>) {
     const root = new StandInElement("div");
     const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p",session:"s"});
     panel.setVisible(true);
-    const buttons = inPage(root).all.filter(e => e.dataset.action);
+    const opener = inPage(root).all.find(e => e.dataset.action === "session-menu")!, list = inPage(root).all.find(e => e.getAttribute("role") === "menu")!;
+    // Without an entry there is no menu to open.
+    if (!opener.hidden) list.dispatchEvent(Object.assign(new Event("beforetoggle"),{newState:"open"}));
+    const buttons = inPage(root).all.filter(e => e.dataset.action && e !== opener);
     return {root,failed,buttons,actions:buttons.map(b => b.dataset.action + " " + b.textContent)};
 }
 

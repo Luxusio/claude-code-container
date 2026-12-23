@@ -1,7 +1,9 @@
 .term{height:100%;display:flex;flex-direction:column;min-width:0;background:var(--terminal)}
-.term .bar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--border);background:var(--bg-bar);flex:none;flex-wrap:wrap;font-size:var(--size-small)}
+.term .bar{display:flex;align-items:center;gap:6px;padding:4px 12px;flex:none;flex-wrap:wrap;font-size:var(--size-small)}
 .term .bar button{font-size:var(--size-small);min-height:var(--target);padding:3px 8px;white-space:nowrap}
 .term .bar .grow{flex:1;min-width:0}
+.term .bar>:is(.about,.next){display:flex;align-items:center;gap:10px;min-width:0}.term .bar>.about{flex:1}.term .bar>.about>b{font-weight:500}
+.term .bar>.about>.ui-badge{padding:0;background:none}
 .term .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;min-width:0;flex:1}
 .term .tabs [aria-pressed=true]{background:var(--active);color:var(--text-strong)}
 .term .stage{flex:1;min-height:0;position:relative;overflow:hidden}

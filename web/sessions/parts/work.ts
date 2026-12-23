@@ -23,7 +23,7 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
     const what = h("span",{class:"work-state " + mark},label), below = work.running || work.waiting;
     const facts = h("div",{class:"work-facts"},what,when && h("span",{class:"work-since"},...when),
         h("span",{},tool ?? toolName(s.refs.runtime)),below ? h("span",{class:"work-below"},...workWords(work)) : undefined);
-    const actions = h("div",{class:"work-actions"},button("열기",open,key("open",s.id)),stop && button("중지",stop,key("stop",s.id)),
+    const actions = h("div",{class:"work-actions"},button("열기",open,{kind:"quiet",...key("open",s.id)}),stop && button("중지",stop,{kind:"quiet",...key("stop",s.id)}),
         pin && button(s.pinned ? "왼쪽에서 빼기" : "왼쪽에 표시",() => pin(!s.pinned),{kind:"quiet",...key("pin",s.id)}));
     for (const action of actions.children) action.ariaLabel = name + " " + action.textContent;
     return h("li",{class:"work-card",data:{session:s.id}},stateDot(s),toolMark(s.refs.runtime),

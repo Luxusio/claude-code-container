@@ -203,19 +203,19 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
 
     // Stop with a question, archive, and children that stay in place.
     await show(page,s1);
-    await page.locator(center + " [data-action=stop]").click();
+    await t.inMenu(page,"stop").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
     await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
     // It stays listed until it is removed.
-    const remove = page.locator(center + " [data-action=stop]").getByText("제거",{exact:true});
-    await remove.waitFor();
+    const remove = t.inMenu(page,"stop");
+    await t.until(async () => await remove.textContent() === "제거","the menu removes now");
     await remove.click();
     await page.locator("dialog").getByRole("button",{name:"제거",exact:true}).click();
     // Without its session nothing leads to the terminal, so it is listed.
     await page.locator(`.tree [data-key="s:${other.id}"]`).waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
-    await page.locator(center + " [data-action=archive]").click();
+    await t.inMenu(page,"archive").click();
     await page.locator(".tree .archive").getByText("보관한 세션 1").waitFor();
     assert(alive(s2.pid),"archiving ends nothing");
 

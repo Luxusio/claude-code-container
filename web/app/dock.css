@@ -1,8 +1,13 @@
 #docks{height:100%;min-height:0;min-width:0;overflow:hidden}
 #docks .dockview-theme-dark{--dv-group-view-background-color:var(--group);--dv-tabs-and-actions-container-background-color:var(--tab);--dv-activegroup-visiblepanel-tab-background-color:var(--tab-shown);--dv-activegroup-hiddenpanel-tab-background-color:var(--tab);--dv-separator-border:var(--divider);--dv-active-sash-color:var(--focus)}
 #docks .dv-render-overlay{container-type:inline-size}
-#docks .dv-tab{padding:0 9px}
-#docks .dv-default-tab{display:flex;align-items:center;gap:4px}
+/* Tabs without a strip: only the one in front has a ground. */
+#docks .dv-tab{padding:0 2px}#docks .dv-tab:first-child{padding-left:6px}
+#docks .dv-default-tab{display:flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:var(--radius)}
+#docks .dv-default-tab:has(.icon){padding-right:5px}
+#docks .dv-active-tab>.dv-default-tab{background:var(--active)}#docks .dv-inactive-tab>.dv-default-tab:hover{background:var(--hover)}
+/* The session alone needs no tab: the heading of the page names it. */
+#docks .dv-groupview:has([data-tab=session]):not(:has(.dv-tab~.dv-tab))>.dv-tabs-and-actions-container{display:none}
 #docks .dv-tab .icon{padding:2px}
 #docks .dv-tab .icon svg{height:11px;width:11px}
 .dock-place,.dock-panel{height:100%;width:100%}
@@ -12,4 +17,4 @@
 #docks .dockview-theme-dark{--dv-activegroup-visiblepanel-tab-color:var(--text-strong);--dv-inactivegroup-visiblepanel-tab-color:var(--text);
     --dv-activegroup-hiddenpanel-tab-color:var(--muted);--dv-inactivegroup-hiddenpanel-tab-color:var(--muted);
     --dv-inactivegroup-visiblepanel-tab-background-color:var(--tab-shown);--dv-inactivegroup-hiddenpanel-tab-background-color:var(--tab);
-    --dv-tab-divider-color:var(--divider);--dv-icon-hover-background-color:var(--active)}
+    --dv-tab-divider-color:transparent;--dv-icon-hover-background-color:var(--active)}

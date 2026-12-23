@@ -132,6 +132,20 @@ async function sandbox(run, extra = {}) {
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },
+        /** What the menu of the shown session offers: 포크, 보관, 종료 or 제거. */
+        inMenu(page, name, where = center) {
+            const opener = page.locator(where + " [data-action=session-menu]"), entry = page.locator(`${where} .ui-menu [data-action=${name}]`);
+            return {
+                entry, open:() => opener.click(),
+                async click() { await opener.click(); await entry.click(); },
+                async textContent() {
+                    await opener.click();
+                    const text = await entry.textContent();
+                    await page.keyboard.press("Escape");
+                    return text;
+                },
+            };
+        },
         /** Waits until this window may type. Right after a session is shown nobody knows yet who has the input. */
         async owns(page, where) {
             const owned = page.locator(where + " .stage[data-owner=true]"), claim = page.locator(where + " [data-action=claim]:visible");

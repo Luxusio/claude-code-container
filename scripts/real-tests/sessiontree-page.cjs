@@ -112,7 +112,7 @@ sandbox(async t => {
         await key("s:" + child.id).waitFor({state:"detached"});
 
         // The page never says who asks, and a refusal stays in the dialog.
-        await page.locator("[data-action=fork]").click();
+        await t.inMenu(page,"fork").click();
         const dialog = page.locator("dialog");
         await dialog.getByText("같은 폴더에서 일합니다").waitFor();
         await dialog.getByRole("button",{name:"포크",exact:true}).click();
@@ -123,7 +123,9 @@ sandbox(async t => {
         await dialog.waitFor({state:"detached"});
         await side();
         await key("s:" + fork.id).click();
+        await t.inMenu(page,"fork").open();
         await page.locator("[data-action=fork][aria-disabled=true]").waitFor();
+        await page.keyboard.press("Escape");
         if (process.env.CCC_WEB_TEST_ARTIFACTS) {
             await side();
             await key("s:" + root.id).click();

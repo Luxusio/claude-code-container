@@ -229,9 +229,10 @@ sandbox(async t => {
         }
         assert.fail("the keyboard does not reach the button");
     };
-    await visible("filter of the sidebar",l(".filter"),"edge");
+    // Without the focus it is a line like the others, known by its sign and its hint.
     await visible("hint in the filter",l(".filter input"),"hint");
     await l(".filter input").focus();
+    await visible("filter of the sidebar",l(".filter"),"edge");
     await visible("ring of the filter",l(".filter"),"ring");
     await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
     const start = l("dialog button[type=submit]");

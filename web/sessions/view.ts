@@ -8,7 +8,7 @@ import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
-import { badge, button, empty, h } from "../ui";
+import { badge, button, empty, h, iconButton, menu, type MenuItem } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
@@ -79,11 +79,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
     const surface = createSurface(app);
-    const bar = h("div",{class:"bar"}), body = h("div",{class:"session-info",hidden:true});
+    // Only these two are drawn anew, so an open menu stays open while the session goes on.
+    const about = h("div",{class:"about"}), next = h("div",{class:"next"}), more = iconButton("more","세션 메뉴",undefined,{data:{action:"session-menu"}});
+    const bar = h("div",{class:"bar"},about,next,more), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
     const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
+    menu(more,() => { const s = store.session(scope.project,scope.session); return s ? sessionMenu(s) : []; });
 
     async function complete(s: Session, completed: boolean) {
         const of = {project:s.project,session:s.id}, done = () => completed ? "완료로 표시했습니다." : "다시 목록에 표시했습니다.";
@@ -96,16 +99,26 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const others = p?.checkouts.filter(c => c !== checkout && s.refs.checkouts?.includes(c.id)) ?? [];
         const own = s.source === "ccc", ended = s.state !== "running", {environment = "",profile} = s.refs;
         const quiet = (label: string, action: string, run: () => unknown, title = "") => Object.assign(button(label,run,{kind:"quiet",data:{action}}),{title});
-        bar.replaceChildren(...([stateDot(s),h("b",{data:{state:s.state}},sessionState(s).label),
+        const folder = checkout && folderName(checkout.path), paths = checkout ? [checkout,...others].map(c => c.path).join("\n") : "";
+        about.replaceChildren(...([stateDot(s),h("b",{data:{state:s.state}},sessionState(s).label),
             own && placeBadge(environment),
             own && profile && profile !== "default" && badge(profile),
-            checkout ? h("span",{class:"ui-quiet ui-clip grow",title:[checkout,...others].map(c => c.path).join("\n")},
-                folderName(checkout.path) + (others.length ? " 외 " + others.length + "개 폴더" : "")) : h("span",{class:"grow"}),
-            own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
-            own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s)),
-            own && s.fork && button("포크",() => void forkSession(app,s),{kind:"quiet",blocked:forkBlocked(s),data:{action:"fork"}}),
-            own && quiet(s.completed ? "보관 해제" : "보관","archive",() => complete(s,!s.completed),archiving),
-            (own || ended) && quiet(stopLabel(s),"stop",() => void stop(s))].filter(e => !!e)));
+            // The heading of the page names the project already.
+            folder && (folder !== p?.name || others.length) && h("span",{class:"ui-quiet ui-clip",title:paths},folder + (others.length ? " 외 " + others.length + "개 폴더" : ""))]
+            .filter(e => !!e)));
+        about.title = paths;
+        next.replaceChildren(...([own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
+            own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
+        more.hidden = !sessionMenu(s).length;
+    }
+    /** What is needed seldom, or ends something. */
+    function sessionMenu(s: Session): MenuItem[] {
+        const own = s.source === "ccc", item = (label: string, action: string, run: () => unknown, rest: Partial<MenuItem> = {}): MenuItem => ({label,run,data:{action},...rest});
+        return [
+            ...(own && s.fork ? [item("포크","fork",() => void forkSession(app,s),{blocked:forkBlocked(s)})] : []),
+            ...(own ? [item(s.completed ? "보관 해제" : "보관","archive",() => complete(s,!s.completed),{title:archiving})] : []),
+            ...(own || s.state !== "running" ? [item(stopLabel(s),"stop",() => void stop(s),{danger:true})] : []),
+        ];
     }
     async function stop(s: Session) {
         if (await stopSession(app,s) && scope.session === s.id) app.select(after(s));
@@ -142,7 +155,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             path.hidden = true;
             work.show();
-            bar.replaceChildren();
+            about.replaceChildren();
+            next.replaceChildren();
+            more.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
             return;
