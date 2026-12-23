@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Registry } from "../application/registry.js";
+import { askTool, maximumAnswer, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
 import { fitsContext, senders } from "./native.js";
 
 export function envelope(contextId: string, text: string, messageId: string = randomUUID()) {
@@ -21,6 +22,14 @@ export function send(registry: Registry, caller: string | undefined, params: unk
     return Message.toJSON(Message.fromJSON({messageId: id, contextId: message.contextId, role: "ROLE_AGENT", parts: [{text: state}]}));
 }
 
+function asking(asked: Parameters<typeof questionOf>[0]) { const {text,choices} = questionOf(asked); return [text,choices] as const; }
+const typeOf = ({type,choices}: Field) => type === "text" ? z.string().max(4000) : type === "number" ? z.number() : type === "boolean" ? z.boolean() : z.enum(choices as [string,...string[]]);
+/** The CLI shows the agent what is wrong with a value, so it can correct itself. */
+const resultOf = (fields: Field[]) => ({
+    result: z.string().trim().min(1).max(maximumAnswer).describe("The complete result for the user. They may read only this."),
+    ...(fields.length ? {fields: z.strictObject(Object.fromEntries(fields.map(field => [field.name,typeOf(field).describe(field.title)])))} : {}),
+});
+
 /** `save` stores what changed before the agent hears that it happened. */
 export async function agentTools(registry: Registry, caller: string, req: IncomingMessage, res: ServerResponse, body: unknown, save: () => void) {
     const server = new McpServer({name: "ccc-agent", version: "1.0.0"});
@@ -36,6 +45,20 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             environment: z.enum(["local","docker"]).optional().describe("Default: where this session runs."),
             request_id: id.optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     }, async ({provider, task, mode, environment, request_id}) => text({id: await registry.delegate(caller, {provider, task, mode, environment, request: request_id})}));
+    const expected = registry.expected(caller);
+    if (expected) server.registerTool(askTool, {
+        description: "Ask the user for a decision that the task leaves to them. End your turn after this call: the answer comes by itself and you go on in this session. Ask one question at a time, in the language of the user. Decide small things yourself and name them in your result.",
+        inputSchema: {question: z.string().trim().min(1).max(1000), choices: z.array(z.string().trim().min(1).max(120)).max(4).default([]).describe("Two to four answers to choose from. Empty: the user writes the answer."),
+            recommended: z.number().int().min(0).max(3).optional().describe("Position of the answer you recommend, from 0."), why: z.string().trim().max(1000).optional().describe("Why you recommend it, in one or two sentences.")},
+    }, asked => text({id: registry.attention(caller, "input", ...asking(asked)), next: "End your turn now. The answer comes by itself."}));
+    if (expected) server.registerTool(reportTool, {
+        description: "Report that the task of this session is done, or why it cannot be done. Call it once, at the end. The automation of the user goes on with this result.",
+        inputSchema: resultOf(expected),
+    }, given => {
+        const {result, fields = {}} = given as {result: string; fields?: Record<string,FieldValue>};
+        registry.finish(caller, result, fields);
+        return text({state: "reported"});
+    });
     server.registerTool("list_child_agents", {description: "Show this session, linked sessions, parent and children. `create` is what this session may start, `receives` and `messages` whether a session can be sent a message. `unconfirmed`: CCC cannot tell yet whether that session opened."},
         () => text({self: caller, sessions: registry.list(caller)}));
     server.registerTool("get_agent_result", {inputSchema: {id}}, ({id}) => text(registry.result(caller, id)));

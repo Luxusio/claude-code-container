@@ -115,7 +115,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
                 ...(agent?.subagents?.length ? {subagents:agent.subagents} : {}),
             };
         }
-        const link = ({phase,mode,peers,queued,lost = 0}: Agent) => ({phase,job:mode === "job",peers,queued,lost});
+        // A task in a terminal has a result as well, once that is closed.
+        const link = ({phase,mode,assigned,peers,queued,lost = 0}: Agent) => ({phase,job:mode === "job" || assigned === true && phase !== "open",peers,queued,lost});
 
         const shown = hosted.map(s => {
             const agent = about.get(s.id), related = relations(s.id,s.refs), {program,...terminal} = s;

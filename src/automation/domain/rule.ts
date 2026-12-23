@@ -1,4 +1,4 @@
-import { AutomationError, type Json, type JsonObject } from "./json.js";
+import { AutomationError, isObject, type Json, type JsonObject } from "./json.js";
 import { inferred, mismatches, schemaAt, type Schema } from "./schema.js";
 import { schedule } from "./schedule.js";
 import { sentText, type Sent } from "./trigger.js";
@@ -74,6 +74,16 @@ const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{
 /** Steps that cannot work in a rule for every project unless its event names one. */
 export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => d.steps.filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
 
+const valueTypes: Record<string,Schema> = {text:{type:"string"},number:{type:"number"},boolean:{type:"boolean"}};
+/** What a step gives to later ones. One that asks for named values gives exactly those. */
+function outputOf({input}: StepDefinition, {output}: OperationInfo): Schema {
+    if (!output.properties?.fields) return output;
+    const wanted = Array.isArray(input.fields) ? input.fields.filter(isObject) : [];
+    const properties = Object.fromEntries(wanted.map(({name,title,type,choices}) => [String(name),
+        {...(valueTypes[String(type)] ?? {type:"string",...(Array.isArray(choices) ? {enum:choices} : {})}),title:String(title)}]));
+    return {...output,properties:{...output.properties,fields:{...output.properties.fields,properties,additionalProperties:false}}};
+}
+
 /** Finds everything that would stop this rule, without running any of it. */
 export function check(d: Definition, catalog: Catalog, codeError: (source: string) => string | undefined, project?: string): Problem[] {
     const problems: Problem[] = [], outputs = new Map<string,Schema>();
@@ -116,7 +126,7 @@ export function check(d: Definition, catalog: Catalog, codeError: (source: strin
         if (step.code !== undefined || step.grants) add("코드는 코드 단계에만 둘 수 있습니다.");
         if (!info) { add("단계를 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + step.type); outputs.set(step.id,{}); continue; }
         for (const text of mismatches(step.input,info.input,at)) add(text);
-        outputs.set(step.id,step.type === "transform" ? inferred(step.input,at) : info.output);
+        outputs.set(step.id,step.type === "transform" ? inferred(step.input,at) : outputOf(step,info));
     }
     return problems;
 }

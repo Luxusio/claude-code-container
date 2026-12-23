@@ -331,13 +331,18 @@ const guards = () => sandbox("rules that start each other, completed work, dashb
 const delegated = () => sandbox("a job delegated to an agent: once after kill -9 at any moment, its answer, cancel, an unknown end, a missing container",async ({home,bin,env,serve}) => {
     // Never the user's Docker, whatever this server looks for.
     env.DOCKER_HOST = "unix:///nonexistent";
-    // Stand-in for the CLI. It answers like `codex exec --json`, a held one as soon as its file exists.
+    // Stand-in for the CLI in its terminal. It reports with the tool of CCC, a held one as soon as its file exists, and tries again while no server runs.
     writeFileSync(join(bin,"codex"),"#!" + process.execPath + `
-const fs = require("node:fs"), text = process.argv.at(-1), [,name] = /hold (\\S+)/.exec(text) ?? [];
+const fs = require("node:fs"), text = process.argv.at(-1).split("\\n\\n(This task")[0], [,name] = /hold (\\S+)/.exec(text) ?? [];
 fs.appendFileSync(process.env.HOME + "/jobs",JSON.stringify({text,pid:process.pid,name}) + "\\n");
 if (text.includes("fail")) process.exit(3);
-const end = () => { fs.writeSync(1,JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"답: " + text}}) + "\\n"); process.exit(0); };
-if (name) setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name)) end(); },20); else end();`,{mode:0o755});
+const end = async () => { for (;;) try {
+    const r = await fetch(process.env.CCC_AGENT_URL + "/mcp",{method:"POST",headers:{Authorization:"Bearer " + process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
+        body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: " + text}}})});
+    if (r.ok) process.exit(0);
+    throw new Error("refused");
+} catch { await new Promise(next => setTimeout(next,50)); } };
+if (name) { const w = setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name)) { clearInterval(w); end(); } },20); } else end();`,{mode:0o755});
     const jobs = name => existsSync(join(home,"jobs")) ? readFileSync(join(home,"jobs"),"utf8").trim().split("\n").map(l => JSON.parse(l)).filter(j => !name || j.name === name) : [];
     const go = name => writeFileSync(join(home,"go-" + name),"");
     let server = await serve();

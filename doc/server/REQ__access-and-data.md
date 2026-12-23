@@ -79,3 +79,4 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `system/login.log` | Errors of a server that started at login | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
+| `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |

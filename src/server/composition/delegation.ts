@@ -1,5 +1,6 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
 import { coordinator, type Coordinator, type LimitWindow, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { reportFiles } from "../../agent/adapters/reports.js";
 import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
@@ -123,8 +124,8 @@ export function delegation(ports: DelegationPorts) {
         };
     }
     /** Opens a session for a child that stays open for the user. */
-    async function openTerminal(project: string, {parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
-        const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
+    async function openTerminal(project: string, {parent,provider,environment:wanted,task,requestId,origin,work}: TerminalRequest) {
+        const {environment,profile,checkout,folder,others} = await place(project,parent,wanted,work);
         const {id} = await ports.sessions().start({
             project,
             checkout:checkout.id,
@@ -139,7 +140,9 @@ export function delegation(ports: DelegationPorts) {
             cols:100,
             rows:30,
             requestId,
-            prompt:{text:delegatedLine + "\n" + task,mode:"terminal"},
+            ...(work?.account ? {account:work.account} : {}),
+            ...(work?.title ? {title:work.title} : {}),
+            prompt:work ? {text:task,mode:"terminal",reports:true} : {text:delegatedLine + "\n" + task,mode:"terminal"},
         });
         return id;
     }
@@ -180,6 +183,8 @@ export function delegation(ports: DelegationPorts) {
             limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
             commits,
+            stop:session => void jobs.stop(session).catch(report),
+            reports:reportFiles,
         });
         coordinators.set(project,{agents,jobs});
         return agents;
@@ -194,8 +199,8 @@ export function delegation(ports: DelegationPorts) {
 
     /** `hosted` and `host` find the coordinator of a project like those of the sessions. */
     function service(hosted: (project: string) => HostedProject | undefined, host: (project: string) => Promise<HostedProject>): DelegationService {
-        const plain = <T>(run: () => T): T => {
-            try { return run(); }
+        const plain = async <T>(run: () => T | Promise<T>): Promise<T> => {
+            try { return await run(); }
             catch (error) { throw error instanceof AgentError ? new ServerError(error.code === "unknown-session" ? "not-found" : error.code,error.message) : error; }
         };
         const registry = async (project: string) => (await host(project)).coordinator.registry;
@@ -222,9 +227,9 @@ export function delegation(ports: DelegationPorts) {
         }
         return {
             registry:project => hosted(project)?.coordinator.registry,
-            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title}) {
-                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title};
-                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
+            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields}) {
+                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields};
+                const session = await plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
                 await beginnings.get(session)?.task;
                 return {session};
             },
@@ -241,7 +246,7 @@ export function delegation(ports: DelegationPorts) {
                 const {state} = await outcome(project,session);
                 if (state === "running") {
                     const agents = await registry(project);
-                    plain(() => agents.cancel(undefined,session));
+                    await plain(() => agents.cancel(undefined,session));
                 }
                 if (state !== "unknown") return;
                 // Nobody saw its end, so its process may still run. An ended one keeps its output.

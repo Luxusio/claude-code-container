@@ -27,11 +27,15 @@ A `when` is a list of comparisons. All of them must hold. They read the event an
 - Values a person may want to change (count, minutes, hours, channel) are named settings of the rule with a title, a type and a value. Steps and tests refer to them. The screen shows them on the block. Changing one needs no AI.
 - The sentence is stored with the group. The rule underneath is written once by the AI and computed by CCC. Changing the sentence writes it again.
 
+## Account of an automation
+
+The user wants to choose which account an automation runs with ("팀용은 무슨 계정으로 돌릴지 지정만 할 수 있으면 될듯?", 12-23). A login belongs to a profile, one per tool, so the document gets an optional `profile`. Agent blocks without a profile of their own use it. It applies to Docker only: an agent on this computer uses the login of the computer, and the check says so. Without it the usual profile of the project counts, as today.
+
 ## Trial over past events
 
 Today a preview shows one given event and changes nothing. It stops at the first result that only a real run has, which includes every AI block.
 
-Missing: past events, a view of many of them grouped by outcome, and an answer for AI blocks. The trial therefore says "여기서 AI가 판단합니다" and shows both ways, unless the user lets the AI judge these events, which uses the subscription.
+Missing: past events, a view of many of them grouped by outcome, and an answer for AI blocks. The trial therefore says "여기서 AI가 판단합니다" and shows both ways, unless the user lets the AI judge these events. It asks first and says how many events that covers, because it uses the subscription of the user.
 
 Past events come from the service itself where it can list them, such as the history of a Slack channel or the issues of a project. The record of events above serves the others and starts empty. It holds text of other people, so it needs a limit in size and age, and the user can clear it.
 

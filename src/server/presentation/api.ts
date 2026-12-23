@@ -100,7 +100,7 @@ export function sessionApi(ports: {
     closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
     changed(): Promise<void>;
-    agents?(project: string): Pick<Registry,"list" | "seen"> | undefined;
+    agents?(project: string): Pick<Registry,"list" | "seen" | "typed"> | undefined;
 }) {
     const {projects,owner,sessions,events,closing,features = []} = ports;
     const known = (id: string) => {
@@ -160,7 +160,10 @@ export function sessionApi(ports: {
         sessionRead:input => owner.call("read",input),
         sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionFence:input => fenceInput(owner,input),
-        sessionInput:input => owner.call("input",input),
+        sessionInput(input) {
+            if (/[\r\n]/.test(input.data)) ports.agents?.(input.project)?.typed(input.id);
+            return owner.call("input",input);
+        },
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
         async sessionClose({project,id}) {

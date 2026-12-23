@@ -1,6 +1,7 @@
 import { CccError } from "../../failure/domain/index.js";
 import type { Origin } from "../../terminal/domain/index.js";
 import type { Activity } from "./activity.js";
+import type { Assignment } from "./assignment.js";
 import type { CreatePermission } from "./permission.js";
 
 /** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
@@ -15,6 +16,10 @@ export interface Notice {
     kind: "input" | "conflict" | "limit" | "failed" | "completed" | "cancelled";
     at: number;
     text: string;
+    /** Ready answers. The user may write another one as well. */
+    choices?: {id: string; label: string}[];
+    /** CCC asks because a task says nothing. Only its terminal can settle that. */
+    own?: boolean;
     status: "new" | "read" | "queued" | "closed";
 }
 /** A helper that the CLI started inside its own process and announced itself. Never derived from output. */
@@ -46,6 +51,8 @@ export interface Session extends Beginning {
     unconfirmed?: true;
     /** Runs one task and ends, in a process of the terminal owner. Otherwise it is a terminal the user can open. */
     job?: boolean;
+    /** Work of CCC itself that runs in its terminal. */
+    assigned?: Assignment;
     /** Lets a repeated request find its child instead of starting another. */
     request?: {id: string; meaning: string};
     /** Messages whose text was missing after a server change. */

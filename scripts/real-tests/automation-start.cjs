@@ -3,10 +3,10 @@
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
 const assert = require("node:assert/strict");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { reporter, sandbox } = require("./web-support.cjs");
 
 sandbox(async t => {
-    t.program("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"답: "+process.argv.at(-1)}}));');
+    t.program("codex",reporter());
     const server = await t.serve(t.folder("app")), {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1280,height:800}}), page = await t.page(context,server.url);
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"start-" + name + ".png")}) : undefined;

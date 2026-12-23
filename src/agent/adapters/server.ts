@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
+import { maximumFields } from "../domain/assignment.js";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import { commitRule, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
-import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
+import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
@@ -49,6 +50,8 @@ const savedState = z.object({
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
+        assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
+            at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
         activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
@@ -86,6 +89,8 @@ export interface Surroundings {
     place?(parent?: string, wanted?: string): Promise<string>;
     checkProject?(): void;
     fact?(fact: AgentFact): void;
+    stop?(session: string): void;
+    reports?: AgentHost["reports"];
     conversation?(session: string, id: string): void;
     /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
     limits?(session: string, windows: LimitWindow[], email?: string): void;
@@ -239,6 +244,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 registry.heard(caller, event, type);
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
+            }
+            if (caller && req.url === "/stopping") {
+                const waiting = typeof data?.waiting === "string" ? data.waiting : undefined;
+                const {messages, left, ...answer} = registry.stopping(caller, data?.busy === true, waiting, (list, provider) => fitsContext(provider, promptContext(list, 99)));
+                return reply(messages ? {reason: promptContext(messages, left ?? 0), ids: messages.map(m => m.id)} : answer);
             }
             if (caller && req.url === "/name") {
                 naming?.offer(caller, firstLine.parse(data).line);

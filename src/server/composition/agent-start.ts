@@ -1,5 +1,6 @@
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
+import { longestAssigned } from "../../agent/domain/assignment.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
@@ -56,11 +57,11 @@ function resumeArguments(provider: Provider, id: string, fork: boolean) {
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export const agentContainer = (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
     find(cwd,cwd,profile === "default" ? undefined : profile).containerId;
-function checkPrompt(provider: Provider, {text,mode}: Prompt) {
+function checkPrompt(provider: Provider, {text,mode,reports}: Prompt) {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
     const looksLikeOption = text.startsWith("-") || text.includes("\0");
-    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt)
+    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
 }
 

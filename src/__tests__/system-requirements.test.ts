@@ -175,6 +175,7 @@ it("gives an extension only the documented variables", async () => {
 /** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */
 const writers: Record<string,string[]> = {
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
+    "agent/adapters/reports.ts":["reports/<session>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
     "extension/adapters/copies.ts":["extensions/copies/","extensions/data/"],

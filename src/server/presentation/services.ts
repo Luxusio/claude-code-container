@@ -1,5 +1,6 @@
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
+import type { Field, FieldValue } from "../../agent/domain/assignment.js";
 import type { Contributions, Contributed } from "@ccc/extension-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
@@ -14,7 +15,8 @@ export interface Services {
     environments?: EnvironmentService;
 }
 
-/** Work of a feature. It runs one task without a terminal and ends with an answer. */
+/** Work of a feature: one task with an answer. Claude and Codex do it in an ordinary terminal that the user can open, and report the answer to CCC.
+ *  Antigravity runs without a terminal and ends with its answer. */
 export interface Work {
     /** A UUID. The same request never starts a second job, also after a server change. */
     requestId: string;
@@ -30,19 +32,22 @@ export interface Work {
     /** Docker only, like `account`. Default there: the profile of the server. */
     profile?: string;
     account?: string;
-    /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
+    /** Reaches the CLI as one argument, with a line behind it that says how to report. Neither stored nor logged. */
     prompt: string;
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
+    /** Values that the agent has to report besides its answer. Not for Antigravity. */
+    fields?: Field[];
 }
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
- *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; reason?: string }
+ *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
+ *  `waiting`: it needs the user, who can answer in its terminal. */
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
     registry(project: string): Registry | undefined;
-    /** Starts a job that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
+    /** Starts work that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
      *  started and the same request may try again. A repetition of a started request returns the same session. */
     start(work: Work): Promise<{session: string}>;
     /** The session that a request started. For finding out what became of it after a crash. */

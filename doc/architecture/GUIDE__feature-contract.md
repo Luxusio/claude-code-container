@@ -31,7 +31,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 
 ## Work of an agent
 
-`context.services.delegation` runs one task of Claude, Codex or Antigravity without a terminal and returns its final answer. No session needs to ask for it. Use `context.sessions.start` instead if the user should take part.
+`context.services.delegation` gives one task to Claude, Codex or Antigravity and returns the result. No session needs to ask for it. Claude and Codex work in an ordinary terminal session and report the result, with the named values of `fields` if there are any. Antigravity runs without a terminal and ends with its answer. Use `context.sessions.start` instead if nobody waits for a result.
 
 ```ts
 const {session} = await delegation.start({requestId,project,checkout,environment:"local",runtime:"claude",prompt});

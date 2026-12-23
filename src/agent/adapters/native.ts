@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { askTool, reportServer, reportTool } from "../domain/assignment.js";
 import type { Delivered } from "../domain/message.js";
 import { waitingNotifications } from "../domain/activity.js";
 import { delegatedLine } from "../domain/name.js";
@@ -110,6 +111,33 @@ try:
    p.kill()
 except Exception: pass'`;
 
+/** Asks CCC whether the agent of a task may stop. Both CLIs document this answer, which sends the agent back to work with the reason.
+ *  While a question to the user is open it waits for the answer, also through a restart of the server, and hands it over as that reason.
+ *  Claude also says what still runs in the background and may wake it. No real CLI was used to check it. */
+const stoppingHook = `/usr/bin/python3 -I -c 'import os,sys,json,time,urllib.request as u
+def ask(path,data):
+ return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+path,data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=5))
+def first(data):
+ for _ in range(20):
+  try: return ask("/stopping",data)
+  except OSError: time.sleep(1)
+ return {}
+try:
+ e=json.load(sys.stdin)
+ data={"busy":bool(e.get("background_tasks") or e.get("session_crons"))}
+ r=first(data)
+ while r.get("wait"):
+  time.sleep(1)
+  if os.getppid()==1: sys.exit()
+  try: r=ask("/stopping",{"waiting":r["wait"]})
+  except OSError: pass
+ if r.get("reason"):
+  print(json.dumps({"decision":"block","reason":r["reason"]}),flush=True)
+  if r.get("ids"): ask("/received",{"ids":r["ids"]})
+except Exception: pass'`;
+/** While the user thinks about a question. The longest time that nobody has to look after. */
+const stoppingLimit = 7 * 24 * 3600;
+
 interface Hook { command: string; timeout?: number; async?: boolean }
 interface HookGroup { matcher?: string; hook: Hook }
 /** In the background, so that no CLI waits for CCC. */
@@ -136,8 +164,12 @@ const codexHooks: Record<string, HookGroup[]> = {
     Stop: [{hook: background}, {hook: {command: codexLimitsHook, timeout: 30, async: true}}],
     Interrupt: [{hook: interrupt}],
 };
-const claudeSettings = {statusLine: {type: "command", command: statusLine}, hooks: Object.fromEntries(Object.entries(claudeHooks).map(([event,groups]) =>
-    [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))};
+const stopping: HookGroup = {hook: {command: stoppingHook, timeout: stoppingLimit}};
+/** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
+const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
+const claudeSettings = (reports: boolean) => ({statusLine: {type: "command", command: statusLine}, hooks: Object.fromEntries(Object.entries(withTask(claudeHooks,reports)).map(([event,groups]) =>
+    [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))])),
+    ...(reports ? {permissions: {allow: [reportTool,askTool].map(tool => "mcp__" + reportServer + "__" + tool)}} : {})});
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
 /** Codex runs a hook only if its hash is trusted: SHA-256 of the settings it applies, as JSON with sorted keys, a missing timeout as 600.
@@ -149,14 +181,14 @@ const trust = (event: string, {command,timeout = 600,async = false}: Hook) => "s
 })).digest("hex");
 const codexHook = ({command,timeout,async}: Hook) => '{hooks=[{type="command",command=' + JSON.stringify(command)
     + (timeout ? ",timeout=" + timeout : "") + (async ? ",async=true" : "") + "}]}";
-const codexSettings = [
-    ...Object.entries(codexHooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
-    "hooks.state={" + Object.entries(codexHooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
+const codexSettings = (hooks: Record<string, HookGroup[]>) => [
+    ...Object.entries(hooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
+    "hooks.state={" + Object.entries(hooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
         `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,hook)}"}`)).join(",") + "}",
 ].flatMap(setting => ["-c",setting]);
 
 /** Text that CCC or the user wrote. `terminal` opens the usual screen with it, `job` ends with the answer. */
-export interface Prompt { text: string; mode: "terminal" | "job" }
+export interface Prompt { text: string; mode: "terminal" | "job"; /** The session has a task and reports its result with a tool of CCC. */ reports?: boolean }
 
 /** `folders`: further folders the CLI may use besides the one it starts in. */
 export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = []) {
@@ -164,17 +196,19 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
     const job = prompt !== undefined && prompt !== "" && given?.mode !== "terminal";
+    const reports = given?.reports === true;
     const opening = prompt && !job ? [prompt] : [];
     if (provider === "claude") {
         const server = {type: "http", url: url + "/mcp", headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}};
         return ["claude", ...more, "--mcp-config", JSON.stringify({mcpServers: {ccc_agent: server}}),
-            "--settings", JSON.stringify(claudeSettings), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
+            "--settings", JSON.stringify(claudeSettings(reports)), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
-            ...codexSettings,
+            ...(reports ? [reportTool,askTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
+            ...codexSettings(withTask(codexHooks,reports)),
             ...(prompt ? [prompt] : [])];
     }
     return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : [])];

@@ -22,11 +22,11 @@ let home: string, project: string, checkout: string, more: string;
 const servers: {stop(): void}[] = [];
 const standIn = `const fs=require("node:fs"),args=process.argv.slice(2),text=args.at(-1);
 fs.appendFileSync(process.env.HOME+"/runs",JSON.stringify({args,cwd:process.cwd(),pid:process.pid,env:process.env})+"\\n");
-const end=()=>{console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"answer: "+text}}));};
+const end=()=>{if(args.includes("-p"))return console.log(JSON.stringify({result:"answer: "+text}));console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"answer: "+text}}));};
 if(text.includes("fail"))process.exit(3);
 if(text.includes("hold")){const t=setInterval(()=>{if(fs.existsSync(process.env.HOME+"/go")){clearInterval(t);end();}},20);}else end();`;
 const runs = () => existsSync(join(home,"runs")) ? readFileSync(join(home,"runs"),"utf8").trim().split("\n").map(line => JSON.parse(line) as {args: string[]; cwd: string; pid: number; env: Record<string,string>}) : [];
-const install = () => writeFileSync(join(home,"bin/codex"),"#!" + process.execPath + "\n" + standIn,{mode:0o755});
+const install = () => { for (const name of ["codex","agy"]) writeFileSync(join(home,"bin",name),"#!" + process.execPath + "\n" + standIn,{mode:0o755}); };
 
 beforeEach(() => {
     home = temporaryHome();
@@ -75,7 +75,8 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
     servers.push(own);
     return {service:work.service(() => host,hosting),sessions,coordinator,owner:used,seen,claim,container,client,stop() { servers.splice(servers.indexOf(own),1); own.stop(); }};
 }
-const work = (extra: Partial<Work> = {}): Work => ({requestId:randomUUID(),project,environment:"local",runtime:"codex",prompt:"/do AB-1; $(x)",...extra});
+/** Work without a terminal: Antigravity has no tool to report with. agent-task.test.ts has the other CLIs. */
+const work = (extra: Partial<Work> = {}): Work => ({requestId:randomUUID(),project,environment:"local",runtime:"antigravity",prompt:"/do AB-1; $(x)",...extra});
 
 it.skipIf(process.platform === "win32")("runs work without a parent once, in its folders, and returns the final answer", async () => {
     const s = await server(), request = work({folder:"sub",checkouts:[more]});
@@ -85,10 +86,10 @@ it.skipIf(process.platform === "win32")("runs work without a parent once, in its
     await expect(s.service.start({...request,prompt:"other"})).rejects.toMatchObject({code:"conflict"});
     await expect(s.service.start({...request,checkouts:[]})).rejects.toMatchObject({code:"conflict"});
     expect(runs()).toHaveLength(1);
-    expect(runs()[0]).toMatchObject({cwd:join(home,"app/sub"),args:expect.arrayContaining(["exec","--json","--add-dir=" + join(home,"lib")])});
+    expect(runs()[0]).toMatchObject({cwd:join(home,"app/sub"),args:expect.arrayContaining(["-p","--add-dir=" + join(home,"lib")])});
     expect(runs()[0].args.at(-1)).toBe(request.prompt);
     // Rules find by these fields what they started themselves.
-    expect(s.seen.filter(e => e.type === "session.started")).toMatchObject([{project,session:first.session,data:{runtime:"codex",checkouts:[checkout,more],requestId:request.requestId}}]);
+    expect(s.seen.filter(e => e.type === "session.started")).toMatchObject([{project,session:first.session,data:{runtime:"antigravity",checkouts:[checkout,more],requestId:request.requestId}}]);
     expect(await s.service.find(project,request.requestId)).toBe(first.session);
     expect(await s.service.find(project,randomUUID())).toBeUndefined();
     await s.service.cancel(project,first.session); // over: nothing to do
@@ -104,7 +105,7 @@ it.skipIf(process.platform === "win32")("names work after its title, which does 
     expect(await s.service.start({...request,title:"later"})).toEqual(first);
     await s.service.wait(project,first.session);
     await s.service.wait(project,(await s.service.start(work())).session);
-    expect((await s.sessions.list(project)).sessions.map(x => x.title)).toEqual(["규칙 AB-1 · Codex 1","Task 2"]);
+    expect((await s.sessions.list(project)).sessions.map(x => x.title)).toEqual(["규칙 AB-1 · Antigravity 1","Task 2"]);
 });
 
 it.skipIf(process.platform === "win32")("keeps following and reading work across server changes, and can cancel it there", async () => {
@@ -142,7 +143,7 @@ it.skipIf(process.platform === "win32")("keeps following and reading work across
 
 it.skipIf(process.platform === "win32")("records nothing when nothing was started, so the same request may try again", async () => {
     const s = await server(), request = work();
-    rmSync(join(home,"bin/codex"));
+    rmSync(join(home,"bin/agy"));
     const [a,b] = await Promise.allSettled([s.service.start(request),s.service.start(request)]);
     expect([a,b]).toMatchObject([{status:"rejected",reason:{code:"runtime-missing"}},{status:"rejected",reason:{code:"runtime-missing"}}]);
     expect(s.coordinator.registry.list()).toEqual([]);
