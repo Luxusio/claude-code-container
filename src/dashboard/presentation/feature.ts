@@ -17,15 +17,15 @@ const doc = z.unknown();
 export const createDashboardFeature: FeatureFactory = context => {
     const {services,events,projects} = context;
     const query = dashboardQueries(context);
-    services.extensions?.registerBuiltin("ccc.dashboard",CLI_VERSION,{widgets:builtinWidgets.flatMap(({source,...w}) => "automation" in source ? [] : [{...w,source}])});
+    services.contributions?.registerBuiltin("ccc.dashboard",CLI_VERSION,{widgets:builtinWidgets.flatMap(({source,...w}) => "query" in source ? [{...w,source}] : [])});
 
-    function widgets(): (WidgetInfo & {extension?: string; revision?: string; available: boolean})[] {
+    const pluginViews = (place: "panel" | "widget") => (services.plugins?.views() ?? []).filter(v => v.place.includes(place));
+    function widgets(): (WidgetInfo & {plugin?: string; available: boolean})[] {
         // Offered only if the feature behind it can answer.
-        const needs: Record<string,unknown> = {"ccc.issues":services.extensions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs};
+        const needs: Record<string,unknown> = {"ccc.issues":services.contributions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs};
         const own = builtinWidgets.map(w => ({...w,available:!(w.id in needs) || Boolean(needs[w.id])}));
-        const added = (services.extensions?.list("widgets") ?? []).filter(w => w.extension.id !== "ccc.dashboard" && !own.some(o => o.id === w.id))
-            // A query of an extension widget belongs to that extension. It never names a request of this server.
-            .map(({id,title,minimum,settings,source,extension}) => ({id,title,minimum,settings,source,extension:extension.id,revision:(extension as {revision?: string}).revision,available:true}));
+        const added = pluginViews("widget").map(({plugin,id,title}): WidgetInfo & {plugin: string; available: boolean} =>
+            ({id:plugin + "/" + id,title,minimum:[3,2],settings:[],source:{view:id},plugin,available:true}));
         return [...own,...added];
     }
     const rules = () => services.automations?.rules?.();
@@ -50,7 +50,7 @@ export const createDashboardFeature: FeatureFactory = context => {
             dashboardSelect:action(z.strictObject(target),({kind,id}) => documents.select(kind,id)),
             /** What a dashboard may contain on this computer. */
             dashboardCatalog:reading(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name})),
-                panels:(services.extensions?.list("panels") ?? []).filter(p => (p.extension as {revision?: string}).revision).map(({id,title}) => ({id,title}))})),
+                panels:pluginViews("panel").map(({plugin,id,title}) => ({id:"plugin:" + plugin + "/" + id,title}))})),
             dashboardQuery:reading(z.strictObject({query:z.enum(queries),project:z.uuid().optional(),limit:z.int().min(1).max(100).optional()}),
                 async ({query:name,project,limit = 20}) => {
                     const answer = await query({query:name,project,limit});

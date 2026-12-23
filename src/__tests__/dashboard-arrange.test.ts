@@ -52,7 +52,7 @@ it("screen -> document -> screen gives the same arrangement and keeps what the s
 /** Structure with sizes in tenths, so that rounding does not count. */
 const form = (n: LayoutNode): string => "tabs" in n ? (n.tabs as string[]).join("+") : n.split + "(" + (n.children as LayoutNode[]).map((c,i) => { const sizes = (n.sizes ?? (n.children as LayoutNode[]).map(() => 1)) as number[]; return Math.round(sizes[i] / sizes.reduce((a,b) => a + b,0) * 10) + ":" + form(c); }).join(",") + ")";
 
-it("a panel of an extension that is off keeps its own group beside its neighbours", () => {
+it("a panel of a plugin that is off keeps its own group beside its neighbours", () => {
     const all = new Map(["session","git","terminal","acme/board"].map(id => [id,id])), titles = new Map([...all].filter(([id]) => id !== "acme/board")), on = (id: string) => titles.has(id);
     const saved: LayoutNode = {split:"row",sizes:[.62,.38],children:[{split:"column",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["acme/board"],note:"mine"}]},{tabs:["git"]}]};
     const shown = (root: LayoutNode) => fromDock(toDock(root,titles,1000,800)!)!, kept = adopt(saved,shown(saved),on);
@@ -66,7 +66,7 @@ it("a panel of an extension that is off keeps its own group beside its neighbour
     expect(form(adopt(together,{split:"row",sizes:[1,1],children:[{tabs:["session"]},{tabs:["terminal"]}]},on))).toBe("row(5:session,5:column(5:terminal,5:acme/board))"); valid(adopt(together,{tabs:["session"]},on));
 });
 
-it("saving while extensions are off changes neither the screen nor what comes back with them", () => {
+it("saving while plugins are off changes neither the screen nor what comes back with them", () => {
     let seed = 11; const random = (n: number) => (seed = seed * 48271 % 2147483647) % n, ids = ["session","git","terminal","a/1","a/2","b/1"], all = new Map(ids.map(id => [id,id])), titles = new Map([...all].filter(([id]) => !id.includes("/")));
     let root: LayoutNode = {tabs:["session"]};
     for (const id of ids.slice(1)) root = {split:"row",sizes:[2,1],children:[root,{tabs:[id]}]};
@@ -236,7 +236,7 @@ it("every failure of a save names the arrangement, also an error of CCC", async 
     expect(await told("defect",true)).toEqual([expect.stringMatching(/: 화면 배치가 저장됐는지 확인하지 못했습니다\. .*일부 적용/)]);
 });
 
-it("a panel comes back to its place when its extension is turned on again", async () => {
+it("a panel comes back to its place when its plugin is turned on again", async () => {
     const a = arranged(), both: LayoutNode = {split:"column",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["acme/board"]}]};
     a.item.doc.root = structuredClone(both); await a.link.load(); expect(a.panels()).toEqual(["session","acme/board"]);
     const turn = (on: boolean) => { if (on) a.off.delete("acme/board"); else { a.off.add("acme/board"); a.screen({tabs:["session"]}); } a.link.entries(); };

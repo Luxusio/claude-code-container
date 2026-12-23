@@ -484,13 +484,13 @@ server restarts: open pages reconnect by themselves, and running the command aga
 | 홈, 세션 관계 | What waits for your answer, what runs, what comes next and your own widgets on one page, and who delegated to whom. [Details](doc/dashboard/GUIDE__screens-and-inbox.md) |
 | 자동화 | Optional rules that start work on a schedule or an event. [Details](doc/automation/GUIDE__automation-engine.md) |
 | 연동 | Optional: Jira, GitHub and GitLab. [Details](doc/integration/GUIDE__integrations.md) |
-| 계정 및 설정 | Profiles, accounts and usage, containers, extensions, the server |
+| 계정 및 설정 | Profiles, accounts and usage, containers, plugins, the server |
 
 ### What runs where
 
 | Runs | With |
 | --- | --- |
-| The server with its Git panel, and extensions | All rights of your account, on this computer |
+| The server with its Git panel, and plugins | All rights of your account, on this computer |
 | A session on **이 컴퓨터** | All rights of your account. CCC cannot limit it, and the page says so |
 | A session in **Docker** | The container of that folder and profile. It has the project folder, the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
 
@@ -499,12 +499,12 @@ shows the affected sessions and the files that get lost. [Execution environments
 
 ### Accounts
 
-A profile is a folder with settings and logins, see [Profiles](#profiles). On the page several accounts can be
-connected to one profile, and each session gets one of them. [Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
+A profile is a folder with settings and logins, see [Profiles](#profiles). Each tool signs in once per profile, on its
+own screen, and choosing the profile of a session chooses the account. CCC never reads or renews a login.
+[Details and limits](doc/account/GUIDE__profiles-and-accounts.md)
 
-The bottom bar shows the **remaining allowance** when the account of the session is known.
-Claude and Codex are asked with existing access tokens at internal endpoints that may
-change. Antigravity uses its native `agy usage --json` command. No prompts are sent.
+The bottom bar shows the **remaining allowance** once Claude or Codex told it in a session, usually after the first
+answer. Antigravity shows it only on its own screen.
 
 ### What happens to sessions
 
@@ -517,12 +517,13 @@ change. Antigravity uses its native `agy usage --json` command. No prompts are s
 Settings, projects and the list of sessions stay in every case. The server can start at login (macOS, off by default).
 [Server and updates](doc/system/GUIDE__server-lifecycle.md)
 
-### Extensions
+### Plugins
 
-An extension adds panels, widgets, runtimes, environments or automation steps. It is a folder with
-`ccc-extension.json` and an ES module. The kit in every installation has the guide, types and an example. The page
-shows its path under **계정 및 설정 → 확장 → 확장 추가 → 직접 만들려면**. Extensions run with all rights of your
-account, so add only ones you trust. [Writing an extension](doc/extension/GUIDE__extensions.md)
+A plugin adds skills and tools for Claude and Codex, screens for the page, or automation steps, runtimes and environments
+for CCC itself. It is a folder with `plugin.json` in the open [Agent Plugins](https://agent-plugins.org) format, and you turn
+it on for each project. The kit in every installation has the guide, types and an example. The page shows its path under
+**계정 및 설정 → 플러그인 → 플러그인 추가 → 직접 만들려면**. Plugins run with all rights of your account, so add only ones you
+trust. [Writing a plugin](doc/plugin/GUIDE__plugins.md)
 
 ### Undo and remove
 
@@ -571,32 +572,20 @@ ccc profile rm work        # Remove profile (default cannot be removed)
 CCC_PROFILE=work ccc       # Run with profile
 ```
 
-### Optional account routing
+### A profile for one tool
 
 ```bash
-export CCC_CLAUDE_ACCOUNTS=mac,work
-export CCC_CODEX_ACCOUNTS=mac,work
-export CCC_AGY_ACCOUNTS=mac
-ccc agy
-ccc claude
-ccc codex
+export CCC_CLAUDE_ACCOUNTS=work
+export CCC_CODEX_ACCOUNTS=team
+export CCC_AGY_ACCOUNTS=work
+ccc codex                  # uses the profile team
 ```
 
-Use `mac` alone for the default macOS login, or list existing CCC profiles such as
-`default` and `work`. Each new launch chooses the eligible account with the fewest
-active routed sessions for that tool. Order breaks ties. Explicit `CCC_PROFILE`
-wins. The pool does not measure remaining quota or move running sessions.
-Use `CCC_PROFILE=work` for account administration or to resume a specific profile.
-
-The Mac route reads the Claude Code or Antigravity Keychain login, or Codex's default
-ChatGPT file login. The host CLI handles renewal. Only short-lived access
-credentials and required account metadata enter container shared memory.
-Use only trusted projects and runtimes. Antigravity supports the Mac account only in this pool. Mac sessions omit the Claude, Antigravity and Codex
-profile binds and use separate container-local settings and history. Replacing
-that container can discard those settings and history. Host profile MCP
-forwarding and Codex harness setup are skipped in this mode. For those features
-use an ordinary CCC profile, which retains its existing mounts and CLI renewal.
-Changing the Mac account while a session is running stops renewal for that session.
+Each variable names the one profile that this tool uses. `CCC_PROFILE` wins over all of them.
+Every tool signs in once per profile, on its own screen. CCC never reads, copies or renews a login
+and never chooses among accounts: with several names the command stops and lists them. `mac`, from earlier
+versions, now means the profile `default`, where the tool asks for its own sign-in if it has none.
+[Details](doc/account/GUIDE__profiles-and-accounts.md)
 
 ### Files on the host
 
@@ -607,7 +596,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 ├── config.json            # settings
 ├── profiles/<name>/       # claude/, claude.json, codex/ — one folder per account
 ├── run/                   # locks and clipboard files; safe to delete when no session runs
-├── server/                # CCC Web: projects, sessions, inbox, automations, extensions
+├── server/                # CCC Web: projects, sessions, inbox, automations, plugins
 ├── repositories/          # repositories that CCC Web cloned
 ├── devices/               # device lab state shared with containers (read-only)
 └── device-broker-private/ # host-only device broker state (keys, VM images)

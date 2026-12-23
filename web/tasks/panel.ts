@@ -1,0 +1,75 @@
+import "./panel.css";
+import type { App, Panel, PanelModule } from "../app/contract";
+import { failure } from "../app/failure";
+import { createReading } from "../app/reading";
+import { button, field, form, h, input, row, select, textarea, timeText } from "../ui";
+import { lines } from "./actions";
+import { mountItem } from "./item";
+import { progress, states, whyText, type TaskRow } from "./words";
+
+interface Named { id: string; name: string }
+const order = ["attention","doing","todo"] as const, keptOpen = 10;
+
+/** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
+function mountList(root: HTMLElement, app: App): Panel {
+    const problem = h("div"), list = h("div"), reading = createReading(app);
+    let allDone = false;
+    const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
+    root.replaceChildren(h("div",{class:"tasks"},h("header",{},h("h2",{},"작업"),add),problem,list));
+    const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
+        async read(_all,signal) {
+            const [{tasks},{projects}] = await Promise.all([app.request<{tasks: TaskRow[]}>("taskList",{},signal),app.request<{projects: Named[]}>("projectList",{},signal)]);
+            return {tasks,projects:projects.map(({id,name}) => ({id,name}))};
+        },
+        draw});
+
+    async function create() {
+        const projects = found.value()?.projects ?? [], requestId = crypto.randomUUID();
+        if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
+        const title = input({max:200}), steps = textarea({rows:4}), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
+        title.required = true;
+        await form({title:"작업 추가",action:"추가",failed:error => failure(app,error),
+            body:[field("제목",title).root,field("프로젝트",project).root,field("단계",steps,{hint:"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."}).root],async submit() {
+                await app.change({about:"작업 ‘" + title.value + "’",done:() => "추가했습니다.",
+                    run:send => found.during(() => send("taskAdd",{project:project.value,title:title.value,steps:lines(steps.value).map(title => ({title})),requestId}))});
+            }});
+    }
+
+    function entry(t: TaskRow, names: Map<string,string>) {
+        const {state,why,unsure} = t.shown, session = t.session && app.sessionName?.(t.project,t.session), above = t.parent && found.value()?.tasks.find(o => o.id === t.parent);
+        const detail = [why ? whyText[why] : unsure ? "세션 상태를 확인할 수 없음" : state === "done" ? t.result : "",progress(t),above && "‘" + above.title + "’의 하위 작업",names.get(t.project),session,
+            state === "done" && timeText(t.changed)].filter(Boolean).join(" · ");
+        return [row({title:t.title,detail,tone:states[state].tone,state:states[state].label,data:{task:t.id,key:"task-" + t.id},open:() => app.open("tasks",{task:t.id})})];
+    }
+    function draw(now: {tasks: TaskRow[]; projects: Named[]} | undefined) {
+        const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        if (!now) return list.replaceChildren();
+        const names = new Map(now.projects.map(p => [p.id,p.name])), group = (state: string) => now.tasks.filter(t => t.shown.state === state).sort((a,b) => b.changed - a.changed);
+        const parts: HTMLElement[] = order.flatMap(state => {
+            const own = group(state);
+            return own.length ? [h("h3",{},states[state].label),...own.flatMap(t => entry(t,names))] : [];
+        });
+        const done = group("done"), listed = allDone ? done : done.slice(0,keptOpen);
+        if (done.length) parts.push(h("h3",{},states.done.label),...listed.flatMap(t => entry(t,names)));
+        if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => { allDone = true; draw(found.value()); },{kind:"quiet"}));
+        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. 에이전트가 여러 단계의 일을 시작하면 여기에 표시됩니다.")]));
+        if (focused) list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+    }
+    return reading.panel({dispose() { root.replaceChildren(); }});
+}
+/** The list of all tasks, or the page of the one that the scope names. */
+export const mount: PanelModule["mount"] = (root,app,scope) => {
+    const places = [h("div"),h("div")], list = mountList(places[0],app), item = mountItem(places[1],app,() => app.open("tasks",{}));
+    let task = scope.task, visible = false;
+    root.replaceChildren(...places);
+    function draw() {
+        places[0].hidden = !!task;
+        places[1].hidden = !task;
+        if (task) item.show(task);
+        list.setVisible(visible && !task);
+        item.setVisible(visible && !!task);
+    }
+    draw();
+    return {ready:task ? item.ready : list.ready,setVisible(next) { visible = next; draw(); },setScope(next) { task = next.task; draw(); },
+        dirty:() => !!item.dirty?.(),dispose() { list.dispose(); item.dispose(); root.replaceChildren(); }};
+};

@@ -9,6 +9,6 @@
 .home-editing [data-part=board]>[inert]{display:none}
 .home-moving{position:relative;z-index:3;cursor:grabbing;box-shadow:var(--shadow-small)}.home-moving .home-tools{cursor:grabbing}
 .home-add{display:grid}.home-add>.ui-button{min-height:56px;border:1.5px dashed var(--border-field);border-radius:var(--radius-dialog);color:var(--text-soft)}
-.home-editing>footer{display:none}
+.home-editing :is(footer,.home-side){display:none}
 @media(prefers-reduced-motion:no-preference){.home-new{animation:home-new .9s ease-out}}
 @keyframes home-new{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 0 0 12px transparent}}

@@ -8,7 +8,7 @@ import type { Projects } from "../project/application/projects.js";
 import { createEvents } from "../server/application/events.js";
 import type { Sessions } from "../server/composition/sessions.js";
 import { failed, placesOf } from "../failure/adapters/incidents.js";
-import { ExtensionError } from "../extension/domain/index.js";
+import { PluginError } from "../plugin/domain/index.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { action, reading, typed, type Feature } from "../server/presentation/feature.js";
@@ -123,14 +123,14 @@ it("writes places in CCC to the log, but no message, no foreign path and no text
     expect(placesOf(secret)).toEqual([]);
 });
 
-it("knows a full disk and a busy lock, and that the failure of an extension is not one of CCC", () => {
+it("knows a full disk and a busy lock, and that the failure of a plugin is not one of CCC", () => {
     const answer = (error: unknown) => failed(error,{action:"x"}).body;
     expect(answer(Object.assign(new Error(secret),{code:"ENOSPC"}))).toMatchObject({code:"disk",kind:"outside",message:expect.not.stringContaining(secret)});
     expect(printed[0]).toMatch(/ x disk ENOSPC$/);
     expect(answer(Object.assign(new Error("x"),{code:"shared-mutation-lock-timeout"}))).toMatchObject({code:"busy",kind:"state"});
-    expect(answer(new ExtensionError("their-own","x"))).toMatchObject({code:"their-own",kind:"outside"});
-    expect(answer(new ExtensionError("internal","x"))).toMatchObject({kind:"outside"});
-    expect(answer(new ExtensionError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
+    expect(answer(new PluginError("their-own","x"))).toMatchObject({code:"their-own",kind:"outside"});
+    expect(answer(new PluginError("internal","x"))).toMatchObject({kind:"outside"});
+    expect(answer(new PluginError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
 });
 
 it("calls a folder that the user may not change no error of CCC", () => {

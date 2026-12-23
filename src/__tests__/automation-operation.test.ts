@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { AutomationStep, AutomationTrigger, StepResult } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, StepResult } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
@@ -18,7 +17,7 @@ import type { InboxAnswer, InboxService, NewNotice } from "../server/presentatio
 import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-/** The real engine, storage and rules. Stand-ins: sessions, Inbox, Git and the extension `fake`. */
+/** The real engine, storage and rules. Stand-ins: sessions, Inbox, Git and the plugin `fake`. */
 type Session = {id: string; project: string; state: string; completed: boolean; requestId?: string; parent?: string; refs: {runtime: string; cwdRef: string; checkouts: string[]}};
 let home: string, clock: number, project: string, checkout: string, other: string;
 let context: FeatureContext, sessions: Session[], notices: Map<string,NewNotice>, raised: NewNotice[];
@@ -47,13 +46,13 @@ beforeEach(() => {
     execute = vi.fn<AutomationStep["execute"]>(async () => ({output:{}}));
     lookup = vi.fn<NonNullable<AutomationStep["reconcile"]>>(async () => "not-done");
     cancel = vi.fn<NonNullable<AutomationStep["cancel"]>>(async () => undefined);
-    const extensions = localRegistry(), object = {type:"object"};
-    extensions.registerBuiltin("fake","1",{
+    const plugins = localRegistry(), object = {type:"object"};
+    plugins.registerBuiltin("fake","1",{
         steps:[{id:"fake/write",title:"",effect:"write",input:object,output:object,execute:(i,c) => execute(i,c),reconcile:(i,c) => lookup(i,c),cancel:(i,c) => cancel(i,c)}],
         triggers:[{id:"fake/issues",title:"",settings:[],output:object,watch(_s,e) { emit = e; watched++; }}]});
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async (p: string) => ({sessions:sessions.filter(s => s.project === p)}),start:async ({requestId,checkout:at}: {requestId: string; checkout?: string}) => open(requestId,undefined,at)} as never,
-        services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); raised.push(n); return n.key; },close(key) { notices.delete(key); },
+        services:{contributions:plugins as never,inbox:{raise(n) { notices.set(n.key,n); raised.push(n); return n.key; },close(key) { notices.delete(key); },
             onAnswer(_f,handle,look) { answer = handle; reconcile = look!; }}}};
 });
 afterEach(async () => {
@@ -403,7 +402,7 @@ it("notices commits of a terminal without an open Git page, but not those of its
     expect(runsOf(s,rule).slice(3).map(r => r.event.data)).toEqual([{checkout,repository:"r",action:"commit",outside:false,head:"5",branch:"main",dirty:false}]);
 });
 
-it("looks once more when the extension ended during the look, before it asks the user",async () => {
+it("looks once more when the plugin ended during the look, before it asks the user",async () => {
     const s = await serve(), crashed = () => Object.assign(new Error("crashed"),{code:"crashed"});
     const rule = enable(s,manual([step("a","fake/write")]));
     execute.mockRejectedValue(Object.assign(new Error("lost"),{code:"unconfirmed"}));
@@ -624,7 +623,7 @@ it("stores the small values of a result that is too large, and never repeats the
     expect([execute.mock.calls.length,lookup.mock.calls.length]).toEqual([1,0]);
 });
 
-it.skipIf(!codeSupported())("waits for requests that the code did not wait for",async () => {
+it("waits for requests that the code did not wait for",async () => {
     const s = await serve();
     const code = `export default async (ccc: any) => { ccc.call("fake/write",{}); return {ok:true}; }`;
     const rule = enable(s,manual([step("a","code",{},{code,grants:["fake/write"]}),step("b","ask",{question:"?"})]));

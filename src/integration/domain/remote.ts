@@ -1,6 +1,8 @@
-import { isExtension, type Connection } from "./issue.js";
+import { isPlugin, type Connection } from "./issue.js";
 
 export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
+/** An open merge request that waits for the review of the user. `files`: how many it changes, if the service told. */
+export interface ReviewRequest { repository: string; number: number; title: string; author: string; url: string; files?: number }
 export interface RemoteRepository { id: string; name: string; cloneUrl: string; defaultBranch: string; url?: string }
 export interface NewMergeRequest { repository: string; source: string; target: string; title: string; body: string }
 
@@ -8,7 +10,7 @@ export interface NewMergeRequest { repository: string; source: string; target: s
 export function repositoryAt(connection: Connection, remote: string): string | undefined {
     const base = /^https?:\/\/([^/]+)(\/.*)?$/.exec(connection.baseUrl);
     // Whoever may write to the folder chooses this text.
-    if (!base || isExtension(connection.kind) || connection.kind.startsWith("jira") || remote.length > 2048) return undefined;
+    if (!base || isPlugin(connection.kind) || connection.kind.startsWith("jira") || remote.length > 2048) return undefined;
     const [,host,context = ""] = base, name = host.replace(/:\d+$/,"").toLowerCase();
     const web = /^https?:\/\/(?:[^@/]*@)?([^/]+)\/(.+)$/.exec(remote);
     const ssh = /^ssh:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/.exec(remote) ?? (remote.includes("://") ? null : /^(?:[^@/]*@)?([^/:]+):(.+)$/.exec(remote));

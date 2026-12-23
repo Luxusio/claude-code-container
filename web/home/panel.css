@@ -1,7 +1,36 @@
-.home{max-width:860px;margin:0 auto;padding:28px 24px 40px}
-.home-part{margin-bottom:28px}.home .panel-body{height:auto;overflow:visible}
-.home header{display:flex;align-items:center;gap:8px;min-height:var(--target);margin-bottom:6px}
-.home h2{margin:0;font-size:inherit;font-weight:600}
+.home{box-sizing:border-box;max-width:860px;margin:0 auto;padding:20px 24px 40px}
+.home-part{min-width:0;margin-bottom:28px}.home .panel-body{height:auto;overflow:visible}
+.home header{display:flex;align-items:center;gap:8px;min-height:var(--target);margin-bottom:8px}
+.home header>h2{margin:0;font-size:inherit;font-weight:600}.home header>.ui-button:not(.icon){margin-left:auto}.home header>.ui-button+.ui-button:not(.icon){margin-left:0}
 .home p.ui-quiet{margin:4px 0}.home-count{color:var(--muted)}
-.home .inbox-list{padding:0;overflow:visible}
-.home>footer{display:flex;justify-content:flex-end}
+/* Texts of rows and of quiet buttons stand on the line of everything else. Only their ground reaches out. */
+.home .ui-row{margin-inline:-8px}.home .ui-row:has(>.ui-button){margin-right:0}.home :is(header,.ui-row)>.ui-button.quiet:last-child{margin-right:-12px}
+.home .inbox-list{padding:0;overflow:visible}.home .inbox-card>header{min-height:0;margin:0}
+.home:not(.home-editing) .home-side :is(.home-part[data-none],.home-part:has([data-none])):not(:has(.ui-notice)){display:none}
+.home-jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.home-job{display:grid;gap:7px;align-content:start;min-width:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.home-job:hover{background:var(--hover)}.home-job:is([data-tone=wait],[data-tone=bad]){background:var(--yellow-soft)}.home-job[data-tone=bad]{background:var(--alert)}
+.home-job:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.home-job strong{font-weight:600}.home-state{display:flex;align-items:center;gap:7px;min-width:0}
+.home-job meter{appearance:none;width:100%;height:4px;border-radius:2px;background:var(--meter)}
+.home-job meter::-webkit-meter-bar{height:4px;border:0;border-radius:2px;background:var(--meter)}.home-job meter::-webkit-meter-optimum-value{border-radius:2px;background:var(--meter-fill)}
+.home footer{display:flex;justify-content:flex-end}.home footer>.ui-button:last-child{margin-right:-12px}
+/* What the user added is as high as what it shows, and looks like the parts that were there before. */
+.home:not(.home-editing) .dash-widget{align-self:start;max-height:100%;border:0;border-radius:0;background:none;overflow:visible}
+.home:not(.home-editing) .dash-widget>header{padding:0}.home:not(.home-editing) .dash-body{padding:0 8px;margin:0 -8px}.home .dash-further{margin:0;padding:4px 0 0;background:none}.home .dash-further>.ui-button{margin-left:-12px}
+.home:not(.home-editing) .dash-grid{grid-auto-rows:auto}.home .dash-content>div:has(>svg){min-height:260px}
+/* Another part than the conversation is in the middle. Then only the place to write stands below it, always in reach. */
+.home[data-aside] .home-main>[data-part=assistant]{position:sticky;bottom:0;margin:0;padding:12px 0 24px;background:var(--bg)}
+.home[data-aside] .assistant[data-aside]>:not(.talk-write){display:none}.home .assistant[data-aside]{padding:0;text-align:left}
+/* What the user works through keeps the height of the window. Beside it stands everything else, below each other. */
+:has(>.home){container-type:size}
+@container (min-width:900px){
+.home:not(.home-editing){display:grid;grid-template-columns:minmax(0,1fr) 280px;column-gap:44px;max-width:1120px;padding-block:12px 0}
+.home:not(.home-editing)>.home-main{display:flex;flex-direction:column;min-height:calc(100cqh - 12px)}
+.home:not(.home-editing)>.home-main>[data-part=assistant]:last-child{margin-top:auto}.home:not(.home-editing)>.home-main>[data-part=assistant]:only-child:not(:has([data-talk])){margin-top:0}
+.home:not(.home-editing)>.home-main:has([data-part=assistant] [data-talk]:not([data-aside])){position:sticky;top:12px;height:calc(100cqh - 12px)}
+.home:not(.home-editing) [data-part=assistant]:has([data-talk]:not([data-aside])){flex:1;min-height:0;margin:0;padding-bottom:24px;box-sizing:border-box}
+.home-part [data-talk]:not([data-aside]),.home-part :has(>[data-talk]:not([data-aside])){display:flex;flex-direction:column;height:100%;min-height:0;overflow:visible}
+.home-part [data-talk]:not([data-aside]) .talk-log{flex:1;max-height:none}.home-part [data-talk] .talk-log>:first-child{margin-top:auto}
+.home-side{padding-top:4px}.home-side .dash-grid{display:flex;flex-direction:column}
+}

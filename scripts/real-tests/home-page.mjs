@@ -23,8 +23,8 @@ sandbox(async t => {
         return made.id;
     };
 
-    await part("notices").getByText("확인할 알림이 없습니다.").waitFor();
-    await part("work").getByText("실행 중인 세션이나 자동화가 없습니다.").waitFor();
+    await part("notices").waitFor({state:"hidden"});
+    await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
     await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
     assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
     await picture("1-빈 홈");
@@ -46,12 +46,12 @@ sandbox(async t => {
         return id;
     };
     const work = await start("결제 API 정리"), ended = await start("끝낼 세션");
-    await part("work").locator(`[data-session="${work}"]`).waitFor();
-    await part("work").locator(`[data-session="${ended}"]`).waitFor();
+    await part("work").locator(`[data-job="${work}"]`).waitFor();
+    await part("work").locator(`[data-job="${ended}"]`).waitFor();
     await t.endNow(server,project.id,ended);
-    await part("work").locator(`[data-session="${ended}"]`).waitFor({state:"detached"});
+    await part("work").locator(`[data-job="${ended}"]`).waitFor({state:"detached"});
     await part("work").getByText("밤새 회귀 테스트").waitFor();
-    assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["밤새 회귀 테스트","배포 확인","아침 이슈 정리","웹훅 알림","주간 의존성 점검"]);
+    assert.deepEqual(await part("plan").locator(".ui-row .ui-row-text > .ui-clip:first-child").allTextContents().then(all => all.sort()),["꺼 둔 자동화","밤새 회귀 테스트","배포 확인","아침 이슈 정리","웹훅 알림","주간 의존성 점검"]);
     assert.equal(await part("plan").locator(".ui-row",{hasText:"웹훅 알림"}).getByRole("button",{name:"실행",exact:true}).count(),0,"an event cannot be started by hand");
     const card = part("notices").locator(".inbox-card").filter({hasText:"스테이징에 배포할까요?"});
     await card.waitFor();
@@ -75,27 +75,34 @@ sandbox(async t => {
     await part("work").getByText("밤새 회귀 테스트").click();
     await l(".auto-main:visible").getByText("시간 대기").first().waitFor();
     await home();
-    const runs = async () => (await server.api("automationRuns",{rule:morning})).runs.length;
-    await part("plan").locator(".ui-row",{hasText:"아침 이슈 정리"}).getByRole("button",{name:"실행",exact:true}).click();
-    assert.equal(await runs(),0,"nothing starts before the user agrees");
+    const enabled = async () => (await server.api("automationList")).rules.find(r => r.id === morning).enabled, onOff = part("plan").getByLabel("아침 이슈 정리 켜기");
+    await onOff.click();
+    await t.until(async () => !await enabled(),"switched off");
+    await onOff.click();
+    await t.until(enabled,"switched on again");
+    const runs = async () => (await server.api("automationRuns",{rule:ask})).runs.length;
+    await part("plan").locator(".ui-row",{hasText:"배포 확인"}).getByRole("button",{name:"실행",exact:true}).click();
+    assert.equal(await runs(),1,"nothing starts before the user agrees");
     await l("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
-    await t.until(async () => await runs() === 1,"one run");
+    await t.until(async () => await runs() === 2,"one more run");
     await part("plan").getByRole("button",{name:"새 자동화"}).click();
+    await l(".auto-main").getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
     await t.until(() => l(".auto-main input").evaluateAll(all => all.some(e => e.value === "새 자동화")),"a new rule");
     await home();
     await part("plan").getByRole("button",{name:"모두 보기"}).click();
     await l(".auto-list:visible").getByText("꺼 둔 자동화").waitFor();
     await home();
-    await part("notices").getByRole("button",{name:"지난 알림"}).click();
+    await l(".home footer").getByRole("button",{name:"지난 알림"}).click();
     await l(".inbox-bar:visible").waitFor();
     await home();
-    await part("work").locator(`[data-session="${work}"]`).click();
+    await part("work").locator(`[data-job="${work}"]`).click();
     await t.until(() => page.url().includes(work),"the session is open");
     await home();
     console.log("PASS every row leads to its own place, and home leads back");
 
     // The page itself becomes the editor. Nothing is kept before the user says so.
-    const edit = () => l(".home").getByRole("button",{name:"홈 편집"}).click(), bar = l(".home-bar");
+    const homes = async item => { await l(".home-switch > button").first().click(); await l(".ui-menu:popover-open").locator(item).click(); };
+    const edit = () => homes('[data-action="edit-home"]'), bar = l(".home-bar");
     const stored = async () => (await server.api("dashboardList",{kind:"dashboard"})).items.filter(i => !i.builtin);
     await edit();
     await bar.waitFor();
@@ -114,7 +121,7 @@ sandbox(async t => {
     assert.deepEqual((await stored()).map(i => i.doc.home.hidden),[["plan"]]);
     await edit();
     await l('[data-action="add"]').click();
-    await page.getByRole("menuitem",{name:"예정된 자동화"}).or(page.getByRole("menuitem").first()).first().click();
+    await l(".ui-menu:popover-open").getByRole("menuitem").first().click();
     await bar.getByRole("button",{name:"완료",exact:true}).click();
     await bar.waitFor({state:"detached"});
     await part("plan").waitFor();
@@ -122,6 +129,7 @@ sandbox(async t => {
     const doc = {schemaVersion:1,id:"mine",title:"내 홈",columns:12,widgets:[{id:"usage",type:"ccc.changedRepositories",rect:[0,0,12,2]}]};
     await server.api("dashboardSave",{kind:"dashboard",id:"mine",base:0,doc});
     await server.api("dashboardSelect",{kind:"dashboard",id:"mine"});
+    await homes('[data-home="mine"]');
     await part("board").locator('.dash-widget[data-id="usage"]').getByText(/저장소|작업 사본/).first().waitFor();
     await picture("4-내 위젯");
     await page.setViewportSize({width:390,height:800});

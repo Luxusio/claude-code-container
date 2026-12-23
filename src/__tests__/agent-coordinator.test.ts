@@ -143,7 +143,7 @@ it("pins trust to the constant Codex submission hook without a global override",
     const hashes = state.matchAll(/"\/<session-flags>\/config\.toml:(\w+:\d+:0)"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g);
     const trusted = new Map([...hashes].map(([,key,hash]) => [key,hash]));
     expect([...trusted.keys()]).toEqual(["user_prompt_submit:0:0","user_prompt_submit:1:0","user_prompt_submit:2:0",
-        "post_tool_use:0:0","permission_request:0:0","stop:0:0","interrupt:0:0"]);
+        "post_tool_use:0:0","permission_request:0:0","stop:0:0","stop:1:0","interrupt:0:0"]);
     // What Codex hashes, written out by hand after codex-rs/hooks/src/engine/discovery.rs.
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
     const setting = (event: string) => args.find(a => a.startsWith("hooks." + event + "="))!;
@@ -158,6 +158,10 @@ it("pins trust to the constant Codex submission hook without a global override",
         const label = key.split(":")[0];
         expect(trusted.get(key)).toBe(hash(`{"event_name":"${label}","hooks":[{"async":true,"command":${activity},"timeout":5,"type":"command"}]}`));
     }
+    // The question about the limits of the account, which takes longer.
+    const limits = commands("Stop")[1];
+    expect(setting("Stop")).toContain(limits + ",timeout=30,async=true}");
+    expect(trusted.get("stop:1:0")).toBe(hash(`{"event_name":"stop","hooks":[{"async":true,"command":${limits},"timeout":30,"type":"command"}]}`));
     // Codex runs this one in the foreground and allows it three seconds at most.
     expect(setting("Interrupt")).toBe(`hooks.Interrupt=[{hooks=[{type="command",command=${activity},timeout=2}]}]`);
     expect(trusted.get("interrupt:0:0")).toBe(hash(`{"event_name":"interrupt","hooks":[{"async":false,"command":${activity},"timeout":2,"type":"command"}]}`));

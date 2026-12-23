@@ -5,7 +5,7 @@ import { nameOf, runtimes, sessionState, workTexts, type ShownSession, type Work
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
-export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "extension"),attrs:{"aria-hidden":"true"}});
+export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "plugin"),attrs:{"aria-hidden":"true"}});
 
 /** One quiet line about the work below a session. */
 export const workWords = (work: Work): Child[] => {
@@ -17,7 +17,7 @@ export const workWords = (work: Work): Child[] => {
 function besides(s: ShownSession, tool?: string) {
     const {life,mark,label} = sessionState(s);
     if (mark === "waiting" || mark === "ready" || mark === "working") return h("small",{class:mark},label);
-    if (s.source === "external" && life === "running") return h("small",{},"외부 터미널");
+    if (s.source === "external" && life === "running") return h("small",{},"다른 터미널");
     return life === "running" ? tool && h("small",{},tool) : h("small",{},label);
 }
 export interface RowOptions {

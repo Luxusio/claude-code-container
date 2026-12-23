@@ -39,7 +39,7 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             chromeDevtools: {
                 command: "mise",
                 args: [
-                    "--no-config", "exec", "node@22", "--", "npx", "-y", "chrome-devtools-mcp",
+                    "--no-config", "exec", "node@24", "--", "npx", "-y", "chrome-devtools-mcp",
                     "--headless", "--isolated",
                     "--executablePath=/usr/bin/chromium",
                     "--chromeArg=--no-sandbox",
@@ -49,7 +49,7 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             },
             deviceLab: {
                 command: "mise",
-                args: ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"],
+                args: ["--no-config", "exec", "node@24", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"],
                 env: { CCC_DEVICE_BROKER_AUTH_FILE: "/run/ccc-device-broker-auth/owner.json" },
             },
         }),

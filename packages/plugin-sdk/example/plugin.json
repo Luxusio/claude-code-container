@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "notes",
+  "version": "1.0.0",
+  "description": "Keeps short notes that every session of a space can read",
+  "author": {"name": "CCC"},
+  "extensions": {
+    "io.github.luxusio.ccc": {
+      "api": "0.1",
+      "title": "메모",
+      "permissions": ["session.read", "session.events"],
+      "sessionState": "notes_sessions",
+      "views": [{"id": "board", "title": "메모", "tool": "notes_open", "place": ["panel", "widget"]}],
+      "state": ["notes://all"],
+      "settings": [
+        {"key": "prefix", "title": "메모 앞에 붙일 말", "type": "text", "default": "기록"},
+        {"key": "limit", "title": "보관할 메모 수", "type": "number", "default": 200, "env": "NOTES_LIMIT"},
+        {"key": "ends", "title": "세션이 끝나면 메모 남기기", "type": "boolean", "default": false}
+      ],
+      "main": "main.mjs",
+      "provides": ["steps", "sessionListeners"]
+    }
+  }
+}

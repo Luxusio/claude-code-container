@@ -27,7 +27,7 @@ import { ownerDirectory, preparePrivateDirectory, showLife } from "../terminal/a
 import { terminalSessions } from "../terminal/application/sessions.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
 import { startPage } from "../web/presentation/server.js";
-import { serverWith, writeExtension } from "./helpers/extensions.js";
+import { serverWith, writePlugin } from "./helpers/plugins.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -154,16 +154,16 @@ it("answers with exactly the documented fields of a session", async () => {
     }
 });
 
-it("gives an extension only the documented variables", async () => {
+it("gives a plugin only the documented variables", async () => {
     for (const name of ["GITHUB_EXAMPLE","CCC_EXAMPLE","SSH_AUTH_SOCK","NODE_OPTIONS"]) vi.stubEnv(name,name === "NODE_OPTIONS" ? "--no-warnings" : "private");
     vi.stubEnv("https_proxy","http://127.0.0.1:9");
-    const s = serverWith(), folder = writeExtension(join(home,"one"),`export function activate(context) {
-        context.register("queries",{id:"names",run:async () => Object.keys(process.env)});
+    const s = serverWith(), folder = writePlugin(join(home,"one"),`export function activate(context) {
+        context.register("steps",{id:"names",title:"Q",effect:"read",input:{},output:{},execute:async p => ({output:await (async () => Object.keys(process.env))(p)})});
     }`);
     try {
         await s.connect(folder);
-        const answer = await s.call("extensionQuery",{extension:"test.one",query:"names"}) as object as {value: string[]}, names = answer.value;
-        const guide = readFileSync(join(repository,"doc/extension/GUIDE__extensions.md"),"utf8");
+        const answer = await s.ask("test.one","names") as object as {value: string[]}, names = answer.value;
+        const guide = readFileSync(join(repository,"doc/plugin/GUIDE__plugins.md"),"utf8");
         const line = guide.split("\n").find(text => text.startsWith("- The process gets only these environment variables"))!;
         const documented = [...line.matchAll(/`([\w*]+)`/g)].map(([,name]) => new RegExp("^" + name.replace("*",".+") + "$","i"));
         expect(names).toEqual(expect.arrayContaining(["PATH","HOME","https_proxy"]));
@@ -174,11 +174,17 @@ it("gives an extension only the documented variables", async () => {
 
 /** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */
 const writers: Record<string,string[]> = {
+    "assistant/adapters/engine.ts":["assistant/folder/"],
+    "assistant/adapters/store.ts":["assistant/conversation.jsonl"],
+    "agent/adapters/claude-link.ts":["claude-link/"],
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
+    "agent/adapters/reports.ts":["reports/<session>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
-    "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],
-    "extension/adapters/copies.ts":["extensions/copies/","extensions/data/"],
+    "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
+    "plugin/adapters/copies.ts":["plugins/copies/","plugins/main/"],
+    "plugin/adapters/skill-copies.ts":["plugins/skills/"],
+    "plugin/composition/installed.ts":["plugins/data/<space>/","plugins/main/"],
     "project/adapters/store.ts":["projects.json"],
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],
@@ -191,6 +197,8 @@ const writers: Record<string,string[]> = {
     // Only the store itself, locks, folders, and reading.
     "repository/adapters/store.ts":[],
     "server/adapters/json-store.ts":[],
+    "task/adapters/images.ts":["tasks/images/<project>/"],
+    "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],
@@ -252,7 +260,7 @@ it("notices a state file however its name is written", () => {
 
 it("says where something runs with all rights of the user", () => {
     expect(notes.local).toMatch(/사용자 권한 전체.*제한할 수 없습니다/);
-    expect(notes.extension).toContain("사용자 권한");
+    expect(notes.plugin).toContain("사용자 권한");
     standInPage();
     vi.stubGlobal("requestAnimationFrame",() => 0);
     const steps = builtinSteps({projects:{},sessions:{},services:{},report:() => undefined} as unknown as FeatureContext,() => undefined);

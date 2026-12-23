@@ -22,7 +22,7 @@ beforeEach(async () => {
     notices = new Map();
     trackers = [];
     const context = {projects:nativeProjects(),owner:{},events:createEvents(Date.now,report),operations:nativeOperations(),report,origin:() => "",
-        sessions:{list:async () => ({sessions:[]})},services:{extensions:localRegistry(),inbox:{onAnswer() { /* nobody answers */ },
+        sessions:{list:async () => ({sessions:[]})},services:{contributions:localRegistry(),inbox:{onAnswer() { /* nobody answers */ },
             raise(n: NewNotice) { notices.set(n.key,n); return n.key; },close(key: string) { notices.delete(key); }}}} as unknown as FeatureContext;
     features = [createAutomationFeature(context),createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:20000,tickMs:50})];
     for (const f of features) await f.start?.();

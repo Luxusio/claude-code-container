@@ -160,7 +160,7 @@ export class Branches {
         const items: MenuItem[] = w.sessions.map(s => ({label:"세션 열기: " + s.title,run:() => app.select({project:s.project,checkout,session:s.id})}));
         if (!w.here && checkout && w.project === folder.scope.project) items.push({label:"이 사본 보기",run:() => this.git.openFolder(checkout)});
         if (!checkout && !w.missing) items.push({label:"프로젝트에 연결",run:() => act.connectWorktree(w)});
-        if (w.here) items.push(...this.git.extensions.items("checkout",[]));
+        if (w.here) items.push(...this.git.plugins.items("checkout",[]));
         items.push({label:"새 작업 사본",run:() => act.addWorktree(folder.status!.head)});
         if (!w.main) items.push({label:w.locked === undefined ? "잠그기" : "잠금 풀기",run:() => act.lockWorktree(w)},
             {label:w.missing ? "등록 정리" : "제거",danger:true,run:() => act.removeWorktree(w)});

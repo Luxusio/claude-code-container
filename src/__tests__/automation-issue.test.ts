@@ -52,7 +52,7 @@ beforeEach(async () => {
     capacity = async () => ({available:true}); prepare = asking = async () => undefined; owner = "well";
     const silence = () => Object.assign(new Error("no answer"),{code:"owner-unresponsive"});
     const events = createEvents(() => clock,report);
-    context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{extensions:localRegistry(),accounts:{capacity:() => capacity()},
+    context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{contributions:localRegistry(),accounts:{capacity:() => capacity()},
         repositories:{list:() => [{id:checkout,name:"app",checkouts:[checkout]}],prepare:async () => { await prepare(); return {checkouts:[{repository:checkout,checkout,path:"",branch:"",base:""}]}; }}},sessions:{
         async list() { if (owner !== "well") throw silence(); return {sessions}; },
         async start({requestId,prompt}: {requestId: string; prompt?: {text: string}}) {
@@ -400,8 +400,8 @@ it("tells a run why the account of its issue cannot be used, and goes on when it
         await until(() => expect(s.run(run).activities.start.withdrawn).toBe(true));
         return wait;
     };
-    expect(await waits({reason:"missing",profiles:["work"]})).toMatchObject({reason:"limit",cause:"login",account:"missing"});
-    expect(await waits({reason:"unread"})).toMatchObject({reason:"limit",cause:"login",account:"unread"});
+    expect(await waits({reason:"login"})).toMatchObject({reason:"limit",cause:"login",account:"login"});
+    expect(await waits({reason:"changed"})).toMatchObject({reason:"limit",cause:"login",account:"changed"});
     expect(await waits({reason:"limit"})).toMatchObject({reason:"limit",cause:"account",account:"limit"});
     capacity = async () => ({available:true});
     expect(shown(await begin(rule,"AB-1"))).toEqual(["done",undefined]);

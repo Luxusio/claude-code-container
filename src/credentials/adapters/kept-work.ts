@@ -5,11 +5,6 @@ import { formatContainerLifecycleCommandHint } from "../../container-restart-gui
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { emptyContainer, leftOut } from "./session-folder.js";
 
-export function reportUnsaved(whose: string) {
-    console.error(`[ccc] Files of ${whose} could not be copied into the profile. Check the free disk space and the permissions of the profile folder. `
-        + "They are still in the container, and the next session with an account of its own tries again.");
-}
-
 interface Mount { Destination: string; Source: string; Type?: string }
 /** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
 function inspect<T>(spawnSync: BoundNativeSpawnSync, container: string, field: ".Mounts" | ".Config.Labels"): T | undefined {

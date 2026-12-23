@@ -36,7 +36,7 @@
 .git-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .git-scroll{flex:1;min-height:0;overflow:auto}
 .git-pad{padding:10px;display:flex;flex-direction:column;gap:9px}.git-pad .git-pad{padding:0}
-.git-card{border:1px solid var(--edge);border-radius:var(--radius-card);background:var(--bg-raised);padding:9px;display:flex;flex-direction:column;gap:5px}.git-card code{font:var(--size-small) var(--mono);color:var(--muted)}
+.git-card{border:1px solid var(--edge-field);border-radius:var(--radius-card);background:var(--bg-field);padding:9px;display:flex;flex-direction:column;gap:5px}.git-card code{font:var(--size-small) var(--mono);color:var(--muted)}
 
 /* Lists. The line that the keys work on has a frame as long as the list has the focus. */
 .git-list{position:relative;flex:1;min-height:0;overflow:auto}.git-list:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.git-sizer{position:relative}

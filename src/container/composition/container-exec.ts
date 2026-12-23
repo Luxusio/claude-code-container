@@ -1,4 +1,3 @@
-import { stageLogin } from "../../credentials/adapters/mac-login.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
@@ -242,26 +241,15 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         async prepareCommand(intent) {
             // The use case owns this artifact's lifetime, including nested cleanup.
             const runner = bindNativeRuntimeInvocation(getRuntimeInvocation());
-            const login = intent.macLogin && await stageLogin(intent.macLogin, intent.target, runner);
-            try {
-                const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
-                if (login) environment.push(...login.environment);
-                const terminal = terminalEnvironment(process.env, process.platform, environment);
-                const file = writeOwnedEnvFile(environment);
-                return {
-                    runtime: intent.runtime, runner, prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
-                    command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : intent.macLogin?.tool === "agy"
-                        ? ["/home/ccc/.local/bin/agy", "--no-server", ...intent.command.arguments.slice(1)]
-                        : [...intent.command.arguments],
-                    terminalEnvironment: terminal.flatMap(([key, value]) => ["-e", `${key}=${value}`]),
-                    dispose() {
-                        try { file.dispose(); } finally { login?.dispose(); }
-                    },
-                };
-            } catch (error) {
-                login?.dispose();
-                throw error;
-            }
+            const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
+            const terminal = terminalEnvironment(process.env, process.platform, environment);
+            const file = writeOwnedEnvFile(environment);
+            return {
+                runtime: intent.runtime, runner, prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
+                command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : [...intent.command.arguments],
+                terminalEnvironment: terminal.flatMap(([key, value]) => ["-e", `${key}=${value}`]),
+                dispose: () => file.dispose(),
+            };
         },
         prepareCodexCommand(prepared) {
             const result = prepareCodexLaunchSemantic(prepared.runtime, [...prepared.prefix, prepared.target], prepared.command,

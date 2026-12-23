@@ -1,13 +1,15 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
+import { maximumFields } from "../domain/assignment.js";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
-import { commitRule, longestCommitRule } from "../domain/commits.js";
+import { commitRule, firstTime, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
-import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
+import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
@@ -24,6 +26,19 @@ const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),i
 const conversationEvent = z.object({id:z.guid()});
 /** The type of a notification is only compared, never kept. */
 const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200)});
+/** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
+const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
+const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
+/** Of the app server of Codex: the window in minutes, the reset in seconds. */
+const codexLimitsEvent = z.object({windows:z.array(z.object({usedPercent:z.number().min(0).max(100),windowDurationMins:z.number().positive().optional(),
+    resetsAt:z.number().positive().optional()})).max(10),email:z.string().max(254).optional()});
+/** Each question starts a program. */
+const codexLimitsPause = 3 * 60_000;
+function windowName(minutes: number | undefined) {
+    if (minutes === undefined) return "한도";
+    if (minutes === 7 * 24 * 60) return "주간";
+    return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
+}
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
@@ -36,6 +51,8 @@ const savedState = z.object({
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
+        assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
+            at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
         activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
@@ -65,25 +82,58 @@ export interface Naming {
     /** The first line of a prompt. It is untrusted and may hold a secret. */
     offer(session: string, line: string): void;
 }
+/** What is left of one limit, in percent. */
+export interface LimitWindow { label: string; remaining: number; reset?: number }
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
     place?(parent?: string, wanted?: string): Promise<string>;
     checkProject?(): void;
     fact?(fact: AgentFact): void;
+    stop?(session: string): void;
+    reports?: AgentHost["reports"];
     conversation?(session: string, id: string): void;
+    /** Hears what Claude and Codex say about the limits of their account. Codex also names its address. */
+    limits?(session: string, windows: LimitWindow[], email?: string): void;
     naming?: Naming;
+    plugins?: {
+        /** Names of the plugin servers that a new session can reach. */
+        names(): string[];
+        /** Answers a request of a session. False: its project has no plugin of this name. */
+        answer(name: string, session: string, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    };
+    tasks?: {
+        tools(server: McpServer, session: string): void;
+        /** For the next prompt of a session. `first`: its conversation has heard nothing yet. */
+        briefing(session: string, first: boolean): string;
+    };
+    /** The main agent of the user is a session like any other, but it hears and does something else. */
+    main?: {
+        is(session: string): Promise<boolean>;
+        tools(server: McpServer, session: string): void;
+        /** For its next prompt: the conversation, if its CLI does not have it. */
+        context(): string;
+        /** What its CLI asks through the link: `next` waits for an order, the others report. */
+        link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+    };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
 }
 
 const saveRetryMs = 2000;
+/** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
+const linkMs = 20000;
+const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,commits = () => false,...around}: Surroundings = {}) {
-    const admin = secret(), saving = commitRule(commits);
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,main,commits = () => false,...around}: Surroundings = {}) {
+    const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
+    /** When each session was last asked for the limits of Codex. */
+    const askedLimits = new Map<string, number>();
+    /** Linked CLIs that wait for a message. */
+    const links = new Map<string, () => void>();
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -144,7 +194,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const registry = createRegistry({
         id: randomUUID,
         now: Date.now,
-        notify: id => signals.get(id)?.(),
+        notify(id) { signals.get(id)?.(); links.get(id)?.(); },
         changed: () => save(),
         keep,
         ...around,
@@ -162,9 +212,35 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     housekeeping.unref();
     function close(id: string, end?: "closed" | "never" | "unknown") {
         registry.close(id, end);
+        askedLimits.delete(id);
         revoke(id);
         external.delete(id);
         save();
+    }
+    /** A list of tasks that cannot be read must not keep a prompt from its messages. */
+    function brief(id: string, fits: (text: string) => boolean) {
+        const first = told.first(id);
+        try {
+            const text = tasks?.briefing(id, first) ?? "";
+            if (fits(text)) return text;
+        } catch (error) { continuity?.report?.(error); }
+        // Messages go first. The rule comes with the next prompt that has room for it.
+        if (first) told.forget(id);
+        return "";
+    }
+    /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
+    async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
+        for (;;) {
+            if (!busy && !signal.aborted && registry.list(id).some(s => s.id === id && s.queued)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            if (signal.aborted) return {op: "none"};
+            await new Promise<void>(done => {
+                links.set(id, done);
+                signal.addEventListener("abort", () => done(), {once: true});
+            });
+            links.delete(id);
+            // It asks again when its turn is over.
+            if (busy) return {op: "none"};
+        }
     }
     /** The key of a new session. Refused if the next server would not know the session. */
     function admit(id: string) {
@@ -188,22 +264,43 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             res.end(JSON.stringify(data));
         };
         try {
+            const pluginName = caller && /^\/plugin\/([A-Za-z0-9_-]{1,129})$/.exec(req.url ?? "")?.[1];
+            // A tool of a plugin may take a whole document.
+            const bodyLimit = pluginName ? 1024 * 1024 : 65536;
             let body = "";
             req.setEncoding("utf8");
             for await (const chunk of req) {
                 body += chunk;
-                if (body.length > 65536) throw new Error("Request too large");
+                if (body.length > bodyLimit) throw new Error("Request too large");
             }
             const data = JSON.parse(body);
+            if (caller && pluginName) {
+                if (!await plugins?.answer(pluginName,caller,req,res,data)) res.writeHead(404).end();
+                return;
+            }
             if (caller && req.url === "/mcp") {
-                await agentTools(registry, caller, req, res, data, save);
+                const isMain = await main?.is(caller) === true;
+                await agentTools(registry, caller, req, res, data, save, server => (isMain ? main! : tasks)?.tools(server, caller), isMain);
                 return save();
             }
+            if (caller && req.url?.startsWith("/link/")) {
+                const gone = new AbortController();
+                res.on("close", () => gone.abort());
+                const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
+                if (await main?.is(caller)) return reply(await main!.link(path, caller, data, signal) ?? {});
+                if (path === "next") return reply(await nextOf(caller, data?.busy === true, signal));
+                reply({});
+                // What waits comes with its next question.
+                return links.get(caller)?.();
+            }
             if (caller && req.url === "/inbox") {
-                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
+                if (await main?.is(caller)) return reply({context: main!.context(), ids: []});
+                const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
                 // The hook of an agent that an earlier version started expects only the messages.
                 if (data?.confirm !== true) return reply(messages);
-                return reply({context: [saving.text(caller),promptContext(messages, left)].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
+                const delivered = promptContext(messages, left);
+                const tasksNow = brief(caller, text => fitsContext(provider, delivered + " ".repeat(longestCommitRule) + text + "\n"));
+                return reply({context: [saving.text(caller),tasksNow,delivered].filter(Boolean).join("\n"), ids: messages.map(m => m.id)});
             }
             if (caller && req.url === "/received") {
                 registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
@@ -220,6 +317,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
+            if (caller && req.url === "/stopping") {
+                const waiting = typeof data?.waiting === "string" ? data.waiting : undefined;
+                const {messages, left, ...answer} = registry.stopping(caller, data?.busy === true, waiting, (list, provider) => fitsContext(provider, promptContext(list, 99)));
+                return reply(messages ? {reason: promptContext(messages, left ?? 0), ids: messages.map(m => m.id)} : answer);
+            }
             if (caller && req.url === "/name") {
                 naming?.offer(caller, firstLine.parse(data).line);
                 return reply({});
@@ -227,7 +329,27 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/conversation") {
                 const {id} = conversationEvent.parse(data);
                 saving.conversation(caller, id);
+                told.conversation(caller, id);
                 conversation?.(caller, id);
+                return reply({});
+            }
+            if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "codex") {
+                const told = codexLimitsEvent.safeParse(data);
+                if (!told.success) {
+                    const now = Date.now(), wanted = limits !== undefined && now - (askedLimits.get(caller) ?? 0) >= codexLimitsPause;
+                    if (wanted) askedLimits.set(caller, now);
+                    return reply({wanted});
+                }
+                const windows = told.data.windows.map(w => ({label:windowName(w.windowDurationMins),remaining:100 - w.usedPercent,
+                    ...(w.resetsAt === undefined ? {} : {reset:w.resetsAt * 1000})}));
+                if (windows.length) limits?.(caller, windows, told.data.email);
+                return reply({});
+            }
+            if (caller && req.url === "/limits") {
+                const {five_hour,seven_day} = limitsEvent.parse(data);
+                const windows = [{label:"5시간",of:five_hour},{label:"주간",of:seven_day}].flatMap(({label,of}) => of
+                    ? [{label,remaining:Math.floor((100 - of.used_percentage) * 10) / 10,...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
+                if (windows.length) limits?.(caller, windows);
                 return reply({});
             }
             if (caller && req.url === "/notify") {
@@ -254,11 +376,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 switch (req.url) {
                     case "/open": {
                         // The user chose where it runs. Its children use the defaults of the project.
+                        const connected = plugins?.names() ?? [];
                         const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);
-                        return reply(admitted);
+                        return reply({...admitted, plugins: connected});
                     }
                     case "/close": {
                         const id = keys.get(digest(String(data.key)));

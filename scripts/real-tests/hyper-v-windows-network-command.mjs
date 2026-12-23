@@ -43,7 +43,7 @@ function prepareSourceCheckout() {
         "--bundle",
         "--platform=node",
         "--format=esm",
-        "--target=node20",
+        "--target=node24",
         `--outfile=${compiledHostPath}`,
     ], "bundle the Hyper-V Windows network host proof");
 }

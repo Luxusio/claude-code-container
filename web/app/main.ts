@@ -12,6 +12,7 @@ import { leaveDialog } from "../ui/molecules/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/molecules/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
+import type { Switch } from "../home/switch";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
@@ -131,18 +132,24 @@ function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<voi
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
-setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
+setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject,newSession});
 const setTitle = attend(app,store,sidebar.account);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
-let toolbar: Toolbar | undefined, usage: Usage | undefined;
+let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
+/** Plugins are on per project, so another project has other panels. */
+let externalOf: string | undefined;
 async function loadExternal() {
-    external = await load(() => import("./screen")).then(m => m.extensionPanels(app));
-    toolbar?.extensions(external);
+    const {project} = store.scope();
+    externalOf = project;
+    const found = await load(() => import("./screen")).then(m => m.pluginPanels(app,project));
+    if (project !== externalOf) return;
+    external = found;
+    toolbar?.plugins(external);
     dock?.setEntries([...tools,...external]);
 }
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
@@ -176,7 +183,7 @@ function loadDock() {
             const {project,session} = store.scope(), s = store.session(project,session);
             return s ? screen.sessionMenu(app,s) : [];
         }});
-        bar.extensions(external);
+        bar.plugins(external);
         header.append(bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
         const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });
@@ -233,11 +240,18 @@ function draw() {
     // All settings sections are one page.
     const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
-    const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
+    const pageName = starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
     const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? (project?.loose ? "최근" : project?.name) ?? "";
     setText(title,heading);
+    const inHome = page === "home" || page === "tasks";
+    title.hidden = inHome && !!homes;
+    homes?.show(inHome);
+    if (inHome && !homes && !coming) {
+        coming = true;
+        load(() => import("../home/switch")).then(m => { title.before((homes = m.mountSwitch(app)).root); draw(); }).catch(error => { coming = false; failed(error); });
+    }
     const at = session && project ? placeOf(session,project) : {text:"",title:""};
     setText(place,at.text);
     place.title = at.title;
@@ -271,6 +285,7 @@ function draw() {
         const front = visits !== store.visits();
         visits = store.visits();
         dock.show(store.scope(),front);
+        if (store.scope().project !== externalOf) void loadExternal().catch(() => undefined);
         for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
     }
     showChanges?.(store.scope(),usable && !document.hidden);
@@ -285,12 +300,14 @@ const readAttention = () => void app.request<{attention: number}>("inboxList").t
     draw();
 }).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);
-events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
+events.on(["plugin.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
     line.hidden = online;
     state.className = "dot failed";
     setText(link,"서버 연결 끊김 · 다시 연결하는 중");
+    // Panels that show something of the server dim it by this.
+    document.documentElement.toggleAttribute("data-offline",!online);
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;

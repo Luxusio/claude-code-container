@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { noted } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
-import { extendedCommand } from "../../extension/composition/session-command.js";
+import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
@@ -32,6 +32,8 @@ import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
 import { restoreSessions } from "./restoring.js";
+import { pastTalks } from "./past-talks.js";
+import { runningCommands } from "../adapters/other-terminals.js";
 import { createSessions } from "./sessions.js";
 
 /** Without a folder it serves the projects that are already connected. */
@@ -65,20 +67,21 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
-    const sessions = createSessions({projects,owner,entry,report,names,closed,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,started,
-        extended:(request,hold) => extendedCommand(services.extensions,request,hold)});
+    const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report});
+    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+        extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
     const page = await startPage({address:savedAddress()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
-        events,operations:nativeOperations(),services,origin:() => page.origin,report,
+        events,operations:nativeOperations(),services,origin:() => page.origin,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
@@ -97,6 +100,10 @@ async function become(entry: string, folder?: string) {
     const outside = outsideRequests({server:{id,key},features,repair,report,async open(path) {
         projects.open(path);
         await changed();
+    },async start(session) {
+        const {project,checkout} = projects.open(session.folder);
+        await changed();
+        return sessions.startTyped(session,project.id,checkout.id);
     }});
     page.serve({api,image:pastedImage(projects,sessions),outside});
     const {server} = page;
@@ -123,6 +130,7 @@ async function become(entry: string, folder?: string) {
         owner.close();
         ending.push(new Promise<void>(done => server.close(() => done())));
         server.closeAllConnections();
+        ending.push(page.views.close());
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);

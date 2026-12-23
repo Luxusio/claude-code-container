@@ -69,7 +69,7 @@ function world(mode: Outcome) {
         }});
     const start = (runtime: StartSession["runtime"], more: Partial<StartSession> = {}) => sessions.start({project:project.id,environment:"local",
         origin:"user",runtime,client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...more});
-    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,evenIfGone:true,requestId});
+    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,requestId});
     return {resumeOwner() { suspended = false; },project:project.id,sessions,started,never,start,resume,agents,host,isStarting:() => sessions.isStarting(project.id,checkout)};
 }
 
@@ -83,7 +83,7 @@ it("announces a session whose start was confirmed late, and keeps its folder res
     w.agents.shutdown();
 });
 
-it("gives back what an extension session held once it is certain that nothing was opened", async () => {
+it("gives back what a plugin session held once it is certain that nothing was opened", async () => {
     const w = world("never");
     await expect(w.start("test.one/x")).rejects.toMatchObject({code:"unconfirmed"});
     expect(w.never).not.toHaveBeenCalled();

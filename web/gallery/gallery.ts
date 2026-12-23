@@ -32,8 +32,8 @@ const part = (name: string, ...children: Child[]) => h("section",{class:"gallery
 const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["new","확인하세요"],["bad","실패"],["off","종료됨"]];
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
-const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
-    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","extension","up","down","more","refresh","menu"];
+const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","home","graph","dashboard","automation","account","folder","git",
+    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","plugin","up","down","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
@@ -46,7 +46,7 @@ const atoms = [
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
         input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}))),
-    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
+    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"플러그인이 꺼져 있음"}],
         {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
     part("choice",line(choice("도구",[{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{name:"gallery-tool",value:"claude"}).root)),
@@ -121,11 +121,11 @@ const containers = (Object.keys(containerStates) as ContainerState[]).map(state 
 }), preparing = containerStatus();
 preparing.show("none",{action:"prepare",phase:"image",at},at + 12_000);
 const domain = [
-    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),remainingUsage({state:"failed",windows,checkedAt:at + 60_000,measuredAt:at}),
+    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),
         ...(Object.keys(usageProblems) as UsageState[]).map(state => remainingUsage({state,windows:[]})))),
-    part("accounts/row",wide(accountRow({service:"Claude",name:"회사",detail:"세션 2개 실행 중",usage:{state:"ready",windows,measuredAt:at}}),
+    part("accounts/row",wide(accountRow({service:"Claude",name:"회사",detail:"세션 2개 실행 중",usage:{state:"ready",windows,checkedAt:at}}),
         accountRow({service:"Codex",name:long,status:"로그인 필요",text:"이 계정이 로그인되어 있지 않습니다. 다시 로그인하세요.",actions:[button("로그인")]}),
-        accountRow({service:"Antigravity",waiting:true}))),
+        accountRow({service:"Antigravity",usage:{state:"unsupported",windows:[]}}))),
     part("accounts/profile",profilePicker([{name:"default"},{name:"work",login:true}],{label:"프로필"}),
         profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
     part("environments/container",wide(...containers,preparing.root)),

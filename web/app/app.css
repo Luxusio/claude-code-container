@@ -12,7 +12,7 @@ h1,h2,h3,p{margin:0}h2{font-size:var(--size-title)}h3{font-size:var(--size);font
 code{font:var(--size-small) var(--mono);color:var(--text-code)}
 small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .warn{color:var(--yellow)!important}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.plain{border:1px solid var(--edge);background:var(--chip);min-height:var(--target);padding:4px 11px}
+.plain{border:1px solid var(--edge-field);background:var(--bg-field);min-height:var(--target);padding:4px 11px}
 .icon{flex:none;padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(input:not([type=checkbox]),select){border:1px solid var(--edge-field);background-color:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
@@ -39,8 +39,8 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 /* Only what there is to say has a mark. A session that rests or has ended keeps the room of it. */
 .dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
-.logo.claude:after{content:"✳";color:var(--claude);font:20px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
-.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.extension:after{content:"◆";color:var(--extension);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
+.logo.claude:after{content:"C";color:var(--claude);font:650 13px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
+.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.plugin:after{content:"◆";color:var(--plugin);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
 main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}
@@ -57,6 +57,9 @@ main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main
 body>footer{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px;padding:0 10px 4px 18px;font-size:var(--size-small);background:var(--bg-side);color:var(--muted);min-width:0}
 body>main{grid-area:1/2/-1}
 body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1 1 0}#status:empty{display:none}
+/* Next to the side bar, the page is a sheet with round corners on the same ground. */
+@media(min-width:831px){body:not(.compact){background:var(--bg-side)}body:not(.compact)>footer{background:none}
+body:not(.compact)>main{margin:8px 8px 8px 0;background:var(--bg);border-radius:var(--radius-dialog);box-shadow:0 0 0 1px var(--border-faint);overflow:clip}}
 @media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0}}
 @media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
 body>aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}

@@ -6,22 +6,22 @@ import { codes, kindOf } from "../failure/domain/index.js";
 
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
-const areas = ["account","agent","automation","credentials","dashboard","environment","extension","failure","files","git","inbox","integration",
-    "project","repository","server","system","terminal","web"];
-const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Extension|Answered|Automation|Job|Request)Error$/;
+const areas = ["account","agent","automation","board","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
+    "project","repository","server","system","task","terminal","web"];
+const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
 const makers: Record<string,number> = {refuse:0,refused:0,stop:0,blocked:0,kill:0,gaveUp:0,problem:0,must:2};
 /** Its `stop` ends a Git process and takes the reason, not a code. */
 const unrelated = new Set(["src/git/adapters/process.ts"]);
-/** Here a code that was thrown elsewhere, or chosen by an extension, is passed on. Everybody else has to write it down. */
+/** Here a code that was thrown elsewhere, or chosen by a plugin, is passed on. Everybody else has to write it down. */
 const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/automation/adapters/sandbox.ts",
     "src/automation/presentation/feature.ts",
     "src/dashboard/presentation/feature.ts","src/environment/composition/container-jobs.ts","src/environment/presentation/feature.ts",
-        "src/extension/adapters/host.ts",
-    "src/extension/adapters/process.ts","src/extension/application/lifecycle.ts","src/extension/composition/extensions.ts","src/git/adapters/plan.ts",
-    "src/git/presentation/feature.ts","src/inbox/presentation/feature.ts","src/integration/adapters/errors.ts","src/integration/adapters/extension.ts",
+        "src/plugin/adapters/host.ts",
+    "src/plugin/adapters/process.ts","src/plugin/application/lifecycle.ts","src/plugin/composition/installed.ts","src/git/adapters/plan.ts",
+    "src/git/presentation/feature.ts","src/inbox/presentation/feature.ts","src/integration/adapters/errors.ts","src/integration/adapters/contributed.ts",
     "src/integration/application/starter.ts","src/repository/application/repositories.ts","src/repository/presentation/feature.ts",
-        "src/server/adapters/environments.ts",
+        "src/server/adapters/environments.ts","src/server/adapters/state.ts",
     "src/server/composition/delegation.ts","src/server/composition/operations.ts","src/terminal/adapters/owner-client.ts","web/app/connection.ts"]);
 
 /** Codes that an expression can stand for. Undefined among them: something else decides it. */

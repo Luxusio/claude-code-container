@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References, Request } from "../git/domain/model.js";
 import { ask } from "../git/adapters/process.js";
 import { openRepository } from "../git/adapters/repository.js";
-import { readRepository } from "../extension/adapters/git-source.js";
+import { readRepository } from "../plugin/adapters/git-source.js";
 import { describeCheckout } from "../integration/adapters/checkout.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 

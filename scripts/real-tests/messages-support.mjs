@@ -48,8 +48,8 @@ else{
    if(text==="!helper"){await shell(settings.hooks.SubagentStart[0].hooks[0].command,JSON.stringify({hook_event_name:"SubagentStart",agent_id:"h1",agent_type:"Explore"}));return out("helper")}
    if(text[0]==="!"){const [,tool,input]=/^!(\\w+) (.*)$/s.exec(text);return out(tool+" "+await call(tool,JSON.parse(input)))}
    const context=hook?await shell(hook):"";
-   // Every prompt also carries a line about commits, see agent-commits.test.ts.
-   const shown=(context?JSON.parse(context).hookSpecificOutput.additionalContext:"").replace(/^.*automatic commits.*\\n?/,"")||"-";
+   // Every prompt also carries a line about commits, and the first one about tasks, see agent-commits.test.ts and task-records.test.ts.
+   const shown=(context?JSON.parse(context).hookSpecificOutput.additionalContext:"").replace(/^.*automatic commits.*\\n?/,"").replace(/^CCC keeps a list of tasks.*\\n?/m,"")||"-";
    // The model sees only a preview of what exceeds the limit of its CLI.
    const cut=name==="codex"?Buffer.byteLength(shown)>10000:shown.length>10000;
    out("prompt ["+text+"] "+(cut?"PREVIEW ONLY "+shown.slice(0,2000):shown));

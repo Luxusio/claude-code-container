@@ -1,3 +1,4 @@
+import { isMainAgent } from "../../src/agent/domain/index.js";
 import type { Origin } from "../../src/terminal/domain/index.js";
 import type { Helper, Work } from "../sessions/parts/state";
 
@@ -26,8 +27,10 @@ export interface Row<S> { session: S | undefined; id: string; depth: number; wor
 /** The user ended the program in its own terminal, for example with `exit`. A shell passes on the result of its last command. */
 const left = (s: TreeSession) => s.state === "exited" && s.mode === "pty" && s.origin === "user" && !s.agent?.job
     && (!s.exitCode || s.exitCode === 130 || s.refs?.runtime === "shell");
-/** Nothing more to do in it: closed or archived by the user, or ended by them. */
-export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || (s.source === "external" && s.state === "exited");
+/** A task of an automation is over. Its run tells what came of it, so the list on the left does not fill up with them. */
+const handed = (s: TreeSession) => s.origin === "automation" && s.state === "exited" && s.agent?.job === true;
+/** Nothing more to do in it: closed or archived by the user, ended by them, or a task that is over. */
+export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || handed(s) || (s.source === "external" && s.state === "exited");
 const live = (s: TreeSession) => s.state === "running" || s.state === "unknown";
 /** Archiving a session says that the user does not want to be asked. */
 export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";
@@ -85,7 +88,7 @@ export function relations<S extends TreeSession>(sessions: S[]) {
 /** The list on the left: sessions of the user and of rules, with the user's forks below their original. What agents started
  *  is only counted, but every session that runs can be reached from some row. */
 export function treeRows<S extends TreeSession>(sessions: S[]): {active: Row<S>[]; archived: Row<S>[]} {
-    const {known,listed,below,above,work,busy} = relations(sessions);
+    const {known,listed,below,above,work,busy} = relations(sessions.filter(s => !isMainAgent(s)));
     const all = [...known.values()], shown = all.filter(listed), forks = new Map<string | undefined,S[]>();
     for (const s of shown) {
         const original = s.forkOf === undefined || s.forkOf === s.id ? undefined : known.get(s.forkOf);

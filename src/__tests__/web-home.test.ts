@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
+import type { TaskRow } from "../../web/tasks/words.js";
 import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
-import { arrangementOf, movedTo, ordered } from "../../web/home/order.js";
-import { shownSessions, type RunningSession } from "../../web/home/work.js";
+import { elsewhere, mainList, movedTo, ordered, settingsOf } from "../../web/home/order.js";
+import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
     ({id,project:"p",source:"ccc",title:id,state:"running",refs:{runtime:"claude"},createdAt:1,...more});
@@ -32,13 +33,44 @@ it("lists every rule that is on, the next one first, and offers a start only whe
         ({id,name:id,enabled,trigger,changed:false,open:0,failed:0,...(next === undefined ? {} : {next})});
     const rules = activeRules([rule("webhook",true,"webhook"),rule("late",true,"schedule",20),rule("off",false,"manual"),rule("hand",true,"manual"),rule("soon",true,"schedule",10)]);
     expect(rules.map(r => [r.id,startable(r)])).toEqual([["soon",true],["late",true],["hand",true],["webhook",false]]);
+    expect(activeRules([{...rule("issue",true,"manual"),needsIssue:true}])).toEqual([]);
     expect(rules.slice(2).map(startText)).toEqual(["직접 시작","이벤트로 시작"]);
 });
 
+it("shows one piece of work once: a session with what it and those below it report, and with the automation that opened it", () => {
+    const task = (id: string, session: string | undefined, state: string, done: number, all: number, more = {}) => ({id,title:"작업 " + id,project:"p",changed:1,shown:{state},
+        steps:Array.from({length:all},(_,i) => ({id:"s" + i,title:"단계 " + (i + 1),done:i < done})),...(session ? {session} : {}),...more}) as unknown as TaskRow;
+    const run = (id: string, status: string, sessions: string[] = []) => ({id,name:"자동화 " + id,status,createdAt:0,sessions:sessions.map(session => ({project:"p",session}))});
+    const sessions = [session("pay",{projectName:"shop"}),session("child",{parent:"pay",origin:"agent"}),session("done",{createdAt:9}),session("plain",{createdAt:5})];
+    const found = jobs(sessions,[task("a","pay","doing",1,3),task("b","child","attention",0,1,{reason:"결정 필요"}),task("c","done","done",2,2),task("later",undefined,"todo",0,2),task("lost","gone","attention",0,0)],
+        [run("r1","running",["pay"]),run("r2","time"),run("r3","failed",["plain"])]);
+    expect(found.map(j => [j.id,j.tone])).toEqual([["plain","bad"],["pay","wait"],["lost","wait"],["r2","off"]]);
+    expect(found[1]).toMatchObject({title:"pay",detail:"결정 필요",steps:{done:1,all:4},session:{session:"pay"}});
+    expect(found[0]).toMatchObject({run:"r3",detail:"자동화: 실패"});
+    // One task names the work better than the session. What comes next stands beside the count.
+    expect(jobs([session("one")],[task("a","one","doing",1,3)],[])[0]).toMatchObject({title:"작업 a",detail:"단계 2 · 1/3 단계",tone:"good"});
+});
+
 it("keeps the parts of the page in the order of the user, and shows one that is new", () => {
-    const wanted = arrangementOf({home:{order:["plan","gone","work","plan",3],hidden:["notices"]}} as never);
-    expect(wanted).toEqual({order:["plan","gone","work","plan"],hidden:["notices"]});
+    const wanted = settingsOf({home:{order:["plan","gone","work","plan",3],hidden:["notices"]}} as never);
+    expect(wanted).toEqual({order:["plan","gone","work","plan"],hidden:["notices"],main:"assistant"});
     expect(ordered(["work","notices","plan","new"],wanted)).toEqual(["plan","work","notices","new"]);
-    expect(arrangementOf(undefined)).toEqual({order:[],hidden:[]});
+    expect(settingsOf(undefined)).toEqual({order:[],hidden:[],main:"assistant"});
     expect([movedTo(["a","b","c"],"a",1),movedTo(["a","b","c"],"c",-4),movedTo(["a","b","c"],"a",9)]).toEqual([["b","a","c"],["c","a","b"],["b","c","a"]]);
+});
+
+it("shows a project in the homes that name it, and in all of them if none does", () => {
+    const home = (projects?: string[]) => ({widgets:[],home:{projects}}) as never, work = home(["shop"]), own = home(["blog","ledger"]), all = home();
+    expect(elsewhere(work,[work,own,all])).toEqual(["blog","ledger"]);
+    expect(elsewhere(own,[work,own,all])).toEqual(["shop"]);
+    expect(elsewhere(all,[work,own,all])).toEqual([]);
+    expect(elsewhere(undefined,[work])).toEqual([]);
+});
+
+it("finds the list in the middle, also if the one that was meant is gone", () => {
+    const list = (id: string, y: number) => ({id,type:"ccc.issues",rect:[0,y,12,5]}), doc = (main: string, ...widgets: object[]) => ({widgets,home:{main}}) as never;
+    expect(mainList(doc("issues",list("late",9),list("first",0)))).toMatchObject({id:"first"});
+    expect(mainList(doc("widget:late",list("late",9),list("first",0)))).toMatchObject({id:"late"});
+    expect(mainList(doc("widget:gone",list("late",9)))).toMatchObject({id:"late"});
+    expect([mainList(doc("issues")),mainList(doc("assistant",list("a",0)))]).toEqual([null,undefined]);
 });

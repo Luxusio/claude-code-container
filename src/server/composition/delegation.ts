@@ -1,5 +1,6 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
-import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { coordinator, type Coordinator, type LimitWindow, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { reportFiles } from "../../agent/adapters/reports.js";
 import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
@@ -11,7 +12,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, AssistantService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -25,6 +26,9 @@ interface DelegationPorts {
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
+    plugins?(): PluginService | undefined;
+    tasks?(): TaskService | undefined;
+    assistant?(): AssistantService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
@@ -111,7 +115,7 @@ export function delegation(ports: DelegationPorts) {
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
-                const prepared = await prepareAgent(ports,{provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
+                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
                 const {refs} = prepared;
                 if (!work?.title) names?.given(project,session,task);
                 coordinated().registry.placed(session,placeOf(refs));
@@ -123,8 +127,8 @@ export function delegation(ports: DelegationPorts) {
         };
     }
     /** Opens a session for a child that stays open for the user. */
-    async function openTerminal(project: string, {parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
-        const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
+    async function openTerminal(project: string, {parent,provider,environment:wanted,task,requestId,origin,work}: TerminalRequest) {
+        const {environment,profile,checkout,folder,others} = await place(project,parent,wanted,work);
         const {id} = await ports.sessions().start({
             project,
             checkout:checkout.id,
@@ -139,15 +143,25 @@ export function delegation(ports: DelegationPorts) {
             cols:100,
             rows:30,
             requestId,
-            prompt:{text:delegatedLine + "\n" + task,mode:"terminal"},
+            ...(work?.account ? {account:work.account} : {}),
+            ...(work?.title ? {title:work.title} : {}),
+            prompt:work ? {text:task,mode:"terminal",reports:true} : {text:delegatedLine + "\n" + task,mode:"terminal"},
         });
         return id;
     }
-    /** A CLI reported which conversation it shows. Only sessions of CCC count. */
-    async function noteConversation(project: string, session: string, id: string) {
+    /** Whose login a session uses. Only sessions of CCC count. */
+    async function loginPlace(project: string, session: string) {
         const refs = (await ports.sessions().list(project)).sessions.find(s => s.id === session && s.source === "ccc")?.refs;
-        if (!refs || !("environment" in refs)) return;
-        ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
+        return refs && "environment" in refs ? {runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})} : undefined;
+    }
+    /** A CLI reported which conversation it shows. */
+    async function noteConversation(project: string, session: string, id: string) {
+        const place = await loginPlace(project,session);
+        if (place) ports.accounts()?.conversation?.(session,id,place);
+    }
+    async function noteLimits(project: string, session: string, windows: LimitWindow[], email?: string) {
+        const place = await loginPlace(project,session);
+        if (place) ports.accounts()?.reported?.(place,windows,email);
     }
     function publish(project: string, fact: AgentFact) {
         if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
@@ -169,8 +183,25 @@ export function delegation(ports: DelegationPorts) {
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
+            limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
+            plugins:{
+                names:() => ports.plugins?.()?.names(project) ?? [],
+                answer:async (name,session,req,res,body) => await ports.plugins?.()?.answer(name,{session,project},req,res,body) ?? false,
+            },
+            tasks:{
+                tools:(server,session) => ports.tasks?.()?.tools(server,project,session),
+                briefing:(session,first) => ports.tasks?.()?.briefing(project,session,first) ?? "",
+            },
+            main:{
+                is:async session => await ports.assistant?.()?.is(session) ?? false,
+                tools:server => ports.assistant?.()?.tools(server),
+                context:() => ports.assistant?.()?.context() ?? "",
+                link:async (path,session,data,signal) => ports.assistant?.()?.link(path,session,data,signal),
+            },
             commits,
+            stop:session => void jobs.stop(session).catch(report),
+            reports:reportFiles,
         });
         coordinators.set(project,{agents,jobs});
         return agents;
@@ -185,8 +216,8 @@ export function delegation(ports: DelegationPorts) {
 
     /** `hosted` and `host` find the coordinator of a project like those of the sessions. */
     function service(hosted: (project: string) => HostedProject | undefined, host: (project: string) => Promise<HostedProject>): DelegationService {
-        const plain = <T>(run: () => T): T => {
-            try { return run(); }
+        const plain = async <T>(run: () => T | Promise<T>): Promise<T> => {
+            try { return await run(); }
             catch (error) { throw error instanceof AgentError ? new ServerError(error.code === "unknown-session" ? "not-found" : error.code,error.message) : error; }
         };
         const registry = async (project: string) => (await host(project)).coordinator.registry;
@@ -213,9 +244,9 @@ export function delegation(ports: DelegationPorts) {
         }
         return {
             registry:project => hosted(project)?.coordinator.registry,
-            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title}) {
-                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title};
-                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
+            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields}) {
+                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields};
+                const session = await plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
                 await beginnings.get(session)?.task;
                 return {session};
             },
@@ -232,7 +263,7 @@ export function delegation(ports: DelegationPorts) {
                 const {state} = await outcome(project,session);
                 if (state === "running") {
                     const agents = await registry(project);
-                    plain(() => agents.cancel(undefined,session));
+                    await plain(() => agents.cancel(undefined,session));
                 }
                 if (state !== "unknown") return;
                 // Nobody saw its end, so its process may still run. An ended one keeps its output.

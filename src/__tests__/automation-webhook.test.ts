@@ -17,7 +17,7 @@ beforeEach(async () => {
     vi.stubEnv("HOME",home);
     const fail = (error: unknown) => { throw error; };
     s = createAutomations({projects:nativeProjects(),events:createEvents(Date.now,fail),origin:() => "http://127.0.0.1:1",report:fail,
-        sessions:{list:async () => ({sessions:[]})},services:{extensions:localRegistry()}} as unknown as FeatureContext,Date.now);
+        sessions:{list:async () => ({sessions:[]})},services:{contributions:localRegistry()}} as unknown as FeatureContext,Date.now);
     await s.open();
 });
 afterEach(async () => {

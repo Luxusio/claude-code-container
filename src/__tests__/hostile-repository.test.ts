@@ -5,7 +5,7 @@ import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import * as extensionSource from "../extension/adapters/git-source.js";
+import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
 import * as checkouts from "../integration/adapters/checkout.js";
@@ -390,7 +390,7 @@ function fromWorktrees() {
     return [...new Set(lists.flatMap(([,names]) => names.split(",").map(name => name.trim()).filter(Boolean)))];
 }
 
-it("starts none of its programs for any single use of Git by repositories, integrations, extensions and containers",{timeout:300000},async () => {
+it("starts none of its programs for any single use of Git by repositories, integrations, plugins and containers",{timeout:300000},async () => {
     build();
     http = await gitServer(box.home);
     hooks(join(box.root,".git/hooks"),"own-");
@@ -480,7 +480,7 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
+        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

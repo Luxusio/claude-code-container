@@ -1343,7 +1343,7 @@ describe("session.ts", () => {
             expect(result).toEqual(["my-project-abc--p--work--sessaabbccdd112233.lock"]);
         });
 
-        it("does not count a double-dash profile extension as the same profile", () => {
+        it("does not count a double-dash profile plugin as the same profile", () => {
             mockExistsSync.mockReturnValue(true);
             mockReaddirSync.mockReturnValue([
                 "my-project-abc--p--work--sessaabbccdd112233.lock",

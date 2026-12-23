@@ -236050,7 +236050,7 @@
           "line": 205,
           "gitBlob": "b9fc3f4d0d72b3110777d3ccec42170a92df45e3",
           "referenceDescription": "install packaged Appium dependencies",
-          "nativeInstruction": "RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@22 -- npm ci --omit=dev --no-audit --no-fund",
+          "nativeInstruction": "RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@24 -- npm ci --omit=dev --no-audit --no-fund",
           "kind": "nativeAssetInstruction"
         }
       ],
@@ -236161,7 +236161,7 @@
           "line": 205,
           "gitBlob": "b9fc3f4d0d72b3110777d3ccec42170a92df45e3",
           "referenceDescription": "install packaged Appium dependencies",
-          "nativeInstruction": "RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@22 -- npm ci --omit=dev --no-audit --no-fund",
+          "nativeInstruction": "RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@24 -- npm ci --omit=dev --no-audit --no-fund",
           "kind": "nativeAssetInstruction"
         }
       ],

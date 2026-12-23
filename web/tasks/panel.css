@@ -1,0 +1,4 @@
+.tasks{max-width:860px;margin:0 auto;padding:20px 24px 40px}
+.tasks>header{display:flex;align-items:center;gap:8px;min-height:var(--target)}
+.tasks h2,.tasks h3{margin:0;font-size:inherit;font-weight:600}.tasks>header>.ui-button{margin-left:auto}
+.tasks h3{margin-top:16px;color:var(--muted)}

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
@@ -47,7 +46,7 @@ beforeEach(() => {
         async cancel(_p,id) { cancelled.push(id); const job = jobs.find(j => j.id === id)!; if (job.outcome.state === "running") end(job,{state:"cancelled"}); }};
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,...(j.outcome.state === "running" ? {state:"running",createdAt:j.at} : {state:"exited"}),refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,
-        services:{extensions:localRegistry(),delegation,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer() { /* not needed */ }}}};
+        services:{contributions:localRegistry(),delegation,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer() { /* not needed */ }}}};
 });
 afterEach(async () => {
     for (const s of servers.splice(0)) { s.stop(); await s.engine.idle(); }
@@ -214,7 +213,7 @@ it("waits with the reason while there is no container, login, limit or room, for
     used = 50;
     refusal = {code:"replace-needed"};
     expect((await tried()).wait).toMatchObject({cause:"container",question:expect.stringContaining("교체하세요")});
-    for (const [code,cause] of [["account-renewal","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
+    for (const [code,cause] of [["account-login","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
     refusal = {code:"limit"};
     expect((await tried()).wait).toMatchObject({key:"delegate.changed:" + project,question:expect.stringContaining("가득 찼습니다")});
     expect(jobs).toEqual([]);
@@ -263,7 +262,7 @@ it("does not start a rule again through any event of its own job", async () => {
     expect(s.runs.list().every(r => new Set(r.chain).size === r.chain.length)).toBe(true);
 });
 
-it.skipIf(!codeSupported())("lets code delegate a job under the same rules", async () => {
+it("lets code delegate a job under the same rules", async () => {
     const s = await serve(), code = "export default async (ccc: any) => { const {answer} = await ccc.call('session.delegate',{runtime:'codex',environment:'local',prompt:'코드'}); return {answer}; }";
     const run = await start(s,manual([step("code","code",{},{code,grants:["session.delegate"]})]));
     expect(state(s,run)).toMatchObject({status:"event",step:"code/0",wait:{session:jobs[0].id}});

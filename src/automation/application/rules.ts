@@ -71,7 +71,8 @@ export function createRules(ports: RulePorts) {
                 return rule;
             });
         },
-        activate(id: string, revision: number) {
+        /** `on`: false leaves the switch as it is, for a rule that the user only wants to try. */
+        activate(id: string, revision: number, on = true) {
             return store.update(rules => {
                 const rule = known(rules,id);
                 same(rule,revision);
@@ -88,8 +89,7 @@ export function createRules(ports: RulePorts) {
                     rule.active = version;
                 }
                 rule.draft = undefined;
-                rule.enabled = true;
-                rule.since = now();
+                if (on) { rule.enabled = true; rule.since = now(); }
                 rule.revision++;
                 return rule;
             });
@@ -117,13 +117,13 @@ export function createRules(ports: RulePorts) {
             });
         },
         /** Rules an event starts, and the run each one gets. The run ID follows from rule and event, so it exists once.
-         *  `full`: rules that cannot take it, because too many of their runs wait already. */
-        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string) {
+         *  `full`: rules that cannot take it, because too many of their runs wait already. `off`: the user starts a rule that is not turned on. */
+        matches(event: Incoming, chainOf: () => string[], waiting: (rule: string, run: string) => number, only?: string, off = false) {
             const matched: {rule: Rule; run: string; version: number; definition: Definition; project?: string}[] = [], full: Rule[] = [];
             let chain: string[] | undefined;
             for (const rule of list()) {
                 const active = activeVersion(rule);
-                if (!rule.enabled || !active || only !== undefined && rule.id !== only) continue;
+                if (!rule.enabled && !off || !active || only !== undefined && rule.id !== only) continue;
                 const {trigger,when} = active.definition;
                 const wanted = only !== undefined || trigger.type === "event" && trigger.settings.event === event.type;
                 if (!wanted || rule.project && event.project && rule.project !== event.project) continue;

@@ -1,10 +1,10 @@
-import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting, StepContext } from "@ccc/extension-sdk";
-import type { ExtensionService } from "../../server/presentation/services.js";
+import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting, StepContext } from "@ccc/plugin-sdk";
+import type { ContributionService } from "../../server/presentation/services.js";
 import { translated } from "../adapters/errors.js";
 import { silence, type Batch } from "../application/index.js";
 import type { Service } from "../adapters/service.js";
 import type { Integration } from "../composition/integration.js";
-import { assignmentId, IntegrationError, isExtension, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
+import { assignmentId, IntegrationError, isPlugin, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
     type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
@@ -19,8 +19,8 @@ const branches = {source:text("작업 브랜치"),target:text("대상 브랜치"
 const mergeSchema = {type:"object",title:"병합 요청",required:["id","url","state","source","target"],properties:{id:text("번호"),url:text("주소"),state:{enum:["open","merged","closed"],title:"상태"},...branches}};
 const issueInput = text("이슈 키",{description:"예: {{issue.key}}"}), connectionInput = text("연결 이름",{description:"비워 두면 하나뿐인 연결을 사용합니다."}), written = {title:text("제목"),body:text("본문")};
 
-/** Keeps the feature usable when no extension service exists. Offers the same removal. */
-export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list" | "changed" | "settings"> {
+/** Keeps the feature usable when no plugin service exists. Offers the same removal. */
+export function localRegistry(): Pick<ContributionService,"registerBuiltin" | "list" | "changed" | "settings"> {
     const all = new Map<string,{version: string; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>();
     return {
         registerBuiltin(id,version,contributions) {
@@ -29,11 +29,11 @@ export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list
         },
         changed:() => () => undefined,
         settings:() => ({}),
-        list:kind => [...all].flatMap(([id,{version,contributions}]) => (contributions[kind] ?? []).map(c => ({...c,extension:{id,version}}))) as never,
+        list:kind => [...all].flatMap(([id,{version,contributions}]) => (contributions[kind] ?? []).map(c => ({...c,plugin:{id,version}}))) as never,
     };
 }
 
-export function register(registry: Pick<ExtensionService,"registerBuiltin">, integration: Integration) {
+export function register(registry: Pick<ContributionService,"registerBuiltin">, integration: Integration) {
     const {choose,open,wanted,tracks,hosts,creation,beforeLook} = integration;
     const of = (...kinds: ConnectionKind[]) => (c: Connection) => kinds.includes(c.kind);
     function tracker(id: string, title: string, kinds: ConnectionKind[]): IssueTracker {
@@ -50,7 +50,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     const make = (own: string, name: string, find: (name: unknown) => Connection): RepositoryProvider => ({id:own,title:name,settings:[connection],
         search:(settings,query,signal) => translated(() => {
             const c = find(settings.connection), {repositories} = open(c);
-            if (!repositories) throw new IntegrationError("not-configured",c.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
+            if (!repositories) throw new IntegrationError("not-configured",c.name + " 연결의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 확인하세요.");
             return repositories(query,signal);
         }),
         findMergeRequest:(settings,repository,source,signal) => translated(async () => {
@@ -178,14 +178,14 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();
     let offering = false;
-    /** Again after the connections or extensions changed. An unchanged list stays registered. */
+    /** Again after the connections or plugins changed. An unchanged list stays registered. */
     function offer() {
         // A registration tells everybody that the list changed, this function included.
         if (offering) return;
         offering = true;
         try {
-            const extended = each(connections(c => isExtension(c.kind) && hosts(c)),c => {
-                // The extension itself is in the list too. It does not know the address and token of the connection.
+            const extended = each(connections(c => isPlugin(c.kind) && hosts(c)),c => {
+                // The plugin itself is in the list too. It does not know the address and token of the connection.
                 const title = integration.titleOf(c) ?? c.name;
                 return title + (c.name === title ? " (연동)" : " (" + c.name + ")");
             });

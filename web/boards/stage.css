@@ -1,0 +1,6 @@
+.board>header{gap:4px}.board>header>h2{flex:1;font-size:var(--size-title)}
+.board-group{margin:22px 0 6px;color:var(--text-soft);font-size:var(--size);font-weight:550}.board-group>span{margin-left:6px;font-weight:400;color:var(--muted)}
+.board-search{margin-bottom:8px}.board-search[hidden]{display:none}.board-search>input{width:100%}
+.board .ui-row{min-height:44px}.board .ui-details{margin-top:18px}
+.board meter{flex:none;width:96px;height:5px;margin-right:8px;border-radius:3px}.board meter::-webkit-meter-bar{height:5px;border:0;border-radius:3px;background:var(--meter)}.board meter::-webkit-meter-optimum-value{border-radius:3px;background:var(--meter-fill)}
+.board .inbox-list:empty{display:none}

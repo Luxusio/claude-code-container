@@ -4,13 +4,12 @@ import { common, steps, titlesByCode, type Next } from "./errors";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
-    "conversation-gone":"컨테이너가 교체되어 이 대화를 이어갈 수 없습니다. 새 세션을 여세요.",
-    "conversation-unverified":"이 대화가 남아 있는지 확인할 기록이 없습니다. 컨테이너가 교체되었다면 대화도 함께 삭제되었습니다.",
+    "conversation-gone":"이 대화는 이전 버전의 CCC가 컨테이너 안에 보관해 이어갈 수 없습니다. 새 세션을 여세요.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
     remains:"정리가 중간에 끊겨 일부 파일만 남았습니다. 저장소 패널에서 남은 폴더를 확인하고 직접 지운 뒤 다시 정리하세요.",
-    "extension-replaced":"확장이 업데이트되었습니다. 화면을 다시 불러옵니다.",
+    "plugin-replaced":"플러그인이 업데이트되었습니다. 화면을 다시 불러옵니다.",
     "folder-replaced":"같은 경로에 다른 폴더가 있습니다. 사용하려면 다시 연결하세요.",
     "folder-outside":"프로젝트 안의 폴더를 선택하세요.",
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",
@@ -80,10 +79,10 @@ Object.assign(common,{
 titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정 로그인을 사용할 수 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
     ["remote-","원격 저장소에 연결하지 못했습니다"],
     ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","원격 저장소에 연결하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크 문제로 끝내지 못했습니다"],
-    ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["extension-","확장이 요청을 끝내지 못했습니다"]);
+    ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["plugin-","플러그인이 요청을 끝내지 못했습니다"]);
 
 for (const code of blockedReasons.map(reason => "account-" + reason)) {
-    common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text + " 이 프로필에 다른 계정을 연결해도 됩니다.";
+    common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text;
     steps[code] = accountsNext;
 }
 const environments: Next = {label:"실행 환경 열기",panel:"environments"};

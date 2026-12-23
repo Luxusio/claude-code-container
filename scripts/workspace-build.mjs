@@ -6,7 +6,7 @@ import ts from "typescript";
 import { isWindowsLxWorkspaceLink, removeWindowsLxWorkspaceLink } from "./windows-lx-workspace-link.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-export const runtimePackages = ["hyper-v", "device-lab", "extension-sdk", "environment-local", "runtime-shell"];
+export const runtimePackages = ["hyper-v", "device-lab", "plugin-sdk", "environment-local", "runtime-shell"];
 const sourceLockModule = new URL("../packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const embeddedLockModule = new URL("../dist/packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const { withSharedMutationLock } = await import(
@@ -165,8 +165,8 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
         "ports/tool-session/codex-resume-recovery",
     ];
     for (const name of removedResumeModules) {
-        for (const extension of [".js", ".js.map", ".d.ts", ".d.ts.map"]) {
-            rmSync(join(dist, name + extension), { force: true });
+        for (const plugin of [".js", ".js.map", ".d.ts", ".d.ts.map"]) {
+            rmSync(join(dist, name + plugin), { force: true });
         }
     }
     // TypeScript does not remove outputs whose sources moved into a workspace.
@@ -175,8 +175,8 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
         .filter(name => /^device-lab.*\.ts$/.test(name) || name === "windows-system-powershell.ts")
         .map(name => name.slice(0, -3));
     for (const name of movedModules) {
-        for (const extension of [".js", ".js.map", ".d.ts", ".d.ts.map"]) {
-            rmSync(join(dist, name + extension), { force: true });
+        for (const plugin of [".js", ".js.map", ".d.ts", ".d.ts.map"]) {
+            rmSync(join(dist, name + plugin), { force: true });
         }
     }
     for (const path of ["device-lab", "host-control/hyper-v", "hyper-v-windows"]) {
@@ -197,13 +197,16 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
                 filter: candidate => !relative(source, candidate).split(sep).includes("node_modules") });
         }
         // Everything an outside author needs lies in one folder of every installation.
-        if (name === "extension-sdk") for (const [from, to] of [
-            ["packages/extension-sdk/example", "example"],
-            ["packages/extension-sdk/check.mjs", "check.mjs"],
-            ["doc/extension/GUIDE__extensions.md", "README.md"],
+        if (name === "plugin-sdk") for (const [from, to] of [
+            ["packages/plugin-sdk/example", "example"],
+            ["packages/plugin-sdk/check.mjs", "check.mjs"],
+            ["doc/plugin/GUIDE__plugins.md", "README.md"],
         ]) if (existsSync(join(projectRoot, from))) cpSync(join(projectRoot, from), join(destination, to), { recursive: true });
         manifests.set(manifest.name, { manifest, destination });
     }
+    // Plugins that CCC offers. They have no dependencies and are installed from this folder like those of anyone else.
+    rmSync(join(dist, "plugins"), { recursive: true, force: true });
+    if (existsSync(join(projectRoot, "plugins"))) cpSync(join(projectRoot, "plugins"), join(dist, "plugins"), { recursive: true });
     writeVersion(projectRoot);
     for (const file of filesUnder(dist)) {
         const path = relative(dist, file).split(sep).join("/");

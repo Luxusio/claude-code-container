@@ -1,17 +1,15 @@
 export type Runtime = "claude" | "codex" | "antigravity";
-/** One real login. Several places on this computer can hold the same one. */
+/** One real login, with the name that the user gave it. Every tool keeps its own, and CCC never sees what is in it. */
 export interface Account {
     id: string;
     runtime: Runtime;
     alias: string;
-    /** Hash of the provider's account ID. Never shown. */
+    /** Of Claude the hash of the account that it recorded. Of the others the hash of the place, because nobody there says whose login it is. Never shown. */
     identity: string;
-    /** "mac" or profile names. */
-    sources: string[];
 }
 export interface Profile {
     name: string;
-    /** Account IDs in the order the user prefers. */
+    /** Account IDs, one of each runtime at most. */
     accounts: string[];
     /** Own plugins, skills and MCP servers instead of those of the user's home folder. */
     separate: boolean;
@@ -19,34 +17,47 @@ export interface Profile {
 export interface Connections { accounts: Account[]; profiles: Profile[] }
 
 export type Change =
-    | {kind: "connect"; profile: string; runtime: Runtime; source: string; alias: string}
+    | {kind: "connect"; profile: string; runtime: Runtime; alias: string}
     | {kind: "disconnect"; profile: string; account: string}
-    | {kind: "order"; profile: string; accounts: string[]}
     | {kind: "rename"; account: string; alias: string}
     | {kind: "separate"; profile: string; separate: boolean}
     | {kind: "create"; profile: string};
 
-/** Where a login can be renewed. `cli`: only by the CLI inside the profile's own container. */
-export type Renewal = "host" | "cli";
-
 export const profileOf = (state: Connections, name: string): Profile =>
     state.profiles.find(p => p.name === name) ?? {name,accounts:[],separate:false};
-export const accountsOf = (state: Connections, profile: string, runtime: Runtime): Account[] =>
-    profileOf(state,profile).accounts.map(id => state.accounts.find(a => a.id === id)).filter(a => a !== undefined).filter(a => a.runtime === runtime);
+/** A profile has one login of each runtime, so also one account at most. */
+export const accountOf = (state: Connections, profile: string, runtime: Runtime): Account | undefined =>
+    profileOf(state,profile).accounts.map(id => state.accounts.find(a => a.id === id)).find(a => a?.runtime === runtime);
+/** Where the login of an account is: in every profile that uses it. */
+export const placesOf = (state: Connections, account: Account): string[] => state.profiles.filter(p => p.accounts.includes(account.id)).map(p => p.name);
 
 /** Leaves out profiles that no longer exist, and accounts that no profile uses. */
 export function existing(state: Connections, names: readonly string[]): Connections {
     const profiles = state.profiles.filter(p => names.includes(p.name));
-    return {accounts:state.accounts.filter(a => profiles.some(p => p.accounts.includes(a.id)))
-        .map(a => ({...a,sources:a.sources.filter(s => s === "mac" || names.includes(s))})),profiles};
+    return {accounts:state.accounts.filter(a => profiles.some(p => p.accounts.includes(a.id))),profiles};
 }
-export const withoutProfile = (state: Connections, name: string) => existing(state,state.profiles.map(p => p.name).concat(state.accounts.flatMap(a => a.sources)).filter(n => n !== name));
-
-/** Codex logins of profiles that no account uses after a change. CCC has no reason to hold them any longer. */
-export function unusedSources(before: Connections, after: Connections): string[] {
-    const held = (state: Connections) => state.accounts.filter(a => a.runtime === "codex").flatMap(a => a.sources).filter(s => s !== "mac");
-    return held(before).filter(source => !held(after).includes(source));
+/** What is left of the connections of an earlier CCC, which could give a profile several accounts and lend one to several profiles.
+ *  `identityAt`: whose login a profile has now, if there is one that says so. */
+export function oneLoginEach(state: Connections, identityAt: (runtime: Runtime, profile: string) => string | undefined): Connections {
+    const accounts = new Map<string,Account>();
+    const profiles = state.profiles.map(profile => {
+        const kept: string[] = [];
+        for (const runtime of ["claude","codex","antigravity"] as const) {
+            const all = profile.accounts.flatMap(id => state.accounts.find(a => a.id === id && a.runtime === runtime) ?? []), now = identityAt(runtime,profile.name);
+            const account = all.find(a => a.identity === now) ?? all[0];
+            if (!account) continue;
+            // Only Claude says whose login it is. The account of any other is whatever its profile is signed in with.
+            const own = runtime === "claude" || now === undefined ? account : {...account,identity:now};
+            // The login of one profile cannot serve another one, unless both have the same place for it.
+            if ((accounts.get(own.id)?.identity ?? own.identity) !== own.identity) continue;
+            accounts.set(own.id,own);
+            kept.push(own.id);
+        }
+        return {...profile,accounts:kept};
+    });
+    return {accounts:state.accounts.flatMap(a => accounts.get(a.id) ?? []),profiles};
 }
+export const withoutProfile = (state: Connections, name: string) => existing(state,state.profiles.map(p => p.name).filter(n => n !== name));
 
 function editable(state: Connections, name: string) {
     let profile = state.profiles.find(p => p.name === name);
@@ -56,21 +67,20 @@ function editable(state: Connections, name: string) {
 
 /** Changes connections only. Logins, settings and running sessions stay as they are. */
 export function applyChange(state: Connections, change: Change, login?: {id: string; identity: string}) {
+    /** Also accounts that an earlier CCC connected besides the one that counts. */
+    const release = (profile: Profile, runtime: Runtime | undefined) => {
+        profile.accounts = profile.accounts.filter(id => state.accounts.find(a => a.id === id)?.runtime !== runtime);
+    };
     if (change.kind === "connect") {
         if (!login) throw new Error("A connection needs a login.");
+        const profile = editable(state,change.profile);
+        release(profile,change.runtime);
         let account = state.accounts.find(a => a.runtime === change.runtime && a.identity === login.identity);
-        if (!account) state.accounts.push(account = {id:login.id,runtime:change.runtime,alias:change.alias,identity:login.identity,sources:[]});
-        // A place holds one login at a time. It no longer belongs to the account that was there before.
-        for (const other of state.accounts) if (other.runtime === change.runtime) other.sources = other.sources.filter(s => s !== change.source);
-        account.sources.push(change.source);
-        const profile = editable(state,change.profile);
-        if (!profile.accounts.includes(account.id)) profile.accounts.push(account.id);
-    } else if (change.kind === "disconnect") {
-        const profile = editable(state,change.profile);
-        profile.accounts = profile.accounts.filter(id => id !== change.account);
-        state.accounts = state.accounts.filter(a => state.profiles.some(p => p.accounts.includes(a.id)));
-    } else if (change.kind === "order") editable(state,change.profile).accounts = [...change.accounts];
+        if (!account) state.accounts.push(account = {id:login.id,runtime:change.runtime,alias:change.alias,identity:login.identity});
+        profile.accounts.push(account.id);
+    } else if (change.kind === "disconnect") release(editable(state,change.profile),state.accounts.find(a => a.id === change.account)?.runtime);
     else if (change.kind === "rename") { for (const account of state.accounts) if (account.id === change.account) account.alias = change.alias; }
     else if (change.kind === "separate") editable(state,change.profile).separate = change.separate;
     else editable(state,change.profile).separate = true;
+    state.accounts = state.accounts.filter(a => state.profiles.some(p => p.accounts.includes(a.id)));
 }

@@ -97,12 +97,13 @@ describe("the words for a session",() => {
 
 /** Files that say the same of something that is no session. */
 const others: Record<string,string> = {
+    "web/assistant/model.ts":"work that the main agent handed out",
     "web/automation/list.ts":"runs of an automation",
     "web/automation/parts/run.ts":"runs of an automation",
     "web/automation/runs.ts":"steps of a run",
     "web/environments/parts/container.ts":"containers",
     "web/gallery/gallery.ts":"examples of the shared parts",
-    "web/git/extension-actions.ts":"commands of extensions in the Git panel",
+    "web/git/plugin-actions.ts":"commands of plugins in the Git panel",
     "web/git/words.ts":"changes and commands of Git",
     "web/git/sheet.ts":"commands of Git",
     "web/home/edit.ts":"the button that ends editing the home page",
@@ -110,6 +111,8 @@ const others: Record<string,string> = {
     "web/integrations/issues.ts":"issues that wait",
     "web/integrations/mapping.ts":"issues that wait",
     "web/integrations/model.ts":"whether an issue still takes a place",
+    "web/tasks/words.ts":"states of tasks",
+    "web/boards/words.ts":"states of started work",
 };
 const root = join(import.meta.dirname,"../..");
 function files(folder: string): string[] {

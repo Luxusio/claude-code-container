@@ -1567,10 +1567,9 @@ function containerExecIdentityMatches(containerId: string, identity: ContainerUs
 /** Preparation pins the image before any shared mutation guard is acquired. */
 export function prepareProjectContainerStartup(restriction?: { existingContainerId: string }
     /** `joinedContainerId`: the running container keeps its own image, so none is pulled or built. */
-    | { omitProfiles?: true; joinedContainerId?: string }) {
+    | { joinedContainerId?: string }) {
     const invocation = getRuntimeInvocation();
     const existingContainerId = restriction && "existingContainerId" in restriction ? restriction.existingContainerId : undefined;
-    const omitProfiles = Boolean(restriction && "omitProfiles" in restriction && restriction.omitProfiles);
     const knownContainerId = existingContainerId ?? (restriction && "joinedContainerId" in restriction ? restriction.joinedContainerId : undefined);
     return runWithNativeRuntimeInvocation(invocation, () => {
         let imageId: string;
@@ -1600,7 +1599,7 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
             start: (...args: Parameters<typeof startProjectContainer>) => runWithNativeRuntimeInvocation(invocation, () => {
                 const startHeld = (guard: RuntimeBindGuard) => {
                     helpers.clear();
-                    return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId, omitProfiles }, guard, ...args);
+                    return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId }, guard, ...args);
                 };
                 const bindGuard = args[2]?.bindGuard;
                 return bindGuard ? startHeld(bindGuard)
@@ -1649,7 +1648,7 @@ interface ProjectContainerStartOptions extends Partial<Omit<ContainerStartOption
 type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
-    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string; omitProfiles: boolean },
+    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string },
     bindGuard: RuntimeBindGuard,
     projectPath: string,
     ensureDirs: () => void,
@@ -1726,9 +1725,7 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed();
-    const profileTargets = new Set(["/home/ccc/.claude", "/home/ccc/.codex", "/home/ccc/.gemini", "/home/ccc/.claude.json"]);
-    const credentialMounts = getAllCredentialMounts().filter(mount =>
-        !prepared.omitProfiles || !profileTargets.has(mount.containerDir)).map((mount) => {
+    const credentialMounts = getAllCredentialMounts().map((mount) => {
         const hostPath = ensureCredentialHostDir(mount, profile);
         return { hostPath, containerPath: mount.containerDir };
     });
@@ -1750,7 +1747,7 @@ function startProjectContainerLocked(
     });
     const requiredMounts: RequiredContainerMount[] = [
         filesystemBind(fullPath, projectMountPath, false, "core", projectMountSourceIdentity),
-        ...(prepared.omitProfiles ? [] : [filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false)]),
+        filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
         ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
         ...preparedExtraMounts.map((mount) => (
@@ -1883,9 +1880,6 @@ function startProjectContainerLocked(
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
         throw new ContainerSocketAccessError(fullPath, cli, profile);
     }
-    if (prepared.omitProfiles && [...profileTargets].some(target => previousDestinations.has(target))) {
-        throw new Error("Refusing Mac login in a container with mounted CCC profiles.");
-    }
     if (previousDestinations.has(CLIPBOARD_FILES_CONTAINER_DIR)) {
         verificationMounts.push(filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false, "core"));
     }
@@ -1908,7 +1902,7 @@ function startProjectContainerLocked(
             throw new Error("Previous container state provenance is unavailable; refusing unproven Codex state migration.");
         }
         beforeMutation();
-        if (previousContainer && !prepared.omitProfiles) {
+        if (previousContainer) {
             const codexRoot = getCodexDir(profile);
             const codexSource = captureBindMountSourceIdentity(codexRoot);
             prepareCodexStateOwnership(previousContainer, imageId, identity, profile,
@@ -2074,7 +2068,7 @@ function startProjectContainerLocked(
                 profile,
                 credentialMounts,
                 gitIdentityMounts,
-                claudeJsonFile: prepared.omitProfiles ? null : getClaudeJsonFile(profile),
+                claudeJsonFile: getClaudeJsonFile(profile),
                 miseVolumeName,
                 codexPackagesVolumeName,
                 identity,

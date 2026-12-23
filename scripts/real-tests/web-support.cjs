@@ -62,6 +62,12 @@ async function section(page, id) {
     await entry.click();
 }
 
+/** Source of a stand-in for Claude or Codex that takes a task of an automation: it waits as `before` says, reports with the tool of CCC and ends. */
+const reporter = (before = "") => `(async()=>{const task=process.argv.at(-1).split("\\n\\n")[0];process.stdout.write("working on "+task+"\\r\\n");${before}
+const r=await fetch(process.env.CCC_AGENT_URL+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
+ body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: "+task}}})});
+if((await r.json()).result?.isError!==undefined&&!r.ok)process.exit(1);process.exit(0)})();`;
+
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
@@ -78,8 +84,8 @@ async function sandbox(run, extra = {}) {
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
         ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
-        async serve(cwd, more = {}) {
-            const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env:{...env,...more},stdio:["ignore","pipe","pipe"]});
+        async serve(cwd, more = {}, program) {
+            const child = spawn(process.execPath,program ? [join(process.cwd(),program)] : [join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env:{...env,...more},stdio:["ignore","pipe","pipe"]});
             servers.add(child);
             let text = "";
             for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
@@ -92,7 +98,7 @@ async function sandbox(run, extra = {}) {
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
             };
-            return {url,api,async end(signal) {
+            return {url,api,text:() => hide(text),async end(signal) {
                 // Ended already, for example by a check that failed after it had killed the server.
                 if (child.exitCode !== null || child.signalCode !== null) return;
                 const closed = once(child,"exit");
@@ -156,9 +162,9 @@ async function sandbox(run, extra = {}) {
             await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
         },
-        /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
+        /** Opens a tool. The rarely used ones, panels of plugins and "layout" are behind one more button. */
         async tool(page, name) {
-            const button = page.locator(`.tools :is([data-tool="${name}"],[data-extension="${name}"],[data-action="${name}"])`);
+            const button = page.locator(`.tools :is([data-tool="${name}"],[data-plugin="${name}"],[data-action="${name}"])`);
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },
@@ -237,4 +243,4 @@ async function sandbox(run, extra = {}) {
 /** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
 const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,choose,chosen,unfold,section,accept,center,below,alive,small,staysOpen};
+module.exports = {reporter,sandbox,choose,chosen,unfold,section,accept,center,below,alive,small,staysOpen};

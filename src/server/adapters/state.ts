@@ -29,11 +29,11 @@ const stored = (path: string) => readPrivateJson(path,4 * 1024 * 1024);
 const unsafe = (path: string) => new ServerError("state-unreadable",
     "This file of the server must be a regular file that only you can read: " + path,{file:path});
 
-async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object) {
-    const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object, patience = 15000) {
+    const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(patience),
         headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json"},body:JSON.stringify({action,...params})});
-    const value = await response.json() as {id?: string; message?: string};
-    if (!response.ok) throw new ServerError("invalid",value.message ?? "The running server refused this folder.");
+    const value = await response.json() as {id?: string; message?: string; code?: string};
+    if (!response.ok) throw new ServerError(value.code ?? "invalid",value.message ?? "The running server refused this folder.");
     return value;
 }
 
@@ -58,6 +58,24 @@ export async function runningServer(): Promise<ServerDescriptor | undefined> {
     throw new ServerError("not-responding","The CCC server (PID " + value.identity.pid + ") is not responding. Stop it and try again. Its terminals keep running.");
 }
 export const openFolder = (server: ServerDescriptor, path: string) => control(server,"open",{path});
+
+const word = z.string().max(262144), words = z.array(word).max(4096);
+/** A session that the user began with `ccc` in a terminal. */
+export const typedSession = z.strictObject({
+    /** Node.js with its options, and the `ccc` that was typed. */
+    program:words.min(2), before:words, tool:word.min(1), words,
+    folder:z.string().min(1).max(4096), runtime:z.string().regex(/^[a-z]{1,40}$/), profile:z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+    env:z.record(z.string(),z.string()), client:z.uuid(), requestId:z.uuid(), cols:z.int().min(2).max(500), rows:z.int().min(2).max(250),
+});
+export type TypedSession = z.infer<typeof typedSession>;
+/** A first start waits for the process that holds the terminals. An answer that never comes says nothing about the start. */
+export async function startTyped(server: ServerDescriptor, session: TypedSession) {
+    try { return await control(server,"start",{session},60000) as unknown as {id: string; project: string}; }
+    catch (error) {
+        if (error instanceof ServerError) throw error;
+        throw new ServerError("unconfirmed","The CCC server did not confirm this session.");
+    }
+}
 
 export function publishServer(value: Omit<ServerDescriptor,"version" | "identity">) {
     const identity = ownProcessRecord();

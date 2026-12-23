@@ -135,27 +135,27 @@ it("the first view takes the parts it shows, not the lists of all parts", () => 
     expect(later.filter(file => first.has(file))).toEqual([]);
 });
 
-/** Texts with a word of the code for something that has a Korean name on the page. */
+/** Texts with a word of the code for something that has a Korean name on the page. "Agent Plugins" is the name of a format. */
 function foreign(text: string): string[] {
     const found: string[] = [];
     const visit = (node: ts.Node): void => {
         const literal = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node) ? node.text : "";
-        if (/(?<![\w./-])Extensions?(?![\w./-])/.test(literal) && (/[가-힣]/.test(literal) || /^Extensions?$/.test(literal.trim().replace(/[()]/g,"")))) found.push(literal);
+        if (/(?<![\w./-]|Agent )Plugins?(?![\w./-])/.test(literal) && (/[가-힣]/.test(literal) || /^Plugins?$/.test(literal.trim().replace(/[()]/g,"")))) found.push(literal);
         ts.forEachChild(node,visit);
     };
     visit(ts.createSourceFile("x.ts",text,ts.ScriptTarget.Latest));
     return found;
 }
-it("calls an extension 확장 everywhere", () => {
-    expect(foreign("say('꺼진 Extension'); label(name + ' (Extension)'); say(`Extension ${id}이(가)`)")).toEqual(["꺼진 Extension"," (Extension)","Extension "]);
-    expect(foreign("import './Extension.js'; class Extension {} say('ccc-Extension.json 파일')")).toEqual([]);
+it("calls a plugin 플러그인 everywhere", () => {
+    expect(foreign("say('꺼진 Plugin'); label(name + ' (Plugin)'); say(`Plugin ${id}이(가)`)")).toEqual(["꺼진 Plugin"," (Plugin)","Plugin "]);
+    expect(foreign("import './Plugin.js'; class Plugin {} say('ccc-Plugin.json 파일')")).toEqual([]);
     const server = join(web,"../src");
     const sources = readdirSync(server,{recursive:true,encoding:"utf8"}).map(f => f.split("\\").join("/")).filter(f => f.endsWith(".ts") && !f.startsWith("__tests__/"));
     // The Git panel still has one.
     const pages = [...all].filter(([file]) => file.endsWith(".ts") && areaOf(file) !== "git");
     const texts = [...pages,...sources.map(f => ["src/" + f,readFileSync(join(server,f),"utf8")] as const)];
     // Reading the code of every file takes long, and most do not have the word at all.
-    const named = texts.filter(([,text]) => /\bExtensions?\b/.test(text));
+    const named = texts.filter(([,text]) => /\bPlugins?\b/.test(text));
     expect(named.length).toBeGreaterThan(0);
     expect(named.flatMap(([file,text]) => foreign(text).map(t => file + ": " + t))).toEqual([]);
 });
@@ -196,7 +196,7 @@ it("notices imports that go up and circles", () => {
 
 it("names the pages as the user knows them", () => {
     expect(panels.filter(p => p.entry === "page" && !p.within).map(p => p.title)).toEqual(["홈"]);
-    expect(panels.filter(p => p.within).map(p => [p.title,p.within]).sort()).toEqual([["대시보드","home"],["알림","home"],["자동화","home"]]);
+    expect(panels.filter(p => p.within).map(p => [p.title,p.within]).sort()).toEqual([["대시보드","home"],["알림","home"],["자동화","home"],["작업","home"]]);
     // It belongs to a session. The page about all of them is reached from the dashboard.
     expect(panels.filter(p => p.overview).map(p => [p.title,p.entry])).toEqual([["세션 관계","session"]]);
 });

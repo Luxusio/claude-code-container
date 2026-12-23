@@ -191,7 +191,7 @@ await sandbox(async t => {
             await item("AB-3").getByText(/대기/).waitFor();
             await shot("2-mapping-preview");
             await show("automation");
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await auto.getByLabel("자동화 이름").fill("이슈 개발");
             await auto.getByLabel("프로젝트",{exact:true}).selectOption("");
             await auto.getByLabel("시작 조건").selectOption("issue.assigned");
@@ -239,7 +239,7 @@ await sandbox(async t => {
         let deliver, webhookRun;
         await clause("twice","the same webhook delivery sent twice at the same moment: one run, one session, one CLI",["setup"],async () => {
             await show("automation");
-            await press("새 자동화");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
             await until(async () => await auto.getByLabel("자동화 이름").inputValue() === "새 자동화","new form");
             await auto.getByLabel("자동화 이름").fill("이슈 알림");
             await auto.getByLabel("프로젝트",{exact:true}).selectOption("");

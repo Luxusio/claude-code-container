@@ -1,7 +1,7 @@
 # ==========================================================
 # Stage 1: Download Chromium via Playwright CDN (amd64/arm64)
 # ==========================================================
-FROM node:22-slim AS chromium-dl
+FROM node:24-slim AS chromium-dl
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 WORKDIR /tmp/pw
 RUN npm install playwright && npx playwright install chromium
@@ -167,14 +167,14 @@ RUN curl https://mise.run | sh && \
     echo '[settings]' > ~/.config/mise/config.toml && \
     echo 'experimental = true' >> ~/.config/mise/config.toml && \
     echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && \
-    printf '# Reset MISE_NODE_VERSION so Claude Bash tool uses project node version.\n# MISE_NODE_VERSION=22 is set for OMC hooks (which run via sh -c, ignoring BASH_ENV).\nunset MISE_NODE_VERSION\neval "$(~/.local/bin/mise activate bash)"\n' > ~/.bashrc_hooks
+    printf '# Reset MISE_NODE_VERSION so Claude Bash tool uses project node version.\n# MISE_NODE_VERSION=24 is set for OMC hooks (which run via sh -c, ignoring BASH_ENV).\nunset MISE_NODE_VERSION\neval "$(~/.local/bin/mise activate bash)"\n' > ~/.bashrc_hooks
 
 # ============================================================
 # LAYER 7: mise global tools (가끔 바뀜 - 버전 고정)
 # ============================================================
 RUN --mount=type=secret,id=github_token,uid=1000,mode=0444 \
     if [ -f /run/secrets/github_token ]; then export GITHUB_TOKEN=$(cat /run/secrets/github_token); fi && \
-    ~/.local/bin/mise use -g node@22 && \
+    ~/.local/bin/mise use -g node@24 && \
     ~/.local/bin/mise use -g maven@3 && \
     ~/.local/bin/mise use -g gradle@8 && \
     ~/.local/bin/mise use -g yarn@4 && \
@@ -184,7 +184,7 @@ RUN --mount=type=secret,id=github_token,uid=1000,mode=0444 \
 # ============================================================
 # LAYER 7.5: Device Lab MCP baked into image
 # /opt/ccc/dist/*/server.mjs paths are referenced by src/mcp-forward.ts and
-# spawned in-container via `mise exec node@22 -- node ...`. We bake bundled
+# spawned in-container via `mise exec node@24 -- node ...`. We bake bundled
 # server and its embedded workspace runtime together. The Device Lab source
 # path remains a thin launcher; the core package owns provider and Appium assets.
 # ============================================================
@@ -193,7 +193,7 @@ RUN mkdir -p /opt/ccc/device-lab-mcp /opt/ccc/dist && chown -R ccc:ccc /opt/ccc
 USER ccc
 COPY --chown=ccc:ccc dist/device-lab-mcp /opt/ccc/dist/device-lab-mcp
 COPY --chown=ccc:ccc dist/packages /opt/ccc/dist/packages
-RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@22 -- npm ci --omit=dev --no-audit --no-fund
+RUN cd /opt/ccc/dist/packages/device-lab/appium-runtime && ~/.local/bin/mise exec node@24 -- npm ci --omit=dev --no-audit --no-fund
 RUN printf '%s\n' 'import "../dist/device-lab-mcp/server.mjs";' > /opt/ccc/device-lab-mcp/server.mjs
 
 # ============================================================

@@ -152,7 +152,10 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         },
         /** Asked every few seconds. Clients of every version find coordinators in run/, which may be deleted at any time. */
         look() {
-            for (const {coordinator} of hosts.values()) closeEnded(coordinator);
+            for (const {coordinator} of hosts.values()) {
+                closeEnded(coordinator);
+                coordinator.registry.look();
+            }
             for (const h of hosts.values()) if (!coordinatorIsPublished(h.root,h.coordinator.admin)) void publishAgain(h).catch(report);
         },
         /** A successor can take over every port and file. */

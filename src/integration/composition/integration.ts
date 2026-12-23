@@ -3,14 +3,15 @@ import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
+import type { WaitingReview } from "../../server/presentation/services.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/extension.js";
+import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
+import { checkMapping, decide, fieldsOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
     type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
@@ -19,7 +20,7 @@ import type { IssuePage, RecordChange } from "../ports/index.js";
 export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" | "baseUrl" | "place" | "email" | "settings"> {
     /** It can be used. */
     token: boolean;
-    /** Names of the stored secrets of an extension. */
+    /** Names of the stored secrets of a plugin. */
     saved?: string[];
     /** It has issues. */
     tracks: boolean;
@@ -32,6 +33,7 @@ export interface IntegrationOptions extends HttpOptions {
     /** Length of a second between two looks at a service. Shorter in tests. */
     watchUnitMs?: number;
 }
+const mostReviews = 20;
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
@@ -70,13 +72,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         if (!found) throw new IntegrationError("not-configured","연결이 없습니다. 연동 설정에서 확인하세요.");
         return found;
     }
-    const turnedOff = (c: Connection) => new IntegrationError("not-configured",c.name + " 연결의 확장이 꺼져 있습니다. 설정의 확장에서 확인하세요.");
+    const turnedOff = (c: Connection) => new IntegrationError("not-configured",c.name + " 연결의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 확인하세요.");
     const noToken = (c: Connection) => new IntegrationError("not-configured",c.name + "의 토큰을 저장하세요.");
-    const added = (c: Connection) => addedKinds(services.extensions).find(k => k.kind === c.kind);
-    /** A connection whose extension is turned off keeps its place, so nothing silently uses another one. */
-    const tracks = (c: Connection) => { const kind = isExtension(c.kind) ? added(c) : undefined; return !kind || kind.tracker !== undefined; };
-    const hosts = (c: Connection) => isExtension(c.kind) ? added(c)?.provider !== undefined : !c.kind.startsWith("jira");
-    /** Extensions and rules name a connection by name or ID. One alone needs no name. */
+    const added = (c: Connection) => addedKinds(services.contributions).find(k => k.kind === c.kind);
+    /** A connection whose plugin is turned off keeps its place, so nothing silently uses another one. */
+    const tracks = (c: Connection) => { const kind = isPlugin(c.kind) ? added(c) : undefined; return !kind || kind.tracker !== undefined; };
+    const hosts = (c: Connection) => isPlugin(c.kind) ? added(c)?.provider !== undefined : !c.kind.startsWith("jira");
+    /** Plugins and rules name a connection by name or ID. One alone needs no name. */
     function choose(name: unknown, fit: (c: Connection) => boolean) {
         const all = settings.read().connections.filter(fit);
         const wanted = typeof name === "string" ? name.trim() : "";
@@ -85,7 +87,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return found[0];
     }
     function open(c: Connection): Service {
-        if (isExtension(c.kind)) return addedService(c,{kind:() => added(c),shared:id => services.extensions?.settings(id) ?? {},secrets:() => ownSecrets(c)},{...options,signal:life(c.id)});
+        if (isPlugin(c.kind)) return addedService(c,{kind:() => added(c),shared:id => services.contributions?.settings(id) ?? {},secrets:() => ownSecrets(c)},{...options,signal:life(c.id)});
         // Whoever still holds the connection as it was before a change must not decide what the others get.
         const known = cache.get(c.id), of = JSON.stringify(c);
         if (known?.of === of) return known.service;
@@ -97,14 +99,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         cache.set(c.id,{of,service:made});
         return made;
     }
-    /** An extension may ask for several secrets. They are kept as one value. */
+    /** A plugin may ask for several secrets. They are kept as one value. */
     const ownSecrets = (c: Connection) => JSON.parse(secrets.read(c) ?? "{}") as Record<string,string>;
     const wanted = (c: string, mapping = settings.read().mapping) => { const {solutionField,cycleField} = fieldsOf(mapping,c); return [solutionField,cycleField]; };
     const changed = () => events.publish({type:"integration.changed"});
     /** The only place that builds what the page gets of a connection. */
     function shownConnection(c: Connection): ConnectionView {
         const {id,kind,name,baseUrl,place,email,settings} = c;
-        if (!isExtension(kind)) return {id,kind,name,baseUrl,...(email === undefined ? {} : {email}),token:secrets.has(c),tracks:true};
+        if (!isPlugin(kind)) return {id,kind,name,baseUrl,...(email === undefined ? {} : {email}),token:secrets.has(c),tracks:true};
         return {id,kind,name,baseUrl,...(place === undefined ? {} : {place}),settings,
             token:added(c) !== undefined,saved:Object.keys(ownSecrets(c)),tracks:tracks(c)};
     }
@@ -290,18 +292,18 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const stopEvents = events.subscribe(e => {
         if (e.type === "session.ended" && !ending.signal.aborted) look();
         // Its settings may have changed. The list of contributions says nothing about that.
-        if (e.type === "extension.changed") extensionsChanged();
+        if (e.type === "plugin.changed") pluginsChanged();
     });
-    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Map<string,string>(), offered = "";
-    /** An extension was installed, updated, turned off or got new settings. Its connections come and go with it. */
-    function extensionsChanged() {
+    let tick: NodeJS.Timeout | undefined, stopPlugins: (() => void) | undefined, usable = new Map<string,string>(), offered = "";
+    /** A plugin was installed, updated, turned off or got new settings. Its connections come and go with it. */
+    function pluginsChanged() {
         if (ending.signal.aborted) return;
-        const kinds = addedKinds(services.extensions), saved = new Map(kinds.map(k => [k.kind as string,JSON.stringify(services.extensions?.settings(k.extension) ?? {})]));
+        const kinds = addedKinds(services.contributions), saved = new Map(kinds.map(k => [k.kind as string,JSON.stringify(services.contributions?.settings(k.plugin) ?? {})]));
         const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
         redeclare(new Map(kinds.map(k => [k.kind,k])));
-        // They are back, or work with other values of the extension now.
+        // They are back, or work with other values of the plugin now.
         const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);
         usable = saved;
         contributed();
@@ -311,7 +313,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed();
     }
 
-    /** An update of an extension may declare other secrets or addresses. Its connections follow at once, before anything looks for a token.
+    /** An update of a plugin may declare other secrets or addresses. Its connections follow at once, before anything looks for a token.
      *  Their own secrets go along, because no value changed. */
     function redeclare(kinds: Map<Connection["kind"],AddedKind>) {
         const {connections} = settings.read(), next = (c: Connection) => declared(kinds.get(c.kind)!,c);
@@ -340,9 +342,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const repository = remote && secrets.has(c) ? repositoryAt(c,remote) : undefined;
             if (repository) return {branch,connection:c,repository};
         }
-        // Only the extension knows how its addresses look, so it is asked for the repository.
+        // Only the plugin knows how its addresses look, so it is asked for the repository.
         const silent: {c: Connection; error: IntegrationError}[] = [];
-        for (const c of remote ? all.filter(c => isExtension(c.kind) && hosts(c)) : []) try {
+        for (const c of remote ? all.filter(c => isPlugin(c.kind) && hosts(c)) : []) try {
             const found = (await open(c).repositories!(remote!.replace(/\/+$/,"").replace(/\.git$/,"").split(/[/:]/).at(-1)!)).find(r => sameRepository(r.cloneUrl,remote!));
             if (found) return {branch,connection:c,repository:found.name};
         } catch (error) {
@@ -351,11 +353,30 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
         const locked = remote ? all.find(c => !secrets.has(c) && repositoryAt(c,remote)) : undefined;
         if (locked) throw noToken(locked);
-        if (remote) silent.push(...all.filter(c => isExtension(c.kind) && !added(c) && c.repositories !== false).map(c => ({c,error:turnedOff(c)})));
+        if (remote) silent.push(...all.filter(c => isPlugin(c.kind) && !added(c) && c.repositories !== false).map(c => ({c,error:turnedOff(c)})));
         // At the same computer as the repository, so it is most likely the one.
         const sure = silent.find(({c}) => c.baseUrl.split(" ").some(a => sameHost(a,remote!)));
         if (sure) throw sure.error;
         return {branch,...(silent.length ? {off:silent[0].error} : {})};
+    }
+    /** What waits for the review of the user, everywhere. Contacts each service once, and a few times more for what its list leaves out. */
+    async function reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]> {
+        const wanted = settings.read().connections.filter(c => (c.kind === "github" || c.kind === "gitlab") && secrets.has(c));
+        if (!wanted.length) return [];
+        const folders = (await Promise.all(projects.list().filter(p => !p.loose).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(async c =>
+            ({project:p.id,remote:(await describeCheckout(c.path).catch(() => ({remote:undefined}))).remote}))))).filter(f => f.remote !== undefined);
+        return Promise.all(wanted.map(async c => {
+            const own = {connection:c.id,name:c.name};
+            try {
+                return {...own,reviews:(await open(c).reviews!(mostReviews)).map(({number,...r}) => {
+                    const mark = (c.kind === "gitlab" ? "!" : "#") + number, project = folders.find(f => repositoryAt(c,f.remote!)?.toLowerCase() === r.repository.toLowerCase())?.project;
+                    return {...r,mark,item:"review " + c.baseUrl + " " + r.repository.toLowerCase() + mark,...(project ? {project} : {})};
+                })};
+            } catch (error) {
+                if (!(error instanceof IntegrationError)) throw error;
+                return {...own,failed:error.message,reviews:[]};
+            }
+        }));
     }
     function recordOf(id: string) {
         const found = records.read().find(r => r.id === id);
@@ -363,14 +384,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return found;
     }
     const forge = (c: Connection, signal?: AbortSignal) => {
-        if (isExtension(c.kind) && !added(c)) throw turnedOff(c);
+        if (isPlugin(c.kind) && !added(c)) throw turnedOff(c);
         const found = open(c).mergeRequests?.(signal);
         if (!found) throw new IntegrationError("unsupported",c.name + "에는 병합 요청이 없습니다.");
         return found;
     };
-    const creation = createMergeCreation({connection,forge,refusesSecond:c => !isExtension(c.kind),place(c) {
-        const kind = isExtension(c.kind) ? added(c) : undefined;
-        return JSON.stringify([c.baseUrl,kind ? placeValues(c,kind,services.extensions!) : null]);
+    const creation = createMergeCreation({connection,forge,refusesSecond:c => !isPlugin(c.kind),place(c) {
+        const kind = isPlugin(c.kind) ? added(c) : undefined;
+        return JSON.stringify([c.baseUrl,kind ? placeValues(c,kind,services.contributions!) : null]);
     }});
     /** The store of operations understands only translated errors. It keeps an unclear outcome open and looks again under the same ID.
      *  `check` runs before anything is sent. It says nothing about an earlier attempt, so that one is looked up first. */
@@ -391,13 +412,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }));
 
     return {
-        connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
+        connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,reviews,starter,watchIssues,mergeRequest,forge,
         creation,beforeLook,
         config:() => settings.read(),
         assignments,report,now:Date.now,
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
-            const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.extensions);
+            const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.contributions);
             return {connections:connections.map(shownConnection),
                 kinds:kinds.map(({kind,title,settings}) => ({kind,title,settings:settings.map(s => s.type === "secret" ? {...s,default:undefined} : s)})),limit,mapping,revision,
                 watches:watches.map(w => ({...w,status:status.get(w.id)})),records:(await starter.overview()).map(view)};
@@ -406,15 +427,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         dismiss:async (id: string) => view(await starter.dismiss(id)),
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()}, before = settings.read().connections.find(c => c.id === next.id);
-            if (isExtension(next.kind)) {
+            if (isPlugin(next.kind)) {
                 const kind = added(next);
-                if (!kind) throw new IntegrationError("not-configured","이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켠 뒤 저장하세요.");
+                if (!kind) throw new IntegrationError("not-configured","이 연결의 플러그인이 꺼져 있습니다. 설정의 플러그인에서 켠 뒤 저장하세요.");
                 delete next.email;
                 Object.assign(next,withValues(kind,{...next,settings:readSettings(kind,entered ?? {})},before));
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
-            const family = ({kind}: Connection) => isExtension(kind) ? kind : kind.split("-")[0];
+            const family = ({kind}: Connection) => isPlugin(kind) ? kind : kind.split("-")[0];
             if (before && family(before) !== family(next) && records.read().some(r => r.connection === next.id))
                 throw new IntegrationError("invalid","이슈 기록이 있는 연결은 다른 서비스로 바꿀 수 없습니다. 연결을 새로 추가하세요.");
             settings.update(s => {
@@ -444,7 +465,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         },
         /** `address` and `place`: what the user saw next to the token field. Another page may have changed it since. */
         setToken(id: string, entered?: string | Record<string,string>, address?: string, place?: string) {
-            const c = connection(id), extended = isExtension(c.kind);
+            const c = connection(id), extended = isPlugin(c.kind);
             let token = typeof entered === "string" ? entered : undefined;
             if (entered !== undefined && extended !== (typeof entered === "object")) throw new IntegrationError("invalid","이 연결에 맞지 않는 값입니다.");
             if (typeof entered === "object") {
@@ -543,8 +564,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         },
         start() {
             for (const r of records.read()) remember(r);
-            extensionsChanged();
-            stopExtensions = services.extensions?.changed(extensionsChanged);
+            pluginsChanged();
+            stopPlugins = services.contributions?.changed(pluginsChanged);
             watchAll();
             tick = setInterval(look,options.tickMs ?? 30000);
             tick.unref();
@@ -554,7 +575,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             ending.abort();
             clearInterval(tick);
             stopEvents();
-            stopExtensions?.();
+            stopPlugins?.();
             watchAll();
         },
     };

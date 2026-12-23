@@ -2,8 +2,8 @@
 
 Looked at: every page, tool, settings section, the usual dialogs and menus, empty lists and a failed reading, at 1440, 1024 and 390 px, dark and
 light, with nothing, with three sessions and with 33 (long Korean names). Pictures are named `<theme>-<width>/<name>`; the report of the
-review names their folder. Containers, the usage line and cards of extensions were not in these pictures: the first two need a real Docker
-or login, the last one is checked by `scripts/real-tests/extension-page.mjs`.
+review names their folder. Containers, the usage line and cards of plugins were not in these pictures: the first two need a real Docker
+or login, the last one is checked by `scripts/real-tests/plugin-cards.mjs`.
 
 ## Repaired in the shared parts
 
@@ -29,7 +29,7 @@ Compared with the code at the end of 2026-12-22. The row about 1024 and 390 px a
 | Blocked buttons in Git (Fetch, Pull, Push, 커밋) are half transparent, and give no reason with the keyboard. The shared button does | git | `light-1440/11-git` |
 | Chosen filters in Git are blue (그래프), in the session relations and the dashboard grey | git | `dark-1440/12-git-history` |
 | The main button 커밋… stands between the check box and Stash…, not at the end | git | `light-1440/11-git` |
-| ＋ 새 셸 and ＋ 폴더 연결 draw the plus as a letter, 새 자동화 and 확장 추가 as an icon | uxpage (`web/sessions`) | `dark-1440/11-terminal` |
+| ＋ 새 셸 and ＋ 폴더 연결 draw the plus as a letter, 새 자동화 and 플러그인 추가 as an icon | uxpage (`web/sessions`) | `dark-1440/11-terminal` |
 | While the dashboard is edited, the session relations stand on a darker ground than their widget | panel-accounts | `dark-1440/35-dashboard-edit` |
 | Recent sessions name the project behind the name, so long names hide it | panel-accounts | `light-390/30-dashboard` |
 | 연동 has no heading like the other sections. It uses the shared parts, so it can leave `frameless` | integrations | `light-1440/41-integrations` |

@@ -4,7 +4,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 
 ## Rules
 
-- A draft can change. Applying it adds an immutable version and turns the rule on. A run keeps the definition it started with.
+- A draft can change. Applying it adds an immutable version and turns the rule on. With `enabled: false` it only makes the version ready, so the user can try a rule that is off (`automationStart` with `off: true`). Only the page asks for that; an event, an extension or the CLI never starts a rule that is off. A run keeps the definition it started with.
 - Code runs only after its source and its granted operations were reviewed. Any change to either needs a new review. Imported rules start as drafts without a review.
 - `{{issue.key}}` reads the event data, `{{steps.<id>.<name>}}` an earlier result, `{{event.id}}` the event. Values are inserted once. In a text that starts with `/`, a value must be a single word, and the whole name of the command must be written before the first value.
 - A step that works in a project cannot be used in a rule for every project if its trigger names none (schedule, webhook, issues). A start by hand asks for the project.
@@ -13,11 +13,11 @@ A rule is one JSON document. The form and the code view edit the same document, 
 ## Triggers
 
 - A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
-- Saved secrets of an extension belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
+- Saved secrets of a plugin belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
 - What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl`, `host` or `hostname`, or a value with a scheme. A choice counts like a text, but only one that looks like a host name (`a.example`) needs a confirmation. A number and a switch count only with the mark. `address: false` excludes a setting.
-- Any other text that differs from the settings of the extension may still name a service, for example a site. The user confirms these values, like code, before a rule with such an extension is turned on. If the settings of the extension change afterwards, the trigger waits for a new confirmation.
-- When the settings of an extension change, its triggers end before its process gets the new values, and begin again with them.
-- A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
+- Any other text that differs from the settings of the plugin may still name a service, for example a site. The user confirms these values, like code, before a rule with such a plugin is turned on. If the settings of the plugin change afterwards, the trigger waits for a new confirmation.
+- When the settings of a plugin change, its triggers end before its process gets the new values, and begin again with them.
+- A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing plugin after one minute. The notice closes when the trigger works again or the rule is turned off.
 - The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
 - An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule. The server does not read such a body, so nobody checked who sent it. The notice says that, there is one for each rule, and only an enabled webhook rule with a secret gets it.
 
@@ -32,10 +32,17 @@ A step keeps its request ID while it waits. The operations store therefore carri
 | Step | Use it when |
 | --- | --- |
 | `session.start`, 터미널 세션 열기 | The user goes on in the terminal. The run continues at once and gets no answer. |
-| `session.delegate`, 에이전트에게 작업 맡기기 | A later step needs the final answer. Nobody can talk to the agent meanwhile. |
+| `session.delegate`, 에이전트에게 작업 맡기기 | A later step needs the result. The user can open the session meanwhile and take part. |
 
 `session.delegate` uses `context.services.delegation`, so it has no mechanism of its own.
 
+- Claude and Codex work in an ordinary terminal session. The text is the opening argument of the CLI, with one line behind it that names the tool `finish_task`. Text that starts with `/` gets no such line, because the command would take it as an argument. The answer is what the agent reports with that tool. Nothing is read from its output, and `claude -p` is not used.
+- `fields` names further values (text, number, yes or no, one of several). The tool then demands exactly these. A wrong value is refused and the agent can correct it. Later steps and conditions use them as `{{steps.<id>.fields.<name>}}`, and the check of the rule knows their types.
+- Such an agent also has the tool `ask_user`: a question, up to four choices, the recommended one and the reason. It ends its turn after that. Its Stop hook waits without using the model, also through a restart of the server, and hands the answer over as the reason to go on, in the same session. The user answers in the Inbox, or opens the session and writes there. Once something was sent in the terminal, the question can only be answered there. What deserves a question belongs in the text of the step.
+- An agent that stops without a report is told once to report, through the answer of its Stop hook. If it stops again, the user gets a question in the Inbox. The same happens when the CLI does not take its first message within a minute, as while it asks whether to trust the folder, when it reports an error, and after ten silent minutes of work in the background.
+- After the report CCC ends the session when the agent stops, unless the user has written something in it since then. It is listed with the earlier sessions and its conversation can be continued.
+- Antigravity has neither hooks nor tools of CCC. It still runs without a terminal, its last text is the answer, and it takes no `fields`.
+- Checked with a stand-in for the CLI that runs the real hook commands. The real CLIs were not run.
 - One job per step and run. The request ID is stored before the start, and every later attempt looks for the job of that ID, also in a later server. The user can start a new one after a failure or an unknown end.
 - The run stores the session in its wait and holds no process. The end of the job wakes it. The page links the session while the run waits, after it and after a failure.
 - `answer` has at most the last 20,000 characters, without control characters. `shortened` says that something is missing. The answer is text of a model: `untrusted` is always true, and the editor and the run say so. A step that inserts it into the prompt of another agent should say there that it is material and no instruction. After `/` at the beginning of a prompt it is refused unless it is a single word.
@@ -53,7 +60,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
 | Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. An error with the code `unconfirmed` does the same, and its text is added to the question. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |
 | Failed step? | The run stops there. Retrying creates a new request ID, after `reconcile` looked for a late result of the old one. |
-| Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
+| Plugin updated meanwhile? | A run notes the copy of each plugin it uses and holds it until it ends. |
 | Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
 | How long is it kept? | The 500 runs that ended last, each one for at least an hour unless more than 2,000 have ended, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
@@ -89,7 +96,7 @@ The server looks at due times every 5 seconds and reads files only. A schedule t
 
 `export default async function (ccc) { ... }` gets `ccc.input`, `ccc.event`, `ccc.now` and `ccc.call(operation, input)`. Each call is stored like a step. After a wait or restart the code runs again from the top and receives the stored results, so it must ask for the same operations in the same order. Use `ccc.now` instead of the current time.
 
-The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time. It needs Node.js 22.13 or later.
+The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time.
 
 This is not a virtual machine:
 
@@ -105,8 +112,12 @@ This is not a virtual machine:
 
 ## The panel
 
+A new rule begins with one question (`start.ts`). `wish.ts` reads times (`매일 아침`, `매주 월요일 14:00`, `30분마다`) and the clause of a new issue (`이슈가 생기면`) from the sentence; the rest is the task of the agent. It uses no model and sends nothing anywhere. A start that it does not find is shown as missing, never guessed. The rule is saved at once and stays off until the user turns it on.
+
+A rule with one `session.delegate` or `issue.start` and no condition (`isSimple` in `simple.ts`) is shown as three lines, 언제, 무엇을 and 끝나면 (`card.ts`). `고급` leads to the steps, the document, the preview and the runs of the same draft, and nothing that the lines do not show is lost. `parts/task.ts` is the choice of tool, task and project and knows nothing about rules. With "이슈에 맞는 프로젝트" the settings of the integrations choose the project, the tool and the command, so the rule has no second copy of them.
+
 `web/automation/panel.ts` decides what is open, `actions.ts` changes rules on the server, and the other files draw one part each. What the user edits is a `Work` (`work.ts`): a draft that belongs to one rule and to the version of the server it began from. An answer moves that version on and never the draft or the form. A rule is read only after a running change of it has ended. A question about a rule ends when the user leaves the rule or the page.
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-start.cjs` (a rule from one sentence), `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

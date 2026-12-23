@@ -4,14 +4,15 @@ import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option } from "../ui";
+import { issuesConnected } from "../integrations/model";
 import { refuse } from "./failure";
 import { createGrid, type Grid } from "./grid";
+import "./icons";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme, panelTitles } from "./scheme";
 import { askWidget, firstSize } from "./widget-form";
 import "./panel.css";
-import { issuesConnected, type Catalog } from "./widgets";
-import "./icons";
+import { type Catalog } from "./widgets";
 
 type Doc = DashboardDocument | LayoutDocument;
 interface Item { id: string; revision: number; builtin: boolean; doc: Doc }
@@ -354,7 +355,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(save,{label:saving ? "저장하는 중…" : "변경 검토",blocked:saving ? "저장이 끝나면 다시 검토할 수 있습니다." : changed() ? "" : "바꾼 내용이 없습니다."});
     }
     const reading = createReading(app), lists = reading.reader({of:() => ({kind,edition}),place:problem,
-        events:["dashboard.changed","project.changed","automation.rules","extension.changed","integration.changed"],
+        events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed"],
         async read({kind},signal) {
             const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind},signal),app.request<Catalog>("dashboardCatalog",{},signal)]);
             const issues = about.widgets.find(w => w.id === "ccc.issues");

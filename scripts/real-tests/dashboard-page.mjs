@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 const { sandbox, choose, section } = createRequire(import.meta.url)("./web-support.cjs");
 
 await sandbox(async t => {
@@ -112,16 +113,17 @@ await sandbox(async t => {
     console.log("PASS a reload keeps the last change of the arrangement");
 
     // In a narrow window all panels share one strip of tabs. What comes and goes there keeps its place in the wide arrangement.
-    const kit = join(t.home,"kit"); mkdirSync(kit); writeFileSync(join(kit,"board.html"),"<!doctype html><p>board");
-    writeFileSync(join(kit,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.kit",name:"Kit",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["panels"],permissions:[]}));
-    writeFileSync(join(kit,"main.mjs"),`export function activate(c) { c.register("panels",{id:"board",title:"Kit 화면",place:"below",page:"board.html"}); }`);
-    await server.api("extensionConnect",{path:kit}); const {extensions:[{waiting}]} = await server.api("extensionList");
-    await server.api("extensionApprove",{extension:"test.kit",revision:waiting.revision,permissions:waiting.permissions});
-    const board = "test.kit/board", tabs = () => l(".dv-default-tab").evaluateAll(all => all.map(e => e.dataset.tab).sort()), shows = (...ids) => t.until(async () => JSON.stringify(await tabs()) === JSON.stringify(ids.sort()),"the tabs " + ids.join(", "));
-    const groups = async () => (await kept()).replaceAll(/"sizes":\[[^\]]*\],?|"active":"[^"]*",?/g,""), turn = enabled => server.api("extensionEnable",{extension:"test.kit",enabled}), wide = value => page.setViewportSize({width:value ? 1440 : 600,height:900});
+    const kit = t.folder("kit");
+    writeKit(kit,{name:"kit",title:"Kit",views:[{id:"board",title:"Kit 화면",html:"<!doctype html><p>board</p>"}]});
+    await turnOn(server.api,kit);
+    const board = "plugin:kit/board", tabs = () => l(".dv-default-tab").evaluateAll(all => all.map(e => e.dataset.tab).sort()), shows = (...ids) => t.until(async () => JSON.stringify(await tabs()) === JSON.stringify(ids.sort()),"the tabs " + ids.join(", "));
+    const groups = async () => (await kept()).replaceAll(/"sizes":\[[^\]]*\],?|"active":"[^"]*",?/g,""), turn = enabled => server.api("pluginEnable",{plugin:"kit",enabled}), wide = value => page.setViewportSize({width:value ? 1440 : 600,height:900});
     const front = () => l(".dv-active-group .dv-active-tab .dv-default-tab").getAttribute("data-tab");
     await t.tool(page,board); await l('[data-tool="git"]').click(); await shows("session","git",board);
-    await t.until(async () => (await kept()).includes(board),"the saved panel"); await t.delay(1000); const arranged = await groups();
+    await t.until(async () => (await kept()).includes(board),"the saved panel"); await t.delay(1000);
+    // It opens beside the session. The user moved it below.
+    { const {id,revision,doc} = (await server.api("dashboardList",{kind:"layout"})).items[0]; await server.api("dashboardSave",{kind:"layout",id,base:revision,doc:{...doc,root:{split:"row",children:[{split:"column",children:[{tabs:["session"]},{tabs:[board]}]},{tabs:["git"]}]}}}); }
+    await t.until(async () => (await l(".dv-groupview").count()) === 3,"three groups"); await t.delay(1000); const arranged = await groups();
     await wide(false); await t.until(async () => (await l(".dv-groupview").count()) === 1,"one strip of tabs"); await shows("session","git",board); await l('.dv-default-tab[data-tab="session"]').click();
     await turn(false); await shows("session","git"); await turn(true); await shows("session","git",board); assert.equal(await front(),"session","the panel comes back behind the one in use");
     await wide(true); await t.until(async () => (await l(".dv-groupview").count()) === 3,"three groups again"); await shows("session","git",board); await t.delay(1500); assert.equal(await groups(),arranged);

@@ -72,3 +72,12 @@ it("says that it does not know, instead of `not read`, when a fetched answer was
     const second = await server();
     await vi.waitFor(async () => expect((await second.list()).map(n => n.state).sort()).toEqual(["unconfirmed","unconfirmed","undelivered"]));
 });
+
+it("offers the choices of an agent and hands its words over as the answer", async () => {
+    const s = await server(), agent = s.host.open("claude"), choices = ["파일","데이터베이스"].map(label => ({id:label,label}));
+    s.host.registry.attention(agent.id,"input","어디에?",choices);
+    const [row] = await s.list() as {id: string; revision: number; choices?: unknown; reply?: boolean}[] as never as {id: string; revision: number; choices: unknown; reply: boolean}[];
+    expect([row.choices,row.reply]).toEqual([choices,true]);
+    await s.call("inboxAnswer",{id:row.id,revision:row.revision,requestId:randomUUID(),choice:"파일",text:"백업도 해 줘"});
+    expect((await s.hook(agent.key,"/inbox",{confirm:true})).context).toContain(JSON.stringify("파일\n백업도 해 줘"));
+});

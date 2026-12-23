@@ -42,7 +42,7 @@ sandbox(async t => {
             const moves = await page.evaluate(() => window.moves.splice(0)), sum = moves.reduce((n,m) => n + m.value,0);
             if (sum > allowed) failed.push(name + " (" + late + " ms): " + sum.toFixed(4) + "\n  " + moves.map(m => m.value.toFixed(4) + " " + m.what.join(" | ")).join("\n  "));
         };
-        await step("홈",() => page.reload().then(() => l('.home [data-session]').first().waitFor()));
+        await step("홈",() => page.reload().then(() => l('.home [data-job]').first().waitFor()));
         await step("세션",() => l(`aside [data-key*="${first}"]`).first().click());
         await step("다른 세션",() => l(`aside [data-key*="${second}"]`).first().click());
         await step("변경",() => t.tool(page,"git"));

@@ -2,7 +2,7 @@ import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
-import { page } from "../app/page";
+import { load, page } from "../app/page";
 import { rename as askName } from "../app/questions";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
@@ -12,6 +12,7 @@ import { relations } from "../app/tree";
 import { button, empty, h } from "../ui";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
+import { createPast } from "./past";
 import { reopens, reopenSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
@@ -26,7 +27,7 @@ const absent = {
 };
 
 /** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
-function overview(app: App, project: Project, shown: () => boolean) {
+function overview(app: App, project: Project, past: HTMLElement, shown: () => boolean) {
     const {store} = page();
     /** `about` is what changes in the project, and `done` how it ended. */
     const run = async (about: string, done: string, action: string, params: object) => {
@@ -61,7 +62,9 @@ function overview(app: App, project: Project, shown: () => boolean) {
         h("div",{class:"line"},!project.archived && button("새 세션",() => page().newSession(project.id),{kind:"main",data:{action:"new-session"}}),
             button("이름 변경",() => void rename()),button(project.archived ? "복원" : "보관",() => void archive())),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
-        button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}));
+        button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}),
+        // Last, because it comes later than the rest and may turn out to be empty.
+        past);
 }
 
 /** The middle of the session screen: the terminal of a session, or the overview of a project. */
@@ -71,11 +74,26 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const surface = createSurface(app);
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
-    const path = h("div",{hidden:true}), work = createWork(app);
-    const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
+    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app), taskPlace = h("div");
+    const terminal = h("div",{class:"term"},path,bar,taskPlace,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
 
+    let tasks: ReturnType<typeof import("../tasks/line").createTaskLine> | undefined, asked = false, gone = false;
+    /** The line about the tasks of an agent. A shell has none, so its screen does not load this. */
+    function showTasks(s?: Session) {
+        const at = s && s.source === "ccc" && s.refs.runtime !== "shell" ? {project:s.project,session:s.id} : undefined;
+        if (tasks) return tasks.show(at);
+        if (!at || asked) return;
+        asked = true;
+        load(() => import("../tasks/line")).then(({createTaskLine}) => {
+            if (gone) return;
+            tasks = createTaskLine(app);
+            taskPlace.append(tasks.root);
+            tasks.setVisible(visible);
+            draw();
+        }).catch(app.failed);
+    }
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
@@ -108,13 +126,15 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!scope.session) {
             surface.show(undefined);
             const onScreen = (id: string) => scope.project === id && !scope.session;
-            if (changed) project.replaceChildren(p ? overview(app,p,() => onScreen(p.id)) : empty("이 프로젝트를 찾을 수 없습니다."));
+            if (changed) project.replaceChildren(p ? overview(app,p,past.root,() => onScreen(p.id)) : empty("이 프로젝트를 찾을 수 없습니다."));
+            if (p) past.show(p);
             return;
         }
         if (!s) {
             surface.show(undefined);
             path.hidden = true;
             work.show();
+            showTasks();
             bar.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
@@ -123,6 +143,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
+        showTasks(s);
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
@@ -132,8 +153,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw);
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); if (next) draw(); },
+        setVisible(next) { visible = next; surface.setVisible(next); tasks?.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { off(); work.dispose(); surface.dispose(); },
+        dispose() { gone = true; off(); work.dispose(); past.dispose(); tasks?.dispose(); surface.dispose(); },
     };
 };

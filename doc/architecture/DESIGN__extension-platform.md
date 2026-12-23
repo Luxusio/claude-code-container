@@ -1,6 +1,10 @@
 # CCC Extension 기반 개발 환경
 
+> **이름이 바뀌었다 (2026-12-23).** 이 문서의 Extension(확장)은 지금의 플러그인이고, 형식은 `ccc-extension.json`이 아니라 `plugin.json`이다. 현재 형식은 [플러그인 안내서](../plugin/GUIDE__plugins.md)를, 이유는 [다음 단계 설계](DESIGN__next-stage.md)를 본다.
+
 설계 결정과 그 이유를 적는다. 무엇이 구현됐는지는 [구현 상태](ROADMAP__extension-platform.md#구현-상태-2026-12-22)에 있다. 아래의 목표 기능과 예시 API는 구현 계약을 정하기 위한 초안이다. 현재 코드는 [전환 계획](ROADMAP__extension-platform.md)의 출발점 표에서 확인한다.
+
+공통 플러그인 규격, TODO, 지휘 세션, 다른 기기 접속은 [다음 단계 설계](DESIGN__next-stage.md)에 있다. 그 문서의 [바뀌는 기존 결정](DESIGN__next-stage.md#바뀌는-기존-결정)은 구현된 뒤에 이 문서에 반영한다.
 
 ## 사용자가 보는 구조
 
@@ -140,7 +144,7 @@ VS Code처럼 한 Extension이 화면과 실행 기능을 함께 확장할 수 �
 4. 계정은 실행 중 고정한다. 갱신을 다시 읽지 않는 CLI는 안전한 시점에 같은 대화 ID로 재개한다. 실행 중이던 도구의 결과가 불명확하면 상태부터 조회한다. 계정 이동과 대화 이전을 자동으로 가정하지 않는다.
 5. 세션 하단에서 런타임의 계정 잔여량을 확인하고 클릭해 상세를 펼친다. 상세에는 계정 별칭, 런타임, 모델·시간 구간별 잔여량, 초기화 시각, 마지막 확인 시각을 표시한다. 로그인 필요, 미지원, 조회 실패, 한도 제한을 구분한다. 원본 인증 응답은 위젯에 전달하지 않는다.
 
-[기존 맥 계정 문서](../credentials/GUIDE__mac-session-accounts.md)와 [검증 결과](ROADMAP__extension-platform.md)를 함께 본다.
+[프로필과 계정](../account/GUIDE__profiles-and-accounts.md)와 [검증 결과](ROADMAP__extension-platform.md)를 함께 본다.
 
 ## Session, 통신, Automation
 

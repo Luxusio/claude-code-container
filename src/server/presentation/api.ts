@@ -20,7 +20,7 @@ const path = {path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를
 const session = {...project,id:z.uuid()};
 const named = {...project,session:z.uuid()};
 const holder = {...session,client:z.uuid()};
-/** `<extension>/<id>` of an installed extension. */
+/** `<plugin>/<id>` of an installed plugin. */
 const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
 const lease = {lease:z.int().positive().optional()};
 const schemas = {
@@ -38,8 +38,10 @@ const schemas = {
     checkoutDisconnect:z.strictObject(checkout),
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
+    /** Conversations that the CLIs keep for the folders of a project, and that no listed session has. */
+    conversationList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),evenIfGone:z.boolean().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
@@ -64,7 +66,7 @@ const schemas = {
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
@@ -98,7 +100,7 @@ export function sessionApi(ports: {
     closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
     changed(): Promise<void>;
-    agents?(project: string): Pick<Registry,"list" | "seen"> | undefined;
+    agents?(project: string): Pick<Registry,"list" | "seen" | "typed"> | undefined;
 }) {
     const {projects,owner,sessions,events,closing,features = []} = ports;
     const known = (id: string) => {
@@ -152,12 +154,16 @@ export function sessionApi(ports: {
             } finally { release?.(); }
         },
         sessionList:({project}) => sessions.list(project),
+        conversationList:({project}) => { known(project); return sessions.past(project); },
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
         sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionFence:input => fenceInput(owner,input),
-        sessionInput:input => owner.call("input",input),
+        sessionInput(input) {
+            if (/[\r\n]/.test(input.data)) ports.agents?.(input.project)?.typed(input.id);
+            return owner.call("input",input);
+        },
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
         async sessionClose({project,id}) {

@@ -1,6 +1,6 @@
 import { isDockerDesktop } from "../../docker.js";
 import type { Provider } from "../domain/session.js";
-import { nativeArguments, type Prompt } from "./native.js";
+import { nativeArguments, type AgentPlugins, type Prompt } from "./native.js";
 
 const onHost = "127.0.0.1", inContainer = "host.docker.internal";
 export const hostUrl = (port: number) => "http://" + onHost + ":" + port;
@@ -13,7 +13,7 @@ export const isCoordinatorHost = (host: string | undefined, port?: number) => [o
 export const agentIdentity = (key: string, url: string) => ({CCC_AGENT_KEY:key,CCC_AGENT_URL:url});
 
 /** Runs the provider through the ordinary CCC command, which owns the container. */
-export function containerAgent(entry: string, provider: Provider, port: number, key: string, task?: string, prompt?: Prompt) {
+export function containerAgent(entry: string, provider: Provider, port: number, key: string, task?: string, prompt?: Prompt, plugins: AgentPlugins = {}) {
     const url = guestUrl(port);
-    return {file:process.execPath,args:[...process.execArgv,entry,...nativeArguments(provider,url,task,prompt)],env:agentIdentity(key,url)};
+    return {file:process.execPath,args:[...process.execArgv,entry,...nativeArguments(provider,url,task,prompt,[],plugins)],env:agentIdentity(key,url)};
 }

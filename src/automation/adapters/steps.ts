@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/extension-sdk";
+import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
-import { isProvider } from "../../agent/domain/session.js";
+import { maximumFields, type Field } from "../../agent/domain/assignment.js";
+import { hasChannel, isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import type { ExtensionService } from "../../server/presentation/services.js";
+import type { ContributionService } from "../../server/presentation/services.js";
 import { refusal, retryPause } from "../domain/refusal.js";
 import type { Operation, StepOutcome } from "../ports/engine.js";
 
@@ -13,7 +14,7 @@ export const builtin = "automation";
 const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
 interface Place { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; profile?: string; account?: string }
 interface Start extends Place { runtime: "shell" | "claude" | "codex" | "antigravity"; prompt?: string }
-interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number }
+interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number; fields?: Field[] }
 /** A step of CCC itself also knows the session it waited for, and can say that it waits for a container or a job. */
 type OwnStep = Omit<AutomationStep,"execute" | "reconcile" | "cancel"> & Pick<Operation,"execute" | "reconcile" | "cancel">;
 type Waiting = Extract<StepOutcome,{wait: unknown}>;
@@ -131,19 +132,23 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (input.environment === "local" && (input.profile || input.account))
             throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
         if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
+        const names = (input.fields ?? []).map(f => f.name);
+        if (names.length && !hasChannel(input.runtime)) throw new ServerError("invalid","Antigravity는 답변 하나만 돌려줍니다. 정해진 값이 필요하면 Claude나 Codex를 고르세요.");
+        if (new Set(names).size < names.length) throw new ServerError("invalid","받을 값의 이름이 겹칩니다.");
+        if (input.fields?.some(f => f.type === "choice" && !f.choices?.length)) throw new ServerError("invalid","고를 수 있는 값을 하나 이상 적으세요.");
         return input;
     };
     /** Where a job is now. It is asked for by its session, so it works in every later server too. */
     async function progress(project: string, session: string, {checkout,runtime,minutes}: Job, late = false): Promise<StepOutcome> {
         const unknown = (text: string) => new ServerError("unconfirmed",text + " 세션과 작업 폴더를 확인하세요.",{session});
-        const {state,answer,reason} = await jobs().outcome(project,session).catch(error => { report(error); throw unknown("맡긴 작업의 기록을 읽지 못했습니다."); });
+        const {state,answer,reason,fields,waiting} = await jobs().outcome(project,session).catch(error => { report(error); throw unknown("맡긴 작업의 기록을 읽지 못했습니다."); });
         const known = (await sessions.list(project).catch(() => undefined))?.sessions.find(s => s.id === session);
         if (state === "running") {
             const due = minutes && known && "createdAt" in known ? known.createdAt + minutes * 60000 : Infinity, over = late || now() >= due;
             // The run stores first that the time is over, and comes back at once. Later nothing else tells why the job ended.
             if (late) await jobs().cancel(project,session).catch(report);
             // Its end is an event, like any other.
-            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,...(over ? {late:true} : {}),question:over ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : "맡긴 작업이 끝나기를 기다립니다.",
+            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,...(over ? {late:true} : {}),question:over ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : waiting ? "에이전트가 확인을 기다립니다. 받은 확인의 질문에 답하거나 세션을 열어 직접 이어 가면 계속합니다." : "맡긴 작업이 끝나기를 기다립니다.",
                 until:late ? now() + 60000 : over ? now() : Math.min(due,now() + 900000)}};
         }
         if (state === "unknown") throw unknown("맡긴 작업이 어떻게 끝났는지 알 수 없습니다.");
@@ -153,20 +158,23 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (answer === undefined) throw unknown("맡긴 작업은 끝났지만 답변이 남아 있지 않습니다.");
         const text = answer.replace(controlCharacters,"");
         return {output:{session,project,checkout:known && "cwdRef" in known.refs ? known.refs.cwdRef : checkout ?? "",runtime,answer:text.slice(-longestAnswer).replace(/^[\udc00-\udfff]/,""),
-            shortened:text.length > longestAnswer,untrusted:true}};
+            shortened:text.length > longestAnswer,...(fields ? {fields} : {}),untrusted:true}};
     }
     const delegate: OwnStep = {
         id:"session.delegate",title:"에이전트에게 작업 맡기기",effect:"write",
-        input:{type:"object",description:"터미널 없이 작업 하나를 맡기고, 끝나면 마지막 답변을 다음 단계로 넘깁니다. 도중에 사용자가 대화할 수 없습니다. 직접 이어서 쓰려면 '터미널 세션 열기'를 쓰세요.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
+        input:{type:"object",description:"세션을 열어 작업 하나를 맡기고, 에이전트가 알린 결과를 다음 단계로 넘깁니다. 도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다. 결과를 기다리지 않으려면 '터미널 세션 열기'를 쓰세요. Antigravity는 터미널 없이 실행하고 답변만 돌려줍니다.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
             runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment,
             prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true},...places,
             profile:{type:"string",title:"프로필",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다.",maxLength:64,"x-ccc-choices":"profiles"},account:{...uuid,title:"계정",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 비워 두면 프로필의 계정 가운데 하나를 씁니다.","x-ccc-choices":"accounts"},
-            minutes:{type:"integer",title:"최대 시간(분)",description:"지나면 작업을 끝내고 이 단계를 실패로 표시합니다. 비워 두면 끝날 때까지 기다립니다.",minimum:1,maximum:10080}}},
+            minutes:{type:"integer",title:"최대 시간(분)",description:"지나면 작업을 끝내고 이 단계를 실패로 표시합니다. 비워 두면 끝날 때까지 기다립니다.",minimum:1,maximum:10080},
+            fields:{type:"array",title:"받을 값",description:"답변과 함께 받을 값입니다. 다음 단계의 조건과 입력에 쓸 수 있습니다. Claude와 Codex만 알려 줍니다.",maxItems:maximumFields,items:{type:"object",additionalProperties:false,required:["name","title","type"],properties:{
+                name:{type:"string",title:"이름",pattern:"^[a-z][A-Za-z0-9_]{0,39}$"},title:{type:"string",title:"뜻",minLength:1,maxLength:200},type:{type:"string",title:"종류",enum:["text","number","boolean","choice"]},
+                choices:{type:"array",title:"고를 수 있는 값",items:{type:"string",minLength:1,maxLength:200},maxItems:20}}}}}},
         output:{type:"object",properties:{answer:{type:"string",title:"답변 (에이전트가 쓴 글, 확인되지 않음)"},session:{...uuid,title:"세션"},project:{...uuid,title:"프로젝트"},checkout:{type:"string",title:"작업 폴더"},runtime:{type:"string",title:"도구"},
-            shortened:{type:"boolean",title:"답변의 앞부분이 잘림"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
+            shortened:{type:"boolean",title:"답변의 앞부분이 잘림"},fields:{type:"object",title:"받은 값"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
         async preview(value,context) {
             const input = checked(value);
-            return {...shown(input,context),...(input.account ? {account:input.account} : {}),...(input.minutes ? {minutes:input.minutes} : {}),prompt:input.prompt};
+            return {...shown(input,context),...(input.account ? {account:input.account} : {}),...(input.minutes ? {minutes:input.minutes} : {}),...(input.fields?.length ? {fields:input.fields.map(f => f.title)} : {}),prompt:input.prompt};
         },
         /** Started once under the request ID, which the run stored before. Every later attempt only looks. */
         async execute(value,context) {
@@ -249,17 +257,17 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     return [start,delegate,wait,prepare,git] as AutomationStep[];
 }
 
-/** Same interface as the extension service, for a server without one. */
-export function localRegistry(): ExtensionService {
-    const added = new Set<{extension: {id: string; version: string}; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>(), listeners = new Set<() => void>();
+/** Same interface as the plugin service, for a server without one. */
+export function localRegistry(): ContributionService {
+    const added = new Set<{plugin: {id: string; version: string}; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>(), listeners = new Set<() => void>();
     const notify = () => { for (const listener of listeners) listener(); };
-    const list = <K extends keyof Contributions>(kind: K) => [...added].flatMap(({extension,contributions}) =>
-        ((contributions[kind] ?? []) as Contributions[K][]).map(c => ({...c,extension}) as Contributed<Contributions[K]>));
+    const list = <K extends keyof Contributions>(kind: K) => [...added].flatMap(({plugin,contributions}) =>
+        ((contributions[kind] ?? []) as Contributions[K][]).map(c => ({...c,plugin}) as Contributed<Contributions[K]>));
     return {
         list,
         get:(kind,id) => list(kind).find(c => c.id === id),
         registerBuiltin(id,version,contributions) {
-            const entry = {extension:{id,version},contributions};
+            const entry = {plugin:{id,version},contributions};
             added.add(entry); notify();
             return () => { added.delete(entry); notify(); };
         },

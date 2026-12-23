@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { api, browse, end, env, finish, home, pass, serve, until } from "./dashboard-support.mjs";
 import { jira } from "./integration-standins.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 let tracker, failure;
 try {
@@ -257,33 +258,26 @@ try {
     await shot("graph-two-folders");
     pass("a session in two folders is one node linked to both");
 
-    // --- widgets of an installed extension, issues of a connected tracker (a stand-in for Jira)
+    // --- widgets of an installed plugin, issues of a connected tracker (a stand-in for Jira)
     const widget = join(home,"widget"); mkdirSync(widget);
-    writeFileSync(join(widget,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.board",name:"Board",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["widgets","queries"],permissions:[]}));
-    writeFileSync(join(widget,"main.mjs"),`export function activate(c) { c.register("queries",{id:"items",run:async p => [{name:"<b>" + p.settings.team + "</b>",state:"ok"}]});
-        c.register("widgets",{id:"list",title:"목록 위젯",minimum:[2,2],settings:[{key:"team",title:"팀",type:"text"}],source:{query:"items"}});
-        c.register("widgets",{id:"view",title:"화면 위젯",minimum:[2,2],settings:[],source:{page:"p.html"}}); }`);
-    writeFileSync(join(widget,"p.html"),"<p id=x>frame</p><script>const draw = () => ccc.query('items',{settings:ccc.settings}).then(v => { x.textContent = v[0].name; }); ccc.onRefresh(draw)</script>");
-    const {extension,revision:copy} = await (async () => { await api("extensionConnect",{path:widget}); const found = JSON.stringify(await api("extensionList")); return {extension:"test.board",revision:/"revision":"([^"]+)"/.exec(found)[1]}; })();
-    await api("extensionApprove",{extension,revision:copy,permissions:[]});
-    await until(async () => (await api("dashboardCatalog")).widgets.some(w => w.id === "test.board/list"),"extension widgets");
+    writeKit(widget,{name:"board",title:"Board",views:[{id:"view",title:"화면 위젯",place:["widget"],html:"<!doctype html><p>FRAME</p>"}]});
+    await turnOn(api,widget);
+    await until(async () => (await api("dashboardCatalog")).widgets.some(w => w.id === "board/view"),"plugin widgets");
     await open("dashboard",{project}); await page.waitForSelector(".dash-grid"); await by("편집").click();
     const offered = await page.getByLabel("위젯 추가").locator("option").allTextContents();
-    assert.ok(offered.includes("목록 위젯") && !offered.includes("이슈"),"no tracker, no issue widget: " + offered);
+    assert.ok(offered.includes("화면 위젯") && !offered.includes("이슈"),"no tracker, no issue widget: " + offered);
     await by("편집 끝내기").click();
     tracker = await jira("tok-SECRET",[{key:"AB-1",title:"<i>첫 이슈</i>",versions:["TMF 1"],cycle:"정기"}]);
     const {id:connection} = await api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
     await api("integrationTokenSet",{id:connection,token:"tok-SECRET",baseUrl:tracker.url});
-    await api("dashboardSave",{kind:"dashboard",id:"mix",base:0,doc:{schemaVersion:1,id:"mix",columns:12,widgets:[{id:"l",type:"test.board/list",rect:[0,0,4,3],settings:{team:"QA"}},{id:"v",type:"test.board/view",rect:[4,0,4,3],settings:{team:"FRAME"}},
+    await api("dashboardSave",{kind:"dashboard",id:"mix",base:0,doc:{schemaVersion:1,id:"mix",columns:12,widgets:[{id:"v",type:"board/view",rect:[0,0,4,3]},
         {id:"i",type:"ccc.issues",rect:[0,3,8,3],settings:{query:"assignee = currentUser()"}}]}});
     await api("dashboardSelect",{kind:"dashboard",id:"mix"});
     await open("dashboard",{project});
-    await page.getByText("<b>QA</b>").waitFor();
-    await page.frameLocator(".dash-widget iframe").getByText("<b>FRAME</b>").waitFor();
     const link = page.getByRole("link",{name:/AB-1/}); await link.waitFor();
-    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator(".dash-widget i:not(.ui-dot)").count(),0);
-    await shot("dashboard-extensions");
-    pass("extension query and page widgets, and issues of a connected tracker");
+    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator('.dash-widget[data-id="i"] i:not(.ui-dot)').count(),0);
+    await shot("dashboard-plugins");
+    pass("a view of a plugin offered as a widget, and issues of a connected tracker");
 
     // --- the integration tells the inbox about a missing mapping, then takes it back
     const waiting = await api("integrationIssueStart",{connection,key:"AB-1"});
@@ -298,12 +292,11 @@ try {
     pass("a missing mapping is one notice and closes with its issue");
 
     // --- action button. The automation feature is a stand-in here.
-    const button_ = {schemaVersion:1,id:"act",columns:12,widgets:[{id:"go",type:"ccc.action",rect:[0,0,4,1],automationId:"r1"},{id:"ext",type:"acme/list",rect:[4,0,4,3],settings:{team:"a"}}]};
+    const button_ = {schemaVersion:1,id:"act",columns:12,widgets:[{id:"go",type:"ccc.action",rect:[0,0,4,1],automationId:"r1"}]};
     await page.evaluate(doc => {
         window.starts = [];
         window.intercept = (a,p) => a === "dashboardList" ? Promise.resolve({items:[{id:"act",revision:1,builtin:false,doc}],selected:"act",standard:doc})
-            : a === "dashboardCatalog" ? Promise.resolve({widgets:[{id:"ccc.action",title:"실행 버튼",minimum:[2,1],settings:[],source:{automation:true},available:true},{id:"acme/list",title:"목록",minimum:[1,1],settings:[],source:{query:"items"},extension:"acme",available:true}],automations:[{id:"r1",title:"검토 시작",enabled:true}],projects:[]})
-            : a === "extensionQuery" ? Promise.resolve({value:[{name:"<b>first</b>",state:p.parameters.settings.team}]})
+            : a === "dashboardCatalog" ? Promise.resolve({widgets:[{id:"ccc.action",title:"실행 버튼",minimum:[2,1],settings:[],source:{automation:true},available:true}],automations:[{id:"r1",title:"검토 시작",enabled:true}],projects:[]})
             : a === "dashboardStart" ? (starts.push(p.requestId), starts.length === 1 ? Promise.reject(new RequestError("unconfirmed","lost",undefined,{kind:"unsure"})) : Promise.resolve({run:"x"})) : undefined;
         return window.show("dashboard");
     },button_);
@@ -312,7 +305,6 @@ try {
     await page.waitForFunction(() => window.starts.length === 3);
     const starts = await page.evaluate(() => window.starts);
     assert.equal(starts[0],starts[1]); assert.notEqual(starts[1],starts[2]);
-    await page.getByText("<b>first</b>").waitFor();
     await shot("action");
     await by("편집").click();
     const spot = await page.locator(".dash-widget .dash-action button").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);

@@ -49,10 +49,10 @@ const views = [
         await p.locator(".ui-notice:visible").waitFor();
     }],
     ["failing-watch",{...base,connections:[own],watches:[{...watch,status:{at:now,error:refused.body.message,nextAt:now + 60000}}]},"이슈"],
-    ["extension",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],
+    ["plugin",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],
         connections:[added,{...added,id:randomUUID(),name:long.slice(0,120),saved:["token"]}]},"연결",
         async p => { await p.getByRole("button",{name:"수정"}).first().click(); }],
-    ["extension-off",{...base,connections:[{...added,token:false}]},"연결"],
+    ["plugin-off",{...base,connections:[{...added,token:false}]},"연결"],
     ["issues",{...base,connections:[own],watches:[{...watch,status:{at:now,count:20,complete:true}}],records:many,mapping},"이슈",
         async p => { await p.getByText("이슈 20").first().waitFor(); }],
     ["mapping",{...base,kinds:[{kind:forgeKind,title:"Forge",settings}],connections:[own,added],watches:[watch],mapping},"솔루션 매핑"],

@@ -40,8 +40,8 @@ const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUr
 export const createRepositoryFeature: FeatureFactory = context => {
     const repositories = nativeRepositories(context);
     context.services.repositories = {prepare:request => answer(() => repositories.prepare(request)),list:repositories.list};
-    /** An extension that is connected has one entry per connection, `<its ID>:<connection>`. Its own entry does not know their addresses and tokens. */
-    const providers = () => (context.services.extensions?.list("repositoryProviders") ?? []).filter((p,_i,all) => !p.extension.revision || !all.some(other => other.id.startsWith(p.id + ":")));
+    /** A plugin that is connected has one entry per connection, `<its ID>:<connection>`. Its own entry does not know their addresses and tokens. */
+    const providers = () => (context.services.contributions?.list("repositoryProviders") ?? []).filter((p,_i,all) => !p.plugin.revision || !all.some(other => other.id.startsWith(p.id + ":")));
     return {actions:{
         /** It notes which repository a folder belongs to. That is nothing the user has to look for after a failure. */
         repositoryList:reading(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
@@ -57,14 +57,14 @@ export const createRepositoryFeature: FeatureFactory = context => {
         repositoryForget:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.forget(project,copy))),
         repositoryRelink:action(z.strictObject({...checkout,path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),
             ({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
-        repositoryProviders:reading(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),
+        repositoryProviders:reading(z.strictObject({}),() => ({providers:providers().map(({id,title,plugin}) => ({id,title,plugin:plugin.id}))})),
         repositorySearch:reading(z.strictObject({provider:z.string().min(1).max(200),query:typed(z.string().trim().max(200),"검색어는 200자까지 쓸 수 있습니다.")}),
             async ({provider,query}) => {
             const found = providers().find(p => p.id === provider);
             if (!found) throw new ServerError("unknown-provider","This repository service is not active any more.");
-            // An extension service that keeps settings adds the saved values and secrets. They go back to the same extension only.
-            const saved = context.services.extensions as {settings?(extension: string): Readonly<Record<string,unknown>>} | undefined;
-            const settings = {...Object.fromEntries(found.settings.flatMap(s => s.default === undefined ? [] : [[s.key,s.default]])),...saved?.settings?.(found.extension.id)};
+            // A plugin service that keeps settings adds the saved values and secrets. They go back to the same plugin only.
+            const saved = context.services.contributions as {settings?(plugin: string): Readonly<Record<string,unknown>>} | undefined;
+            const settings = {...Object.fromEntries(found.settings.flatMap(s => s.default === undefined ? [] : [[s.key,s.default]])),...saved?.settings?.(found.plugin.id)};
             let rows: unknown;
             try { rows = await found.search(settings,query,AbortSignal.timeout(20000)); }
             catch (error) {

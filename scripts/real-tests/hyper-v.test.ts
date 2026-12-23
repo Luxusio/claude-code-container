@@ -104,7 +104,7 @@ try{
     ];
     const windowsStages = [
         ...linuxStages.slice(0, -1),
-        [esbuild, "scripts/real-tests/hyper-v-windows-setup-diagnostics-privileged.ts", "--bundle", "--platform=node", "--format=esm", "--target=node20", "--outfile=dist/real-tests/hyper-v-windows-setup-diagnostics-privileged.mjs"],
+        [esbuild, "scripts/real-tests/hyper-v-windows-setup-diagnostics-privileged.ts", "--bundle", "--platform=node", "--format=esm", "--target=node24", "--outfile=dist/real-tests/hyper-v-windows-setup-diagnostics-privileged.mjs"],
         [workspaceBuild, "assemble"],
     ];
 
