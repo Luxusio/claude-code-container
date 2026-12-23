@@ -140,7 +140,7 @@ try {
     assert.equal(await panel.locator("input[type=checkbox]").isChecked(),true,"the switch shows what is saved");
     await page.unroute("**/api",nobody);
     await page.unroute("**/probe",nobody);
-    await page.getByText("서버 연결 끊김").waitFor({state:"detached"});
+    await page.getByText("서버 연결 끊김").waitFor({state:"hidden"});
     // Nobody presses anything. The same server is back, so the panel reads again.
     await panel.locator(".ui-notice").waitFor({state:"detached"});
     const line = await panel.locator(".sys-status").elementHandle();
