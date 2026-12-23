@@ -17,7 +17,7 @@ async function preparing() {
         sent.push({requestId:params.requestId,refuse:code => refuse(new RequestError(code,"no"))});
     });
     const request = async () => ({ready:false,reason:"none"});
-    const change = createChange({send:send as never,failed,say:vi.fn(),tell:vi.fn(),projectName:id => "project " + id});
+    const change = createChange({allow:async () => false,send:send as never,failed,say:vi.fn(),tell:vi.fn(),projectName:id => "project " + id});
     const container = createContainer({request,change,open:vi.fn()} as unknown as App,() => ({project,checkout:"c",profile:"default"}),
         () => ({project}),{changed:vi.fn(),local:vi.fn()});
     const start = async () => {

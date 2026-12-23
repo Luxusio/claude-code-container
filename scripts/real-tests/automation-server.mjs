@@ -343,7 +343,10 @@ if (text.includes("fail")) process.exit(3);
 const end = async () => { for (;;) try {
     const r = await fetch(process.env.CCC_AGENT_URL + "/mcp",{method:"POST",headers:{Authorization:"Bearer " + process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
         body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: " + text}}})});
-    if (r.ok) process.exit(0);
+    // Like a real agent it reads the answer. CCC may ask it to report again.
+    const said = await r.text();
+    if (r.ok && !JSON.parse(said).result.isError) process.exit(0);
+    fs.appendFileSync(process.env.HOME + "/refused",JSON.stringify({name,said}) + "\\n");
     throw new Error("refused");
 } catch { await new Promise(next => setTimeout(next,50)); } };
 if (name) { const w = setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name)) { clearInterval(w); end(); } },20); } else end();`,{mode:0o755});
@@ -460,6 +463,7 @@ export function activate(c) {
         let server = await serve();
         const [{id:project,checkouts:[main]}] = (await server.api("projectList")).projects;
         await turnOn(server.api,source);
+        await server.api("projectTrust",{project,trusted:true});
         const installed = () => server.api("pluginList").then(l => l.plugins[0]);
         await until(async () => (await installed()).state === "running","plugin");
         const jiraId = (await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url})).id;

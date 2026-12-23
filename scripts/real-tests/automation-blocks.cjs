@@ -2,14 +2,18 @@
 // set and taken away, a condition that an agent decides, and what follows a failure. Slack itself is never asked.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures), SCALE.
 const assert = require("node:assert/strict");
+const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { turnOn } = require("./plugin-kit.cjs");
+const { turnOn, writeKit } = require("./plugin-kit.cjs");
 const { reporter, sandbox } = require("./web-support.cjs");
 
 sandbox(async t => {
     t.program("claude",reporter());
     const server = await t.serve(t.folder("shop-api")), {browser} = await t.browser();
     await turnOn(server.api,join(__dirname,"../../plugins/slack"));
+    const kit = writeKit(t.folder("kit"),{name:"kit"}), skill = (name, head) => { mkdirSync(join(kit,"skills",name),{recursive:true}); writeFileSync(join(kit,"skills",name,"SKILL.md"),"---\n" + head + "\n---\nDo it."); };
+    skill("review","description: 바뀐 코드를 검토하고 고칠 점을 적습니다"); skill("inner","description: 다른 스킬이 쓰는 규칙\nuser-invocable: false");
+    await turnOn(server.api,kit);
     const {projects:[{id:project}]} = await server.api("projectList");
     await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
     const context = await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}), page = await t.page(context,server.url);
@@ -100,6 +104,19 @@ sandbox(async t => {
     await page.getByRole("button",{name:"되돌리기"}).click();
     await saved(d => JSON.stringify(d) === JSON.stringify(old),"everything is back");
     await t.until(async () => !await main.locator(".auto-flow .ui-notice").count(),"no problem is left");
+
+    // A skill out of the list of the plugins, called by its block. Only what may be called directly is offered.
+    await pick(add,"스킬 실행하기");
+    await dialog.getByText("/kit:review",{exact:true}).waitFor();
+    assert.equal(await dialog.getByText("/kit:inner",{exact:false}).count(),0);
+    await shot("skills");
+    await dialog.getByRole("button",{name:/kit:review/}).click();
+    await main.getByLabel("스킬에 함께 줄 내용").waitFor();
+    await main.getByRole("switch",{name:"새 대화에서 시작"}).check();
+    await shot("skill");
+    await done();
+    await saved(d => { const s = d.steps.at(-1); return JSON.stringify(s.input.skill) === '{"plugin":"kit","skill":"review"}' && s.input.fresh === true && s.input.prompt && !s.group; },"the skill");
+    await main.getByText("/kit:review 스킬",{exact:false}).waitFor();
 
     // After a failure.
     const after = main.locator("[data-key=add-failed]");

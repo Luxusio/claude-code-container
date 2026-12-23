@@ -62,9 +62,8 @@ sandbox(async t => {
     // Trying it runs once and leaves it off.
     await press("한 번 실행해 보기");
     await page.locator("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
-    // Asked once, before the run instead of in the middle of it.
-    await page.locator("dialog[open]").getByRole("button",{name:"허용하고 실행"}).click();
-    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor({timeout:15000});
+    await page.locator("dialog[open]").getByRole("button",{name:"허용하고 계속"}).click();
+    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
     assert.equal((await rules())[0].enabled,false);
     await shot("tried");
     await page.getByRole("tab",{name:"블록",exact:true}).click();
@@ -101,7 +100,6 @@ sandbox(async t => {
     await main.getByText("직접 시작할 때").waitFor();
     assert.equal(await main.getByRole("button",{name:"켜기",exact:true}).getAttribute("aria-disabled"),"true","nothing to turn on yet");
     await press("← 자동화 목록");
-    await page.locator("dialog[open]").getByRole("button",{name:"버리기"}).click();
     // An example takes no typing at all.
     await page.locator(".auto-list").getByRole("button",{name:"새 자동화"}).click();
     await main.getByRole("button",{name:"매일 아침 저장소 변경 요약"}).click();

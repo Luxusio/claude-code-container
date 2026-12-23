@@ -2,7 +2,7 @@ import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
-import type { Field, FieldValue } from "../../agent/domain/assignment.js";
+import type { Field, FieldValue, SkillCall } from "../../agent/domain/assignment.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
@@ -98,6 +98,10 @@ export interface Work {
     account?: string;
     /** Reaches the CLI as one argument, with a line behind it that says how to report. Neither stored nor logged. */
     prompt: string;
+    /** `prompt` is the input of this skill, which the first message calls. Not for Antigravity. The caller has checked that the session gets it. */
+    skill?: SkillCall;
+    /** The conversation of this ended session goes on in the new one. Same CLI, place and account. Not for Antigravity. */
+    continues?: string;
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
     /** Values that the agent has to report besides its answer. Not for Antigravity. */

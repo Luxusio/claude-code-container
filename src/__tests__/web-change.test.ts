@@ -23,7 +23,7 @@ const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"});
 
 describe("a change that outlives its panel", () => {
     let signals: (AbortSignal | undefined)[], answers: ReturnType<typeof later<unknown>>[];
-    let failed: ReturnType<typeof vi.fn>, say: ReturnType<typeof vi.fn>, tell: Mock<ChangePorts["tell"]>, base: App, panel: App;
+    let failed: ReturnType<typeof vi.fn>, say: ReturnType<typeof vi.fn>, tell: Mock<ChangePorts["tell"]>, allow: Mock<ChangePorts["allow"]>, base: App, panel: App;
     beforeEach(() => {
         standInPage();
         setPage({connection:{reachable:async () => true}} as never);
@@ -33,6 +33,7 @@ describe("a change that outlives its panel", () => {
         failed = vi.fn();
         say = vi.fn();
         tell = vi.fn();
+        allow = vi.fn(async () => false);
         const send = (_action: string, _params?: object, signal?: AbortSignal) => {
             const next = later<unknown>();
             signals.push(signal);
@@ -41,7 +42,7 @@ describe("a change that outlives its panel", () => {
         };
         const ports = {failed,say} as unknown as Pick<App,"failed" | "say">;
         base = {...ports,request:send,onEvents:() => () => undefined,
-            change:createChange({...ports,send:send as never,tell,projectName:id => id === "p1" ? "shop" : undefined})} as unknown as App;
+            change:createChange({allow:(...args) => allow(...args),...ports,send:send as never,tell,projectName:id => id === "p1" ? "shop" : undefined})} as unknown as App;
     });
     afterEach(() => { vi.unstubAllGlobals(); });
     async function open(over = base, scope = {project:"p1"}) {
@@ -65,6 +66,19 @@ describe("a change that outlives its panel", () => {
         answers[1].done({name:"login"});
         expect(await write).toEqual({value:{name:"login"},told:true});
         expect(say.mock.calls).toEqual([["로그인 저장소 (프로젝트 shop): 추가했습니다."]]);
+    });
+    it("asks for the trust that a change needs, sends the same again, and takes a no as the end", async () => {
+        await open();
+        const refusal = new RequestError("trust-needed","",{project:"p1"}), going = change();
+        allow.mockResolvedValueOnce(true);
+        answers[0].failed(refusal);
+        await vi.waitFor(() => expect(answers).toHaveLength(2));
+        answers[1].done("on");
+        expect([await going,allow.mock.calls[0][1]]).toEqual([{value:"on",told:false},refusal]);
+        const stopped = change();
+        answers[2].failed(refusal);
+        await expect(stopped).rejects.toBe(refusal);
+        expect([answers.length,allow.mock.calls.length]).toEqual([3,2]);
     });
     it("leaves the end to a panel that still shows the object", async () => {
         await open();

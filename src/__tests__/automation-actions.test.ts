@@ -23,7 +23,7 @@ afterEach(() => { vi.clearAllMocks(); });
 /** Every request but the one for the list waits until the test answers it. */
 function setup() {
     const request = (action: string, params: object) => new Promise((answer,refuse) => { calls.push({action,params:structuredClone(params),answer,refuse}); });
-    const change = createChange({send:request as Send,failed,say,tell:vi.fn(),projectName:() => undefined});
+    const change = createChange({allow:async () => false,send:request as Send,failed,say,tell:vi.fn(),projectName:() => undefined});
     return ruleActions({
         app:{request,change,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
         onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,

@@ -90,3 +90,4 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `automation-events/<rule>.json` | The latest events of a rule, for counting and for trying it out | Text of the events. The user can clear it, and it goes with the rule |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
 | `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |
+| `reports/<session>.input.json` | Input of a skill that an automation called, if it is more than plain words | Can hold text of messages and issues. Gone with the report |

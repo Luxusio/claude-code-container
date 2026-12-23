@@ -13,6 +13,8 @@ export interface Work {
     draft: Definition;
     /** What the server has, as `content` says it. */
     saved: string;
+    /** What it was opened with. */
+    first: string;
     problems: Problem[];
     /** Typed text that is not valid now, so that `draft` still has what was there before: the whole document, and output formats by step. */
     unread?: string;
@@ -39,9 +41,10 @@ export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
 export const snapshot = (w: Work): Snapshot => ({value:structuredClone({name:w.name,project:w.project,draft:w.draft}),text:content(w)});
 /** `before`: the same rule as it was open until now. Its example, the project to start in and the secret stay. */
 export function begin(value: Opened, before?: Work): Work {
-    const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",
+    const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",first:"",
         sample:before?.sample,startIn:before?.startIn,secret:before?.secret};
-    if (value.rule) w.saved = content(w);
+    w.first = content(w);
+    if (value.rule) w.saved = w.first;
     return w;
 }
 /** `sent` is what the server has now. Typing may have gone on meanwhile. */
@@ -50,7 +53,9 @@ export function answered(w: Work, rule: RuleDetail, sent: string) {
     w.problems = rule.problems;
     w.saved = sent;
 }
-export const edited = (w: Work) => content(w) !== w.saved || !!unreadIn(w);
+/** A new rule that nobody has put anything into is no loss. */
+const untouched = (w: Work) => !w.rule && !w.draft.steps.length && content(w) === w.first;
+export const edited = (w: Work) => content(w) !== w.saved && !untouched(w) || !!unreadIn(w);
 
 const unreadSteps = ({formats,draft}: Work) => draft.steps.filter(s => formats.has(s)).map(s => s.id).join(", ");
 /** Which typed text the draft does not have, in words for the user. */

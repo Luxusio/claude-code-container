@@ -3,8 +3,6 @@ import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
 import type { Json, Problem, RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
-import { trusting, withTrust } from "./trust";
-import { needsTrust } from "../../src/automation/domain/rule.js";
 import { content, example, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
 export interface ActionPorts {
@@ -129,8 +127,7 @@ export function ruleActions(ports: ActionPorts) {
             if (!agreed) return undefined;
             rule = await send<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
         }
-        const {id,revision} = rule, next = await withTrust(app,send,() => send<RuleDetail>("automationActivate",{rule:id,revision,...(on ? {} : {enabled:false})}));
-        if (!next) return {there:"프로젝트를 허용하지 않아 켜지 않았습니다.",here:"프로젝트를 허용하지 않아 켜지 않았습니다. 내용은 저장했습니다."};
+        const {id,revision} = rule, next = await send<RuleDetail>("automationActivate",{rule:id,revision,...(on ? {} : {enabled:false})});
         // Shown last, because the new buttons would have to wait while this one still works.
         await list(send);
         stored(w,next,sent);
@@ -153,7 +150,7 @@ export function ruleActions(ports: ActionPorts) {
         const empty = JSON.stringify(input) === "{}";
         const text = empty ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
         const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
-        if (!sure || needsTrust(rule.definition!) && !await trusting(app,send,rule.project ?? w.startIn)) return undefined;
+        if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
         const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place,...(rule.enabled ? {} : {off:true})});
         if (onScreen(w)) ports.started(run,free(w));
@@ -168,8 +165,7 @@ export function ruleActions(ports: ActionPorts) {
     }
     async function enable(w: Work, rule: RuleDetail, send: Send): Promise<End> {
         try {
-            const next = await withTrust(app,send,() => send<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled}));
-            if (!next) return {there:"프로젝트를 허용하지 않아 켜지 않았습니다."};
+            const next = await send<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
             Object.assign(rule,{enabled:next.enabled,revision:next.revision});
             await list(send);
             return {there:next.enabled ? "켰습니다." : "껐습니다."};

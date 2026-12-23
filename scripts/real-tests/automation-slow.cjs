@@ -33,15 +33,29 @@ sandbox(async t => {
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1280,height:860}});
     const page = await t.page(context,server.url);
+    page.setDefaultTimeout(12000);
     const main = page.locator(".auto-main"), body = page.locator(".auto-body"), runs = page.locator(".auto-runs button");
     const limit = page.getByLabel("동시 실행 수"), dialog = page.locator("dialog");
     const press = name => page.getByRole("button",{name,exact:true}).click();
     const tab = name => page.getByRole("tab",{name,exact:true}).click();
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"slow-" + name + ".png")}) : undefined;
     const defects = async () => assert.equal(await page.locator(".ui-notice.defect").count(),0,"no error of CCC");
+    /** The form, the code and the preview stand behind one button. */
+    async function advanced() {
+        // Every rule opens in blocks, also one that was open in the form.
+        await page.locator(".auto-flow").waitFor();
+        const more = page.getByRole("button",{name:"고급",exact:true});
+        await more.click();
+    }
     async function rule(name) {
-        await page.locator(".auto-rule",{hasText:name}).click();
+        // Beside a rule in blocks there is no list.
+        const back = page.getByRole("button",{name:"← 자동화 목록"}), found = page.locator(".auto-rule",{hasText:name});
+        await found.or(back).filter({visible:true}).first().waitFor();
+        if (!await found.isVisible()) await back.click();
+        await found.click();
+        await page.locator(".auto-flow").waitFor();
         await t.until(async () => await page.getByLabel("자동화 이름").inputValue().catch(() => "") === name,"rule " + name);
+        await advanced();
         await limit.waitFor();
     }
     /** Answers the next request of this kind late or not at all. */
@@ -127,7 +141,7 @@ sandbox(async t => {
             await next("automationChoices",late(1000));
             await page.locator(".auto-rule",{hasText:"둘째"}).click();
             await t.delay(400);
-            await press("가져오기");
+            await press("← 자동화 목록"); await press("가져오기");
             await t.delay(1200);
             await page.getByLabel("가져올 내용").click();
             await main.getByRole("heading",{name:"자동화 가져오기"}).waitFor();
@@ -139,6 +153,7 @@ sandbox(async t => {
             await open({trigger:manual,when:{},steps:[],limit:3});
             await main.getByText("자동화 문서가 아닙니다.",{exact:false}).waitFor();
             await open({trigger:days,steps:[],limit:3});
+            await page.locator("[data-block=when] .auto-face").click();
             await page.getByLabel("월",{exact:true}).check();
             await defects();
             await shot("days");
@@ -252,7 +267,7 @@ sandbox(async t => {
             await t.until(async () => (await read(first)).name === "첫째","the old name");
         },
         "a new rule that is named during its first save gets its menu": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.waitFor();
             await next("automationCreate",late(1000));
             await press("저장");
@@ -320,6 +335,7 @@ sandbox(async t => {
             await next("automationRead",late(1500));
             await page.locator(".auto-rule",{hasText:"던지기"}).click();
             await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await advanced();
             await t.until(async () => await name.inputValue() === "던지기","the chosen rule");
             await t.delay(500);
             assert.equal(await name.inputValue(),"던지기");
@@ -333,7 +349,7 @@ sandbox(async t => {
             await page.locator(".auto-rule",{hasText:"둘째"}).click();
             await server.api("automationStart",{rule:first.id,requestId:crypto.randomUUID()});
             await t.until(async () => await name.inputValue() === "둘째","the chosen rule");
-            await limit.waitFor();
+            await advanced(); await limit.waitFor();
         },
         "a rule that cannot be read leaves the one on screen usable": async () => {
             await rule("첫째");
@@ -357,6 +373,7 @@ sandbox(async t => {
             await t.delay(200);
             await tab("실행 기록");
             await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await advanced();
             await main.getByText("적용한 버전 " + (active + 1),{exact:true}).waitFor();
             await t.delay(500);
             assert.equal(await chosen(),"실행 기록");
@@ -373,6 +390,7 @@ sandbox(async t => {
             await t.delay(400);
             await page.locator(".auto-rule",{hasText:"둘째"}).click();
             await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await advanced();
             await main.getByText("적용한 버전 " + (active + 1),{exact:true}).waitFor();
             await page.locator(".auto-main:not([inert])").waitFor();
             assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
@@ -390,7 +408,7 @@ sandbox(async t => {
             await dialog.getByRole("button",{name:"버리기"}).click();
             await t.until(async () => (await read(second)).definition.limit === 12,"the save");
             await page.locator(".auto-main:not([inert])").waitFor();
-            await t.until(async () => await limit.inputValue() === "12","the saved number");
+            await advanced(); await t.until(async () => await limit.inputValue() === "12","the saved number");
             await limit.fill("13");
             await press("저장");
             await t.until(async () => (await read(second)).definition.limit === 13,"a save afterwards");
@@ -440,7 +458,7 @@ sandbox(async t => {
             assert.equal(await limit.inputValue(),"150");
         },
         "a new webhook gets its address without a new form": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await page.getByLabel("시작 조건").selectOption("webhook");
             await name.fill("주소");
             await limit.click();
@@ -481,7 +499,7 @@ sandbox(async t => {
             assert.equal(await dialog.count(),0);
         },
         "a click on a new rule that is still being applied shows it as it is afterwards": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("처음 적용");
             await page.getByLabel("단계 추가").selectOption("transform");
             await next("automationCreate",lateAnswer(2500));
@@ -490,7 +508,7 @@ sandbox(async t => {
             // The list has it before the page knows which one it made.
             await page.locator(".auto-rule",{hasText:"처음 적용"}).click();
             await dialog.getByRole("button",{name:"버리기"}).click();
-            await main.getByText("적용한 버전 1",{exact:true}).waitFor();
+            await advanced(); await main.getByText("적용한 버전 1",{exact:true}).waitFor();
             await page.locator(".auto-main:not([inert])").waitFor();
             assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
             await limit.fill("8");
@@ -498,7 +516,7 @@ sandbox(async t => {
             await t.until(async () => (await byName("처음 적용")).definition.limit === 8,"a save afterwards");
         },
         "another rule opens at once while a new one is being created": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("느린 새 규칙");
             await next("automationCreate",lateAnswer(3000));
             await press("저장");
@@ -509,7 +527,7 @@ sandbox(async t => {
             assert.equal(await name.inputValue(),"둘째");
         },
         "a new rule whose first answer was lost is saved as it is now": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("잃은 답");
             await next("automationCreate",lostAnswer);
             await press("저장");
@@ -523,7 +541,7 @@ sandbox(async t => {
             assert.equal((await server.api("automationList")).rules.filter(r => r.name === "잃은 답").length,1);
         },
         "a new rule whose first answer was lost can be opened from the list during the second attempt": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("두 번째 시도");
             await page.getByLabel("단계 추가").selectOption("transform");
             await next("automationCreate",lostAnswer);
@@ -537,7 +555,7 @@ sandbox(async t => {
             await t.delay(300);
             await page.locator(".auto-rule",{hasText:"두 번째 시도"}).click();
             await dialog.getByRole("button",{name:"버리기"}).click();
-            await main.getByText("적용한 버전 1",{exact:true}).waitFor();
+            await advanced(); await main.getByText("적용한 버전 1",{exact:true}).waitFor();
             assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
             await page.locator(".auto-main:not([inert])").waitFor();
             await limit.fill("7");
@@ -586,7 +604,7 @@ sandbox(async t => {
             await press("저장");
             await page.locator(".auto-rule",{hasText:"첫째"}).click();
             await dialog.getByRole("button",{name:"버리기"}).click();
-            await t.until(async () => await name.inputValue() === "첫째","the other rule");
+            await t.until(async () => await name.inputValue() === "첫째","the other rule"); await advanced();
             await limit.fill("12");
             await press("저장");
             await t.until(async () => (await read(first)).definition.limit === 12,"the save of the other rule",1500);
@@ -615,14 +633,14 @@ sandbox(async t => {
             assert.equal((await read(wrong)).definition.limit,4);
             await main.getByText("먼저 고칠 문제가 있습니다.").waitFor();
             await shot("problems-elsewhere");
-            await press("화면 편집에서 보기");
-            await limit.waitFor();
+            await press("블록에서 보기");
+            await page.locator(".auto-flow").waitFor();
             await body.locator(".ui-notice.input").first().waitFor();
             // Whoever does nothing meanwhile is led there.
-            await tab("미리보기");
+            await advanced(); await tab("미리보기");
             await press("적용하고 켜기");
             await main.getByText("표시된 문제를 먼저 고치세요.").waitFor();
-            assert.equal(await chosen(),"화면 편집");
+            assert.equal(await page.locator(".auto-flow").count(),1);
         },
         "a start by hand does not take the view away from somebody who types": async () => {
             await rule("첫째");
@@ -698,7 +716,7 @@ sandbox(async t => {
             await main.getByRole("button",{name:"계속",exact:true}).waitFor();
         },
         "the number of permissions follows the boxes": async () => {
-            await press("새 자동화"); await press("빈 자동화로 직접 만들기");
+            await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await page.getByLabel("단계 추가").selectOption("code");
             const allowed = page.locator("summary",{hasText:"허용한 작업"});
             await allowed.click();
@@ -710,8 +728,9 @@ sandbox(async t => {
         },
     };
     const failed = [];
-    // Env ONLY: a part of the names, to repeat some of them.
-    for (const [name,part] of Object.entries(parts).filter(([name]) => name.includes(process.env.ONLY ?? ""))) {
+    // Env ONLY: a part of the names, to repeat some of them. SHARE: `2/3` is the second third, to run them side by side.
+    const [mine,all] = (process.env.SHARE ?? "1/1").split("/").map(Number);
+    for (const [name,part] of Object.entries(parts).filter(([name],i) => name.includes(process.env.ONLY ?? "") && i % all === mine - 1)) {
         // A new page, so that what one part left behind does not decide about the next one.
         await page.unrouteAll({behavior:"ignoreErrors"});
         await page.goto("about:blank");

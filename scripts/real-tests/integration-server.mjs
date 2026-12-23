@@ -96,6 +96,7 @@ try {
     const close = async id => { await server.api("sessionClaim",{project:project.id,id,client}); await server.api("sessionStop",{project:project.id,id,client}); await server.api("sessionForget",{project:project.id,id}); };
 
     tracker.issues = [1,2,3,4,5].map(n => issue(n));
+    await server.api("projectTrust",{project:project.id,trusted:true});
     await server.api("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
     const manual = await start("AB-1");
     const seen = await until(async () => { const r = await records(); return r["AB-5"] && [1,2,3].every(n => r["AB-" + n]?.state === "started") && r; },"first round");

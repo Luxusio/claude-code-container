@@ -94,8 +94,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         if (type === job) {
             const {runtime,environment} = blocks.crew(d()) ?? ports.crew(), about = place === "failed" ? "\n\n실패한 이유:\n{{failure.message}}" : blocks.material(d(),earlier,from);
             Object.assign(input,{runtime,environment});
-            if (about || skill) input.prompt = skill ? about.trim() : about;
-            if (skill && !input.prompt) delete input.prompt;
+            // A skill always gets some words along, and it may have been made for none.
+            if (about || skill) input.prompt = skill ? about.trim() || "이 스킬대로 진행해 주세요." : about;
             if (skill) input.skill = {...skill};
         } else if (place === "failed" && info.input.properties?.text) input.text = "‘{{failure.title}}’에서 실패했습니다: {{failure.message}}";
         if (type === "approve") input.question = "이어서 진행할까요?";
@@ -195,10 +195,13 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const skill = s.input.skill as unknown as ChosenSkill | undefined;
         const chosen = skill && h("div",{class:"auto-chosen"},h("span",{},h("strong",{},skillName(skill,skills)),h("span",{class:"ui-quiet"},skills.find(x => x.plugin === skill.plugin && x.skill === skill.skill)?.description)),
             button("다른 스킬",async () => { const next = await chooseSkill(); if (next) { s.input.skill = {...next}; draw(); } }));
+        const own = blocks.listOf(d(),place), follows = [...(place === "failed" ? d().steps : []),...own.slice(0,own.indexOf(s))].some(x => x.type === job);
         const asked = d().steps.map(x => x.when && blocks.judgement(d(),x.when)).filter(j => j?.step === s).map(j => "‘" + j!.phrase + "’");
         return [chosen,...text(s,place,skill ? "스킬에 함께 줄 내용" : "할 일",skill ? "예: 이슈 번호나 지켜야 할 것" : "예: 알림의 원인을 찾아 근거와 함께 정리해 줘. 코드는 바꾸지 마."),
+            follows && toggle("새 대화에서 시작",{checked:s.input.fresh === true,onchange(on) { if (on) s.input.fresh = true; else delete s.input.fresh; }}),
+            follows && h("p",{class:"ui-quiet"},"끄면 앞 AI 블록의 대화를 이어 갑니다. 검토처럼 새로운 눈이 필요한 일에 켜세요."),
             asked.length > 0 && h("p",{class:"ui-quiet"},"일을 마칠 때 " + [...new Set(asked)].join(", ") + "에 맞는지도 답합니다."),
-            rest(s,["runtime","environment","prompt","fields","skill","profile","account"])];
+            rest(s,["runtime","environment","prompt","fields","skill","fresh","profile","account"])];
     }
 
     function card(key: string, content: Child[], body: () => Child[], actions: Child[] = [], label?: string) {
@@ -244,7 +247,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         return node;
     }
     function block(s: StepDefinition, place: Place, group?: Group) {
-        const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).filter(n => !(s.type === job && s.input.skill && n === "맡길 작업"));
+        const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).map(n => s.type === job && s.input.skill && n === "맡길 작업" ? "스킬에 함께 줄 내용" : n);
         const ends = s.type === "condition", name = ends ? blocks.sentence(s.when ?? [],seen.from,seen.words) || "조건이 없습니다" : title;
         const detail = ends ? "아니면 여기서 끝냅니다" : detailOf(s,seen), skill = s.type === job && !!s.input.skill;
         const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title && title === "AI에게 맡기기" ? "스킬 실행하기" : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
@@ -333,13 +336,15 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         tell();
         actions();
     }
+    /** What the buttons were drawn for. The bar outlives this rule, so it cannot tell. */
+    let drawn = "";
     /** Follows every answer of the server. The blocks stay, because somebody may be typing in them. */
     function actions() {
         const {rule} = w, on = !!rule?.enabled, changed = edited(w) || !!rule?.draft, {type} = d().trigger, byHand = type === "manual" || type === "schedule";
         const blocked = !d().steps.length ? "먼저 블록을 추가하세요." : missingPlace() ? "프로젝트를 고르세요." : "";
         const state = JSON.stringify([on,changed,byHand,ports.ran(),blocked]);
-        if (bar.dataset.state === state && bar.childElementCount) return;
-        bar.dataset.state = state;
+        if (drawn === state) return;
+        drawn = state;
         // What is typed in an open block counts, so it is closed first.
         const press = (act: (w: Work) => Promise<unknown>) => () => { open = undefined; draw(); return act(w); };
         bar.replaceChildren(...[byHand && button("한 번 실행해 보기",press(ports.attempt),{blocked}),!byHand && button("미리보기",() => { turn(undefined); ports.preview(); }),

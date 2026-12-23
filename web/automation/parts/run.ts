@@ -13,7 +13,7 @@ const states: Record<Status,[text: string, tone: Tone]> = {
 };
 const causes: Record<NonNullable<Wait["cause"]>,[text: string, tone: Tone]> = {
     account:["계정 한도 대기","off"],login:["로그인 대기","wait"],places:["동시 개발 한도 대기","off"],setup:["설정 대기","wait"],
-    trust:["프로젝트 허용 대기","wait"],container:["실행 환경 대기","wait"],job:["맡긴 작업 대기","off"],
+    trust:["프로젝트 허용 대기","wait"],container:["실행 환경 대기","wait"],plugin:["플러그인 대기","wait"],job:["맡긴 작업 대기","off"],
 };
 export interface RunState {
     /** A text, because a newer server may know more. */

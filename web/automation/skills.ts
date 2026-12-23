@@ -9,7 +9,7 @@ export const skillName = ({plugin,skill}: ChosenSkill, known: Skill[] = []) =>
 /** Chooses the skill that a block calls. One of the user's own agent has no plugin, so its name is written. */
 export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void; failed(error: unknown): void}): Promise<ChosenSkill | undefined> {
     return dialog<ChosenSkill>("어떤 스킬을 실행할까요?",close => {
-        const list = h("div",{class:"auto-skills"},loading()), name = input({code:true,max:100,placeholder:"예: code-review"});
+        const list = h("div",{class:"auto-skills"},loading()), name = input({code:true,max:65,placeholder:"예: code-review"});
         const own = field("목록에 없는 내 스킬",name,{hint:"이 컴퓨터의 AI에 직접 넣어 둔 스킬의 이름입니다. / 없이 적으세요."});
         void skills().then(found => {
             const usable = found.filter(s => s.callable);
@@ -19,7 +19,7 @@ export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void
         return [list,h("form",{method:"dialog",onsubmit(event: SubmitEvent) {
             event.preventDefault();
             const skill = name.value.trim().replace(/^\//,"");
-            if (!/^[A-Za-z0-9][\w-]*$/.test(skill)) return own.error("영문자, 숫자, -, _만 쓸 수 있습니다.");
+            if (!/^[^\s/:$"'`<>-][^\s/:$"'`<>]{0,63}$/.test(skill)) return own.error("스킬의 이름만 적으세요. 띄어쓰기와 / : $ 같은 기호는 쓸 수 없습니다.");
             close({skill});
         }},own.root,h("div",{class:"ui-actions end"},button("취소",() => close()),button("이 이름으로 추가",undefined,{submit:true})))];
     },{wide:true});

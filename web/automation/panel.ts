@@ -364,8 +364,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         else void refresh();
     }
     /** Another page leads to a new rule, one rule or one run. */
-    function asked({automation,run:wanted,create:fresh}: Scope) {
+    function asked({automation,run:wanted,create:fresh,list:every}: Scope) {
         if (fresh) void create();
+        else if (every) { if (work) toList(); }
         else if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
         else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
     }

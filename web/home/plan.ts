@@ -1,4 +1,3 @@
-import { withTrust } from "../automation/trust";
 import { RequestError, type PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
 import { homes as shared } from "./homes";
@@ -40,14 +39,14 @@ export const mount: PanelModule["mount"] = (root, app) => {
     function enabling(r: RuleSummary) {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
-                await app.change({about:"자동화 ‘" + r.name + "’",done:sure => !sure ? undefined : on ? "켰습니다." : "껐습니다.",run:send => found.during(() => withTrust(app,send,() => send("automationEnable",{rule:r.id,enabled:on}))).then(sure => { if (!sure) void found.refresh(); return sure; })});
+                await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
             } catch (error) { app.failed(error,{check:found.refresh}); void found.refresh(); }
         }});
         made.querySelector("input")!.ariaLabel = r.name + " 켜기";
         return made;
     }
     root.replaceChildren(h("header",{},h("h2",{},"자동화"),button("새 자동화",() => app.open("automation",{create:true}),{kind:"quiet",icon:"plus"}),
-        button("모두 보기",() => app.open("automation",{}),{kind:"quiet"})),problem,list);
+        button("모두 보기",() => app.open("automation",{list:true}),{kind:"quiet"})),problem,list);
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),

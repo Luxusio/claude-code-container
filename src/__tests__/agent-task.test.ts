@@ -4,21 +4,21 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
-import { assigned, longestAssigned, maximumFields, overdue, questions, quietFor, reminder, startsWithin, type Field } from "../agent/domain/assignment.js";
+import { assigned, called, longestAssigned, maximumFields, overdue, questions, quietFor, reminder, startsWithin, type Field } from "../agent/domain/assignment.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs, sessionEnd } from "../server/adapters/jobs.js";
 import { readCoordinator, serverDirectory } from "../server/adapters/state.js";
 import { createEvents } from "../server/application/events.js";
 import { delegation } from "../server/composition/delegation.js";
 import { createSessions, type HostedProject } from "../server/composition/sessions.js";
-import type { Work } from "../server/presentation/services.js";
+import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes, the real coordinator, its tools and the real hook commands. Only the CLI is a stand-in: it runs its Stop hooks
 // like the documentation says and follows a script. How the real CLIs behave was not checked.
-let home: string, project: string;
+let home: string, project: string, conversations: Map<string,string>;
 const servers: {stop(): void}[] = [];
 const local = it.skipIf(process.platform === "win32");
 /** Words of the task: `early` stops once before it reports, `silent` never reports, `mute` runs no hook, `wrong` tries a wrong value first, `stay` waits for the file `go`. */
@@ -36,6 +36,7 @@ const stop=extra=>{const out=fire("Stop",extra).filter(o=>o.decision);note({stop
  if(text.includes("mute"))return;
  fire("UserPromptSubmit");
  const tool=(await rpc("tools/list",{})).tools.find(t=>t.name==="finish_task");note({tool});
+ if(text.includes("task_input"))note({input:JSON.parse((await rpc("tools/call",{name:"task_input",arguments:{}})).content[0].text)});
  if(text.includes("early")||text.includes("silent")){if(stop({background_tasks:text.includes("busy")?[{id:"x"}]:[]})&&text.includes("silent"))stop({background_tasks:text.includes("busy")?[{id:"x"}]:[]});}
  if(text.includes("decide")){note({asked:await rpc("tools/call",{name:"ask_user",arguments:{question:"어떻게 저장할까요?",choices:["파일","데이터베이스"],recommended:1,why:"여러 곳에서 씁니다."}})});
   const hook=hooks("Stop").map(c=>require("node:child_process").execFile("/bin/sh",["-c",c],(e,out)=>{if(!c.includes("/stopping"))return;if(!out)return note({over:true});note({answered:JSON.parse(out).reason});report("고른 방법대로 했습니다").then(()=>stop())}));
@@ -48,11 +49,12 @@ const stop=extra=>{const out=fire("Stop",extra).filter(o=>o.decision);note({stop
  if(text.includes("goes on")){await new Promise(r=>setTimeout(r,5));fire("UserPromptSubmit");}
  stop();
 })();`;
-type Line = {asked?: any; answered?: string; over?: boolean; pid?: number; args?: string[]; tty?: boolean; tool?: any; stopped?: {reason: string}[]; refused?: any; said?: any};
+type Line = {input?: any; asked?: any; answered?: string; over?: boolean; pid?: number; args?: string[]; tty?: boolean; tool?: any; stopped?: {reason: string}[]; refused?: any; said?: any};
 const lines = (): Line[] => existsSync(join(home,"runs")) ? readFileSync(join(home,"runs"),"utf8").trim().split("\n").map(l => JSON.parse(l) as Line) : [];
 
 beforeEach(() => {
     home = temporaryHome();
+    conversations = new Map();
     vi.stubEnv("HOME",home);
     vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
@@ -71,9 +73,10 @@ async function server() {
     const owner = ownerClient({launcher}), client = randomUUID(), events = createEvents(Date.now,e => { throw e; }), projects = nativeProjects(), entry = join(home,"none.cjs");
     let host: HostedProject | undefined, changes = 0;
     events.subscribe(e => { if (e.type === "delegate.changed") changes++; });
-    const sessions = createSessions({projects,owner,entry,hosted:() => host,host:async () => host!});
+    const accounts = () => ({conversation:(session: string, id: string) => void conversations.set(session,id),conversationsOf:() => conversations}) as unknown as AccountService;
+    const sessions = createSessions({projects,owner,entry,accounts,hosted:() => host,host:async () => host!});
     const jobs = delegatedJobs(owner,project,client);
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => undefined,started() { /* not needed */ },report:e => { throw e; }});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,started() { /* not needed */ },report:e => { throw e; }});
     let port = 0;
     const saved = readCoordinator(project), coordinator = work.coordinate(project,jobs,saved,() => port);
     coordinator.server.listen(saved?.port ?? 0,"127.0.0.1");
@@ -238,7 +241,7 @@ it("adds the report to the commands of a task only, without a question to the us
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
     const list = ["task_list","task_add","task_update"].map(t => "mcp__ccc_agent__" + t);
     expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
-    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user"]}]);
+    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user","mcp__ccc_agent__task_input"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");
     expect(codex()).not.toContain("finish_task");
     expect(codex(true)).toContain('mcp_servers.ccc_agent.tools.finish_task.approval_mode="approve"');
@@ -247,4 +250,39 @@ it("adds the report to the commands of a task only, without a question to the us
     expect(assigned("/review 12")).toBe("/review 12");
     expect(assigned("").length).toBeLessThan(longestAssigned);
     expect(maximumFields).toBeGreaterThan(8);
+});
+
+it("puts only plain words behind a command of Claude, because skills can run them in a shell", () => {
+    const skill = {plugin:"ops",command:"cause"}, message = (input: string, provider = "claude") => called(provider,skill,input);
+    for (const plain of ["PROJ-12","결제 실패 원인을 찾아 줘. 5분 안에!","shop/api#31 a@b.c"]) expect(message(plain)).toEqual({message:"/ops:cause " + plain});
+    for (const risky of ["1; rm -rf x","a\nb","$(id)","!`id`","x --repo y","/other","x /other","x @/etc/hosts","a | b","\"a","-x","a > b","a & b"])
+        expect(message(risky)).toEqual({message:expect.stringMatching(/^\/ops:cause Read the input [\w ]+ first\.$/),kept:risky});
+    expect(message("a\n`b`","codex")).toEqual({message:assigned("$ops:cause a\n`b`")});
+    expect(called("claude",{command:"review"},"x").message).toBe("/review x");
+});
+
+local("hands the input of a skill over with a tool, keeps it until the report, and asks for the result when the agent stops", async () => {
+    const s = await server(), request = work("알림: `id`; $HOME\n<b>",{skill:{plugin:"ops",command:"cause"}}), {session} = await s.service.start(request);
+    expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
+    expect(lines()[0].args!.at(-1)).toMatch(/^\/ops:cause Read/);
+    expect(lines().find(l => l.input)!.input).toEqual({input:request.prompt});
+    expect(readdirSync(join(home,".ccc/server/reports"))).toEqual([session + ".json"]);
+    await expect(s.service.start({...request,skill:{plugin:"ops",command:"other"}})).rejects.toMatchObject({code:"conflict"});
+    await expect(s.service.start(work("x",{runtime:"antigravity",skill:{command:"a"}}))).rejects.toMatchObject({code:"unsupported"});
+});
+
+local("goes on in the conversation of earlier work, once its session has ended", async () => {
+    const s = await server(), {session} = await s.service.start(work("goes on"));
+    expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
+    await vi.waitFor(() => expect(conversations.get(session)).toBeDefined());
+    const next = work("고쳐 줘",{continues:session});
+    await expect(s.service.start(next)).rejects.toMatchObject({code:"conversation-open"});
+    process.kill(lines()[0].pid!,"SIGKILL");
+    await vi.waitFor(async () => expect((await row(s,session))?.state).toBe("exited"));
+    // The refused request left nothing behind and may try again.
+    const {session:second} = await s.service.start(next);
+    expect(await s.service.wait(project,second)).toMatchObject({state:"completed"});
+    expect(lines().filter(l => l.args)[1].args!.slice(-3)).toEqual(["--resume",conversations.get(session),assigned("고쳐 줘")]);
+    await expect(s.service.start(work("x",{continues:randomUUID()}))).rejects.toMatchObject({code:"conversation-unknown"});
+    expect(nativeArguments("codex","http://x",undefined,{text:"말",mode:"terminal"},[],{conversation:["resume","id"]}).slice(-3)).toEqual(["resume","id","말"]);
 });

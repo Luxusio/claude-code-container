@@ -16,6 +16,7 @@ sandbox(async t => {
         await t.until(async () => (await list()).find(s => s.id === id)?.state === "exited","an ended shell");
         await server.api("sessionComplete",{project,id,completed:true});
     }
+    await server.api("projectTrust",{project,trusted:true});
     let rule = await server.api("automationCreate",{requestId:randomUUID(),name:"start",project,draft:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"a",type:"session.start",input:{runtime:"codex",environment:"local"}}]}});
     assert.deepEqual(rule.problems,[]);
     if (rule.unread.length) rule = await server.api("automationReview",{rule:rule.id,hashes:rule.unread.map(u => u.hash)});

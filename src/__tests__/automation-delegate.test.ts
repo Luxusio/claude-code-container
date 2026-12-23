@@ -10,7 +10,7 @@ import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
-import type { DelegationService, NewNotice, Work, WorkOutcome } from "../server/presentation/services.js";
+import type { DelegationService, NewNotice, PluginService, Work, WorkOutcome } from "../server/presentation/services.js";
 import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -339,8 +339,60 @@ it("opens nothing in a project that the user has not let automations work in, an
     trust(true);
     await s.engine.idle();
     expect([jobs.length,notices.size]).toEqual([2,0]);
+    // The user's own start asks as well, and leaves no run behind.
+    trust(false);
+    expect(() => s.start(rule.id,randomUUID(),{issue:{key:"A-1"}})).toThrow(expect.objectContaining({code:"trust-needed",details:{project}}));
+    expect(s.runs.list()).toHaveLength(1);
     // Taken back while it is off, so turning it on asks again.
     s.rules.enable(rule.id,false);
     trust(false);
     expect(() => s.rules.enable(rule.id,true)).toThrow(expect.objectContaining({code:"trust-needed"}));
+});
+
+it("calls a skill by the name that the CLI knows, waits for its plugin, and refuses one that nobody can call", async () => {
+    let skills = [{plugin:"ops",skill:"find-cause",command:"cause",description:"",callable:true,automatic:true},{plugin:"ops",skill:"hidden",command:"hidden",description:"",callable:false,automatic:true}];
+    context.services.plugins = {names:() => [],skillList:async () => skills} as unknown as PluginService;
+    const s = await serve(), all = skills, wanted = {plugin:"ops",skill:"find-cause"};
+    skills = [];
+    // The text of an event may be all of the input, because the skill is the command.
+    const run = await start(s,manual([job({runtime:"claude",prompt:"{{issue.key}}",skill:wanted})]));
+    expect([state(s,run),jobs.length]).toMatchObject([{status:"limit",wait:{cause:"plugin",question:"플러그인 ops을(를) 이 프로젝트에서 켜세요. 켜면 이어서 진행합니다."}},0]);
+    skills = all;
+    context.events.publish({type:"plugin.changed",data:{plugin:"ops"}});
+    await s.engine.idle();
+    expect(jobs.map(j => [j.work.prompt,j.work.skill])).toEqual([["A-1",{plugin:"ops",command:"cause"}]]);
+    // The user's own skill is in no list of CCC.
+    await start(s,manual([job({skill:{skill:"review"}})]));
+    expect(jobs[1].work.skill).toEqual({command:"review"});
+    const refused = await start(s,manual([job({skill:{plugin:"ops",skill:"hidden"}})])), old = await start(s,manual([job({runtime:"antigravity",skill:wanted})])), gone = await start(s,manual([job({skill:{plugin:"ops",skill:"other"}})]));
+    expect([state(s,refused).status,state(s,old).status,state(s,gone).wait?.question,jobs.length]).toEqual(["failed","failed",expect.stringContaining("스킬 other이 없습니다"),2]);
+    expect(() => enable(s,manual([job({prompt:"{{issue.key}}"})]))).toThrow();
+});
+
+it("lets the next AI block go on in the same conversation, unless it wants a fresh view or works elsewhere", async () => {
+    const s = await serve(), run = await start(s,manual([job(),step("note","transform",{a:1}),job({prompt:"고쳐 줘"},"fix"),job({prompt:"검토",fresh:true},"review"),job({prompt:"문서",checkout:other},"doc")]));
+    // Its result is there, and its CLI still ends.
+    jobs[0].outcome = {state:"completed",answer:"원인"};
+    const list = context.sessions.list;
+    context.sessions.list = async (...args) => { const found = await list(...args); return {...found,sessions:found.sessions.map(x => ({...x,state:"running"}))} as typeof found; };
+    context.events.publish({type:"delegate.changed",project,session:jobs[0].id});
+    await s.engine.idle();
+    expect([state(s,run),jobs.length]).toMatchObject([{status:"event",wait:{cause:"job",key:"session.ended:" + jobs[0].id}},1]);
+    context.sessions.list = list;
+    context.events.publish({type:"session.ended",project,session:jobs[0].id});
+    await s.engine.idle();
+    expect(jobs[1].work).toMatchObject({prompt:"고쳐 줘",continues:jobs[0].id});
+    end(jobs[1],{state:"completed",answer:"b"});
+    await s.engine.idle();
+    end(jobs[2],{state:"completed",answer:"c"});
+    await s.engine.idle();
+    expect(jobs.slice(2).map(j => [j.work.prompt,"continues" in j.work,"fresh" in j.work])).toEqual([["검토",false,false],["문서",false,false]]);
+    end(jobs[3],{state:"completed",answer:"d"});
+    await s.engine.idle();
+    // Without its session the words of the next block would mean nothing to a new agent.
+    const lost = await start(s,manual([job(),job({},"next")]));
+    context.sessions.list = async () => ({sessions:[]}) as never;
+    end(jobs[4],{state:"completed",answer:"e"});
+    await s.engine.idle();
+    expect([state(s,lost).status,s.run(lost).activities.next.error?.code,jobs.length]).toEqual(["failed","job-failed",5]);
 });

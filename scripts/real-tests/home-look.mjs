@@ -70,6 +70,8 @@ await sandbox(async ({serve,home,root,env}) => {
         await part("board").getByRole("button",{name:"이슈 목록 만들기"}).click();
         await box.getByLabel("홈 가운데에 표시").uncheck();
         await box.getByRole("button",{name:"만들기"}).click();
+        // Its button starts an automation, so the project is asked about once.
+        await page.getByRole("button",{name:"허용하고 계속"}).click();
         await page.locator('[data-key="SHOP-142:start"]').waitFor();
         await shot("home-first");
         await part("assistant").getByLabel("메인 에이전트에게 부탁하기").fill("결제 실패하면 다시 시도하게 해 주고, 로그인 오류도 같이 봐 줘");

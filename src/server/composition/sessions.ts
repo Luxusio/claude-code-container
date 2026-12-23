@@ -146,7 +146,9 @@ export function createSessions(ports: SessionPorts) {
     async function check(request: StartSession, project: string, others: number) {
         const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
-        const possible = isProvider(runtime) && request.prompt === undefined && special === 1 && (!forkOf || forks(runtime));
+        // Work of a feature may go on in the conversation of its earlier work.
+        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true;
+        const possible = isProvider(runtime) && says && special === 1 && (!forkOf || forks(runtime));
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
         if (signIn && (environment !== "docker" || request.account))
