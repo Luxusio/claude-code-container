@@ -39,4 +39,4 @@
 
 ## 시험
 
-`plugin-slack.test.ts`, 그리고 시작부터 답글까지 이어지는 `automation-plugin.test.ts`의 마지막 시험.
+`plugin-slack.test.ts`, 화면에서 추가하기는 `scripts/real-tests/plugin-shipped.mjs`, 그리고 시작부터 답글까지 이어지는 `automation-plugin.test.ts`의 마지막 시험.

@@ -10,7 +10,7 @@ import { once } from "node:events";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { rebuildPage } from "./system-page-build.mjs";
@@ -32,7 +32,9 @@ const home = at("h"), app = at("app"), project = at("project"), bin = at("bin");
 for (const folder of [home,app,project,bin,at("packs")]) mkdirSync(folder);
 // Only node and system programs: no provider CLI of this computer can be found.
 symlinkSync(process.execPath,join(bin,"node"));
-const npm = realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
+// A tool manager may put a shell script in place of npm.
+const beside = join(dirname(process.execPath),"../lib/node_modules/npm/bin/npm-cli.js");
+const npm = existsSync(beside) ? beside : realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
 const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
     // Without it the usage display reads the login of this Mac from the keychain, whatever HOME says.
     CCC_PROFILE:"default",

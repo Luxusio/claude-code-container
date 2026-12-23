@@ -42,7 +42,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
     ours.root.addEventListener("change",describe);
     describe();
     const sources: Record<string,Source> = {
-        ...(shipped.length ? {shipped:{label:"CCC 제공",text:"CCC와 함께 설치된 플러그인입니다. CCC를 업데이트하면 함께 바뀝니다.",fields:[],more:h("div",{},ours.root,about),blocked:() => "",
+        ...(shipped.length ? {shipped:{label:"CCC 제공",text:"CCC와 함께 설치된 플러그인입니다. CCC를 업데이트하면 함께 바뀝니다.",fields:[],more:h("div",{},shipped.length > 1 ? ours.root : h("h3",{},shipped[0].title),about),blocked:() => "",
             submit:() => add("pluginConnect",{path:ofOurs()!.path})}} : {}),
         folder:{label:"폴더",text:"이 컴퓨터에 있는 플러그인 폴더를 연결합니다. 그 안의 파일을 저장하면 새 내용을 불러옵니다.",
             fields:[field("폴더의 전체 경로",path)],
