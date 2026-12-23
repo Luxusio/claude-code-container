@@ -1,5 +1,5 @@
 // Automations on real servers, processes, shells and files from a built checkout, in temporary HOMEs.
-// `services` uses the real extension host, repositories and integrations. Stand-ins: Jira and GitLab, the provider CLIs on PATH, and in `processes` the server around the engine and one outside service (a file).
+// `services` uses the real plugin host, repositories and integrations. Stand-ins: Jira and GitLab, the provider CLIs on PATH, and in `processes` the server around the engine and one outside service (a file).
 //   node scripts/real-tests/automation-server.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gitlab, jira } from "./integration-standins.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -33,11 +34,11 @@ async function worker(folder, at, command, argument) {
     const lines = () => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean) : [];
     // "hang": the write arrives, its answer does not.
     const execute = async (input,{requestId}) => { appendFileSync(file,requestId + "\n"); if (input.hang && command === "crash") await new Promise(() => {}); return {output:{}}; };
-    const extensions = localRegistry();
-    extensions.registerBuiltin("fake","1",{steps:[
+    const plugins = localRegistry();
+    plugins.registerBuiltin("fake","1",{steps:[
         {id:"fake/write",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute,reconcile:async (_i,{requestId}) => lines().includes(requestId) ? {output:{found:true}} : "not-done"},
         {id:"fake/blind",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute}]});
-    const s = createAutomations({projects,sessions:{list:async () => ({sessions:[]})},events:createEvents(Date.now,report),services:{extensions},origin:() => "",report});
+    const s = createAutomations({projects,sessions:{list:async () => ({sessions:[]})},events:createEvents(Date.now,report),services:{contributions:plugins},origin:() => "",report});
     if (command === "rule") {
         const {id,revision} = s.rules.create(stableUuid("r" + argument),{name:argument,project:project.id,draft:{trigger:{type:"event",settings:{event:argument}},limit:20,
             steps:[step("a","fake/write"),step("b","fake/" + (argument === "blind" ? "blind" : "write"),{hang:true}),step("c","fake/write")]}});
@@ -425,7 +426,7 @@ if (name) setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name
     console.log("  without Docker the run waits: " + held.wait.question);
 });
 
-const services = () => sandbox("with the real extension host, repositories, issue trigger and merge requests",async ({home,bin,root,env,serve}) => {
+const services = () => sandbox("with the real plugin host, repositories, issue trigger and merge requests",async ({home,bin,root,env,serve}) => {
     const token = "tok-" + randomUUID(), tracker = await jira(token,[1,2].map(n => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기"}))), lab = await gitlab(token);
     try {
         Object.assign(env,{GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"});
@@ -436,7 +437,7 @@ const services = () => sandbox("with the real extension host, repositories, issu
         mkdirSync(source);
         // Its outside service is a file. `crash` ends the process after the write, before the answer.
         const release = version => {
-            writeFileSync(join(source,"main.mjs"),`import { appendFileSync, existsSync, readFileSync } from "node:fs";
+            writeKit(source,{name:"test.publish",title:"Publish",version,provides:["steps"],main:`import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const file = ${JSON.stringify(file)};
 export function activate(c) {
   c.register("steps",{id:"write",title:"쓰기",effect:"write",input:{type:"object",properties:{crash:{type:"boolean"}}},output:{type:"object",properties:{version:{type:"string"}}},
@@ -444,16 +445,14 @@ export function activate(c) {
     async reconcile(input,{requestId}) { return existsSync(file) && readFileSync(file,"utf8").includes(requestId) ? {output:{version:"${version}",found:true}} : "not-done"; }});
   c.register("steps",{id:"confirm",title:"확인",effect:"read",input:{type:"object"},output:{type:"object",properties:{version:{type:"string"}}},
     async execute(input,{answer}) { return answer ? {output:{version:"${version}",choice:answer.choice}} : {wait:{reason:"approval",key:"go",question:"배포할까요?",choices:[{id:"yes",label:"예"}]}}; }});
-}`);
-            writeFileSync(join(source,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.publish",name:"Publish",version,sdk:"1.0",main:"main.mjs",capabilities:["steps"],permissions:[]}));
+}`});
         };
         release("1.0.0");
         let server = await serve();
         const [{id:project,checkouts:[main]}] = (await server.api("projectList")).projects;
-        const {extensions:[added]} = await server.api("extensionConnect",{path:source});
-        if (added.waiting) await server.api("extensionApprove",{extension:"test.publish",revision:added.waiting.revision,permissions:added.waiting.permissions});
-        const installed = () => server.api("extensionList").then(l => l.extensions[0]);
-        await until(async () => (await installed()).state === "running","extension");
+        await turnOn(server.api,source);
+        const installed = () => server.api("pluginList").then(l => l.plugins[0]);
+        await until(async () => (await installed()).state === "running","plugin");
         const jiraId = (await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url})).id;
         await server.api("integrationTokenSet",{id:jiraId,token,baseUrl:tracker.url});
         const {repositories:[repository]} = await server.api("automationChoices",{project});
@@ -481,7 +480,7 @@ export function activate(c) {
 
         // An update while both runs wait, and a server that dies.
         release("2.0.0");
-        await server.api("extensionReload",{extension:"test.publish"});
+        await server.api("pluginReload",{plugin:"test.publish"});
         await until(async () => { const e = await installed(); return e.versions.find(v => v.revision === e.active).version === "2.0.0"; },"new version");
         await server.kill();
         server = await serve();

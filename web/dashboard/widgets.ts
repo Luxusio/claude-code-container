@@ -1,6 +1,5 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import type { Blocked } from "../../src/account/domain/index.js";
-import { settingValues } from "../../src/plugin/domain/index.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
@@ -14,9 +13,9 @@ import { badge, button, empty, h, loading, notice, row, setButton, timeText, typ
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
-export type CatalogWidget = WidgetInfo & {extension?: string; revision?: string; available: boolean};
+export type CatalogWidget = WidgetInfo & {plugin?: string; available: boolean};
 export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; title: string; enabled: boolean; project?: string}[]; projects: {id: string; name: string}[];
-    /** Panels of extensions that run here. */
+    /** Views of the plugins that are on. */
     panels?: {id: string; title: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
 interface Alarm { kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
@@ -103,16 +102,6 @@ async function readIssues(app: App, entry: WidgetEntry, signal: AbortSignal): Pr
     const {issues} = await app.request<{issues: Row[]}>("integrationIssues",{connection:named.id,query},signal);
     return {rows:issues.slice(0,Number(entry.limit) || 20).map(({key,title,url,status}) => ({key,title,url,status}))};
 }
-/** What an extension returns has no fixed form. Lists become rows, everything else plain text. */
-function general(value: unknown): Node[] {
-    const rows = Array.isArray(value) ? value : Array.isArray((value as {rows?: unknown[]} | null)?.rows) ? (value as {rows: unknown[]}).rows : undefined;
-    if (!rows) return typeof value === "object" && value ? [h("pre",{class:"dash-text"},JSON.stringify(value,null,2).slice(0,4000))]
-        : [value === undefined || value === null ? empty("표시할 내용이 없습니다.") : h("p",{class:"dash-text"},text(value))];
-    return list(rows.slice(0,100).map(r => {
-        const [first,...rest] = typeof r === "object" && r ? Object.values(r).filter(v => ["string","number","boolean"].includes(typeof v)).map(String) : [String(r)];
-        return row({title:(first ?? "").slice(0,300),detail:rest.join(" · ").slice(0,300)});
-    }),"표시할 내용이 없습니다.");
-}
 /** Shown while editing and in previews. No request is sent for them. */
 const samples: Record<string,Answer> = {
     recentSessions:{rows:[{title:"로그인 개발",projectName:"예시 프로젝트",state:"running"},{title:"변경 검토",projectName:"예시 프로젝트",state:"exited"}]},
@@ -163,26 +152,26 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     body.replaceChildren(h("div",{class:"dash-action"},run,state));
     return still;
 }
-function extensionPage(body: HTMLElement, app: App, extension: string, page: string, scope: Scope, settings?: Record<string,unknown>): Content {
+/** A view of a plugin works for one project: the chosen one, the one the user is in, or the only one there is. */
+function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: string; title: string}, {project,projects}: {project?: string; projects: Catalog["projects"]}, scope: Scope): Content {
     let panel: Panel | undefined, visible = false, gone = false;
-    import("../extensions/frame").then(({mountExtensionPage}) => {
+    const only = projects.length === 1 ? projects[0].id : undefined, at = (current: Scope) => ({project:project ?? current.project ?? only});
+    const hint = empty("위젯의 설정에서 프로젝트를 고르면 표시됩니다."), root = h("div",{class:"dash-view"});
+    const place = () => { hint.hidden = at(scope).project !== undefined; root.hidden = !hint.hidden; };
+    import("../plugins/view").then(({mountPluginView}) => {
         if (gone) return;
-        body.replaceChildren();
-        panel = mountExtensionPage(body,app,{extension,page,scope,settings});
+        root.replaceChildren();
+        panel = mountPluginView(root,app,choice,at(scope));
         panel.setVisible(visible);
     }).catch(error => {
         const shown = gone ? undefined : explain(error);
-        if (shown) body.replaceChildren(notice(shown));
+        if (shown) root.replaceChildren(notice(shown));
     });
-    body.replaceChildren(loading());
-    return {setVisible(next) { visible = next; panel?.setVisible(next); },setScope(next) { scope = next; panel?.setScope?.(next); },dispose() { gone = true; panel?.dispose(); body.replaceChildren(); }};
-}
-
-/** The dialog shows the default of a missing value as in effect, so the widget gets it too. Also for a value that does not fit. */
-function valuesOf(widget: CatalogWidget, entry: WidgetEntry): Record<string,unknown> {
-    const saved = (entry.settings ?? {}) as Record<string,unknown>, declared = new Set(widget.settings.map(s => s.key));
-    const others = Object.entries(saved).filter(([key]) => !declared.has(key));
-    return {...Object.fromEntries(others),...settingValues(widget.settings,saved,{})};
+    root.replaceChildren(loading());
+    place();
+    body.replaceChildren(hint,root);
+    return {setVisible(next) { visible = next; panel?.setVisible(next); },setScope(next) { scope = next; place(); panel?.setScope?.(at(next)); },
+        dispose() { gone = true; panel?.dispose(); body.replaceChildren(); }};
 }
 
 /** Fills one widget. `sample` shows example data and sends nothing. */
@@ -190,9 +179,10 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
-    if ("page" in widget.source) return sample || !widget.extension ? tell(body,"확장의 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,valuesOf(widget,entry));
-    const {query} = widget.source, own = widget.extension, view = own ? (answer: Answer) => general((answer as {value?: unknown}).value) : views[query];
-    if (own && sample) return tell(body,"확장의 위젯입니다. 저장한 뒤 표시됩니다.");
+    const {source,plugin,title} = widget;
+    if ("view" in source) return sample || !plugin ? tell(body,"플러그인의 화면입니다. 저장한 뒤 표시됩니다.")
+        : pluginView(body,app,{plugin,view:source.view,title},{project:typeof entry.project === "string" ? entry.project : undefined,projects:catalog.projects},scope);
+    const {query} = source, view = views[query];
     if (!view) return tell(body,"지원하지 않는 조회입니다: " + query);
     if (sample) { body.replaceChildren(...view(samples[query] ?? {},app,catalog)); return still; }
     if (!widget.available) return tell(body,query === "issues" ? "연동 설정에서 이슈 서비스를 연결하면 표시됩니다." : "지금은 사용할 수 없습니다.");
@@ -202,15 +192,11 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     let current = scope;
     const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
     function ask(at: {project?: string}, signal: AbortSignal) {
-        if (own) {
-            const parameters = {...at,settings:valuesOf(widget!,entry)};
-            return app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters},signal);
-        }
         if (query === "issues") return readIssues(app,entry,signal);
         if (query === "attention") return app.request<Answer>("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
     }
-    reading.reader({place:problem,events:own ? [] : events[query],every:own ? 60000 : intervals[query],read:ask,
+    reading.reader({place:problem,events:events[query],every:intervals[query],read:ask,
         of() {
             const project = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? current.project : undefined;
             return project ? {project} : {};

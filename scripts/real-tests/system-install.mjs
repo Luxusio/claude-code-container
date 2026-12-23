@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { rebuildPage } from "./system-page-build.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const source = process.cwd(), run = promisify(execFile);
 const json = path => JSON.parse(readFileSync(path,"utf8"));
@@ -115,7 +116,7 @@ try {
     /** Another terminal protocol, and a project list that earlier versions cannot read. */
     const later = edit => {
         edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;");
-        for (const helper of ["extension","environment","session"]) edit("dist/system/domain/helpers.js",helper + ": 1",helper + ": 2");
+        for (const helper of ["plugin","environment","session"]) edit("dist/system/domain/helpers.js",helper + ": 1",helper + ": 2");
         edit("dist/project/adapters/store.js","const { value } = found;","const { value } = found; if (value?.version === 2) value.version = 1;");
         edit("dist/project/adapters/store.js","writeJsonFileAtomically(file, value)","writeJsonFileAtomically(file, { ...value, version: 2 })");
     };
@@ -213,29 +214,26 @@ try {
     }
     const announced = async version => until(async () => (await need("systemState")).update?.version === version,"update to " + version);
 
-    // An extension that tells its process, and an automation with a step in code.
-    const extension = at("extension");
-    mkdirSync(extension);
-    writeFileSync(join(extension,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.who",name:"Who",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
-    writeFileSync(join(extension,"main.mjs"),'export function activate(context) { context.register("queries",{id:"who",run:async () => ({pid:process.pid})}); }');
-    const offered = (await need("extensionConnect",{path:extension})).extensions.find(e => e.id === "test.who");
-    if (offered.waiting) await need("extensionApprove",{extension:"test.who",revision:offered.waiting.revision,permissions:[]});
+    // A plugin that tells its process, and an automation with a step in code.
+    const plugin = at("plugin"), told = join(home,".ccc/server/plugins/main/test.who/pid");
+    mkdirSync(plugin);
+    writeKit(plugin,{name:"test.who",title:"Who",main:'import { writeFileSync } from "node:fs"; export function activate() { writeFileSync("pid",String(process.pid)); }'});
+    await turnOn(need,plugin);
     let automation = await need("automationCreate",{requestId:randomUUID(),name:"code",project:folder,
         draft:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"code",type:"code",input:{},code:"export default async () => ({answer:6 * 7})",grants:[]}]}});
     const rule = automation.id;
     if (automation.unread.length) automation = await need("automationReview",{rule,hashes:automation.unread.map(u => u.hash)});
     await need("automationActivate",{rule,revision:automation.revision});
-    const who = () => ask("extensionQuery",{extension:"test.who",query:"who"});
-    const known = async () => (await need("extensionList")).extensions.find(e => e.id === "test.who").problem;
-    /** Ends the extension process and uses every program that the server starts from the installed files. */
+    const who = () => Number(readFileSync(told,"utf8"));
+    const known = async () => (await need("pluginList")).plugins.find(e => e.id === "test.who").problem;
+    /** Ends the plugin process and uses every program that the server starts from the installed files. */
     async function helpers(fits) {
-        const before = (await who()).value.value.pid;
+        const before = await until(() => alive(who()) && who(),"the running plugin");
         process.kill(before,"SIGKILL");
-        await until(() => !alive(before),"end of the extension");
+        await until(() => !alive(before),"end of the plugin");
         await until(async () => (await known())?.code === (fits ? "crashed" : "restart-needed"),"reason");
-        const {status,value} = await who();
-        assert.deepEqual([status,value.code],fits ? [200,undefined] : [409,"restart-needed"]);
-        if (fits) assert(value.value.pid !== before && alive(value.value.pid));
+        if (fits) await until(() => who() !== before && alive(who()),"the plugin starts again");
+        else assert.equal(who(),before,"no process of the other version starts");
         const container = await ask("environmentState",{project:folder});
         assert.deepEqual([container.status,container.value.code ?? container.value.container.state],fits ? [200,"unavailable"] : [409,"restart-needed"]);
         if (!fits) {
@@ -271,7 +269,7 @@ try {
     step("before the restart an open tab and a new tab still show the page of the running server");
     await read(one,3);
     await helpers(true);
-    step("programs of a compatible update start before the restart: extension, container check, code step");
+    step("programs of a compatible update start before the restart: plugin, container check, code step");
     await another();
     if (process.platform === "darwin") {
         const moved = join(app,"node_modules/node-pty/build/Release");
@@ -314,17 +312,17 @@ try {
     await helpers(false);
     // Confirmed now, so it has to run after the restart without another question.
     const {encodePackage} = await import(join(source,"dist/plugin/adapters/copies.js")), upload = randomUUID();
-    await need("extensionUpload",{upload,index:0,data:encodePackage(Object.entries({
-        "ccc-extension.json":JSON.stringify({manifest:1,id:"test.late",name:"Late",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}),
-        "main.mjs":'export function activate(context) { context.register("queries",{id:"late",run:async () => 42}); }'}).map(([path,text]) => ({path,bytes:Buffer.from(text)})))});
-    const late = () => need("extensionList").then(l => l.extensions.find(e => e.id === "test.late"));
-    await need("extensionInstallFile",{upload,name:"late.cccext"});
-    const early = await ask("extensionApprove",{extension:"test.late",revision:(await late()).waiting.revision,permissions:[]});
+    await need("pluginUpload",{upload,index:0,data:encodePackage(Object.entries({
+        "plugin.json":JSON.stringify({$schema:"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",name:"test.late",version:"1.0.0",extensions:{"io.github.luxusio.ccc":{api:"0.1",title:"Late",main:"main.mjs"}}}),
+        "main.mjs":'import { writeFileSync } from "node:fs"; export function activate() { writeFileSync("answer","42"); }'}).map(([path,text]) => ({path,bytes:Buffer.from(text)})))});
+    const late = () => need("pluginList").then(l => l.plugins.find(e => e.id === "test.late"));
+    await need("pluginInstallFile",{upload,name:"late.cccplugin"});
+    const early = await ask("pluginApprove",{plugin:"test.late",revision:(await late()).waiting.revision,permissions:[]});
     assert.deepEqual([early.status,early.value.code,(await late()).state],[409,"restart-needed","failed"]);
     if (page) {
         await page.locator("#settings").click();
-        await page.locator("[data-section=extensions]").click();
-        const card = page.locator(".ext article").filter({hasText:"Late"});
+        await page.locator("[data-section=plugins]").click();
+        const card = page.locator(".plugin-card").filter({hasText:"Late"});
         await card.getByText("서버를 다시 시작한 뒤").waitFor({timeout:8000});
         await card.getByRole("button",{name:"켜기"}).click();
         await until(async () => await card.getByText("처리 중…").count() === 0 && await card.getByRole("button",{name:"켜기"}).isEnabled(),"another try");
@@ -339,9 +337,9 @@ try {
     state = await need("systemState");
     assert.deepEqual([state.owner.release,state.owner.protocol],["9.0.3",2]);
     await helpers(true);
-    await until(async () => (await late()).state === "running","extension confirmed before the restart");
-    assert.deepEqual([(await late()).problem,(await ask("extensionQuery",{extension:"test.late",query:"late"})).value.value],[undefined,42]);
-    step("after the shell ended the update and a new owner took over, and the extension works again");
+    await until(async () => (await late()).state === "running","plugin confirmed before the restart");
+    assert.deepEqual([(await late()).problem,readFileSync(join(home,".ccc/server/plugins/main/test.late/answer"),"utf8")],[undefined,"42"]);
+    step("after the shell ended the update and a new owner took over, and the plugin works again");
 
     await install(versions["9.0.4"]);
     await announced("9.0.4");

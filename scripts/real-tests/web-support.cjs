@@ -132,9 +132,9 @@ async function sandbox(run, extra = {}) {
             await more.waitFor();
             if (!await more.evaluate(e => e.open)) await more.locator("summary").click();
         },
-        /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
+        /** Opens a tool. The rarely used ones, panels of plugins and "layout" are behind one more button. */
         async tool(page, name) {
-            const button = page.locator(`.tools :is([data-tool="${name}"],[data-extension="${name}"],[data-action="${name}"])`);
+            const button = page.locator(`.tools :is([data-tool="${name}"],[data-plugin="${name}"],[data-action="${name}"])`);
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },

@@ -1,0 +1,159 @@
+import { join } from "node:path";
+import { type Contributed, type Contributions, type StepContext } from "@ccc/plugin-sdk";
+import { foreseen } from "../../failure/adapters/incidents.js";
+import { CccError } from "../../failure/domain/index.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
+import type { FeatureContext } from "../../server/presentation/feature.js";
+import type { ContributionService } from "../../server/presentation/services.js";
+import { listProfiles } from "../../profile.js";
+import { featureDirectory } from "../../server/adapters/json-store.js";
+import { copies, readFolder, revisionOf } from "../adapters/copies.js";
+import { coreOperations } from "../adapters/core-operations.js";
+import { folderWatches } from "../adapters/folder-watch.js";
+import { readRepository } from "../adapters/git-source.js";
+import { emptyHost, pluginHost } from "../adapters/host.js";
+import { defaultLimits, type Launcher, type Limits } from "../adapters/process.js";
+import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copies.js";
+import { secretStore, stateStore } from "../adapters/state.js";
+import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
+import { admit, PluginError, parsePlugin, versionOf, writes, type Installed, type Version } from "../domain/index.js";
+import type { LifecyclePorts, Registration } from "../ports/index.js";
+import { createServers, type Enabled } from "./servers.js";
+
+export interface PluginOptions {
+    launcher?: Launcher;
+    limits?: Partial<Limits>;
+    /** Whom a project belongs to. */
+    space?(project: string): string;
+}
+const minute = 60000;
+const timeouts: Record<string,number> = {execute:30 * minute,run:5 * minute,preview:minute,reconcile:minute,createMergeRequest:minute};
+
+export function createInstalled(context: Pick<FeatureContext,"projects" | "sessions" | "services" | "events" | "report">, {launcher,space = () => "personal",...options}: PluginOptions = {}) {
+    const {events,report} = context;
+    const registry = createRegistry(report), secrets = secretStore(), carryOut = coreOperations(context,(...call) => servers.call(...call));
+    const limits = {...defaultLimits,...options.limits};
+
+    const failure = (error: unknown) => problemOf(error,foreseen);
+    /** A plugin hears about an error in CCC only what its card would show. The state of CCC is no business of a plugin,
+     *  and the original message names the file. */
+    const refused = (error: unknown): never => {
+        const ofState = error instanceof CccError && ["state-unreadable","state-newer"].includes(error.code);
+        if (error instanceof CccError && !ofState) throw error;
+        report(error);
+        const {code,message} = failure(error);
+        throw new PluginError(code,message);
+    };
+
+    const listed = (plugin: string, {manifest,revision}: Version, kind: string, id: string, value: object): Registration =>
+        ({kind,id:plugin + "/" + id,value:{...value,id:plugin + "/" + id,plugin:{id:plugin,version:manifest.version,revision}}});
+    /** Rules and connections ask what the settings mean, so the declared ones are listed next to what the plugin registered. */
+    const bind: LifecyclePorts["bind"] = (plugin,version,items,host) => [...version.manifest.settings.map(s => listed(plugin,version,"settings",s.key,s)),...items.map(({kind,id,data,methods}) => {
+        const functions = Object.fromEntries(methods.map(method => [method,kind === "triggers"
+            ? (settings: unknown, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal) => lifecycle.watch(plugin,id,settings,emit,signal)
+            : (...args: unknown[]) => {
+                const last = args.at(-1) as AbortSignal | StepContext | undefined;
+                const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
+                // A step sees the settings of its plugin. Values of the step itself win.
+                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(plugin,version.revision),...(last as StepContext).settings}} : a) : args;
+                const write = writes({kind,data},method), answer = host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write});
+                // A write that finished without an answer is done. Whoever reads its result must not take it for a failure.
+                // A merge request has no such default: its address is the result.
+                return write && kind !== "repositoryProviders" ? answer.then(value => value && typeof value === "object" ? value : {}) : answer;
+            }]));
+        return listed(plugin,version,kind,id,{...data,...functions});
+    })];
+    /** Everything of a version leaves with its copy. */
+    const stored: LifecyclePorts["copies"] = {save:(...version) => copies.save(...version),async remove(id,revision) {
+        await removeSkills(id,revision === undefined ? await copies.revisions(id) : [revision],listProfiles());
+        await copies.remove(id,revision);
+    }};
+    function enabledOne(id: string): Enabled | undefined {
+        const installed = lifecycle.view().plugins.find(e => e.id === id), version = installed?.enabled && registry.has(id) ? versionOf(installed,installed.active) : undefined;
+        if (!version) return undefined;
+        const {revision,manifest:plugin} = version, values = plugin.settings.some(s => s.env) ? lifecycle.settings(id,revision) : {};
+        return {plugin,revision,root:copies.directory(id,revision),verify:() => copies.verify(id,revision),
+            env:Object.fromEntries(plugin.settings.flatMap(({key,env}) => env && values[key] !== undefined ? [[env,String(values[key])]] : []))};
+    }
+    /** The plugins that are on in a project. */
+    const enabled = (project: string) => lifecycle.view().plugins.filter(e => e.projects === "all" || e.projects.includes(project)).flatMap(e => enabledOne(e.id) ?? []);
+    const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),report,
+        changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
+        failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
+    const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
+        // Reading it says what is wrong, for example that the folder is gone.
+        id => void renew(id,true).catch(() => undefined));
+    const lifecycle: Lifecycle = createLifecycle({
+        store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,
+        open(id,version,settings,hostEvents) {
+            const {revision,manifest} = version, {main} = manifest;
+            // Skills, servers and views need no process of CCC. Their copy is checked all the same.
+            if (main === undefined) return emptyHost(async () => { await copies.verify(id,revision); });
+            return pluginHost({id,data:copies.data(id),version:manifest.version,directory:copies.directory(id,revision),main,definitions:manifest.settings,settings,limits,launcher,events:hostEvents,
+                secrets:() => Object.values(secrets.read(id)),
+                async prepare() {
+                    await requireHelper("plugin");
+                    await copies.verify(id,revision);
+                    await copies.prepareData(id);
+                },
+                admit:items => admit(manifest,items),
+                call:(operation,input) => carryOut(manifest,operation,input).catch(refused),failure,report});
+        },
+        settle:id => servers.settle(id,enabledOne(id)),
+        follow:folders.follow,unfollow:folders.end,
+        changed:id => events.publish({type:"plugin.changed",data:{plugin:id,running:registry.has(id)}}),
+    },registry);
+
+    async function read({source}: Installed, signal: AbortSignal) {
+        if (source.type === "folder") {
+            const {files,omitted} = await readFolder(source.path);
+            return {source,files,omitted};
+        }
+        if (source.type === "git") {
+            const {files,omitted,commit} = await readRepository(source.url,source.ref,signal);
+            return {source:{...source,commit},files,omitted};
+        }
+        throw new PluginError("unsupported","패키지 파일로 설치했습니다. 새 파일을 선택하세요.");
+    }
+    const renew = (id: string, automatic = false) => lifecycle.renew(id,read,automatic ? {revision:revisionOf} : undefined);
+
+    const service: ContributionService = {
+        list:kind => registry.list(kind) as Contributed<Contributions[typeof kind]>[],
+        get(kind,id,revision) {
+            const current = registry.get(kind,id) as Contributed<Contributions[typeof kind]> | undefined;
+            if (!revision || !id.includes("/") || current?.plugin.revision === revision) return current;
+            return lifecycle.pinned(id.split("/")[0],revision).find(r => r.kind === kind && r.id === id)?.value as typeof current;
+        },
+        registerBuiltin(id,version,contributions) {
+            return registry.builtin(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
+                const own = item.id ?? item.key!;
+                return {kind,id:own,value:{...item,id:own,plugin:{id,version}}};
+            })));
+        },
+        changed:registry.changed,
+        hold:lifecycle.hold,release:lifecycle.release,settings:id => lifecycle.settings(id),
+    };
+    const ended = new AbortController();
+    const unsubscribe = events.subscribe(event => {
+        // The built-in listeners below hear it also while the state cannot be read.
+        try { lifecycle.dispatch(event); } catch (error) { report(error); }
+        for (const listener of service.list("sessionListeners")) if (!listener.plugin.revision && listener.events.includes(event.type))
+            void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
+    });
+    return {service,registry,lifecycle,renew,servers,enabled,enabledOne,
+        /** Hands the skills of this project to a CLI that is about to start, and keeps their files until the session ends. */
+        async skills(project: string, session: string, place: CliPlace): Promise<string[]> {
+            const names: string[] = [];
+            for (const {plugin,revision} of enabled(project)) if (plugin.skills.length) try {
+                names.push(await placeSkills(place,plugin,revision,await copies.verify(plugin.name,revision)));
+                lifecycle.hold("session:" + session,plugin.name,revision);
+            } catch (error) { lifecycle.failed(plugin.name,revision,error); } // The session starts without them. The card says why.
+            return names;
+        },
+        async stop() {
+            unsubscribe();
+            ended.abort();
+            await Promise.all([lifecycle.stop(),servers.stop()]);
+        }};
+}
+export type InstalledPlugins = ReturnType<typeof createInstalled>;

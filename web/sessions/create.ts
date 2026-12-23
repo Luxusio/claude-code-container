@@ -2,7 +2,7 @@ import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
-import { extensionRuntimes, type Choice } from "../app/extensions";
+import { pluginRuntimes, type Choice } from "../app/plugins";
 import { failure } from "../app/failure";
 import { createFolders } from "../app/folders";
 import { runtimes } from "../app/labels";
@@ -72,16 +72,16 @@ const agents = ["claude","codex","antigravity"];
 export const notes = {
     local:"이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 이 컴퓨터의 로그인을 사용합니다.",
     docker:"프로젝트 폴더, 프로필, SSH 키와 지원하는 도구의 로그인 폴더가 연결되고 네트워크는 열려 있습니다. 컨테이너는 중지할 때까지 계속 실행됩니다.",
-    extension:"확장이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.",
+    plugin:"플러그인이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.",
 };
 
-/** Settings, profiles and extensions as they are now. Extensions may be unavailable. The built-in choices work without them.
+/** Settings, profiles and plugins as they are now. Plugins may be unavailable. The built-in choices work without them.
  *  Without the saved place or the profiles there is nothing to start from: a default in their place could be another login. */
 async function offers(app: App, project: string) {
     const {store} = page();
     const [options,{effective:usual},extended] = await Promise.all([store.loadOptions(),
         app.request<{effective: {environment: string; profile: string}}>("environmentList",{project}),
-        extensionRuntimes(app).catch(() => ({runtimes:[],environments:[]}))]);
+        pluginRuntimes(app).catch(() => ({runtimes:[],environments:[]}))]);
     return {...options,usual,extended};
 }
 type Offers = Awaited<ReturnType<typeof offers>>;
@@ -218,7 +218,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
             const label = names.get(option.value) + (lacks(option.value) ? " (설치되지 않음)" : "");
             if (option.text !== label) option.text = label;
         }
-        // An environment of an extension takes no agent, so what was chosen instead of one stays.
+        // An environment of a plugin takes no agent, so what was chosen instead of one stays.
         if (named || !environment.value.includes("/")) runtime.value = named || !lacks(tool) ? tool : [...agents,"shell"].find(id => !lacks(id))!;
         toolNote.hidden = runtime.value === tool;
         toolNote.textContent = toolNote.hidden ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 대신 고른 도구입니다.";
@@ -256,7 +256,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const login = docker && profile.value !== "default" ? profile.value : "", folder = !checkoutRow.hidden && path ? folderName(path) : "";
         setText(summary,[login,folder].filter(Boolean).join(" · "));
         if (special() || noneLeft) further.open = true;
-        note.textContent = notes[local ? "local" : docker ? "docker" : "extension"];
+        note.textContent = notes[local ? "local" : docker ? "docker" : "plugin"];
         // Last: it may choose this computer and draw again.
         container.show(docker);
         update();

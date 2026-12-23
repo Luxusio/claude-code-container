@@ -113,7 +113,7 @@ export interface Run {
     definition: Definition;
     /** Rules whose sessions led to this event, so that rules cannot start each other forever. */
     chain: string[];
-    /** Exact copy of each extension whose steps this run uses, also after an update. */
+    /** Exact copy of each plugin whose steps this run uses, also after an update. */
     revisions: Record<string,string>;
     createdAt: number;
     admitted: boolean;

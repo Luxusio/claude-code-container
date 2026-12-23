@@ -14,7 +14,7 @@ export interface IntegrationFeatureOptions extends IntegrationOptions {
 export function createIntegrationFeature(context: FeatureContext, {answerMs = 10000,...options}: IntegrationFeatureOptions = {}): Feature {
     const integration = createIntegration(context,options);
     const {starter} = integration;
-    const unregister = register(context.services.extensions ?? localRegistry(),integration);
+    const unregister = register(context.services.contributions ?? localRegistry(),integration);
     const guarded = <T>(schema: ZodType<T>, run: (value: T) => unknown) => action(schema,(value: T) => translated(() => run(value)));
     /** For what changes nothing, neither here nor at a service. */
     const asked = <T>(schema: ZodType<T>, run: (value: T) => unknown) => reading(schema,(value: T) => translated(() => run(value)));

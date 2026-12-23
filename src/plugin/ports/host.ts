@@ -13,7 +13,7 @@ export interface Invocation {
 }
 /** Everything the user saved, also by the definitions of other versions. The process uses what fits its own definitions. */
 export interface Stored { values: Record<string,unknown>; secrets: Record<string,string> }
-/** One version of an extension in its own process. The process starts with the first use. */
+/** One version of a plugin in its own process. The process starts with the first use. */
 export interface Host {
     start(): Promise<Described[]>;
     invoke(invocation: Invocation): Promise<unknown>;
@@ -27,12 +27,12 @@ export interface Host {
     /** Resolves once the process is gone. */
     stop(): Promise<void>;
     pid(): number | undefined;
-    /** Last lines the extension printed, without known secrets. Kept in memory only. */
+    /** Last lines the plugin printed, without known secrets. Kept in memory only. */
     output(): string;
 }
 /** Called from process events, so none of these may throw. */
 export interface HostEvents {
-    /** The extension added or removed something while running. */
+    /** The plugin added or removed something while running. */
     contributions(items: Described[]): void;
     problem(code: string, message: string): void;
     /** It failed too often and stays off. */

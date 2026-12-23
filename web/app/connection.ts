@@ -94,12 +94,14 @@ export function createConnection({key,build}: {key: string; build: string}) {
         throw refused("offline","outside");
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
-        if (checking) await checking;
+        // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
+        if (leaving) { /* sent as it is */ }
+        else if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
         else if (online && !open && performance.now() - answered > 1000) await reachable();
         // A hidden page does not look for the server by itself. The one that listens for all others has to find it again.
         else if (!online && document.hidden) await reachable();
-        if (!online) throw refused("offline","outside",action);
+        if (!online && !leaving) throw refused("offline","outside",action);
         let response: Response, value: unknown;
         open++;
         try {

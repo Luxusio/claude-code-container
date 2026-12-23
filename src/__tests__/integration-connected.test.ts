@@ -7,7 +7,7 @@ import { accountFeature } from "../account/presentation/feature.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { stableUuid } from "../automation/adapters/platform.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
-import { extensionFeature } from "../plugin/presentation/feature.js";
+import { pluginFeature } from "../plugin/presentation/feature.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -16,16 +16,16 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
-import { extensionLauncher, until, writeExtension } from "./helpers/extensions.js";
+import { pluginLauncher, until, writePlugin } from "./helpers/plugins.js";
 import { waitLimit } from "./helpers/limits.js";
 import { standinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-/* The real extension, inbox, account, repository and automation features with the integration. Stand-ins: the outside
- * service behind the extension (a file), logins and quota, and the sessions. */
+/* The real plugin, inbox, account, repository and automation features with the integration. Stand-ins: the outside
+ * service behind the plugin (a file), logins and quota, and the sessions. */
 const secret = "s3cret-VALUE";
 const kind = "test.forge/work";
-/** Issues and merge requests live in one file, so the test sees what the extension was asked. */
+/** Issues and merge requests live in one file, so the test sees what the plugin was asked. */
 const forge = `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const read = file => JSON.parse(readFileSync(file,"utf8"));
 const write = (file, state) => { writeFileSync(file + ".new",JSON.stringify(state)); renameSync(file + ".new",file); };
@@ -40,8 +40,6 @@ function open(settings, call) {
 }
 const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
 export function activate(context) {
-    context.register("settings",{key:"size",title:"개수",type:"number",default:7});
-    context.register("settings",{key:"address",title:"주소",type:"text"});
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
         search:async (s,query) => { const {state,faults:{listed = {}}} = open(s,"search"); return state.issues.map(i => ({...i,key:listed[i.key] ?? i.key})).filter(i => i.key.includes(query)); },
         get:async (s,key) => { const {state,faults:{away,refused,broken,slow = 0,listed = {},moved = listed}} = open(s,"get"), found = state.issues.find(i => i.key === key || moved[i.key] === key); await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (broken) throw new TypeError("fetch failed"); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
@@ -76,7 +74,7 @@ afterEach(async () => {
 const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app"),encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
 const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
-/** Read by the extension only, so the test may change it while the extension works. */
+/** Read by the plugin only, so the test may change it while the plugin works. */
 const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
@@ -96,7 +94,7 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             sessions.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
+    const features: Feature[] = [pluginFeature({launcher:pluginLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
         createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
@@ -108,8 +106,8 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
 }
 type World = Awaited<ReturnType<typeof serve>>;
 async function install(w: World) {
-    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:writeExtension(join(home,"forge"),forge,{id:"test.forge",name:"Forge",capabilities:["issueTrackers","repositoryProviders","settings"]})});
-    await w.call("extensionApprove",{extension:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
+    const {plugins:[{waiting}]} = await w.call("pluginConnect",{path:writePlugin(join(home,"forge"),forge,{name:"test.forge",title:"Forge",provides:["issueTrackers","repositoryProviders"],settings:[{key:"size",title:"개수",type:"number",default:7},{key:"address",title:"주소",type:"text"}]})});
+    await w.call("pluginApprove",{plugin:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
 }
 const address = () => "https://forge.example" + service;
 const rule = {trigger:{type:"issue.assigned",settings:{connection:"Forge",query:"",everySeconds:30}},limit:3,steps:[
@@ -160,20 +158,20 @@ const startIssue = (w: World, input: {connection: string; key: string}) => until
 },"record of the started issue");
 const record = async (w: World, n: number) => (await w.call("integrationState")).records.find((r: any) => r.key === "team/app#" + n);
 
-it("connects a service of an extension like a built-in one, with its own settings", async () => {
+it("connects a service of a plugin like a built-in one, with its own settings", async () => {
     const w = await serve([]);
     expect((await w.call("integrationState")).kinds).toEqual([]);
-    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("확장")});
+    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("플러그인")});
     await install(w);
     expect((await w.call("integrationState")).kinds).toMatchObject([{kind,title:"Forge",settings:[{key:"address"},{key:"token",type:"secret"},{key:"board"},{key:"size"}]}]);
     await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{board:"C"}})).rejects.toMatchObject({code:"invalid",message:expect.stringContaining("보드")});
     const connection = await connect(w,"wrong-VALUE");
-    // What the extension says about the refusal must not carry the secret.
+    // What the plugin says about the refusal must not carry the secret.
     await expect(w.call("integrationConnectionTest",{id:connection})).rejects.toMatchObject({code:"login",message:"Forge: refused ***"});
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
     await expect(w.call("integrationTokenSet",{id:connection,secrets:{other:"x"},baseUrl:address()})).rejects.toMatchObject({code:"invalid"});
     await w.call("integrationConnectionTest",{id:connection});
-    // Own values, then those of the extension, then the default.
+    // Own values, then those of the plugin, then the default.
     expect(stored().calls.at(-1)).toEqual(["search",{address:address(),token:secret,board:"B",size:7}]);
     const state = await w.call("integrationState");
     expect(state.connections).toMatchObject([{kind,token:true,tracks:true,saved:["token"]}]);
@@ -197,7 +195,7 @@ it("connects a service of an extension like a built-in one, with its own setting
     expect((await w.call("repositorySearch",{provider:provider.id,query:"app"})).repositories).toHaveLength(2);
     const {id} = started, [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     expect(link).toMatchObject({connection,repository:"team/app",source:"feature/team/app-1",target:"develop",requests:[]});
-    // The process of the extension dies after it created the request.
+    // The process of the plugin dies after it created the request.
     change(s => { s.crash = true; });
     const create = {id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId:randomUUID()};
     const made = await w.call("integrationMergeCreate",create);
@@ -205,29 +203,29 @@ it("connects a service of an extension like a built-in one, with its own setting
     expect(await w.call("integrationMergeCreate",{...create,requestId:randomUUID()})).toEqual(made);
     expect(stored().merges).toHaveLength(1);
 
-    // Another address must not receive the secret. Turning the extension off keeps the connection.
+    // Another address must not receive the secret. Turning the plugin off keeps the connection.
     await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:"https://evil.example" + service}});
     expect((await w.call("integrationState")).connections[0].saved).toEqual([]);
     await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:address()}});
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
-    await w.call("extensionEnable",{extension:"test.forge",enabled:false});
+    await w.call("pluginEnable",{plugin:"test.forge",enabled:false});
     expect((await w.call("integrationState")).connections).toMatchObject([{token:false,saved:["token"]}]);
     await expect(w.call("integrationIssues",{connection,query:""})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("꺼져")});
     const status = async () => (await w.call("integrationState")).watches[0].status;
     await until(async () => (await status())?.error,"error of the watch");
-    await w.call("extensionEnable",{extension:"test.forge",enabled:true});
-    await until(async () => (await status())?.count === 1,"watch after the extension came back");
+    await w.call("pluginEnable",{plugin:"test.forge",enabled:true});
+    await until(async () => (await status())?.count === 1,"watch after the plugin came back");
     expect(w.report.mock.calls).toEqual([]);
 });
-it("keeps the issues of two tenants at one address apart, also of connections that an update of the extension marks later", async () => {
-    const w = await serve([]), folder = join(home,"tenants"), id = {id:"test.tenants",name:"Tenants",capabilities:["issueTrackers"]};
+it("keeps the issues of two tenants at one address apart, also of connections that an update of the plugin marks later", async () => {
+    const w = await serve([]), folder = join(home,"tenants"), id = {name:"test.tenants",title:"Tenants",provides:["issueTrackers"]};
     const tenants = (mark: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"user",title:"사용자",type:"text"}];
         const issue = s => ({key:"P-1",title:"tenant " + s.tenant,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}});
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Tenants",settings,get:async s => issue(s),search:async s => [issue(s)]});`;
     const approve = async (mark: string, version: string) => {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,tenants(mark),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,tenants(mark),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
     };
     const save = (name: string, tenant: number, user = "kim.lee") =>
@@ -263,9 +261,9 @@ it("keeps the issues of two tenants at one address apart, also of connections th
     expect(w.sessions).toHaveLength(2);
     expect(w.report.mock.calls).toEqual([]);
 });
-/** An extension whose tenant carries a mark or not. Its issues are in a file. */
+/** A plugin whose tenant carries a mark or not. Its issues are in a file. */
 function marks() {
-    const folder = join(home,"marks"), id = {id:"test.marks",name:"Marks",capabilities:["issueTrackers"]}, listed = join(home,"listed.json");
+    const folder = join(home,"marks"), id = {name:"test.marks",title:"Marks",provides:["issueTrackers"]}, listed = join(home,"listed.json");
     const source = (mark: string) => `import { readFileSync } from "node:fs";
         const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"owner",title:"담당",type:"text"}];
         const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"]}});
@@ -274,9 +272,9 @@ function marks() {
             search:async () => all(),get:async (s,key) => issue(key)});`;
     const list = (...keys: string[]) => writeFileSync(listed,JSON.stringify(keys));
     const approve = async (w: World, mark: string, version: string) => {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,source(mark),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,source(mark),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
     };
     const draft = (connection: string) => ({trigger:{type:"issue.assigned",settings:{connection,query:"",everySeconds:30}},limit:3,
@@ -290,7 +288,7 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     const {list,approve,draft,events,rounds} = marks();
     list("P-1","P-2");
     let w = await serve([]);
-    /** Two tenants are two services as soon as the extension marks them. */
+    /** Two tenants are two services as soon as the plugin marks them. */
     const follows = (services: number) => until(() => new Set(connections().map(c => c.service)).size === services,"the connections follow the mark");
     await approve(w,"","1.0.0");
     const rules: string[] = [];
@@ -388,12 +386,12 @@ const sites = (mark: string) => `const settings = [
 export const activate = context => context.register("issueTrackers",{id:"work",title:"Sites",settings,get:async () => undefined,
     search:async s => { throw Object.assign(new Error(JSON.stringify({...s,token:s.token ? "sent" : "none"})),{code:"refused"}); }});`;
 it("deletes the own secret of a connection when a marked site, a host name or a marked number changes", async () => {
-    const w = await serve([]), folder = join(home,"sites"), id = {id:"test.sites",name:"Sites",capabilities:["issueTrackers"]};
+    const w = await serve([]), folder = join(home,"sites"), id = {name:"test.sites",title:"Sites",provides:["issueTrackers"]};
     const approve = async (mark: string, version: string) => {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,sites(mark),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,sites(mark),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
         // An update that wants nothing new needs no review.
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         const marked = async () => (await w.call("integrationState")).kinds[0]?.settings[0].address === true;
         await until(async () => await marked() === (mark !== ""),"version " + version);
     };
@@ -441,13 +439,13 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     expect(w.report.mock.calls).toEqual([]);
 });
 it("keeps values that were corrected or became secret out of the answers and out of what a connection was", async () => {
-    const w = await serve([]), folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]};
+    const w = await serve([]), folder = join(home,"typed"), id = {name:"test.typed",title:"Typed",provides:["issueTrackers"]};
     const main = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"host",title:"호스트",type:"text",address:true},{key:"token",title:"토큰",type:"${type}"}];
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search:async () => []});`;
     const approve = async (type: string, version: string) => {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,main(type),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => (await w.call("integrationState")).kinds[0]?.settings[2].type === type,"version " + version);
     };
     await approve("text","1.0.0");
@@ -475,19 +473,19 @@ it("keeps values that were corrected or became secret out of the answers and out
 });
 it("moves a value that became secret to the secrets at once, and never sends it again", async () => {
     const w = await serve([]);
-    const folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]}, asked = join(home,"asked.json");
+    const folder = join(home,"typed"), id = {name:"test.typed",title:"Typed",provides:["issueTrackers"]}, asked = join(home,"asked.json");
     const main = (type: string) => `import { writeFileSync } from "node:fs";
         const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"${type}"}];
         const search = async s => { writeFileSync(${JSON.stringify(asked)},JSON.stringify(s)); return []; };
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search});`;
     const approve = async (type: string, version: string) => {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,main(type),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
     };
     const shown = async () => (await w.call("integrationState")).connections[0], text = () => readFileSync(settingsFile(),"utf8");
-    const turn = (enabled: boolean) => w.call("extensionEnable",{extension:id.id,enabled});
+    const turn = (enabled: boolean) => w.call("pluginEnable",{plugin:id.name,enabled});
     await approve("text","1.0.0");
     const c = await w.call("integrationConnectionSave",{kind:"test.typed/work",name:"Typed",settings:{address:"https://one.example",token:"OLD-token"}});
     expect(c.settings.token).toBe("OLD-token");
@@ -508,14 +506,14 @@ it("moves a value that became secret to the secrets at once, and never sends it 
     expect(w.report.mock.calls).toEqual([]);
 });
 it("lets connections follow at once when an update makes a value secret that was part of their address", async () => {
-    const w = await serve([]), folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]};
+    const w = await serve([]), folder = join(home,"typed"), id = {name:"test.typed",title:"Typed",provides:["issueTrackers"]};
     const main = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"hook",title:"알림",type:"${type}"}];
         const issue = key => ({key,title:key,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"]}});
         export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,search:async () => [issue("P-1")],get:async (s,key) => issue(key)});`;
     async function approve(type: string, version: string) {
-        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
-        const {waiting} = extensions.find((e: any) => e.id === id.id);
-        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const {plugins} = await w.call("pluginConnect",{path:writePlugin(folder,main(type),{...id,version})});
+        const {waiting} = plugins.find((e: any) => e.id === id.name);
+        if (waiting) await w.call("pluginApprove",{plugin:id.name,revision:waiting.revision,permissions:waiting.permissions});
         await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
     }
     await approve("text","1.0.0");
@@ -564,19 +562,18 @@ it("goes on with the same issues after the user corrected an address, also one t
     }
     expect(w.starts).toHaveLength(2);
 });
-it("passes on nothing that an extension says about an address with a login", async () => {
+it("passes on nothing that a plugin says about an address with a login", async () => {
     const w = await serve([]), id = "test.typed", stored = "https://bob:pa55word@api.example";
-    // Only the values of a connection are checked, so the one for the whole extension may hold a login. The text shows it in a form
+    // Only the values of a connection are checked, so the one for the whole plugin may hold a login. The text shows it in a form
     // that cannot be found by looking for the address.
     const main = `const settings = [{key:"address",title:"주소",type:"text"}];
         const search = async s => {
             try { new Request(s.address); return []; } catch (error) { throw new Error(error.message + " " + Buffer.from(s.address).toString("base64")); }
         };
-        export const activate = context => { context.register("settings",settings[0]);
-            context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search}); };`;
-    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:writeExtension(join(home,"typed"),main,{id,name:"Typed",capabilities:["issueTrackers","settings"]})});
-    await w.call("extensionApprove",{extension:id,revision:waiting.revision,permissions:waiting.permissions});
-    await w.call("extensionSettings",{extension:id,values:{address:stored},secrets:{}});
+        export const activate = context => {             context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search}); };`;
+    const {plugins:[{waiting}]} = await w.call("pluginConnect",{path:writePlugin(join(home,"typed"),main,{name:id,title:"Typed",provides:["issueTrackers"],settings:[{key:"address",title:"주소",type:"text"}]})});
+    await w.call("pluginApprove",{plugin:id,revision:waiting.revision,permissions:waiting.permissions});
+    await w.call("pluginSettings",{plugin:id,values:{address:stored},secrets:{}});
     const kind = id + "/work", c = await w.call("integrationConnectionSave",{kind,name:"One",settings:{}});
     await w.call("integrationWatchSave",{connection:c.id,query:"",everySeconds:30,enabled:true,autoStart:false});
     const draft = {trigger:{type:"issue.assigned",settings:{connection:"One",query:"",everySeconds:30}},limit:1,
@@ -589,8 +586,8 @@ it("passes on nothing that an extension says about an address with a login", asy
     await until(async () => (await status())?.error && await trouble(),"both tell the failure");
     const told = [(refused as Error).message,await status(),await trouble(),await w.call("inboxList")].map(value => JSON.stringify(value)).join();
     expect(told).not.toMatch(new RegExp("pa55word|" + Buffer.from(stored).toString("base64").slice(0,20)));
-    // Without the login the user reads again what the extension says.
-    await w.call("extensionSettings",{extension:id,values:{address:"nothing"},secrets:{}});
+    // Without the login the user reads again what the plugin says.
+    await w.call("pluginSettings",{plugin:id,values:{address:"nothing"},secrets:{}});
     await expect(w.call("integrationConnectionTest",{id:c.id})).rejects.toThrow("Failed to parse URL");
 });
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
@@ -829,19 +826,19 @@ it("tells the user once when the queue needs a new login at the issue service, f
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
     await until(async () => !(await notices(w)).length,"closed notice of the watch");
 });
-it("waits with the merge requests while the extension of the connection is turned off", async () => {
+it("waits with the merge requests while the plugin of the connection is turned off", async () => {
     const {w,states} = await busy();
     const list = w.context.sessions.list;
     // As soon as the second session has started.
     let off: Promise<unknown> | undefined;
-    w.context.sessions.list = async (...args) => { if (w.starts.length === 2) off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false}); return list(...args); };
+    w.context.sessions.list = async (...args) => { if (w.starts.length === 2) off ??= w.call("pluginEnable",{plugin:"test.forge",enabled:false}); return list(...args); };
     const start = w.context.sessions.start;
-    w.context.sessions.start = async (...args) => { const made = await start(...args); await (off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false})); return made; };
+    w.context.sessions.start = async (...args) => { const made = await start(...args); await (off ??= w.call("pluginEnable",{plugin:"test.forge",enabled:false})); return made; };
     w.end(w.sessions[0].id);
-    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("확장이 꺼져")),"notice of the waiting run");
+    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("플러그인이 꺼져")),"notice of the waiting run");
     expect((await states()).filter(s => s === "failed" || s === "done")).toEqual(["done"]);
-    await w.call("extensionEnable",{extension:"test.forge",enabled:true});
-    await passing(async () => (await states()).join() === "done,done","run after the extension came back");
+    await w.call("pluginEnable",{plugin:"test.forge",enabled:true});
+    await passing(async () => (await states()).join() === "done,done","run after the plugin came back");
     expect(stored().merges).toHaveLength(2);
 });
 it("starts an issue again from its record after the connection was replaced, and takes back a run without one", async () => {
@@ -872,13 +869,13 @@ async function library(w: World, remote = "git@bitbucket.example:x/lib.git") {
     await w.call("integrationMappingSave",{revision:0,mapping:{solutionField:"product",cycleField:"cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
         solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project:w.project,repositories:both}]}});
 }
-/** Another extension with one connection. It is turned off afterwards, or it is on and every search fails with this code. */
+/** Another plugin with one connection. It is turned off afterwards, or it is on and every search fails with this code. */
 async function turnedOff(w: World, provides: "issueTrackers" | "repositoryProviders", settings: object, failing?: string) {
     const code = `export function activate(context) { context.register("${provides}",{id:"work",title:"Old",settings:[{key:"address",title:"주소",type:"text"}],search:async () => { ${failing ? `throw Object.assign(new Error("token expired"),{code:"${failing}"});` : "return [];"} },get:async () => { throw new Error("none"); }}); }`;
-    const {extensions} = await w.call("extensionConnect",{path:writeExtension(join(home,"old"),code,{id:"test.old",name:"Old",capabilities:[provides]})}), {waiting} = extensions.find((e: any) => e.id === "test.old");
-    await w.call("extensionApprove",{extension:"test.old",revision:waiting.revision,permissions:waiting.permissions});
+    const {plugins} = await w.call("pluginConnect",{path:writePlugin(join(home,"old"),code,{name:"test.old",title:"Old",provides:[provides]})}), {waiting} = plugins.find((e: any) => e.id === "test.old");
+    await w.call("pluginApprove",{plugin:"test.old",revision:waiting.revision,permissions:waiting.permissions});
     const c = await w.call("integrationConnectionSave",{kind:"test.old/work",name:"Old",settings});
-    if (!failing) await w.call("extensionEnable",{extension:"test.old",enabled:false});
+    if (!failing) await w.call("pluginEnable",{plugin:"test.old",enabled:false});
     return c.id as string;
 }
 async function activated(w: World, draft: object = rule) {
@@ -886,7 +883,7 @@ async function activated(w: World, draft: object = rule) {
     await w.call("automationActivate",{rule:made.id,revision:made.revision});
     return async () => (await w.call("automationRuns",{rule:made.id})).runs as any[];
 }
-it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge requests that it can, although an unrelated extension is turned off: %s", async provides => {
+it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge requests that it can, although an unrelated plugin is turned off: %s", async provides => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -899,7 +896,7 @@ it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge reque
     expect([requests.length,skipped.length,stored().merges.length]).toEqual([1,1,1]);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("makes the merge requests that it can, and waits for the extension that has the address of the other repository", async () => {
+it("makes the merge requests that it can, and waits for the plugin that has the address of the other repository", async () => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -907,13 +904,13 @@ it("makes the merge requests that it can, and waits for the extension that has t
     await connect(w);
     await library(w);
     const old = await turnedOff(w,"repositoryProviders",{address:"https://bitbucket.example"}), runs = await activated(w);
-    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 확장이 꺼져")),"notice of the waiting run");
+    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 플러그인이 꺼져")),"notice of the waiting run");
     expect(stored().merges).toHaveLength(1);
     await w.call("integrationConnectionRemove",{id:old});
     await passing(async () => (await runs())[0].status === "done","run without the connection");
     expect(stored().merges).toHaveLength(1);
 });
-it("starts no second session while the extension fails without a code, and lets the rule look again", async () => {
+it("starts no second session while the plugin fails without a code, and lets the rule look again", async () => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -952,7 +949,7 @@ it("follows an issue to its new key at once in a run that waits for a place", as
     await until(async () => (await runs()).find(r => r.id === waiting)?.status === "done","run of the moved issue");
     expect(w.starts).toHaveLength(2);
 });
-it("offers a connected extension only with its connection, names its issues in the sessions and has a Korean title for every field", async () => {
+it("offers a connected plugin only with its connection, names its issues in the sessions and has a Korean title for every field", async () => {
     const w = await serve([]);
     await install(w);
     const offered = async () => (await w.call("repositoryProviders")).providers.map((p: any) => p.id);
@@ -969,7 +966,7 @@ it("offers a connected extension only with its connection, names its issues in t
     walk(triggers.find((t: any) => t.id === "issue.assigned").output,"issue.assigned");
     expect(without).toEqual([]);
 });
-it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limit"]])("waits for a failing extension only when it has the address of the repository: %s", async (at,outcome) => {
+it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limit"]])("waits for a failing plugin only when it has the address of the repository: %s", async (at,outcome) => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -1115,12 +1112,12 @@ it("tells a run that sends its merge request again about a later uncertain one o
     appears();
     expect([await answering(w,two)("recheck"),await answering(w,one)("recheck"),sent(),stored().merges.length]).toEqual(["done","done",2,0]);
 });
-it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the extension %s", async when => {
+it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the plugin %s", async when => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]), corrected = service + ".corrected", old = {id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"};
     writeFileSync(corrected,JSON.stringify({...stored(),merges:[old]}));
     await install(w);
-    const lead = (to: string) => w.call("extensionSettings",{extension:"test.forge",values:{address:to},secrets:{}});
+    const lead = (to: string) => w.call("pluginSettings",{plugin:"test.forge",values:{address:to},secrets:{}});
     await lead(address());
     const {id} = await w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}});
     await w.call("integrationTokenSet",{id,secrets:{token:secret},baseUrl:""});
@@ -1145,7 +1142,7 @@ it("finds the merged request of a run although a setting that names no place was
     faults({lost:true});
     const runs = await activated(w);
     await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
-    await w.call("extensionSettings",{extension:"test.forge",values:{size:3},secrets:{}});
+    await w.call("pluginSettings",{plugin:"test.forge",values:{size:3},secrets:{}});
     faults({});
     appears({},"merged");
     expect([await answering(w,runs)("recheck"),sent()]).toEqual(["done",1]);

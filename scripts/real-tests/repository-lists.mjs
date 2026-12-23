@@ -1,5 +1,5 @@
 // Every list of CCC gives an entry up although the thing behind it outside is gone, damaged or does not answer.
-// Real server, terminal owner, shell, Git and extension process from a built checkout, in a temporary HOME. No Docker and no provider CLI.
+// Real server, terminal owner, shell, Git and plugin process from a built checkout, in a temporary HOME. No Docker and no provider CLI.
 //   PW=<playwright-core> node scripts/real-tests/repository-lists.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
@@ -33,18 +33,18 @@ await sandbox(async t => {
     assert.equal((await project()).checkouts.length,1);
     console.log("ok  a checkout leaves the list although its folder is gone and nothing answers for its container");
 
-    // An extension whose source is gone, and one whose code no longer loads.
+    // A plugin whose source is gone, and one whose code no longer loads.
     for (const damage of ["gone","broken"]) {
-        const source = join(t.home,"extension-" + damage);
-        cpSync("packages/extension-sdk/example",source,{recursive:true});
-        const {extensions:[{waiting}]} = await api("extensionConnect",{path:source}), extension = "example.session-notes";
-        await api("extensionApprove",{extension,revision:waiting.revision,permissions:waiting.permissions});
+        const source = join(t.home,"plugin-" + damage);
+        cpSync("packages/plugin-sdk/example",source,{recursive:true});
+        const {plugins:[{waiting}]} = await api("pluginConnect",{path:source}), plugin = "example.session-notes";
+        await api("pluginApprove",{plugin,revision:waiting.revision,permissions:waiting.permissions});
         if (damage === "gone") rmSync(source,{recursive:true});
         else writeFileSync(join(source,"main.mjs"),"this is no code");
-        await api("extensionRemove",{extension});
-        assert.deepEqual((await api("extensionList")).extensions,[]);
+        await api("pluginRemove",{plugin});
+        assert.deepEqual((await api("pluginList")).plugins,[]);
         assert.equal(existsSync(source),damage === "broken");
-        console.log("ok  an extension leaves the list although its source is " + damage);
+        console.log("ok  a plugin leaves the list although its source is " + damage);
     }
 
     // A connection whose service does not answer, with a token, and a rule that uses it in a project whose folder is gone.

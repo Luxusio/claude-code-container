@@ -32,7 +32,7 @@
     "README.md",
     "doc/hyper-v-windows/GUIDE__typed-library-support.md",
     "doc/system/",
-    "doc/extension/GUIDE__extensions.md",
+    "doc/plugin/GUIDE__plugins.md",
     "scripts/workspace-build.mjs",
     "scripts/windows-lx-workspace-link.mjs",
     "packages/device-lab/providers/state/windows-system-powershell.mjs"
@@ -98,7 +98,7 @@
   "devDependencies": {
     "@ccc/device-lab": "1.1.90",
     "@ccc/environment-local": "1.1.90",
-    "@ccc/extension-sdk": "1.1.90",
+    "@ccc/plugin-sdk": "1.1.90",
     "@ccc/hyper-v": "1.1.90",
     "@ccc/runtime-shell": "1.1.90",
     "@codemirror/lang-javascript": "^6.2.5",

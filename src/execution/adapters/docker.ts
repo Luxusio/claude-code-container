@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { Environment, Request } from "@ccc/extension-sdk";
+import type { Environment, Request } from "@ccc/plugin-sdk";
 import { observe } from "@ccc/environment-local";
 import { bindNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 

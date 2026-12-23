@@ -1,8 +1,8 @@
-import type { SessionCommand } from "@ccc/extension-sdk";
+import type { SessionCommand } from "@ccc/plugin-sdk";
 import { isAbsolute } from "node:path";
 import { executable } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import type { ExtensionService } from "../../server/presentation/services.js";
+import type { ContributionService } from "../../server/presentation/services.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
@@ -15,13 +15,13 @@ function checked<T extends SessionCommand>(value: T, name: string): T {
     return value;
 }
 
-/** Turns a runtime or environment of an extension into one command of this computer. The session keeps that version. */
-export async function extendedCommand(extensions: ExtensionService | undefined,
+/** Turns a runtime or environment of a plugin into one command of this computer. The session keeps that version. */
+export async function extendedCommand(plugins: ContributionService | undefined,
     request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}, hold: Hold) {
     const {session,project,checkout,path} = request, place = {project,checkout,path}, signal = AbortSignal.timeout(30000);
-    const missing = (id: string) => new ServerError("extension-missing",id + "을 제공하는 확장이 꺼져 있습니다. 설정에서 켜거나 다른 항목을 선택하세요.");
-    const runtime = request.runtime.includes("/") ? extensions?.get("runtimes",request.runtime) ?? (() => { throw missing(request.runtime); })() : undefined;
-    const environment = request.environment.includes("/") ? extensions?.get("environments",request.environment) ?? (() => { throw missing(request.environment); })() : undefined;
+    const missing = (id: string) => new ServerError("plugin-missing",id + "을 제공하는 플러그인이 꺼져 있습니다. 설정에서 켜거나 다른 항목을 선택하세요.");
+    const runtime = request.runtime.includes("/") ? plugins?.get("runtimes",request.runtime) ?? (() => { throw missing(request.runtime); })() : undefined;
+    const environment = request.environment.includes("/") ? plugins?.get("environments",request.environment) ?? (() => { throw missing(request.environment); })() : undefined;
     const inner = runtime ? checked(await runtime.command(place,signal),runtime.title) : {argv:["/bin/sh","-i"]};
     const outer: SessionCommand & {cleanup?: string[]} = environment ? checked(await environment.command(place,inner,signal),environment.title) : inner;
     if (outer.cleanup !== undefined && !valid(outer.cleanup)) throw new ServerError("invalid",environment!.title + "의 정리 명령이 올바르지 않습니다.");
@@ -30,7 +30,7 @@ export async function extendedCommand(extensions: ExtensionService | undefined,
     const command: Command = {file:file(outer.argv[0]),args:outer.argv.slice(1),cwd:path,env,mode:"pty",
         ...(outer.cleanup ? {cleanup:{file:file(outer.cleanup[0]),args:outer.cleanup.slice(1)}} : {})};
     const holder = "session:" + session;
-    hold.take({never:() => extensions!.release(holder)});
-    for (const {extension} of [runtime,environment].filter(v => v !== undefined)) if (extension.revision) extensions!.hold(holder,extension.id,extension.revision);
+    hold.take({never:() => plugins!.release(holder)});
+    for (const {plugin} of [runtime,environment].filter(v => v !== undefined)) if (plugin.revision) plugins!.hold(holder,plugin.id,plugin.revision);
     return {command,title:runtime?.title};
 }

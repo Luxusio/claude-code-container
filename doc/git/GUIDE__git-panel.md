@@ -53,7 +53,7 @@ interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the tex
 | Read the history and bring something back | `history.ts`, `graph.ts`, `detail.ts`, `recovery.ts`, `points.ts` |
 | Compare lines | `compare.ts`, `diff.ts` |
 | Solve conflicts, continue or end an operation | `conflicts.ts`, `conflict.ts`, `operation.ts` |
-| Work with branches and working copies | `branches.ts`, `branch-actions.ts`, `extension-actions.ts` |
+| Work with branches and working copies | `branches.ts`, `branch-actions.ts`, `plugin-actions.ts` |
 | Names beside a commit, and one branch dropped on another | `labels.ts`, `drag.ts` |
 | Take the last action back | `undo.ts` |
 | Fetch, pull, push | `remotes.ts` |
@@ -279,7 +279,7 @@ Docker projects:
 ## One way to run Git
 
 `src/git/adapters/process.ts` is the only place that starts Git for this panel, the repositories, the installation of
-extensions and the integrations. It removes variables of a calling Git, ends the whole process group, limits time and output,
+plugins and the integrations. It removes variables of a calling Git, ends the whole process group, limits time and output,
 hides logins in addresses, and gives every reading command its safe options: no file watcher, no signature program, no
 external diff, no look into submodules. The callers add their options and their kind of error.
 

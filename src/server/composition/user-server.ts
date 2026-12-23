@@ -64,7 +64,7 @@ async function become(entry: string, folder?: string) {
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
-        extended:(request,hold) => extendedCommand(services.extensions,request,hold)});
+        extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
     const page = await startPage({address:savedAddress()});

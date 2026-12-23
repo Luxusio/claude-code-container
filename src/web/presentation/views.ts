@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { isViewDomain, type ViewDomains } from "../../plugin/domain/index.js";
+import { isViewDomain, typedNotice, type ViewDomains } from "../../plugin/domain/index.js";
 
 function policy({connectDomains = [],resourceDomains = [],frameDomains = [],baseUriDomains = []}: ViewDomains, page: string) {
     const from = resourceDomains.map(d => " " + d).join(""), only = (list: string[]) => list.join(" ") || "'none'";
@@ -9,13 +9,23 @@ function policy({connectDomains = [],resourceDomains = [],frameDomains = [],base
         "font-src data:" + from,"media-src data: blob:" + from,"connect-src " + only(connectDomains),"frame-src " + only(frameDomains),
         "base-uri " + only(baseUriDomains),"object-src 'none'","form-action 'none'","frame-ancestors " + page].join("; ");
 }
+/** While CCC moves a panel, the browser does not draw it for a moment. If a frame notices that, it takes the focus from what had it, and nobody
+ *  outside can see or undo that. What is left in any other way is left while the page is drawn. An observer reports as soon as it has a size again.
+ *  The path names the field also inside a web component. */
+const keepsFocus = `const root=document.documentElement;
+addEventListener("focusout",e=>{if(root.checkVisibility())return;const field=e.composedPath()[0];
+new ResizeObserver((_,shown)=>{shown.disconnect();
+if(document.hasFocus()&&document.activeElement===document.body)field.focus({preventScroll:true})}).observe(root)},true);`;
+/** Runs first in every view, so that CCC can say when something that the user typed may be gone. */
+const inView = `<script>(()=>{addEventListener("input",()=>parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(typedNotice)}},"*"),{once:true,capture:true});
+${keepsFocus}})()</script>`;
 /** The view lies in a second frame without any origin. This one only passes messages on. */
 const proxy = (page: string) => `<!doctype html><meta charset="utf-8"><style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;background:transparent}</style><script>
-const page=${JSON.stringify(page)},own="ui/notifications/sandbox-";let view;
+const page=${JSON.stringify(page)},own="ui/notifications/sandbox-",first=${JSON.stringify(inView).replaceAll("</","<\\/")};let view;
 addEventListener("message",({source,origin,data})=>{
 if(source===parent&&origin===page){
 if(data?.method===own+"resource-ready"){if(view)return;view=document.createElement("iframe");view.setAttribute("sandbox","allow-scripts allow-forms");
-view.referrerPolicy="no-referrer";view.srcdoc=data.params.html;document.body.append(view)}
+view.referrerPolicy="no-referrer";view.srcdoc=data.params.html.replace(/^(\\s|<!--[^]*?-->)*(<!doctype[^>]*>)?/i,start=>start+first);document.body.append(view)}
 else view?.contentWindow.postMessage(data,"*")}
 else if(view&&source===view.contentWindow&&!String(data?.method).startsWith(own))parent.postMessage(data,page)});
 addEventListener("DOMContentLoaded",()=>parent.postMessage({jsonrpc:"2.0",method:own+"proxy-ready",params:{}},page));
@@ -28,6 +38,8 @@ export async function startViews(wanted: number | undefined, page: () => string)
         res.setHeader("Cache-Control","no-store");
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
+        // Another port alone is the same site, and browsers may give one process to a site. Then a view that never ends its work stops CCC too.
+        res.setHeader("Origin-Agent-Cluster","?1");
         const url = URL.canParse(req.url ?? "","http://" + host) ? new URL(req.url!,"http://" + host) : undefined;
         if (req.method !== "GET" || req.headers.host !== host || url?.pathname !== "/view") return void res.writeHead(404).end();
         const domains = (name: string) => url.searchParams.getAll(name).filter(isViewDomain);

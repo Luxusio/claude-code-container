@@ -114,7 +114,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:name.value.trim() ? "" : "이름을 입력하세요."}); };
         const change = () => ({kind:"create",profile:name.value.trim()}), signal = question.next();
-        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 Plugin, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
+        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 플러그인, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().profile + " 프로필 만들기","만들기",false,signal);
     }

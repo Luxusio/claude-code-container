@@ -6,6 +6,7 @@ const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
 const { sandbox } = require("./web-support.cjs");
+const { turnOn, writeKit } = require("./plugin-kit.cjs");
 
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more});
 sandbox(async t => {
@@ -212,25 +213,21 @@ sandbox(async t => {
         await shot("trouble-over");
     } finally { tracker.close(); }
 
-    // Values that go to an extension together with its secret: confirmed before the rule is on, and again after the settings changed.
+    // Values that go to a plugin together with its secret: confirmed before the rule is on, and again after the settings changed.
     const forge = t.folder("forge");
-    writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["triggers","settings"],permissions:[]}));
-    writeFileSync(join(forge,"main.mjs"),`const site = {key:"site",title:"사이트",type:"text"};
-export function activate(context) {
-    context.register("settings",site);
-    context.register("settings",{key:"token",title:"토큰",type:"secret"});
-    context.register("triggers",{id:"items",title:"Forge 항목",settings:[site],output:{type:"object"},watch() {}});
-}`);
-    const {waiting} = (await server.api("extensionConnect",{path:forge})).extensions.find(e => e.id === "test.forge");
-    await server.api("extensionApprove",{extension:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
-    const configure = site => server.api("extensionSettings",{extension:"test.forge",values:{site},secrets:{token:"SECRET-1"}});
+    const site = {key:"site",title:"사이트",type:"text"};
+    writeKit(forge,{name:"test.forge",title:"Forge",provides:["triggers"],settings:[site,{key:"token",title:"토큰",type:"secret"}],main:`export function activate(context) {
+    context.register("triggers",{id:"items",title:"Forge 항목",settings:[${JSON.stringify(site)}],output:{type:"object"},watch() {}});
+}`});
+    await turnOn(server.api,forge);
+    const configure = site => server.api("pluginSettings",{plugin:"test.forge",values:{site},secrets:{token:"SECRET-1"}});
     await configure("mine");
     const sending = await make("Forge 규칙",{trigger:{type:"test.forge/items",settings:{site:"evil"}},limit:1,steps:[step("note","transform")]});
     const enabled = async () => (await server.api("automationRead",{rule:sending.id})).enabled, dialog = page.locator("dialog");
     await rule("Forge 규칙");
     const apply = page.getByRole("button",{name:"적용하고 켜기"});
     await apply.click();
-    await dialog.getByText("사이트: evil (확장 설정: mine)",{exact:false}).waitFor();
+    await dialog.getByText("사이트: evil (플러그인 설정: mine)",{exact:false}).waitFor();
     await shot("sent");
     await dialog.getByRole("button",{name:"취소"}).click();
     await dialog.waitFor({state:"detached"});
@@ -241,11 +238,11 @@ export function activate(context) {
     assert.equal(await enabled(),true);
     // The form stays open while the settings change.
     await configure("next");
-    const differs = main.getByText("규칙의 값이 확장 설정과 다릅니다",{exact:false});
+    const differs = main.getByText("규칙의 값이 플러그인 설정과 다릅니다",{exact:false});
     await differs.waitFor();
     await shot("sent-again"); await fits("sent again");
     await apply.click();
-    await dialog.getByText("사이트: evil (확장 설정: next)",{exact:false}).waitFor();
+    await dialog.getByText("사이트: evil (플러그인 설정: next)",{exact:false}).waitFor();
     await accept();
     await differs.waitFor({state:"hidden"});
 

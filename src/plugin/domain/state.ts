@@ -1,14 +1,15 @@
 import type { Described } from "./contributions.js";
-import { ExtensionError } from "./errors.js";
-import type { Manifest, Permission } from "./manifest.js";
+import type { Permission, Provided } from "./kinds.js";
+import type { Plugin } from "./plugin.js";
+import type { SettingValue } from "./settings.js";
 
 export type Source = {type: "folder"; path: string} | {type: "git"; url: string; ref?: string; commit: string} | {type: "file"; name: string};
 export interface Version {
     /** Hash of all files. Also the name of the private copy. */
     revision: string;
-    manifest: Manifest;
+    manifest: Plugin;
     at: number;
-    /** The user confirmed exactly this list of permissions. */
+    /** The user confirmed what this version may do. */
     approved: boolean;
     /** It was active at least once. */
     ran: boolean;
@@ -26,6 +27,8 @@ export interface Installed {
     /** Where to look for a new version. */
     source: Source;
     enabled: boolean;
+    /** Where its skills, servers and views are offered. `main` works for all of CCC. */
+    projects: "all" | string[];
     /** Load changes of the connected folder. Off after the user returned to an earlier version. */
     follow: boolean;
     active?: string;
@@ -37,33 +40,37 @@ export interface Installed {
     versions: Version[];
     problem?: Problem;
 }
-export type SettingValue = string | number | boolean;
 export interface State {
-    extensions: Installed[];
+    plugins: Installed[];
     /** Copies that running work still uses. Sessions use the holder `session:<id>`. */
-    holds: {holder: string; extension: string; revision: string}[];
-    /** By extension or built-in module. Secrets are stored elsewhere. */
+    holds: {holder: string; plugin: string; revision: string}[];
+    /** By plugin or built-in module. Secrets are stored elsewhere. */
     settings: Record<string,Record<string,SettingValue>>;
 }
-export const versionOf = (extension: Installed, revision: string | undefined) => extension.versions.find(v => v.revision === revision);
+export const versionOf = (plugin: Installed, revision: string | undefined) => plugin.versions.find(v => v.revision === revision);
 
 /** The content that was read from the source last, not one the user returned to. */
-export const isLatest = (extension: Installed, version: Version) => extension.versions.every(v => v.at <= version.at);
+export const isLatest = (plugin: Installed, version: Version) => plugin.versions.every(v => v.at <= version.at);
 
 /** The version whose permissions count as confirmed: the active one, or the last one confirmed before a failure. */
-export const confirmed = (extension: Installed) => versionOf(extension,extension.active) ?? extension.versions.filter(v => v.approved).at(-1);
-export function addedPermissions(extension: Installed, manifest: Manifest): Permission[] {
-    const known = confirmed(extension)?.manifest.permissions ?? [];
-    return manifest.permissions.filter(p => !known.includes(p));
+export const confirmed = (plugin: Installed) => versionOf(plugin,plugin.active) ?? plugin.versions.filter(v => v.approved).at(-1);
+/** What a version may do that the confirmed one could not. `main` and `servers`: it runs code of that sort for the first time. */
+export interface Added { permissions: Permission[]; provides: Provided[]; domains: string[]; main: boolean; servers: boolean }
+export function added(plugin: Installed, manifest: Plugin): Added {
+    const known = confirmed(plugin)?.manifest, news = <T>(now: readonly T[], before: readonly T[] = []) => now.filter(item => !before.includes(item));
+    const runs = (p?: Plugin) => Object.keys(p?.servers ?? {}).length > 0;
+    return {permissions:news(manifest.permissions,known?.permissions),provides:news(manifest.provides,known?.provides),domains:news(manifest.domains,known?.domains),
+        main:manifest.main !== undefined && known?.main === undefined,servers:runs(manifest) && !runs(known)};
 }
+const isMore = ({permissions,provides,domains,main,servers}: Added) => main || servers || permissions.length + provides.length + domains.length > 0;
 /** Whether the user has to see this version before its code runs. */
-export function needsReview(extension: Installed, version: Version): boolean {
-    const current = confirmed(extension);
+export function needsReview(plugin: Installed, version: Version): boolean {
+    const current = confirmed(plugin);
     if (!current) return true;
     // Code from elsewhere: looking for an update never runs one, also not an earlier version that came back.
-    if (extension.source.type !== "folder") return ![current.revision,extension.wanted].includes(version.revision);
+    if (plugin.source.type !== "folder") return ![current.revision,plugin.wanted].includes(version.revision);
     // A connected folder is what the user works on. It is loaded with every saved change.
-    return !version.approved && addedPermissions(extension,version.manifest).length > 0;
+    return !version.approved && isMore(added(plugin,version.manifest));
 }
 export interface FileChange { path: string; change: "added" | "changed" | "removed" }
 export function changedFiles(before: readonly {path: string; sha256: string}[], after: readonly {path: string; sha256: string}[]): FileChange[] {
@@ -74,29 +81,12 @@ export function changedFiles(before: readonly {path: string; sha256: string}[], 
 }
 
 /** Copies nobody needs. Five versions that worked stay available for a return. */
-export function disposable(extension: Installed, held: readonly string[]): string[] {
-    const free = extension.versions.filter(v => ![extension.active,extension.waiting,extension.wanted,...held].includes(v.revision)).sort((a,b) => b.at - a.at);
+export function disposable(plugin: Installed, held: readonly string[]): string[] {
+    const free = plugin.versions.filter(v => ![plugin.active,plugin.waiting,plugin.wanted,...held].includes(v.revision)).sort((a,b) => b.at - a.at);
     return [...free.filter(v => v.ran).slice(5),...free.filter(v => !v.ran).slice(1)].map(v => v.revision);
 }
 
 /** Wait before the next start after a crash. Undefined: it failed too often, so the user decides. */
 export function restartDelay(crashes: readonly number[], now: number, delays: readonly number[]): number | undefined {
     return delays[crashes.filter(at => now - at < 600000).length - 1];
-}
-
-export interface SettingDefinition { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: SettingValue; description?: string; address?: boolean }
-/** Values of one version. A value saved for another meaning of the same key is not used, and a secret never becomes a plain value. */
-export function settingValues(definitions: readonly SettingDefinition[], saved: Readonly<Record<string,unknown>>, secrets: Readonly<Record<string,string>>) {
-    const fits = (definition: SettingDefinition, value: unknown) => { try { return value !== undefined && checkSetting(definition,value) === value; } catch { return false; } };
-    return Object.fromEntries(definitions.flatMap(d => {
-        const value = (d.type === "secret" ? [secrets[d.key]] : [saved[d.key],d.default]).find(v => fits(d,v));
-        return value === undefined ? [] : [[d.key,value]];
-    }));
-}
-export function checkSetting(definition: SettingDefinition, value: unknown): SettingValue {
-    const {type,title,choices} = definition;
-    const expected = type === "number" || type === "boolean" ? type : "string";
-    if (typeof value !== expected || (typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && value.length > 8000)
-        || (type === "choice" && !choices?.includes(value as string))) throw new ExtensionError("setting-invalid",title + " 값을 확인하세요.");
-    return value as SettingValue;
 }

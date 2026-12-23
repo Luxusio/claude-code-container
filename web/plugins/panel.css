@@ -1,0 +1,16 @@
+.plugins{display:grid;align-content:start;gap:12px;overflow-wrap:anywhere}
+.plugin-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.plugin-bar>p{flex:1 1 340px}
+.plugin-list,.plugin-card,.plugin-review,.plugin-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.plugin-list{gap:12px}
+.plugin-card{padding:14px;border:1px solid var(--border);border-radius:var(--radius-card)}
+.plugin-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.plugin-card h3{font-size:var(--size-title)}.plugin-card h4{margin:0;font-size:var(--size);font-weight:600}
+.plugin-states{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.plugin-review{padding:12px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg-raised)}
+.plugin-review .ui-effects{padding:0;border:0}
+.plugins .ui-field,.plugins .ui-actions{margin:0}.plugin-settings>.ui-button{justify-self:start}
+.plugin-secret{display:flex;flex-wrap:wrap;align-items:start;gap:8px}.plugin-secret>.ui-field{flex:1 1 200px}.plugin-secret>.ui-button{margin-top:23px}
+.plugin-away{margin-left:auto}
+.plugin-files{max-height:240px;margin:6px 0 0;padding-left:18px;overflow:auto;font-size:var(--size-small);overflow-wrap:anywhere}
+.plugin-projects{display:grid;gap:4px;max-height:220px;overflow:auto}
+.plugin-path{display:block;margin-top:4px;overflow-wrap:anywhere;user-select:all}
+.plugin-output{max-height:200px;margin:6px 0 0;overflow:auto;font:var(--size-small)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}

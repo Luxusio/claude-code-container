@@ -35,7 +35,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - Only an explicit start opens a shell. Listing, reading and server starts never do.
 - One client may type. A claim gives a new lease, and input from an older lease is refused. Numbered input that is repeated is acknowledged without typing it again.
-- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts, folders and extension versions of that session stay reserved until the owner says what became of the start (`opened`).
+- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts, folders and plugin versions of that session stay reserved until the owner says what became of the start (`opened`).
   If it opened nothing under that session ID, it refuses the ID from then on, so its answer is final and the same request may start again.
   If another owner had received the start and is gone, nobody has the terminal, and whether it ran stays unknown.
   An owner of an earlier version cannot say it. The session is then `unknown` until that owner lists it or ends, or until the user removes it.
@@ -81,7 +81,7 @@ Other features store what they need, which can be such text or a secret:
   - `state/server.json` and `state/page.json`: the keys and the private address of the server, for a browser and `ccc`.
   - `~/.ccc/run/agents/<hash>.json`: port and control key of the coordinator of one project. `ccc agent` uses it. The server writes it again if it is missing, and removes it when it stops.
   - `pty/owner.json`: the key of the terminal owner. Whoever has it can type into every session.
-- Secrets that the user entered or CCC made for a service are in `integration/secrets.json`, `extensions/secrets.json` and `automation/webhooks.json`. The Codex login of a connected profile is in `account/logins/`.
+- Secrets that the user entered or CCC made for a service are in `integration/secrets.json`, `plugins/secrets.json` and `automation/webhooks.json`. The Codex login of a connected profile is in `account/logins/`.
 
 ## Limits
 

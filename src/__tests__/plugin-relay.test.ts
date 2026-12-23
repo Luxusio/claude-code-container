@@ -7,17 +7,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator } from "../agent/adapters/server.js";
-import { createPlugins, type Plugins } from "../plugin/composition/plugins.js";
+import { createServers, type Servers } from "../plugin/composition/servers.js";
 import type { Plugin } from "../plugin/domain/index.js";
 
-const root = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin", import.meta.url));
-const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],server:"notes",views:[],state:[],
+const root = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
+const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],settings:[],provides:[],domains:[],server:"notes",views:[],state:[],
     servers:{notes:{type:"stdio",command:process.execPath,args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}};
 const spaces: Record<string,string> = {home:"personal",blog:"personal",office:"acme"};
-let data: string, plugins: Plugins, open: Coordinator[], clients: Client[];
+let data: string, plugins: Servers, open: Coordinator[], clients: Client[];
 beforeEach(() => {
     data = mkdtempSync(join(tmpdir(),"ccc-plugin-"));
-    plugins = createPlugins({enabled:project => project === "bare" ? [] : [{plugin:notes,root,revision:"1"}],space:project => spaces[project],data:() => data,report:() => undefined});
+    plugins = createServers({enabled:project => project === "bare" ? [] : [{plugin:notes,root,revision:"1"}],space:project => spaces[project],data:() => data,report:() => undefined});
     open = []; clients = [];
 });
 afterEach(async () => {

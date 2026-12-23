@@ -21,11 +21,16 @@ it("offers plugins exactly the names of this contract", () => {
         "fields": [
           "api",
           "title",
+          "platforms",
           "permissions",
+          "settings",
+          "main",
+          "provides",
           "sessionState",
           "server",
           "views",
           "state",
+          "domains",
         ],
         "permissions": [
           "project.read",
@@ -46,9 +51,9 @@ it.each(readdirSync(published))("still runs %s", async name => {
     const plugin = parsePlugin(readdirSync(root,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
         const path = join(e.parentPath,e.name);
         return {path:path.slice(root.length + 1).split(sep).join("/"),bytes:readFileSync(path)};
-    }));
+    }),"linux");
     for (const server of Object.values(plugin.servers)) {
-        const running = pluginServer(server,{root,data},() => undefined);
+        const running = pluginServer(server,{root,data},{report:() => undefined});
         try { expect((await (await running.connect()).listTools()).tools.map(t => t.name)).toContain(plugin.sessionState); }
         finally { await running.stop(); }
     }

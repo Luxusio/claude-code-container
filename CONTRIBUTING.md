@@ -190,7 +190,7 @@ On macOS/Windows, `--network host` doesn't truly share the host network (runs in
 | `src/*.ts` | Entry points and compatible facades. `src/index.ts` is the CLI. |
 | `src/__tests__/` | Vitest tests |
 | `web/` | The page of CCC Web. [Feature contract](doc/architecture/GUIDE__feature-contract.md) explains how a feature connects to its server and page. |
-| `packages/`, `device-lab-mcp/` | npm workspaces: Device Lab, Hyper-V, the Extension SDK and built-in extensions |
+| `packages/`, `device-lab-mcp/` | npm workspaces: Device Lab, Hyper-V, the Plugin SDK and built-in plugins |
 | `scripts/` | Build, tests and files for the image. `scripts/install.js` is the installer behind `npm run install:global` and `postinstall`. |
 | `doc/` | Requirements, designs and guides by feature |
 | `dist/` | Build output, ignored by Git |

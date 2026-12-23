@@ -1,13 +1,13 @@
 import type { Option, Tone } from "../ui";
 
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
-/** `<extension>/<id>` for a service that an extension adds. */
+/** `<plugin>/<id>` for a service that a plugin adds. */
 export type Kind = BuiltinKind | `${string}/${string}`;
 export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
 export interface AddedKind { kind: `${string}/${string}`; title: string; settings: Setting[] }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export type Place = "local" | "docker";
-/** `token`: it can be used. `saved`: names of the stored secrets of an extension. `tracks`: it has issues. */
+/** `token`: it can be used. `saved`: names of the stored secrets of a plugin. `tracks`: it has issues. */
 export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; place?: string; email?: string;
     settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; tracks: boolean }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean; status?: {at: number; count?: number; complete?: boolean; error?: string; nextAt?: number} }
@@ -31,7 +31,7 @@ export interface Linked { checkout: string; repository?: string; source?: string
 export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
 export const kindNames: Record<BuiltinKind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
 export const isAdded = (kind: Kind): kind is AddedKind["kind"] => kind.includes("/");
-export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 확장" : kindNames[kind];
+export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 플러그인" : kindNames[kind];
 export const queryHelp = (kind: Kind) => isAdded(kind) ? {label:"검색 조건",initial:""} : queries[kind];
 const queries: Record<BuiltinKind,{label: string; initial: string}> = {
     "jira-cloud":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},

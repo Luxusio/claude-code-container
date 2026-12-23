@@ -9,7 +9,7 @@ import type { CommitBox } from "./commit";
 import type { Compare } from "./compare";
 import type { Detail } from "./detail";
 import type { Drag } from "./drag";
-import type { ExtensionActions } from "./extension-actions";
+import type { PluginActions } from "./plugin-actions";
 import type { Folder, Step } from "./folder";
 import type { History } from "./history";
 import type { Message, Reading } from "./message";
@@ -33,7 +33,7 @@ export interface Git {
     readonly compare: Compare;
     readonly detail: Detail;
     readonly drag: Drag;
-    readonly extensions: ExtensionActions;
+    readonly plugins: PluginActions;
     readonly history: History;
     readonly stashes: Stashes;
     /** Holds the parts. Its classes and data say which of them are in view. */

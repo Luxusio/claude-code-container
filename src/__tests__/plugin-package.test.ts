@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import type { SourceFile } from "../plugin/domain/index.js";
 import { connectionName, parsePlugin, skillCopy } from "../plugin/domain/index.js";
 
-const example = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin", import.meta.url));
+const example = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
 const files: SourceFile[] = readdirSync(example,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
     const path = join(e.parentPath,e.name);
     return {path:path.slice(example.length + 1).split(sep).join("/"),bytes:readFileSync(path)};
@@ -20,12 +20,13 @@ function changed(path: string, change: (value: ReturnType<typeof json>) => void)
 const ccc = "io.github.luxusio.ccc";
 
 it("reads the example", () => {
-    expect(parsePlugin(files)).toEqual({name:"notes",title:"메모",version:"0.2.0",description:expect.any(String),author:"CCC",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
-        server:"notes",views:[{id:"board",title:"메모",tool:"notes_open"}],state:["notes://all"],
+    expect(parsePlugin(files,"linux")).toEqual({name:"notes",title:"메모",version:"1.0.0",description:expect.any(String),author:"CCC",permissions:["session.read","session.events"],sessionState:"notes_sessions",skills:["notes"],
+        server:"notes",views:[{id:"board",title:"메모",tool:"notes_open",place:["panel","widget"]}],state:["notes://all"],domains:[],main:"main.mjs",provides:["steps","sessionListeners"],
+        settings:[expect.objectContaining({key:"prefix",default:"기록"}),expect.objectContaining({key:"limit",env:"NOTES_LIMIT"}),expect.objectContaining({key:"ends"})],
         servers:{notes:{type:"stdio",command:"node",args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}});
 });
 it("reads a package that knows nothing of CCC", () => {
-    const plugin = parsePlugin(changed("plugin.json",v => { delete v.extensions; }));
+    const plugin = parsePlugin(changed("plugin.json",v => { delete v.extensions; }),"linux");
     expect(plugin).toMatchObject({title:"notes",permissions:[]});
     expect(plugin.sessionState).toBeUndefined();
 });
@@ -33,8 +34,19 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
     ["another version of the format","plugin.json",v => { v.$schema = v.$schema.replace("1.0.0","1.1.0"); }],
     ["a reserved name","plugin.json",v => { v.name = "ccc-notes"; }],
     ["an unknown field","plugin.json",v => { v.hooks = {}; }],
-    ["a part CCC does not carry out yet","plugin.json",v => { v.extensions[ccc].provides = []; }],
-    ["a view in a place that does not exist yet","plugin.json",v => { v.extensions[ccc].views[0].place = ["widget"]; }],
+    ["a part CCC does not know","plugin.json",v => { v.extensions[ccc].hooks = []; }],
+    ["something to register without code for it","plugin.json",v => { delete v.extensions[ccc].main; }],
+    ["code outside the package","plugin.json",v => { v.extensions[ccc].main = "../main.mjs"; }],
+    ["code that is not there","plugin.json",v => { v.extensions[ccc].main = "none.mjs"; }],
+    ["code that needs a compiler","plugin.json",v => { v.extensions[ccc].main = "main.ts"; }],
+    ["an unknown kind of contribution","plugin.json",v => { v.extensions[ccc].provides = ["queries"]; }],
+    ["a runtime without its permission","plugin.json",v => { v.extensions[ccc].provides.push("runtimes"); }],
+    ["another operating system","plugin.json",v => { v.extensions[ccc].platforms = ["win32"]; }],
+    ["two settings with one key","plugin.json",v => { v.extensions[ccc].settings.push(v.extensions[ccc].settings[0]); }],
+    ["a default of another type","plugin.json",v => { v.extensions[ccc].settings[1].default = "many"; }],
+    ["a wrong address for its views","plugin.json",v => { v.extensions[ccc].domains = ["http://example.com"]; }],
+    ["a view in a place that does not exist","plugin.json",v => { v.extensions[ccc].views[0].place = ["window"]; }],
+    ["a view that is nowhere","plugin.json",v => { v.extensions[ccc].views[0].place = []; }],
     ["two views with one name","plugin.json",v => { v.extensions[ccc].views.push(v.extensions[ccc].views[0]); }],
     ["a view of an unknown server","plugin.json",v => { v.extensions[ccc].server = "other"; }],
     ["a view without a named server among several","mcp.json",v => { v.mcpServers.second = v.mcpServers.notes; }],
@@ -48,14 +60,14 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
     ["its own data folder","mcp.json",v => { v.mcpServers.notes.env = {PLUGIN_DATA:"/tmp"}; }],
     ["an address without encryption","mcp.json",v => { v.mcpServers.notes = {type:"streamable-http",url:"http://example.com/mcp"}; }],
     ["an unknown transport","mcp.json",v => { v.mcpServers.notes = {type:"sse",url:"https://example.com/mcp"}; }],
-])("refuses %s", (_what,path,change) => { expect(() => parsePlugin(changed(path,change))).toThrow(); });
+])("refuses %s", (_what,path,change) => { expect(() => parsePlugin(changed(path,change),"linux")).toThrow(); });
 
 it("gives a CLI the skills alone", () => {
-    const plugin = parsePlugin(files);
+    const plugin = parsePlugin(files,"linux");
     expect(skillCopy("claude",plugin,files).map(f => f.path)).toEqual([".claude-plugin/plugin.json","skills/notes/SKILL.md"]);
     const copy = skillCopy("codex",plugin,files);
     expect(copy.map(f => f.path)).toEqual(["plugin.json","skills/notes/SKILL.md"]);
-    expect(parsePlugin(copy)).toMatchObject({name:"notes",servers:{},skills:["notes"]});
+    expect(parsePlugin(copy,"linux")).toMatchObject({name:"notes",servers:{},skills:["notes"]});
 });
 it("names connections with characters that both CLIs accept", () => {
     expect([connectionName("notes","notes"),connectionName("acme.work","db")]).toEqual(["notes","acme_work_db"]);

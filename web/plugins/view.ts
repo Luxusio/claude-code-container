@@ -1,7 +1,8 @@
-import type { ViewDomains } from "../../src/plugin/domain/index.js";
+import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
+import "./words";
 
 interface Choice { plugin: string; view: string; title: string }
 interface Opened { html: string; tool: {name: string}; result: unknown; state: string[]; reading: string[]; revision: string; title: string; address: string }
@@ -42,7 +43,7 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 
 /** Shows a view of a plugin (MCP Apps). It runs under another address and reaches the tools of its own plugin only through here. */
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
-    let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, running = 0, asked = 0;
+    let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, running = 0, asked = 0;
     let current: Opened | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), recent: number[] = [];
     const answers = new Map<number,() => void>();
@@ -103,7 +104,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!signal.aborted) post({id,result});
         } catch (error) {
             if (signal.aborted) return;
-            if (error instanceof RequestError && error.code === "extension-replaced") void load();
+            if (error instanceof RequestError && error.code === "plugin-replaced") void load();
             const words = error instanceof RequestError && error.kind !== "defect" && error.original || (explain(error)?.text ?? "취소했습니다.");
             post({id,error:error instanceof Refused ? {code:error.code,message:error.words} : {code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
         }
@@ -115,12 +116,14 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             // Also after the page moved the frame, which loads it anew.
             ready = false;
             clearTimeout(slow);
+            tellLoss();
             post({method:"ui/notifications/sandbox-resource-ready",params:{html:current.html}});
         } else if (method === "ui/notifications/initialized") {
             ready = true;
             tell("ui/notifications/tool-input",{arguments:{}});
             tell("ui/notifications/tool-result",current.result as object);
-        } else if (id !== undefined && method === undefined) answers.get(Number(id))?.();
+        } else if (method === typedNotice) typed = true;
+        else if (id !== undefined && method === undefined) answers.get(Number(id))?.();
         else if (id !== undefined) void respond(current,data);
     }
     window.addEventListener("message",receive);
@@ -151,7 +154,13 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         answers.delete(id);
         isLeaving = false;
     }
+    /** Only the view knows whether it saved what was typed. */
+    function tellLoss() {
+        if (typed && !disposed) app.say("‘" + title + "’ 화면을 다시 불러왔습니다. 입력하던 내용이 남아 있는지 확인하세요.");
+        typed = false;
+    }
     function clear() {
+        tellLoss();
         lifetime.abort();
         lifetime = new AbortController();
         clearTimeout(slow);
@@ -162,8 +171,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     function failed(error: unknown) {
         const shown = explain(error);
         if (!shown) return;
+        const next = shown.next && {label:shown.next.label,run:() => app.open(shown.next!.panel,shown.next!.scope)};
         clear();
-        root.replaceChildren(h("div",{class:"panel-failed"},notice(shown,{again:load,check:load})));
+        root.replaceChildren(h("div",{class:"panel-failed"},notice(shown,{again:load,check:load,next})));
     }
     function show(next: Opened) {
         clear();
@@ -218,8 +228,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             stopEvents?.();
             stopEvents = undefined;
             if (!visible) return;
-            stopEvents = app.onEvents(["plugin.changed","extension.changed"],(events,gap) => {
-                if (gap || events.some(e => e.type === "extension.changed")) return void load();
+            stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
+                if (gap || events.some(e => e.type === "plugin.changed")) return void load();
                 const uris = new Set(events.filter(e => e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });

@@ -107,7 +107,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
     ],{actions:[i.use]});
     const applied = await form({title:"가져올 내용 확인",action:"적용",wide:true,submit:apply,
         failed(error) { const failure = explain(error); return failure && notice(failure); },body:[
-            h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 확장이나 자동화를 설치하거나 켜지 않습니다."),
+            h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 플러그인이나 자동화를 설치하거나 켜지 않습니다."),
             general.length > 0 && section("기본 설정",[
                 h("ul",{class:"dash-list"},...general.map(([label,get]) => h("li",{},label + ": " + String(get(current)) + " → " + String(get(incoming)))))],
             {actions:[toggle("가져오기",{checked:true,onchange(on) { useGeneral = on; }})]}),

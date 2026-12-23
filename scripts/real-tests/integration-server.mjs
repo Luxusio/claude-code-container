@@ -1,4 +1,4 @@
-// Real CCC server, owner and page from a built checkout, in a temporary HOME. Jira, GitLab, Claude and the service behind the extension are stand-ins.
+// Real CCC server, owner and page from a built checkout, in a temporary HOME. Jira, GitLab, Claude and the service behind the plugin are stand-ins.
 //   node scripts/real-tests/integration-server.mjs
 //   PW=<playwright-core> BIN=<Chromium> SHOTS=<folder> node scripts/real-tests/integration-server.mjs   also drives the panel
 import { strict as assert } from "node:assert";
@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gitlab, jira } from "./integration-standins.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app"), lib = join(home,"lib");
 const token = "tok-SECRET-" + randomUUID();
@@ -45,14 +46,12 @@ const issue = (n, more = {}) => ({key:"AB-" + n,title:"이슈 " + n,versions:["T
 const tracker = await jira(token,[]), lab = await gitlab(token);
 const forge = join(home,"forge");
 try {
-    mkdirSync(forge);
-    writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["issueTrackers","repositoryProviders"],permissions:[]}));
-    writeFileSync(join(forge,"main.mjs"),`export function activate(context) {
+    writeKit(forge,{name:"test.forge",title:"Forge",provides:["issueTrackers","repositoryProviders"],main:`export function activate(context) {
         const issue = s => { if (s.address !== "https://forge.example" || !s.token) throw Object.assign(new Error("no login"),{code:"login"}); return {key:"team/app#7",title:"Forge 이슈 " + s.board,url:"https://forge.example/7",status:"open",fields:{fixVersions:["QMS 9"]}}; };
         const settings = [{key:"address",title:"주소",type:"text"},{key:"site",title:"사이트",type:"text",address:true},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"}];
         context.register("issueTrackers",{id:"work",title:"Forge",settings,search:async s => [issue(s)],get:async s => issue(s)});
         context.register("repositoryProviders",{id:"work",title:"Forge",settings,search:async s => { issue(s); return [{id:"1",name:"team/forge-app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"}]; }});
-    }`);
+    }`});
     mkdirSync(bin); mkdirSync(app);
     // Prints its folders and its last argument, then stays open like the real CLI.
     writeFileSync(join(bin,"claude"),"#!/bin/sh\nfor last; do case \"$last\" in --add-dir=*) echo \"also [$last]\";; esac; done\necho \"in [$PWD]\"\nprintf 'first input: [%s]\\n' \"$last\"\nexec /bin/cat\n",{mode:0o755});
@@ -260,7 +259,7 @@ async function page({connection,project,close}) {
         for (const id of ["inbox","dashboard","automation"]) { await p.locator(`[data-key="v:${id}"]`).click(); await loaded(); }
         await p.evaluate(() => { location.hash = "#v/graph"; }); await loaded();
         await p.locator("#settings").click();
-        for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
+        for (const name of ["plugins","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
         await open();
         // Before the first search a queued issue shows only its key.
         await item("AB-21").getByText("굵게").waitFor();
@@ -371,13 +370,12 @@ async function page({connection,project,close}) {
         assert.equal(await panel.getByLabel(/^주소/).inputValue(),"http://example.com");
         await press("취소");
 
-        // A service of an extension: connected, searched and started like the built-in ones.
+        // A service of a plugin: connected, searched and started like the built-in ones.
         await server.api("integrationLimitSave",{limit:50});
-        const {extensions:[added]} = await server.api("extensionConnect",{path:forge});
-        await server.api("extensionApprove",{extension:added.id,revision:added.waiting.revision,permissions:added.waiting.permissions});
+        await turnOn(server.api,forge);
         await press("연결 추가");
-        await panel.locator("option",{hasText:"Forge (확장)"}).waitFor({state:"attached"});
-        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (확장)"});
+        await panel.locator("option",{hasText:"Forge (플러그인)"}).waitFor({state:"attached"});
+        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (플러그인)"});
         await panel.getByLabel(/^주소/).fill("https://bob:pa55word@forge.example");
         await press("저장");
         await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/로그인 정보를 넣지 마세요/).waitFor();
@@ -386,12 +384,12 @@ async function page({connection,project,close}) {
         assert.equal(await panel.getByText(/로그인 정보를 넣지 마세요/).count(),0);
         await panel.getByLabel(/^토큰/).fill(token);
         await panel.getByLabel(/^보드/).selectOption("B");
-        await shot("extension-connection");
+        await shot("plugin-connection");
         await press("저장");
         await item("Forge").getByText("준비됨").waitFor();
         await item("Forge").getByRole("button",{name:"연결 확인"}).click();
         await said("Forge: 연결했습니다.");
-        // Another value of a setting that the extension marks as an address: the token has to be entered again.
+        // Another value of a setting that the plugin marks as an address: the token has to be entered again.
         for (const [site,secret,state] of [["mine",token,"준비됨"],["other","","토큰 없음"],["mine",token,"준비됨"]]) {
             await item("Forge").getByRole("button",{name:"수정"}).click();
             await panel.getByLabel(/^사이트/).fill(site);
@@ -399,9 +397,9 @@ async function page({connection,project,close}) {
             await press("저장");
             await panel.getByRole("button",{name:"저장",exact:true}).waitFor({state:"detached"});
             await item("Forge").getByText(state).waitFor();
-            if (!secret) await shot("extension-other-site");
+            if (!secret) await shot("plugin-other-site");
         }
-        // The entry of the extension itself knows no address and token, so only its connection can be searched.
+        // The entry of the plugin itself knows no address and token, so only its connection can be searched.
         const {providers} = await server.api("repositoryProviders"), forges = providers.filter(x => x.id.startsWith("test.forge/"));
         assert.equal(forges.length,1);
         assert.deepEqual((await server.api("repositorySearch",{provider:forges[0].id,query:""})).repositories.map(r => r.name),["team/forge-app"]);
@@ -410,7 +408,7 @@ async function page({connection,project,close}) {
         await panel.getByLabel(/^연결/).selectOption({label:"Forge"});
         await press("조회");
         await item("team/app#7").getByText("Forge 이슈 B").waitFor();
-        await shot("extension-issues");
+        await shot("plugin-issues");
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session("team/app#7");
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
@@ -513,7 +511,7 @@ async function page({connection,project,close}) {
         const wanted = /^(504 integrationMergeCreate \{"code":"unconfirmed"|400 integrationConnectionSave \{"code":"invalid")/;
         assert.deepEqual(errors.filter(e => !wanted.test(e)),[]);
         assert.equal((await server.api("integrationState")).connections.find(c => c.id === connection).token,true);
-        pass("the panel connects, shows, maps, starts and links issues in the real page, also those of an extension");
+        pass("the panel connects, shows, maps, starts and links issues in the real page, also those of a plugin");
     } catch (error) {
         // What CCC knew and what the page showed when it failed.
         const p = browser.contexts()[0]?.pages()[0], {records} = await server.api("integrationState"), {sessions} = await server.api("sessionList",{project});

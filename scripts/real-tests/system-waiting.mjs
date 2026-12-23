@@ -1,18 +1,19 @@
-// What cannot be done while an update waits for the restart, and happens after it: issues of a watch and a return to an earlier extension.
+// What cannot be done while an update waits for the restart, and happens after it: issues of a watch and a return to an earlier plugin.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/system-waiting.mjs
-// Runs a copy of the built dist in a temporary HOME. Server, owner, page and extension are real. Jira and claude are stand-ins.
+// Runs a copy of the built dist in a temporary HOME. Server, owner, page and plugin are real. Jira and claude are stand-ins.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { jira } from "./integration-standins.mjs";
+import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const root = realpathSync(mkdtempSync("/tmp/ccc-v-")), at = name => join(root,name);
-const home = at("h"), app = at("app"), project = at("project"), bin = at("bin"), extension = at("extension"), temporary = at("t");
-for (const folder of [home,app,project,bin,extension,temporary]) mkdirSync(folder);
+const home = at("h"), app = at("app"), project = at("project"), bin = at("bin"), plugin = at("plugin"), temporary = at("t");
+for (const folder of [home,app,project,bin,plugin,temporary]) mkdirSync(folder);
 symlinkSync(process.execPath,join(bin,"node"));
 writeFileSync(join(bin,"claude"),"#!/bin/sh\nexec /bin/cat\n",{mode:0o755});
 cpSync("dist",join(app,"dist"),{recursive:true});
@@ -60,32 +61,31 @@ try {
         await page.locator("[data-section=" + section + "]").click();
     };
 
-    // Two versions of an extension in a folder that CCC follows.
+    // Two versions of a plugin in a folder that CCC follows.
     const write = version => {
         // CCC follows the folder and must never see half of a version, so all that differs is in one file, exchanged in one step.
-        writeFileSync(join(extension,"main.mjs"),`import { readFileSync } from "node:fs";
-const {version} = JSON.parse(readFileSync(new URL("ccc-extension.json",import.meta.url),"utf8"));
-export function activate(context) { context.register("queries",{id:"version",run:async () => version}); }`);
-        writeFileSync(join(home,"next.json"),JSON.stringify({manifest:1,id:"test.one",name:"One",version,sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
-        renameSync(join(home,"next.json"),join(extension,"ccc-extension.json"));
+        const next = at("next");
+        writeKit(next,{name:"test.one",title:"One",version,main:`import { readFileSync, writeFileSync } from "node:fs";
+export function activate() { writeFileSync("version",JSON.parse(readFileSync(new URL("plugin.json",import.meta.url),"utf8")).version); }`});
+        copyFileSync(join(next,"main.mjs"),join(plugin,"main.mjs"));
+        renameSync(join(next,"plugin.json"),join(plugin,"plugin.json"));
     };
-    const one = async () => (await need("extensionList")).extensions.find(e => e.id === "test.one"), answer = async () => (await ask("extensionQuery",{extension:"test.one",query:"version"})).value.value;
+    const answer = () => readFileSync(join(home,".ccc/server/plugins/main/test.one/version"),"utf8");
     write("1.0.0");
-    await need("extensionConnect",{path:extension});
-    await need("extensionApprove",{extension:"test.one",revision:(await one()).waiting.revision,permissions:[]});
+    await turnOn(need,plugin);
     write("2.0.0");
-    await until(async () => await answer() === "2.0.0","second version");
+    await until(() => answer() === "2.0.0","second version");
     const helpers = join(app,"dist/system/domain/helpers.js"), text = readFileSync(helpers,"utf8");
-    assert(text.includes("extension: 1"));
-    writeFileSync(helpers + ".new",text.replace("extension: 1","extension: 2"));
+    assert(text.includes("plugin: 1"));
+    writeFileSync(helpers + ".new",text.replace("plugin: 1","plugin: 2"));
     renameSync(helpers + ".new",helpers);
-    await settings("extensions");
-    const card = page.locator(".ext article").filter({hasText:"One"});
+    await settings("plugins");
+    const card = page.locator(".plugin-card").filter({hasText:"One"});
     await card.locator("summary").filter({hasText:"버전"}).click();
     await card.getByRole("button",{name:"되돌리기"}).click();
     await card.getByText("고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다").waitFor();
     assert.equal(await card.getByText("되돌린 버전을 사용 중입니다").count(),0);
-    assert.equal(await answer(),"2.0.0");
+    assert.equal(answer(),"2.0.0");
     await shot("return-refused");
 
     // The server and new shells do not need the temporary folder that the server was started with. Neither does the restart.
@@ -100,18 +100,18 @@ export function activate(context) { context.register("queries",{id:"version",run
     await need("projectArchive",{project:other,archived:true});
     mkdirSync(temporary,{recursive:true});
     step("a restart works although the temporary folder of the server is gone, and the next server can make working copies");
-    await until(async () => await answer() === "1.0.0","return to the first version");
+    await until(() => answer() === "1.0.0","return to the first version");
     await delay(5000);
-    assert.equal(await answer(),"1.0.0");
-    await settings("extensions");
+    assert.equal(answer(),"1.0.0");
+    await settings("plugins");
     await card.getByText("되돌린 버전을 사용 중입니다").waitFor();
-    assert.equal(await card.locator(".ext-problem").count(),0);
+    assert.equal(await card.locator(".plugin-problem").count(),0);
     step("a return that waited for the restart is carried out after it and stays");
-    renameSync(extension,at("moved"));
+    renameSync(plugin,at("moved"));
     await card.getByRole("button",{name:"다시 불러오기"}).click();
     await card.getByText("문제가 있었습니다").waitFor();
     await card.getByText("되돌린 버전을 사용 중입니다").waitFor();
-    renameSync(at("moved"),extension);
+    renameSync(at("moved"),plugin);
     step("a source that cannot be read says nothing about the chosen version");
 
     const {id:connection} = await need("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});

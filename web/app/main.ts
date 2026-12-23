@@ -141,10 +141,10 @@ let externalOf: string | undefined;
 async function loadExternal() {
     const {project} = store.scope();
     externalOf = project;
-    const found = await load(() => import("./screen")).then(m => m.extensionPanels(app,project));
+    const found = await load(() => import("./screen")).then(m => m.pluginPanels(app,project));
     if (project !== externalOf) return;
     external = found;
-    toolbar?.extensions(external);
+    toolbar?.plugins(external);
     dock?.setEntries([...tools,...external]);
 }
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
@@ -173,7 +173,7 @@ function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
     loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
         const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset()});
-        bar.extensions(external);
+        bar.plugins(external);
         header.append(bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
         const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });
@@ -280,7 +280,7 @@ const readAttention = () => void app.request<{attention: number}>("inboxList").t
     draw();
 }).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);
-events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
+events.on(["plugin.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
     state.className = "dot " + (online ? "running" : "failed");

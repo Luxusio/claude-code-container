@@ -16,7 +16,7 @@ export const codes = {
     state:["aborted","account-unidentified","agents-unavailable","archived","branch-in-use","busy","cancelled","changed","changing","confirm",
         "conflict","conflicts",
         "container","container-unverified","conversation-account","conversation-gone","conversation-open","conversation-unknown","conversation-unverified","dirty","disabled","diverged","elsewhere","ended",
-        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-replaced","extension-stopped",
+        "environment-not-ready","environment-running","exists","exited","plugin-missing","plugin-replaced","plugin-stopped",
         "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-way",
         "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
         "integrity","last-folder","limit","links-broken","locked","login-renewing","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
@@ -34,7 +34,7 @@ export const codes = {
         "activation-failed","activation-timeout","branch-failed",
         "cancel-ignored","commit-failed","crashed","disk",
         "engine-missing","engine-unavailable","engine-unsupported","environment-unknown",
-            "events-dropped","extension-error","failed","fetch-failed","flood","git-failed",
+            "events-dropped","plugin-error","failed","fetch-failed","flood","git-failed",
             "git-missing",
         "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","links-not-saved","login","login-required","messages-unreadable","not-readable",
             "not-recreated","not-saved",
@@ -48,5 +48,5 @@ export const codes = {
 export type Code = typeof codes[Kind][number];
 
 const table = new Map<string,Kind>(Object.entries(codes).flatMap(([kind,list]) => list.map(code => [code,kind as Kind] as const)));
-/** Undefined for a code that nobody listed, such as one of an extension. */
+/** Undefined for a code that nobody listed, such as one of a plugin. */
 export const kindOf = (code: string): Kind | undefined => table.get(code);

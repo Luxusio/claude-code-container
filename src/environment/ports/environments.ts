@@ -18,7 +18,7 @@ export interface EnvironmentPorts {
     /** Whether a project has this connection. */
     connected(project: string, checkout: string): boolean;
     profiles(): string[];
-    /** Whether an extension that is switched on provides this environment. */
+    /** Whether a plugin that is switched on provides this environment. */
     extended(environment: string): boolean;
     /** Checks the folder again on every use. Refuses new work in an archived project when `fresh` is set. */
     place(project: string, checkout: string | undefined, profile: string, fresh?: boolean): Place;

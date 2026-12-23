@@ -1,14 +1,14 @@
 import type { Socket } from "node:net";
 import { z } from "zod";
-import { kinds, type Described, type Kind } from "../domain/index.js";
+import { provided, settingTypes, type Described, type Provided, type SettingDefinition } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
 
-/** Limits of single values. The process of the extension checks them first, so that a mistake does not end it. */
+/** Limits of single values. The process of the plugin checks them first, so that a mistake does not end it. */
 export const nameLimit = 100, eventIdLimit = 300;
 /** One JSON value per line over a private pipe. Both sides may be of different age, so unknown lines end the connection. */
 export const lineLimit = 1024 * 1024;
-export type ToExtension =
-    | {t: "start"; directory: string; main: string; id: string; version: string; settings: Stored}
+export type ToPlugin =
+    | {t: "start"; directory: string; main: string; id: string; version: string; definitions: SettingDefinition[]; settings: Stored}
     | {t: "settings"; settings: Stored}
     | {t: "invoke"; n: number; kind: string; id: string; method: string; args: unknown[]}
     | {t: "cancel"; n: number}
@@ -16,32 +16,27 @@ export type ToExtension =
     | {t: "watch"; n: number; id: string; settings: unknown}
     | {t: "ping"} | {t: "stop"};
 
-const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/), title = z.string().trim().min(1).max(120), page = z.string().min(1).max(400);
+const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/), title = z.string().trim().min(1).max(120);
 const scalar = z.union([z.string().max(8000),z.number(),z.boolean()]);
-const setting = z.strictObject({key:name,title,type:z.enum(["text","number","boolean","choice","secret"]),choices:z.array(z.string().max(200)).max(100).optional(),
+const setting = z.strictObject({key:name,title,type:z.enum(settingTypes),choices:z.array(z.string().max(200)).max(100).optional(),
     default:scalar.optional(),description:z.string().max(500).optional(),address:z.boolean().optional()});
 const settings = z.array(setting).max(50);
 const effect = z.enum(["read","write"]), schema = z.record(z.string(),z.unknown());
 /** Only plain data that the core understands is kept. */
-const data: Record<Kind,z.ZodType<Record<string,unknown>>> = {
-    settings:setting,
-    widgets:z.strictObject({title,minimum:z.tuple([z.int().min(1).max(24),z.int().min(1).max(24)]),settings,
-        source:z.union([z.strictObject({query:name}),z.strictObject({page})])}),
-    panels:z.strictObject({title,place:z.enum(["center","right","below"]),page}),
+const data: Record<Provided,z.ZodType<Record<string,unknown>>> = {
     steps:z.strictObject({title,input:schema,output:schema,effect}),
     triggers:z.strictObject({title,settings,output:schema}),
     issueTrackers:z.strictObject({title,settings}),
     repositoryProviders:z.strictObject({title,settings}),
     sessionListeners:z.strictObject({events:z.array(z.string().regex(/^[a-z]+\.[A-Za-z]+$/)).min(1).max(20)}),
-    queries:z.strictObject({title:title.optional()}),
     gitActions:z.strictObject({title,target:z.enum(["checkout","commit"]),effect}),
     runtimes:z.strictObject({title}),
     environments:z.strictObject({title}),
 };
-const described = z.array(z.strictObject({kind:z.enum(kinds),id:name,data:z.record(z.string(),z.unknown()),methods:z.array(z.string().max(40)).max(10)})).max(200);
+const described = z.array(z.strictObject({kind:z.enum(provided),id:name,data:z.record(z.string(),z.unknown()),methods:z.array(z.string().max(40)).max(10)})).max(200);
 const n = z.int().nonnegative();
 const failure = z.object({code:z.string().max(60).transform(code => code || undefined).optional(),message:z.string()});
-export const fromExtension = z.discriminatedUnion("t",[
+export const fromPlugin = z.discriminatedUnion("t",[
     z.strictObject({t:z.literal("ready"),contributions:z.unknown()}),
     z.strictObject({t:z.literal("contributions"),contributions:z.unknown()}),
     z.strictObject({t:z.literal("failed"),message:z.string()}),
@@ -53,7 +48,7 @@ export const fromExtension = z.discriminatedUnion("t",[
     z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(eventIdLimit),data:z.unknown().optional()})}),
     z.strictObject({t:z.literal("pong")}),
 ]);
-export type FromExtension = z.infer<typeof fromExtension>;
+export type FromPlugin = z.infer<typeof fromPlugin>;
 
 export const storedContributions = described;
 export function readContributions(value: unknown): Described[] {

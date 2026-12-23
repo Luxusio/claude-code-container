@@ -52,7 +52,7 @@ beforeEach(async () => {
     capacity = async () => ({available:true}); prepare = asking = async () => undefined; owner = "well";
     const silence = () => Object.assign(new Error("no answer"),{code:"owner-unresponsive"});
     const events = createEvents(() => clock,report);
-    context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{extensions:localRegistry(),accounts:{capacity:() => capacity()},
+    context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{contributions:localRegistry(),accounts:{capacity:() => capacity()},
         repositories:{list:() => [{id:checkout,name:"app",checkouts:[checkout]}],prepare:async () => { await prepare(); return {checkouts:[{repository:checkout,checkout,path:"",branch:"",base:""}]}; }}},sessions:{
         async list() { if (owner !== "well") throw silence(); return {sessions}; },
         async start({requestId,prompt}: {requestId: string; prompt?: {text: string}}) {

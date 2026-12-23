@@ -1,5 +1,7 @@
 # CCC Extension 기반 개발 환경
 
+> **이름이 바뀌었다 (2026-12-23).** 이 문서의 Extension(확장)은 지금의 플러그인이고, 형식은 `ccc-extension.json`이 아니라 `plugin.json`이다. 현재 형식은 [플러그인 안내서](../plugin/GUIDE__plugins.md)를, 이유는 [다음 단계 설계](DESIGN__next-stage.md)를 본다.
+
 설계 결정과 그 이유를 적는다. 무엇이 구현됐는지는 [구현 상태](ROADMAP__extension-platform.md#구현-상태-2026-12-22)에 있다. 아래의 목표 기능과 예시 API는 구현 계약을 정하기 위한 초안이다. 현재 코드는 [전환 계획](ROADMAP__extension-platform.md)의 출발점 표에서 확인한다.
 
 공통 플러그인 규격, TODO, 지휘 세션, 다른 기기 접속은 [다음 단계 설계](DESIGN__next-stage.md)에 있다. 그 문서의 [바뀌는 기존 결정](DESIGN__next-stage.md#바뀌는-기존-결정)은 구현된 뒤에 이 문서에 반영한다.

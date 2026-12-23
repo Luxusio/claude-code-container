@@ -1,12 +1,14 @@
 import { CccError } from "../../failure/domain/index.js";
-import { ExtensionError, restartDelay, type Described } from "../domain/index.js";
+import { PluginError, restartDelay, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Host, HostEvents, Invocation, Stored } from "../ports/index.js";
-import { AnsweredError, extensionProcess, type ExtensionProcess, type Launcher, type Limits } from "./process.js";
+import { AnsweredError, pluginProcess, type PluginProcess, type Launcher, type Limits } from "./process.js";
 
 export interface HostOptions {
     directory: string;
     data: string;
     main: string;
+    /** What the plugin declares. The process computes the values from it. */
+    definitions: SettingDefinition[];
     id: string;
     version: string;
     settings: Stored;
@@ -38,10 +40,10 @@ const portable = (value: unknown): unknown => {
     return value;
 };
 
-export function extensionHost(options: HostOptions): Host {
+export function pluginHost(options: HostOptions): Host {
     const {events} = options;
     const watches = new Set<Watch>();
-    let settings = options.settings, current: ExtensionProcess | undefined, launching: Promise<ExtensionProcess> | undefined, items: Described[] = [];
+    let settings = options.settings, current: PluginProcess | undefined, launching: Promise<PluginProcess> | undefined, items: Described[] = [];
     let crashes: number[] = [], open = 0, resident = false, stopped = false, given = false, output = "", dropped = 0, wake: (() => void) | undefined;
     const queue: {listener: string; event: unknown}[] = [];
     let delivering = false;
@@ -54,13 +56,13 @@ export function extensionHost(options: HostOptions): Host {
     const idle = () => open === 0 && !queue.length && !delivering && !launching;
     const settle = () => { if (idle() && !resident && !stopped) events.idle(); };
 
-    async function launch(delay = 0): Promise<ExtensionProcess> {
+    async function launch(delay = 0): Promise<PluginProcess> {
         if (delay) await new Promise<void>(done => { const timer = setTimeout(done,delay); timer.unref(); wake = () => { clearTimeout(timer); done(); }; });
         await options.prepare();
-        if (stopped) throw new ExtensionError("extension-stopped","확장이 꺼졌습니다.");
+        if (stopped) throw new PluginError("plugin-stopped","플러그인이 꺼졌습니다.");
         let ready = false, latest: Described[] | undefined;
-        const process = extensionProcess({...options,settings,
-            problem:message => events.problem("extension-error",clean(message)),
+        const process = pluginProcess({...options,settings,
+            problem:message => events.problem("plugin-error",clean(message)),
             contributions(list) { items = latest = list; events.contributions(list); },
             printed(text) { output = mask(output + text).slice(-printedLimit); },
             exited({code,message}) { if (ready) crashed({code,message:clean(message)}); },
@@ -73,13 +75,13 @@ export function extensionHost(options: HostOptions): Host {
             await process.drained;
             // The process did not even begin.
             if (!(error instanceof CccError)) throw error;
-            throw new ExtensionError(error.code,clean(error.message));
+            throw new PluginError(error.code,clean(error.message));
         }
         ready = true;
         for (const watch of watches) watch.off = process.watch(watch.trigger,watch.settings,watch.emit);
         return process;
     }
-    const running = (delay = 0): Promise<ExtensionProcess> => given ? Promise.reject(new ExtensionError("extension-stopped","여러 번 실패해 실행을 멈췄습니다. 확장을 껐다가 다시 켜세요."))
+    const running = (delay = 0): Promise<PluginProcess> => given ? Promise.reject(new PluginError("plugin-stopped","여러 번 실패해 실행을 멈췄습니다. 플러그인을 껐다가 다시 켜세요."))
         : launching ?? (current ? Promise.resolve(current) : launching = launch(delay).finally(() => { launching = undefined; }));
     const unheard = (error: unknown) => { if (!(error instanceof CccError)) options.report(error); };
     function crashed({code,message}: {code: string; message: string}) {
@@ -108,10 +110,10 @@ export function extensionHost(options: HostOptions): Host {
     /** A start that only this use asked for. Failing counts like a crash, so that a queue of events cannot repeat it forever. */
     const used = () => given || launching || current ? running() : running().catch((error: unknown) => { crashed(options.failure(error)); throw error; });
     async function invoke({kind,id,method,args,signal,timeout = 30000,write}: Invocation, lenient = false) {
-        const lost = (error: ExtensionError) => write ? new ExtensionError("unconfirmed","확장의 응답을 받지 못했습니다. 실제 결과를 확인한 뒤 다시 시도하세요. " + error.message) : error;
+        const lost = (error: PluginError) => write ? new PluginError("unconfirmed","플러그인의 응답을 받지 못했습니다. 실제 결과를 확인한 뒤 다시 시도하세요. " + error.message) : error;
         const own = new AbortController();
-        const timer = setTimeout(() => own.abort(new ExtensionError("timeout",Math.round(timeout / 1000) + "초 안에 끝나지 않았습니다.")),timeout);
-        const cancel = () => own.abort(new ExtensionError("cancelled","취소했습니다."));
+        const timer = setTimeout(() => own.abort(new PluginError("timeout",Math.round(timeout / 1000) + "초 안에 끝나지 않았습니다.")),timeout);
+        const cancel = () => own.abort(new PluginError("cancelled","취소했습니다."));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
         open++;
         let sent = false;
@@ -122,11 +124,11 @@ export function extensionHost(options: HostOptions): Host {
             sent = true;
             return await process.invoke(kind,id,method,args.map(portable),own.signal,lenient);
         } catch (error) {
-            // Nothing reached the extension, so this is no failure of its code.
-            if (!sent && !(error instanceof ExtensionError)) throw error;
+            // Nothing reached the plugin, so this is no failure of its code.
+            if (!sent && !(error instanceof PluginError)) throw error;
             // An error the code itself answered is an outcome. Losing the process, or the wait for it, is not.
-            const unknown = sent && !(error instanceof AnsweredError) && !["busy","extension-stopped","too-large"].includes((error as ExtensionError).code);
-            const known = error instanceof ExtensionError ? new ExtensionError(error.code,clean(error.message)) : new ExtensionError("extension-error",clean((error as Error).message));
+            const unknown = sent && !(error instanceof AnsweredError) && !["busy","plugin-stopped","too-large"].includes((error as PluginError).code);
+            const known = error instanceof PluginError ? new PluginError(error.code,clean(error.message)) : new PluginError("plugin-error",clean((error as Error).message));
             throw unknown ? lost(known) : known;
         } finally {
             clearTimeout(timer);
@@ -188,4 +190,11 @@ export function extensionHost(options: HostOptions): Host {
         pid:() => current?.pid,
         output:() => mask(output),
     };
+}
+
+/** For a version without code for CCC. It offers nothing and never runs. */
+export function emptyHost(prepare: () => Promise<void>): Host {
+    const none = async () => { throw new PluginError("not-found","이 플러그인에는 main이 없습니다."); };
+    return {async start() { await prepare(); return []; },invoke:none,deliver:() => undefined,watch:() => () => undefined,configure:() => undefined,resident:() => undefined,
+        idle:() => true,stop:async () => undefined,pid:() => undefined,output:() => ""};
 }

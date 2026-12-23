@@ -20,7 +20,7 @@ export function describeError(error: unknown): {code?: string; message: string} 
     return {...(known ? {code:known} : {}),message:(text + (cause && !text.includes(cause) ? " (" + cause + ")" : "")).slice(0,2000)};
 }
 
-/** Says where in the extension an error comes from, as `<file>:<line>`. */
+/** Says where in the plugin an error comes from, as `<file>:<line>`. */
 export function errorPlace(directory: string, main: string) {
     const root = realpathSync(directory);
     const starts = [pathToFileURL(root).href + "/",pathToFileURL(directory).href + "/",root + sep,directory + sep];

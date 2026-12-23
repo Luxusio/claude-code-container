@@ -261,6 +261,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const value = typeof entry.automationId === "string" ? entry.automationId : "";
             fields.push(field("실행할 자동화",select(withValue(value,rules),{value,onchange(v) { next.automationId = v || undefined; }})).root);
         }
+        else if (info && "view" in info.source) {
+            const value = typeof entry.project === "string" ? entry.project : "";
+            const ranges = [{value:"",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];
+            fields.push(field("프로젝트",select(withValue(value,ranges),{value,onchange(v) { next.project = v || undefined; }}),
+                {hint:"이 플러그인을 켠 프로젝트에서만 표시됩니다."}).root);
+        }
         else if (info && "query" in info.source && info.source.query !== "usage") {
             const {query} = info.source, value = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? "*" : "";
             const ranges = [{value:"",label:"모든 프로젝트"},{value:"*",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];
@@ -410,7 +416,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(save,{label:saving ? "저장하는 중…" : "변경 검토",blocked:saving ? "저장이 끝나면 다시 검토할 수 있습니다." : changed() ? "" : "바꾼 내용이 없습니다."});
     }
     const reading = createReading(app), lists = reading.reader({of:() => ({kind,edition}),place:problem,
-        events:["dashboard.changed","project.changed","automation.rules","extension.changed","integration.changed"],
+        events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed"],
         async read({kind},signal) {
             const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind},signal),app.request<Catalog>("dashboardCatalog",{},signal)]);
             const issues = about.widgets.find(w => w.id === "ccc.issues");

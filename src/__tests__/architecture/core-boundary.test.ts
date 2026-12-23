@@ -13,12 +13,12 @@ const boundaries: CoreBoundary[] = [
     { root: join(repository, "device-lab-mcp/src"), language: "mjs", providerRoot: join(repository, "packages/device-lab/providers") },
     { root: join(repository, "scripts/install"), language: "mjs", flat: true },
 ];
-function filesUnder(directory: string, extensions: string[]): string[] {
+function filesUnder(directory: string, plugins: string[]): string[] {
     if (!existsSync(directory)) throw new Error(`Missing core directory: ${directory}`);
     return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
         if (entry.isSymbolicLink()) throw new Error(`Linked core entry: ${entry.name}`);
         const path = join(directory, entry.name);
-        return entry.isDirectory() ? filesUnder(path, extensions) : extensions.some(extension => entry.name.endsWith(extension)) ? [path] : [];
+        return entry.isDirectory() ? filesUnder(path, plugins) : plugins.some(plugin => entry.name.endsWith(plugin)) ? [path] : [];
     });
 }
 

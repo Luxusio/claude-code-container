@@ -28,7 +28,7 @@ export interface StartSession {
     folder?: string;
     /** Further folders of the project that this session works in. It starts in `checkout`. */
     checkouts?: string[];
-    /** A name with a slash belongs to an extension. */
+    /** A name with a slash belongs to a plugin. */
     environment: "local" | "docker" | `${string}/${string}`;
     runtime: "shell" | Provider | `${string}/${string}`;
     profile?: string;
@@ -66,7 +66,7 @@ export interface SessionPorts {
     host(project: string): Promise<HostedProject>;
     container?: FindContainer;
     claim?: typeof protectShell;
-    /** Command of a runtime or environment that an extension adds, and the name of that runtime. */
+    /** Command of a runtime or environment that a plugin adds, and the name of that runtime. */
     extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string},
         hold: Hold): Promise<{command: Command; title?: string}>;
     /** Read when a session starts, because features are created later. */
@@ -146,7 +146,7 @@ export function createSessions(ports: SessionPorts) {
         return openTerminal(owner,{project:project.id,client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
             hold,left => names?.began(project.id,id,left));
     }
-    /** A runtime or an environment of an extension. */
+    /** A runtime or an environment of a plugin. */
     async function openContributed(start: Start) {
         const {request:{runtime,environment,prompt},project,checkout,cwd,others,hold} = start;
         // Agents exchange messages over a link that only the built-in environments provide.

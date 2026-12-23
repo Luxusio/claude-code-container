@@ -1,32 +1,36 @@
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
-import { kinds, permissions, type State } from "../domain/index.js";
+import { permissions, provided, settingTypes, viewPlaces, type State } from "../domain/index.js";
 import { storedContributions } from "./protocol.js";
 
 const text = z.string().min(1), value = z.union([z.string(),z.number(),z.boolean()]);
-const manifest = z.object({id:text,name:text,description:z.string(),version:text,sdk:text,main:text,capabilities:z.array(z.enum(kinds)),
-    permissions:z.array(z.enum(permissions)),queries:z.array(z.string())});
+const texts = z.record(z.string(),z.string());
+const manifest = z.object({name:text,title:text,version:z.string(),description:z.string(),author:text.optional(),permissions:z.array(z.enum(permissions)),
+    settings:z.array(z.object({key:text,title:text,type:z.enum(settingTypes),choices:z.array(z.string()).optional(),default:value.optional(),description:text.optional(),address:z.boolean().optional(),env:text.optional()})),
+    main:text.optional(),provides:z.array(z.enum(provided)),sessionState:text.optional(),server:text.optional(),
+    views:z.array(z.object({id:text,title:text,tool:text,place:z.array(z.enum(viewPlaces))})),state:z.array(text),domains:z.array(text),skills:z.array(text),
+    servers:z.record(z.string(),z.discriminatedUnion("type",[z.object({type:z.literal("stdio"),command:text,args:z.array(z.string()),env:texts,cwd:text}),z.object({type:z.literal("streamable-http"),url:text,headers:texts})]))});
 const source = z.discriminatedUnion("type",[z.object({type:z.literal("folder"),path:text}),z.object({type:z.literal("git"),url:text,ref:text.optional(),commit:text}),z.object({type:z.literal("file"),name:text})]);
-export const stateStore = () => jsonStore<State>({file:"extensions/state.json",version:1,initial:() => ({extensions:[],holds:[],settings:{}}),schema:z.object({
-    extensions:z.array(z.object({id:text,source,enabled:z.boolean(),follow:z.boolean(),active:text.optional(),waiting:text.optional(),wanted:text.optional(),declined:text.optional(),
+export const stateStore = () => jsonStore<State>({file:"plugins/state.json",version:1,initial:() => ({plugins:[],holds:[],settings:{}}),schema:z.object({
+    plugins:z.array(z.object({id:text,source,enabled:z.boolean(),projects:z.union([z.literal("all"),z.array(text)]),follow:z.boolean(),active:text.optional(),waiting:text.optional(),wanted:text.optional(),declined:text.optional(),
         versions:z.array(z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),manifest,at:z.number(),approved:z.boolean(),ran:z.boolean(),contributions:storedContributions,source,omitted:z.array(z.string()),
             doubtful:z.array(z.string())})),
         problem:z.object({code:text,message:z.string(),at:z.number(),revision:text.optional()}).optional()})),
-    holds:z.array(z.object({holder:text,extension:text,revision:text})),
+    holds:z.array(z.object({holder:text,plugin:text,revision:text})),
     settings:z.record(z.string(),z.record(z.string(),value)),
 })});
 
 /** Apart from the state, so that nothing that shows or exports the state can include a secret. */
 export function secretStore() {
-    const store = jsonStore<Record<string,Record<string,string>>>({file:"extensions/secrets.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.record(z.string(),z.string()))});
+    const store = jsonStore<Record<string,Record<string,string>>>({file:"plugins/secrets.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.record(z.string(),z.string()))});
     return {
-        read:(extension: string) => store.read()[extension] ?? {},
-        update(extension: string, change: Record<string,string | null>) {
+        read:(plugin: string) => store.read()[plugin] ?? {},
+        update(plugin: string, change: Record<string,string | null>) {
             store.update(all => {
-                const own = all[extension] ??= {};
+                const own = all[plugin] ??= {};
                 for (const [key,secret] of Object.entries(change)) if (secret === null) delete own[key]; else own[key] = secret;
             });
         },
-        remove(extension: string) { if (store.read()[extension]) store.update(all => { delete all[extension]; }); },
+        remove(plugin: string) { if (store.read()[plugin]) store.update(all => { delete all[plugin]; }); },
     };
 }

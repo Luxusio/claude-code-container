@@ -1,15 +1,15 @@
-import { ExtensionError } from "./errors.js";
+import { PluginError } from "./errors.js";
 
 /** One regular file. Links and other file types never get this far. */
 export interface SourceFile { path: string; bytes: Uint8Array }
 export const limits = {files:2000,bytes:20 * 1024 * 1024};
 
-/** Relative, portable and inside the extension, on every supported system. */
+/** Relative, portable and inside the plugin, on every supported system. */
 export function checkPath(path: string) {
     const parts = path.split("/");
     if (!path || path.length > 400 || path.normalize("NFC") !== path || /[\u0000-\u001f\u007f\\:*?"<>|]/.test(path)
         || parts.some(part => !part || part === "." || part === ".." || /[. ]$/.test(part) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part)))
-        throw new ExtensionError("package-unsafe","사용할 수 없는 파일 경로입니다: " + JSON.stringify(path.slice(0,120)));
+        throw new PluginError("package-unsafe","사용할 수 없는 파일 경로입니다: " + JSON.stringify(path.slice(0,120)));
 }
 export function checkFiles(files: readonly {path: string; size: number}[]) {
     const seen = new Set<string>();
@@ -17,16 +17,16 @@ export function checkFiles(files: readonly {path: string; size: number}[]) {
     for (const {path,size} of files) {
         checkPath(path);
         const key = path.toLowerCase();
-        if (seen.has(key)) throw new ExtensionError("package-unsafe","같은 이름의 파일이 두 번 있습니다: " + path);
+        if (seen.has(key)) throw new PluginError("package-unsafe","같은 이름의 파일이 두 번 있습니다: " + path);
         seen.add(key);
         total += size;
     }
     if (files.length > limits.files || total > limits.bytes)
-        throw new ExtensionError("package-too-large","파일 " + limits.files + "개, 20MB까지 설치할 수 있습니다. 필요한 코드만 묶어 주세요.");
+        throw new PluginError("package-too-large","파일 " + limits.files + "개, 20MB까지 설치할 수 있습니다. 필요한 코드만 묶어 주세요.");
 }
-/** Code, pages and documents. An extension may well have a module or a screen about secrets. */
+/** Code, pages and documents. A plugin may well have a module or a screen about secrets. */
 const sourceCode = /\.([cm]?[jt]sx?|vue|svelte|wasm|map|html?|css|s[ac]ss|less|mdx?|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)$/i;
-/** Scripts, sources and definitions in other languages. The extension may need them, so their names never keep them out. */
+/** Scripts, sources and definitions in other languages. The plugin may need them, so their names never keep them out. */
 const programs = new RegExp("\\.(" + [
     "sh|bash|zsh|fish|ps1|psm1|psd1|bat|cmd|awk|applescript","py|pyi|rb|pl|pm|php|lua|r|jl","go|rs|c|h|cc|cpp|hpp|cs|m|mm|swift|java|kt|kts|scala|dart|ex|exs|erl|clj|hs|zig",
     "sql|proto|graphql|gql|thrift|avdl","node|so|dylib|dll|exe|jar|class",

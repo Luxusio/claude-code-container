@@ -17,7 +17,7 @@ const path = {path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를
 const session = {...project,id:z.uuid()};
 const named = {...project,session:z.uuid()};
 const holder = {...session,client:z.uuid()};
-/** `<extension>/<id>` of an installed extension. */
+/** `<plugin>/<id>` of an installed plugin. */
 const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
 const lease = {lease:z.int().positive().optional()};
 const schemas = {

@@ -102,7 +102,7 @@ const others: Record<string,string> = {
     "web/automation/runs.ts":"steps of a run",
     "web/environments/parts/container.ts":"containers",
     "web/gallery/gallery.ts":"examples of the shared parts",
-    "web/git/extension-actions.ts":"commands of extensions in the Git panel",
+    "web/git/plugin-actions.ts":"commands of plugins in the Git panel",
     "web/git/words.ts":"changes and commands of Git",
     "web/git/sheet.ts":"commands of Git",
     "web/inbox/parts/notice.ts":"kinds of notices, also of automations",

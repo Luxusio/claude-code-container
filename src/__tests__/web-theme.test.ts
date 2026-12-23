@@ -39,8 +39,8 @@ function contrast(front: string, ...layers: string[]) {
     return (high + 0.05) / (low + 0.05);
 }
 
-/** Names under which the page of an extension gets some of these colors, see web/extensions/frame.ts. */
-const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("extensions/frame.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)]
+/** Names under which the page of a plugin gets some of these colors, see web/plugins/frame.ts. */
+const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("plugins/frame.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)]
     .map(([,name]) => "ccc-" + name));
 
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */

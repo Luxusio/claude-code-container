@@ -12,7 +12,7 @@ const linkType = process.platform === "win32" ? "junction" : "dir";
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 // Built and embedded like the larger packages, but without assets of their own.
-const smallPackages = ["extension-sdk", "environment-local", "runtime-shell"];
+const smallPackages = ["plugin-sdk", "environment-local", "runtime-shell"];
 
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc workspace build "));

@@ -13,7 +13,7 @@
 - The editor names every color that its libraries draw in `surface` of `web/editor.ts`. A search match has one text color, because the colors of the code are not readable on its ground.
 - In the terminal xterm changes colors of programs that could not be read (`minimumContrastRatio` 4.5), in both themes.
 - Do not make text or marks fainter with `opacity`: no pair of tokens shows the contrast that is left. Use `--muted`. Something that takes clicks keeps a fill: an SVG shape with `fill:none` is hit only on its line.
-- An extension page gets the scheme and some colors (`--ccc-…`) by a message and follows without loading anew, see `doc/extension/GUIDE__extensions.md`.
+- A view of a plugin gets the scheme and some colors by a message, under the names of MCP Apps (`--color-…`), and follows without loading anew, see `doc/plugin/GUIDE__plugins.md`.
 
 ## Check the real page
 

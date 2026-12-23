@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
@@ -36,18 +36,18 @@ beforeEach(() => {
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
     clock = Date.parse("2026-12-21T00:00:00Z");
     notices = new Map(); writes = []; emit = undefined;
-    // Stand-in for an extension that writes to an outside service and can look its writes up.
+    // Stand-in for a plugin that writes to an outside service and can look its writes up.
     write = vi.fn<AutomationStep["execute"]>(async (_input,{requestId}) => { writes.push(requestId); return {output:{url:"https://example.invalid/" + writes.length}}; });
     reconcile = vi.fn<NonNullable<AutomationStep["reconcile"]>>(async (_input,{requestId}) => writes.includes(requestId) ? {output:{url:"found"}} : "not-done");
-    const extensions = {...localRegistry()};
-    extensions.registerBuiltin("fake","1",{
+    const plugins = {...localRegistry()};
+    plugins.registerBuiltin("fake","1",{
         steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object",properties:{text:{type:"string"},checkout:{type:"string"}}},output:{type:"object",properties:{url:{type:"string"}}},
             preview:async input => ({would:input}),execute:(i,c) => write(i,c),reconcile:(i,c) => reconcile(i,c)},
         {id:"fake/blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
         {id:"fake/read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],
         triggers:[{id:"fake/issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal) { emit = e; stopped = signal; }}]});
     context = {projects,server:untouchedServer(),owner:undefined as never,sessions:{list:async () => ({sessions:[]}),start:vi.fn()} as never,events:createEvents(() => clock,report),operations:undefined as never,
-        services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = reply => handle(reply,() => undefined); }}},origin:() => "http://127.0.0.1:1",report};
+        services:{contributions:plugins as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = reply => handle(reply,() => undefined); }}},origin:() => "http://127.0.0.1:1",report};
 });
 afterEach(async () => {
     for (const s of servers.splice(0)) s.stop();
@@ -266,7 +266,7 @@ it("waits for a session end that happened while no server ran, and does not feed
     expect(loops()).toHaveLength(1);
 });
 
-it("uses extension triggers only while their rule is on, and schedules once per due time", async () => {
+it("uses plugin triggers only while their rule is on, and schedules once per due time", async () => {
     const s = await serve();
     const rule = enable(s,define([step("make","fake/write",{text:"{{key}}"})],{trigger:{type:"fake/issues",settings:{}}}));
     emit!({id:"7",data:{key:"Z-7"}}); emit!({id:"7",data:{key:"Z-7"}});

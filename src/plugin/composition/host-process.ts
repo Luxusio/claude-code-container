@@ -2,17 +2,17 @@ import { Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { methods, settingValues, type Kind, type SettingDefinition } from "../domain/index.js";
+import { methods, settingValues, type Provided, type SettingDefinition } from "../domain/index.js";
 import { describeError, errorPlace } from "./error-place.js";
-import { eventIdLimit, lineLimit, lines, nameLimit, type FromExtension, type ToExtension } from "../adapters/protocol.js";
+import { eventIdLimit, lineLimit, lines, nameLimit, type FromPlugin, type ToPlugin } from "../adapters/protocol.js";
 
-// Entry of the process that runs one version of one extension. It is separate from the server,
+// Entry of the process that runs one version of one plugin. It is separate from the server,
 // so that a crash or an endless loop stays here. It does not limit what the code can access.
 
 const pipe = new Socket({fd:3,readable:true,writable:true});
 const ended = new AbortController();
 const end = (code: number) => {
-    // Also end programs the extension left behind in this process group.
+    // Also end programs the plugin left behind in this process group.
     if (process.platform !== "win32") try { process.kill(-process.pid,"SIGKILL"); } catch { /* not a group leader */ }
     process.exit(code);
 };
@@ -22,13 +22,13 @@ pipe.on("close",() => end(0));
 const guard = new Worker(`const parent=process.ppid;setInterval(()=>{if(process.ppid!==parent)try{process.kill(-process.pid,"SIGKILL")}catch{process.kill(process.pid,"SIGKILL")}},1000)`,{eval:true});
 guard.unref();
 
-function send(message: FromExtension) {
+function send(message: FromPlugin) {
     const line = JSON.stringify(message);
     if (Buffer.byteLength(line) > lineLimit) throw new Error("값이 너무 큽니다. 1MB까지 보낼 수 있습니다.");
     pipe.write(line + "\n");
 }
 let placeOf: (error: unknown) => string | undefined = () => undefined;
-/** For the author: with the file and line in the extension. */
+/** For the author: with the file and line in the plugin. */
 function located(error: unknown): string {
     let place: string | undefined;
     try { place = placeOf(error); } catch { /* the message alone still helps */ }
@@ -41,19 +41,19 @@ const fatal = (error: unknown) => {
 process.on("uncaughtException",fatal);
 process.on("unhandledRejection",fatal);
 
-interface Item { kind: Kind; id: string; value: Record<string,unknown> }
+interface Item { kind: Provided; id: string; value: Record<string,unknown> }
 const items = new Map<string,Item>();
 const calls = new Map<number,{resolve(value: unknown): void; reject(error: Error): void}>();
 const active = new Map<number,AbortController>();
 /** Watched triggers by request. A trigger may be registered later than it is asked for, or again. */
 const watching = new Map<number,{id: string; begin(): void}>();
 const listeners = new Set<(settings: object) => void>();
-let settings: Readonly<Record<string,unknown>> = {}, stored: Extract<ToExtension,{t: "settings"}>["settings"] = {values:{},secrets:{}}, module: {activate?: unknown; deactivate?: unknown} = {}, ready = false, announced = false, announcedAt = 0, next = 0;
+let definitions: readonly SettingDefinition[] = [];
+let settings: Readonly<Record<string,unknown>> = {}, stored: Extract<ToPlugin,{t: "settings"}>["settings"] = {values:{},secrets:{}}, module: {activate?: unknown; deactivate?: unknown} = {}, ready = false, announced = false, announcedAt = 0, next = 0;
 
 const contributions = () => [...items.values()].map(({kind,id,value}) => ({kind,id,
-    data:Object.fromEntries(Object.entries(value).filter(([key,v]) => (key !== "id" || kind === "settings") && typeof v !== "function" && v !== undefined)),
-    methods:methods[kind].flat().filter(name => typeof value[name] === "function")}))
-    .map(item => { if (item.kind === "settings") delete item.data.id; return item; });
+    data:Object.fromEntries(Object.entries(value).filter(([key,v]) => key !== "id" && typeof v !== "function" && v !== undefined)),
+    methods:methods[kind].flat().filter(name => typeof value[name] === "function")}));
 function announce() {
     if (!ready || announced) return;
     announced = true;
@@ -68,23 +68,21 @@ function call(operation: string, input?: unknown) {
         calls.set(n,{resolve,reject});
     });
 }
-/** Checked here, because only this process knows what the running code declares, also while it starts. */
 function applySettings() {
-    settings = Object.freeze(settingValues([...items.values()].filter(i => i.kind === "settings").map(i => i.value as unknown as SettingDefinition),stored.values,stored.secrets));
+    settings = Object.freeze(settingValues(definitions,stored.values,stored.secrets));
 }
 const context = (id: string, version: string) => ({
-    extension:Object.freeze({id,version}),
+    plugin:Object.freeze({name:id,version}),
     get settings() { return settings; },
     onSettings(listener: (settings: object) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    register(kind: Kind, value: Record<string,unknown>) {
+    register(kind: Provided, value: Record<string,unknown>) {
         if (!Object.hasOwn(methods,kind)) throw new Error("모르는 기능 종류입니다: " + String(kind));
-        const id = String(kind === "settings" ? value.key : value.id), key = kind + "\n" + id, item = {kind,id,value};
+        const id = String(value.id), key = kind + "\n" + id, item = {kind,id,value};
         if (items.has(key)) throw new Error("같은 ID를 두 번 등록했습니다: " + kind + " " + id);
-        const changed = () => { if (kind === "settings") applySettings(); announce(); };
         items.set(key,item);
-        changed();
+        announce();
         if (kind === "triggers") for (const watch of watching.values()) if (watch.id === id) watch.begin();
-        return () => { if (items.get(key) === item) { items.delete(key); changed(); } };
+        return () => { if (items.get(key) === item) { items.delete(key); announce(); } };
     },
     call,signal:ended.signal,
 });
@@ -97,7 +95,7 @@ function received(value: unknown, signal: AbortSignal): unknown {
     }
     return value;
 }
-async function invoke({n,kind,id,method,args}: Extract<ToExtension,{t: "invoke"}>) {
+async function invoke({n,kind,id,method,args}: Extract<ToPlugin,{t: "invoke"}>) {
     const controller = new AbortController();
     active.set(n,controller);
     let finished = false;
@@ -115,8 +113,10 @@ async function invoke({n,kind,id,method,args}: Extract<ToExtension,{t: "invoke"}
     }
     finally { active.delete(n); }
 }
-async function start({directory,main,id,version,settings:initial}: Extract<ToExtension,{t: "start"}>) {
+async function start({directory,main,id,version,definitions:declared,settings:initial}: Extract<ToPlugin,{t: "start"}>) {
     stored = initial;
+    definitions = declared;
+    applySettings();
     try {
         placeOf = errorPlace(directory,main);
         const loaded = await import(pathToFileURL(join(directory,main)).href) as {default?: object; activate?: unknown; deactivate?: unknown};
@@ -137,7 +137,7 @@ async function stop() {
     finally { end(0); }
 }
 lines(pipe,value => {
-    const message = value as ToExtension;
+    const message = value as ToPlugin;
     switch (message.t) {
         case "start": void start(message); break;
         case "ping": send({t:"pong"}); break;

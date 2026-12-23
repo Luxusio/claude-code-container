@@ -390,7 +390,7 @@ function fromWorktrees() {
     return [...new Set(lists.flatMap(([,names]) => names.split(",").map(name => name.trim()).filter(Boolean)))];
 }
 
-it("starts none of its programs for any single use of Git by repositories, integrations, extensions and containers",{timeout:300000},async () => {
+it("starts none of its programs for any single use of Git by repositories, integrations, plugins and containers",{timeout:300000},async () => {
     build();
     http = await gitServer(box.home);
     hooks(join(box.root,".git/hooks"),"own-");

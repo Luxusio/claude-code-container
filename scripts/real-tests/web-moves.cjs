@@ -1,37 +1,29 @@
 // The page moves panels in the document: tabs change and are dragged, the window becomes narrow, widgets change their order.
-// A page of an extension stays what it is and keeps what the user typed there, and follows new versions.
+// A view of a plugin stays what it is and keeps what the user typed there, and follows new versions.
 // Someone who types in the editor meanwhile keeps the focus, the cursor and the place in the file.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-moves.cjs
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { turnOn, viewIn, writeKit } = require("./plugin-kit.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), kit = t.folder("kit");
-    const html = name => `<!doctype html><p id=name>${name}</p><p id=out>-</p><textarea id=note></textarea><div id=part></div><a id=away href="data:text/html,away">away</a>
+    const html = name => `<!doctype html><style>body{color:var(--color-text-primary)}</style><p id=name>${name}</p><textarea id=note></textarea><div id=part></div>
         <script>part.attachShadow({mode:"open"}).innerHTML = "<input id=inside>";
-        const mark = Math.random(); document.getElementById("name").textContent += " " + mark; ccc.onRefresh(() => { out.textContent = "project " + (ccc.scope.project || "none"); });</script>`;
-    /** Each version keeps the panel and the widget, and may name another file and title. */
-    function version(number, page, title = "Kit 화면") {
-        writeFileSync(join(kit,page),html(page + " v" + number));
-        writeFileSync(join(kit,"main.mjs"),`export function activate(c) {
-            c.register("panels",{id:"board",title:${JSON.stringify(title)},place:"right",page:${JSON.stringify(page)}});
-            c.register("widgets",{id:"card",title:"Kit 위젯",minimum:[2,2],settings:[],source:{page:"card.html"}});
-        }`);
-        writeFileSync(join(kit,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.kit",name:"Kit",version:number + ".0.0",sdk:"1.0",main:"main.mjs",capabilities:["panels","widgets"],permissions:[]}));
-    }
-    writeFileSync(join(kit,"card.html"),html("card"));
-    version(1,"a.html");
+        document.getElementById("name").textContent += " " + Math.random();</script>`;
+    const version = (number, title = "Kit 화면") => writeKit(kit,{name:"kit",title:"Kit",version:number + ".0.0",
+        views:[{id:"board",title,html:html("board v" + number)},{id:"card",title:"Kit 위젯",place:["widget"],html:html("card")}]});
+    version(1);
     const server = await t.serve(one);
-    const {extensions:[offered]} = await server.api("extensionConnect",{path:kit});
-    await server.api("extensionApprove",{extension:offered.id,revision:offered.waiting.revision,permissions:offered.waiting.permissions});
+    await turnOn(server.api,kit);
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
     const page = await t.page(context,server.url), l = s => page.locator(s), tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
     await t.start(page,"one");
-    await t.tool(page,"test.kit/board");
-    const panel = l('[data-panel="test.kit/board"]'), frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
-    await frame.getByText("project ").waitFor();
+    await t.tool(page,"plugin:kit/board");
+    const panel = l('[data-panel="plugin:kit/board"]'), frame = viewIn(page,'[data-panel="plugin:kit/board"]');
+    await frame.locator("#note").waitFor();
     const mark = await frame.locator("#name").textContent();
     await frame.locator("#note").fill("typed");
     /** The same page, still connected, in view and with the text of the user. */
@@ -45,7 +37,7 @@ sandbox(async t => {
     // The frame follows the theme of the page. Its text stays, so the page in it did not load anew.
     const colors = () => frame.locator("body").evaluate(body => {
         const s = getComputedStyle(body);
-        return {text:s.color,scheme:s.colorScheme,background:s.getPropertyValue("--ccc-bg").trim()};
+        return {text:s.color,scheme:s.colorScheme,background:s.getPropertyValue("--color-background-primary").trim()};
     });
     const own = () => panel.evaluate(element => {
         const s = getComputedStyle(element);
@@ -64,7 +56,7 @@ sandbox(async t => {
     await page.emulateMedia({colorScheme:"dark"});
     await t.until(async () => (await colors()).background === dark.background,"the frame takes the dark colors again");
     assert.deepEqual(await colors(),dark);
-    console.log("PASS the frame of an extension follows the theme and keeps what was typed");
+    console.log("PASS the frame of a plugin follows the theme and keeps what was typed");
 
     const drag = async (from, to) => {
         await page.mouse.move(from.x + 12,from.y + 12);
@@ -75,8 +67,10 @@ sandbox(async t => {
         await page.mouse.up();
     };
 
+    // Both are in one group at first.
+    await tab("session").click();
     const middle = await l(center).boundingBox();
-    await drag(await tab("test.kit/board").boundingBox(),{x:middle.x + middle.width / 2,y:middle.y + middle.height - 24});
+    await drag(await tab("plugin:kit/board").boundingBox(),{x:middle.x + middle.width / 2,y:middle.y + middle.height - 24});
     await t.until(async () => (await panel.boundingBox()).y > middle.y + 100,"the panel below the session");
     await kept("dragged below the session");
     // Typing in a terminal beside it works, so nothing lies over it.
@@ -87,29 +81,29 @@ sandbox(async t => {
     for (const width of [600,1360]) {
         await page.setViewportSize({width,height:860});
         await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
-        await tab("test.kit/board").click();
+        await tab("plugin:kit/board").click();
         await kept("window of " + width);
     }
     // Covered by another panel in the same place, by a page, and back.
     // The session alone shows no tab. Dropped in its middle, the other one joins it, and both have one.
     assert.equal(await tab("session").isVisible(),false);
     const area = await l('[data-panel="session"]').boundingBox();
-    await drag(await tab("test.kit/board").boundingBox(),{x:area.x + area.width / 2,y:area.y + area.height / 2});
+    await drag(await tab("plugin:kit/board").boundingBox(),{x:area.x + area.width / 2,y:area.y + area.height / 2});
     await t.until(async () => await l(".dv-groupview").count() === 1,"both in one group");
     await tab("session").click();
     await t.until(async () => !await panel.isVisible(),"covered");
-    await tab("test.kit/board").click();
+    await tab("plugin:kit/board").click();
     await kept("another tab");
     await l('[data-key="v:inbox"]').click();
     await l(".tree .session").first().click();
-    await tab("test.kit/board").click();
+    await tab("plugin:kit/board").click();
     await kept("another page");
     // Another window changes the arrangement.
     const saved = async () => (await server.api("dashboardList",{kind:"layout"})).items[0];
-    await t.until(async () => JSON.stringify((await saved())?.doc).includes("test.kit/board"),"the saved arrangement");
+    await t.until(async () => JSON.stringify((await saved())?.doc).includes("plugin:kit/board"),"the saved arrangement");
     await t.delay(800);
     const {revision,doc} = await saved();
-    await server.api("dashboardSave",{kind:"layout",doc:{...doc,root:{split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]}},id:doc.id,base:revision});
+    await server.api("dashboardSave",{kind:"layout",doc:{...doc,root:{split:"row",children:[{tabs:["session"]},{tabs:["plugin:kit/board"]}],sizes:[.5,.5]}},id:doc.id,base:revision});
     await t.until(async () => await l(".dv-groupview").count() === 2,"the arrangement of the other window");
     await kept("arranged elsewhere");
     // The user types in the page while that happens again, also in the middle of a syllable, and while the window changes.
@@ -122,7 +116,7 @@ sandbox(async t => {
     };
     const share = async first => {
         const now = await saved();
-        const root = {split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[first,1 - first]};
+        const root = {split:"row",children:[{tabs:["session"]},{tabs:["plugin:kit/board"]}],sizes:[first,1 - first]};
         const width = (await panel.boundingBox()).width;
         await server.api("dashboardSave",{kind:"layout",id:doc.id,base:now.revision,doc:{...now.doc,root}});
         await t.until(async () => Math.abs((await panel.boundingBox()).width - width) > 50,"the other sizes");
@@ -181,68 +175,63 @@ sandbox(async t => {
     await t.delay(300);
     assert.equal(await page.evaluate(() => document.activeElement.tagName),"TEXTAREA","the focus stays where the user went meanwhile");
     await note.fill("typed");
-    console.log("PASS a page of an extension stays while the page moves its panel");
+    console.log("PASS a page of a plugin stays while the page moves its panel");
 
     // A browser that cannot move elements loads the page anew. It works again, and the user hears about the lost text.
     await panel.evaluate(element => { const {parentElement} = element; element.remove(); parentElement.append(element); });
-    await t.until(async () => { const now = await frame.locator("#name").textContent(); return now !== mark && now.startsWith("a.html v1"); },"the page loads anew");
-    await frame.getByText("project ").waitFor();
-    await l("#status").getByText("입력하던 내용은 남지 않습니다").waitFor();
-    // An address of its own is still refused.
-    await frame.locator("#away").click();
-    await panel.getByText("화면이 다른 주소로 이동하려고 했습니다.").waitFor();
-    await panel.getByRole("button",{name:"다시 열기"}).click();
-    await frame.getByText("a.html v1").waitFor();
+    await t.until(async () => { const now = await frame.locator("#name").textContent(); return now !== mark && now.startsWith("board v1"); },"the page loads anew");
+    await frame.locator("#note").waitFor();
+    await l("#status").getByText("입력하던 내용이 남아 있는지 확인하세요").waitFor();
 
-    // A new version names another file and title for the same panel.
+    // A new version has another page and title for the same panel.
     await frame.locator("#note").fill("lost with the old version");
-    version(2,"b.html","새 이름");
-    await server.api("extensionReload",{extension:"test.kit"});
-    await frame.getByText("b.html v2").waitFor();
-    await tab("test.kit/board").getByText("새 이름").waitFor();
+    version(2,"새 이름");
+    await server.api("pluginReload",{plugin:"kit"});
+    await frame.getByText("board v2").waitFor();
+    await tab("plugin:kit/board").getByText("새 이름").waitFor();
     // Versions that arrive while the page is loading.
     let release, asked = 0;
     const held = new Promise(done => { release = done; });
     await page.route("**/api",async route => {
-        if (route.request().postDataJSON().action !== "extensionPage" || asked++) return route.continue();
+        if (route.request().postDataJSON().action !== "pluginOpen" || asked++) return route.continue();
         const response = await route.fetch();
         await held;
         await route.fulfill({response});
     });
-    version(3,"b.html");
-    await server.api("extensionReload",{extension:"test.kit"});
+    version(3);
+    await server.api("pluginReload",{plugin:"kit"});
     await t.until(() => asked,"the page of version 3");
-    version(4,"b.html");
-    await server.api("extensionReload",{extension:"test.kit"});
+    version(4);
+    await server.api("pluginReload",{plugin:"kit"});
     await t.delay(500);
     release();
-    await frame.getByText("b.html v4").waitFor();
+    await frame.getByText("board v4").waitFor();
     await page.unroute("**/api");
-    console.log("PASS a panel follows new versions, also one that names another file or arrives while it loads");
+    console.log("PASS a panel follows new versions, also one that arrives while it loads");
 
-    // The panel of an extension that is off says so and leads to the settings.
-    await page.route("**/api",route => route.request().postDataJSON().action !== "extensionPage" ? route.continue()
-        : route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({code:"extension-stopped",kind:"state",message:"stopped"})}));
-    await server.api("extensionReload",{extension:"test.kit"});
-    version(5,"b.html");
-    await server.api("extensionReload",{extension:"test.kit"});
-    await panel.getByText("이 확장은 꺼져 있습니다. 설정에서 켜세요.").waitFor();
-    await panel.getByRole("button",{name:"확장 설정 열기"}).waitFor();
+    // The panel of a plugin that is off says so and leads to the settings.
+    await page.route("**/api",route => route.request().postDataJSON().action !== "pluginOpen" ? route.continue()
+        : route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({code:"plugin-stopped",kind:"state",message:"stopped"})}));
+    await server.api("pluginReload",{plugin:"kit"});
+    version(5);
+    await server.api("pluginReload",{plugin:"kit"});
+    await panel.getByText("이 플러그인은 꺼져 있습니다. 설정에서 켜세요.").waitFor();
+    await panel.getByRole("button",{name:"플러그인 설정 열기"}).waitFor();
     await page.unroute("**/api");
-    version(6,"b.html");
-    await server.api("extensionReload",{extension:"test.kit"});
-    await frame.getByText("b.html v6").waitFor();
-    console.log("PASS a page of an extension that is off names the way to its settings");
+    version(6);
+    await server.api("pluginReload",{plugin:"kit"});
+    await frame.getByText("board v6").waitFor();
+    console.log("PASS a page of a plugin that is off names the way to its settings");
 
     // Widgets that change their order.
-    const board = (first, second) => ({schemaVersion:1,id:"moves",title:"Moves",columns:12,widgets:[{id:"kit",type:"test.kit/card",rect:[0,first,6,3]},{id:"list",type:"test.kit/card",rect:[0,second,6,3]}]});
+    const board = (first, second) => ({schemaVersion:1,id:"moves",title:"Moves",columns:12,widgets:[{id:"kit",type:"kit/card",rect:[0,first,6,3]},{id:"list",type:"kit/card",rect:[0,second,6,3]}]});
     await server.api("dashboardSave",{kind:"dashboard",id:"moves",base:0,doc:board(0,3)});
     await server.api("dashboardSelect",{kind:"dashboard",id:"moves"});
     const item = (await server.api("dashboardList",{kind:"dashboard"})).items.find(i => i.doc.id === "moves");
     await l('[data-key="v:dashboard"]').click();
     const choice = l('[data-page="dashboard"] select').first();
     if (!await l('.dash-widget[data-id="kit"]').count()) await choice.selectOption("moves");
-    const widgets = ["kit","list"].map(id => page.frameLocator(`.dash-widget[data-id="${id}"] iframe`));
+    const widgets = ["kit","list"].map(id => viewIn(page,`.dash-widget[data-id="${id}"]`));
     for (const widget of widgets) await widget.locator("#note").fill("typed");
     const marks = await Promise.all(widgets.map(w => w.locator("#name").textContent()));
     const order = () => l(".dash-widget").evaluateAll(all => all.map(e => e.dataset.id).join());
@@ -258,11 +247,11 @@ sandbox(async t => {
 
     // Another window changes the arrangement while this one shows a page. Every panel has its size when the user returns.
     const layout = await saved();
-    const below = {split:"column",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]};
+    const below = {split:"column",children:[{tabs:["session"]},{tabs:["plugin:kit/board"]}],sizes:[.5,.5]};
     await server.api("dashboardSave",{kind:"layout",id:layout.doc.id,base:layout.revision,doc:{...layout.doc,root:below}});
     await t.delay(1000);
     await l(".tree .session").first().click();
-    for (const part of [center + " .stage",'[data-panel="test.kit/board"] iframe'])
+    for (const part of [center + " .stage",'[data-panel="plugin:kit/board"] iframe'])
         await t.until(async () => ((await l(part).boundingBox())?.width ?? 0) > 100,part + " in view");
     console.log("PASS panels are in view after their arrangement changed behind a page");
 

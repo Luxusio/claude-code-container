@@ -39,7 +39,7 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .dot.running{background:var(--green)}.dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
 .logo.claude:after{content:"✳";color:var(--claude);font:20px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
-.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.extension:after{content:"◆";color:var(--extension);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
+.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.plugin:after{content:"◆";color:var(--plugin);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
 main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}

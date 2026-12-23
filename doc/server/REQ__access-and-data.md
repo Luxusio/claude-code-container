@@ -11,9 +11,9 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `server/adapters/json-store.ts`, `writeJsonFileAtomically` | `system-requirements` |
 | A state file that others could read or write is not used. | `private-json.ts` | `terminal-recovery`: "tells a missing, unsafe, damaged" |
 | The local socket and the key of the terminals are for this user only. | `terminal/composition/owner-process.ts` | `terminal-owner`: "keeps the socket, key and journal private" |
-| An extension gets only the [documented variables](../extension/GUIDE__extensions.md#rules). | `environment` in `plugin/adapters/process.ts` | `system-requirements` |
-| An extension gets data only with the permission for it, and only the documented fields. | `plugin/adapters/core-operations.ts` | `extension-lifecycle`, `extension-author` |
-| A widget runs in a closed frame and gets its place, its settings and declared queries, no secret. | `web/extensions/frame.ts`, manifest check | `extension-author`: "refuses a secret as a setting of a widget" |
+| A plugin gets only the [documented variables](../plugin/GUIDE__plugins.md#rules). | `environment` in `plugin/adapters/process.ts` | `system-requirements` |
+| A plugin gets data only with the permission for it, and only the documented fields. | `plugin/adapters/core-operations.ts` | `plugin-lifecycle`, `plugin-author` |
+| A view of a plugin runs in a closed frame under another address. It reaches the tools of its own plugin and the declared addresses, nothing of CCC. | `web/presentation/views.ts`, `web/plugins/view.ts`, `plugin/adapters/views.ts` | `plugin-views`, `scripts/real-tests/plugin-page.mjs` |
 | A code step of an automation gets its input and the offered requests, no environment. | `automation/adapters/sandbox.ts` | `automation-sandbox` |
 | A session on this computer gets the user's environment, without what belongs to another terminal or agent. | `terminalEnvironment` in `terminal/adapters/shell.ts` | `terminal-recovery`: "gives a shell neither" |
 | Answers about sessions have only the [documented fields](../terminal/GUIDE__session-api.md): no command, environment, cleanup, process handle or lease. | `describe` in `terminal/application/sessions.ts` | `system-requirements` |
@@ -23,13 +23,13 @@ What the server must keep, the one place in the code that ensures it, and the te
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
-| The page says where something runs with all rights of the user: new session, session, extra terminal, execution environments, automation steps, integrations, first start of an extension. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
+| The page says where something runs with all rights of the user: new session, session, extra terminal, execution environments, automation steps, integrations, first start of a plugin. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
 
 ## Limits
 
 - `ccc` in a terminal is not the page. It can replace an outdated container without a question when no session uses it, see [execution environments](../environment/GUIDE__execution-environments.md).
 - Startup errors and errors about the list of sessions are written with their message, so that the user can correct the cause. They come from CCC or name a file of CCC.
-- What an extension prints is shown on its card without saved secrets. It is not in the log of the server.
+- What a plugin prints is shown on its card without saved secrets. It is not in the log of the server.
 
 ## State files
 
@@ -49,9 +49,10 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
 | `environment/operations.json` | Preparing, stopping and replacing containers: state, time, code of a failure | No |
 | `environment/settings.json` | Chosen environment and profile of each project | No |
-| `extensions/copies/`, `extensions/data/` | Installed code; the working folder of each extension | What an extension writes there is its own. CCC does not read it |
-| `extensions/secrets.json` | Secrets that the user entered for an extension | Secret. [The extension needs it at its next start](../integration/GUIDE__integrations.md) |
-| `extensions/state.json` | Installed versions, permissions, settings, last problem | No |
+| `plugins/copies/`, `plugins/skills/` | Installed code, and the skills as Claude reads them | No. Skills for a container and for Codex are in the folder of the profile or of Codex |
+| `plugins/data/<space>/`, `plugins/main/` | What the servers of a plugin keep; the working folder of its `main` | What a plugin writes there is its own. CCC does not read it |
+| `plugins/secrets.json` | Secrets that the user entered for a plugin | Secret. [The plugin needs it at its next start](../integration/GUIDE__integrations.md) |
+| `plugins/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
 | `git/trust.json` | Digests of Git commands that the user allowed | No |
 | `images/` | Images pasted into sessions on this computer | The image. [The CLI reads it from there](../terminal/REQ__session-server.md#what-is-on-disk) |
@@ -62,7 +63,6 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `integration/settings.json` | Connections and mapping, without tokens | The start command of the user |
 | `operations/records.json` | Requests that change something, and their answers | Can hold text. [A repeated request must not run twice](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `operations/used-requests` | Hashes of the IDs of older requests | No |
-| `plugins/data/` | Data folder of each plugin, one for each space | What a plugin writes there is its own. CCC does not read it |
 | `projects.json` | Projects and the paths of their folders | No |
 | `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |

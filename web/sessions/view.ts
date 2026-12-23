@@ -25,7 +25,7 @@ const archiving = "완료한 세션으로 표시하고 목록에서 접습니다
 /** Where a session runs. A place without protection stands out. */
 function placeBadge(environment: string) {
     if (environment === "docker") return Object.assign(badge("Docker"),{title:"프로젝트의 컨테이너에서 실행"});
-    if (environment.includes("/")) return Object.assign(badge(environment),{title:"확장이 제공하는 실행 환경"});
+    if (environment.includes("/")) return Object.assign(badge(environment),{title:"플러그인이 제공하는 실행 환경"});
     return Object.assign(badge("이 컴퓨터 · 사용자 권한 전체","wait"),{title:"이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."});
 }
 

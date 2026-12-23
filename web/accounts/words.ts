@@ -32,7 +32,7 @@ const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
     "own-folders":[() => "Codex Skill 폴더와 Antigravity 폴더도 바뀝니다. 기존 폴더의 내용은 지우지 않습니다.","off"],
     "container-replaced":[() => "이 프로필의 컨테이너는 세션을 모두 끝낸 뒤 다시 만들어야 합니다. 그 전에는 새 세션이 시작되지 않을 수 있습니다.","wait"],
     "antigravity-separate":[() => "별도 설정을 쓰는 동안에는 Antigravity에 이 프로필용으로 따로 로그인해야 합니다.","off"],
-    "folder-created":[() => "빈 프로필을 만듭니다. Plugin, Skill, MCP는 처음부터 다른 프로필과 나뉩니다. 첫 세션에서 로그인하세요.","good"],
+    "folder-created":[() => "빈 프로필을 만듭니다. 플러그인, Skill, MCP는 처음부터 다른 프로필과 나뉩니다. 첫 세션에서 로그인하세요.","good"],
 };
 export interface Fact { fact: string; values?: string[] }
 export const effectOf = ({fact,values}: Fact) => ({text:facts[fact]?.[0](values?.join(", ") ?? "") ?? fact,tone:facts[fact]?.[1] ?? "off"});

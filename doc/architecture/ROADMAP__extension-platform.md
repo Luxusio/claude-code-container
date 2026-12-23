@@ -1,5 +1,7 @@
 # CCC Extension 전환 계획
 
+> **이름이 바뀌었다 (2026-12-23).** 이 문서의 Extension(확장)은 지금의 플러그인이고, 형식은 `ccc-extension.json`이 아니라 `plugin.json`이다. 현재 형식은 [플러그인 안내서](../plugin/GUIDE__plugins.md)를, 이유는 [다음 단계 설계](DESIGN__next-stage.md)를 본다.
+
 [설계 결정](DESIGN__extension-platform.md) · [대시보드와 Git 사용자 흐름](DESIGN__dashboard-git.md) · [기존 코드 계층](GUIDE__feature-modules.md)
 
 이 문서는 구현 순서와 검증 계획이다. 플러그인, TODO, 지휘 세션, 다른 기기 접속의 순서는 [다음 단계 설계](DESIGN__next-stage.md#구현-순서와-완료-조건)에 있다.
@@ -10,7 +12,7 @@
 
 | 단계 | 상태 | 남은 것 |
 | --- | --- | --- |
-| 1 SDK와 실행 경로 | 구현. [Extension](../extension/GUIDE__extensions.md) | 외부 패키지 서명, Marketplace |
+| 1 SDK와 실행 경로 | 구현. [플러그인](../plugin/GUIDE__plugins.md) | 외부 패키지 서명, Marketplace |
 | 2 서버와 터미널 | 구현. [세션 서버](../terminal/REQ__session-server.md), [서버 수명](../system/GUIDE__server-lifecycle.md) | 실제 macOS 입력기와 실제 로그인 시 자동 시작 확인, Windows |
 | 3 인증과 계정 | 일부 미충족. [프로필과 계정](../account/GUIDE__profiles-and-accounts.md) | CCC에 저장한 Claude 계정 두 개를 한 Profile에서 함께 쓰기, 같은 Profile 세션 사이의 단기 인증 분리, 실계정 확인 |
 | 4 Project와 Git | 구현. [Git 화면](../git/GUIDE__git-panel.md), [작업 사본](../repository/GUIDE__working-copies.md) | 대화형 rebase, 태그 만들기와 삭제, reset, 파일 변경 버리기, worktree 이동, 실제 SSH·HTTPS 로그인 확인 |

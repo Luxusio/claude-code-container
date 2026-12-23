@@ -1,4 +1,4 @@
-import { platform, type Request } from "@ccc/extension-sdk";
+import { platform, type Request } from "@ccc/plugin-sdk";
 import { local } from "@ccc/environment-local";
 import { shell } from "@ccc/runtime-shell";
 import { docker, type PreparedDocker } from "../adapters/docker.js";

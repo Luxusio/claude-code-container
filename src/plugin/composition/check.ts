@@ -1,13 +1,13 @@
-import type { Operations } from "@ccc/extension-sdk";
+import type { Operations } from "@ccc/plugin-sdk";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkRequest } from "../adapters/core-operations.js";
 import { readFolder } from "../adapters/copies.js";
-import { extensionHost } from "../adapters/host.js";
+import { pluginHost } from "../adapters/host.js";
 import { defaultLimits, type Launcher } from "../adapters/process.js";
-import { admit, isDoubtfulPath, pagesOf } from "../domain/index.js";
-import { pageLimit, parse } from "./extensions.js";
+import { admit, isDoubtfulPath, parsePlugin } from "../domain/index.js";
+import { createServers } from "./servers.js";
 
 const project = "00000000-0000-4000-8000-000000000001", checkout = "00000000-0000-4000-8000-000000000002";
 const session = "00000000-0000-4000-8000-000000000003", other = "00000000-0000-4000-8000-000000000004";
@@ -18,18 +18,19 @@ const examples: {[K in keyof Operations]: Operations[K]["output"]} = {
     "git.summary":{head:"0".repeat(40),branch:"main",dirty:false},
     "sessions.start":{id:session},
     "notices.raise":{id:other},
+    "tools.call":{content:[]},
     "automations.start":{run:other},
 };
 
 /** For authors: the same reading, manifest check, process and registration as in CCC, in a temporary folder.
- *  Resolves to whether the extension can be used. */
-export async function checkExtension(folder: string, print: (line: string) => void, launcher?: Launcher): Promise<boolean> {
+ *  Resolves to whether the plugin can be used. */
+export async function checkPlugin(folder: string, print: (line: string) => void, launcher?: Launcher): Promise<boolean> {
     const temporary = mkdtempSync(join(tmpdir(),"ccc-check-")), directory = join(temporary,"copy"), data = join(temporary,"data");
     const problems: string[] = [], answered = new Set<string>();
     let output = () => "";
     try {
-        const {files,omitted} = await readFolder(resolve(folder)), manifest = parse(files);
-        print(manifest.id + " " + manifest.version);
+        const {files,omitted} = await readFolder(resolve(folder)), manifest = parsePlugin(files,process.platform), {name,version,main} = manifest;
+        print(name + " " + version);
         print("사본에 들어가는 파일 " + files.length + "개: " + files.map(f => f.path).join(", "));
         if (omitted.length) print("개인 파일이라 제외: " + omitted.join(", "));
         const doubtful = files.map(f => f.path).filter(isDoubtfulPath);
@@ -41,25 +42,38 @@ export async function checkExtension(folder: string, print: (line: string) => vo
             writeFileSync(file,bytes,{mode:0o400});
         }
         const problem = (_code: string, message: string) => { problems.push(message); };
-        const host = extensionHost({id:manifest.id,version:manifest.version,directory,data,main:manifest.main,launcher,
-            settings:{values:{},secrets:{}},limits:defaultLimits,
-            secrets:() => [],prepare:async () => undefined,
-            admit:items => admit(manifest,files.map(f => f.path),items),
-            async call(operation,input) {
-                const {name} = checkRequest(manifest,operation,input);
-                if (!answered.has(name)) print("요청: " + name + " (실행하지 않고 예시 값으로 답합니다)");
-                answered.add(name);
-                return examples[name];
-            },
-            failure:error => ({code:"failed",message:(error as Error).message}),report:() => undefined,
-            events:{contributions:() => undefined,problem,gaveUp:problem,idle:() => undefined}});
-        output = host.output;
-        try {
-            const items = await host.start();
-            for (const {kind,id,data} of items) print("등록: " + kind + " " + id + (typeof data.title === "string" ? " (" + data.title + ")" : ""));
-            for (const page of new Set(pagesOf(items)))
-                if (files.find(f => f.path === page)!.bytes.length > pageLimit) problems.push("화면 파일은 1MB까지 표시할 수 있습니다: " + page);
-        } finally { await host.stop(); }
+        print("스킬: " + (manifest.skills.join(", ") || "없음"));
+        if (Object.keys(manifest.servers).length) await checkServers();
+        if (main !== undefined) await checkMain(main);
+
+        /** Starts each server like a session does and opens each view. */
+        async function checkServers() {
+            const servers = createServers({enabled:() => [{plugin:manifest,root:directory,revision:"check"}],space:() => "check",data:() => data,
+                report:error => { problems.push((error as Error).message); }});
+            try {
+                for (const server of Object.keys(manifest.servers)) print("도구 (" + server + "): " + (await servers.tools(project,name,server)).join(", "));
+                for (const view of manifest.views) {
+                    await servers.views(project,name).views.open(view);
+                    print("화면: " + view.title);
+                }
+            } finally { await servers.stop(); }
+        }
+        async function checkMain(main: string) {
+            const host = pluginHost({id:name,version,directory,data,main,launcher,definitions:manifest.settings,settings:{values:{},secrets:{}},limits:defaultLimits,
+                secrets:() => [],prepare:async () => undefined,admit:items => admit(manifest,items),
+                async call(operation,input) {
+                    const {name} = checkRequest(manifest,operation,input);
+                    if (!answered.has(name)) print("요청: " + name + " (실행하지 않고 예시 값으로 답합니다)");
+                    answered.add(name);
+                    return examples[name];
+                },
+                failure:error => ({code:"failed",message:(error as Error).message}),report:() => undefined,
+                events:{contributions:() => undefined,problem,gaveUp:problem,idle:() => undefined}});
+            output = host.output;
+            try {
+                for (const {kind,id,data} of await host.start()) print("등록: " + kind + " " + id + (typeof data.title === "string" ? " (" + data.title + ")" : ""));
+            } finally { await host.stop(); }
+        }
     } catch (error) { problems.push((error as Error).message); }
     finally { rmSync(temporary,{recursive:true,force:true}); }
     if (output()) print("출력:\n" + output().trimEnd());

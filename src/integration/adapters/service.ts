@@ -7,7 +7,7 @@ import { jira } from "./jira.js";
 
 /** What CCC uses of one outside service. */
 export interface Service {
-    /** Account of the token. An extension does not tell it. */
+    /** Account of the token. A plugin does not tell it. */
     me?(signal?: AbortSignal): Promise<{id: string; name: string}>;
     /** `fields`: names or IDs that the mapping reads. */
     search(query: string, fields: string[], max: number, signal?: AbortSignal): Promise<IssuePage>;

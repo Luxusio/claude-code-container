@@ -15,7 +15,7 @@ import { endpoint } from "../adapters/endpoint.js";
 const refused = (message: string) => new AgentError("unavailable",message);
 
 function start(entry: string, port: number, key: string, provider: Provider, plugins?: string[]) {
-    const {file,args,env} = containerAgent(entry, provider, port, key, undefined, undefined, plugins);
+    const {file,args,env} = containerAgent(entry, provider, port, key, undefined, undefined, {plugins});
     return spawn(file, args, {stdio: "inherit", env: {...process.env, ...env}});
 }
 

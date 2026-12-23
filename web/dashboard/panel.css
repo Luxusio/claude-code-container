@@ -16,7 +16,7 @@
 .dash-edit .dash-moving{z-index:2;opacity:.85;outline:2px solid var(--focus)}
 .dash-handle{position:absolute;right:0;bottom:0;width:var(--target);height:var(--target);cursor:nwse-resize;touch-action:none}
 .dash-handle:after{content:"";position:absolute;right:5px;bottom:5px;width:9px;height:9px;border:solid var(--muted);border-width:0 2px 2px 0}
-.dash-text{margin:0;padding:6px 8px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}pre.dash-text{font:var(--size-small)/1.5 var(--mono)}
+.dash-view{height:100%}
 .dash-foot{margin:0;padding:6px 8px}
 .dash-further{position:sticky;bottom:-6px;margin:6px -6px -6px;padding:6px 2px 10px;background:var(--bg-bar)}
 .dash-usage{padding:4px 8px 8px}.dash-usage>header{display:flex;align-items:baseline;gap:8px}.dash-usage b{font-weight:550}.dash-usage p{margin:2px 0}

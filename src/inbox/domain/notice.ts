@@ -16,7 +16,7 @@ export interface Notice {
     choices?: Choice[];
     reply?: boolean;
     source: {feature: string; id: string};
-    /** The session that caused it on behalf of `session`, or the extension that sent it. One origin cannot push the notices of others out. */
+    /** The session that caused it on behalf of `session`, or the plugin that sent it. One origin cannot push the notices of others out. */
     origin?: string;
     at: number;
     /** Grows with every change of the question, so an answer to an earlier wording is refused. */

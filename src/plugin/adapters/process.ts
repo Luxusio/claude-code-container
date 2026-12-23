@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { ExtensionError, type Described } from "../domain/index.js";
+import { PluginError, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
-import { fromExtension, lineLimit, lines, readContributions, type ToExtension } from "./protocol.js";
+import { fromPlugin, lineLimit, lines, readContributions, type ToPlugin } from "./protocol.js";
 
-/** The code of the extension threw it, so the outcome is known. */
-export class AnsweredError extends ExtensionError {}
+/** The code of the plugin threw it, so the outcome is known. */
+export class AnsweredError extends PluginError {}
 export interface Launcher { command: string; args: string[] }
 const defaultLauncher = (): Launcher => ({command:process.execPath,args:["--max-old-space-size=512",fileURLToPath(new URL("../composition/host-process.js",import.meta.url))]});
 export const defaultLimits = {
@@ -28,9 +28,10 @@ export const defaultLimits = {
 export type Limits = typeof defaultLimits;
 export interface ProcessOptions {
     directory: string;
-    /** Private folder for the data of the extension. Relative paths of its code lead there. */
+    /** Private folder for the data of the plugin. Relative paths of its code lead there. */
     data: string;
     main: string;
+    definitions: SettingDefinition[];
     id: string;
     version: string;
     settings: Stored;
@@ -54,7 +55,7 @@ function environment() {
 const told = new Set(["activation-failed","crashed"]);
 
 /** One process. It is ended for a wrong protocol, too many messages, or no sign of life. */
-export function extensionProcess(options: ProcessOptions) {
+export function pluginProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
     const child = spawn(command,args,{cwd:options.data,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
     // Without a free file descriptor Node.js returns a process without streams. Its "error" event follows and says why.
@@ -80,9 +81,9 @@ export function extensionProcess(options: ProcessOptions) {
         signal();
     }
     /** The other side ends itself at a line that is too long, so such a line is never sent. */
-    const send = (message: ToExtension) => {
+    const send = (message: ToPlugin) => {
         const line = JSON.stringify(message);
-        if (Buffer.byteLength(line) > lineLimit) throw new ExtensionError("too-large","보낼 값이 너무 큽니다. 1MB까지 보낼 수 있습니다.");
+        if (Buffer.byteLength(line) > lineLimit) throw new PluginError("too-large","보낼 값이 너무 큽니다. 1MB까지 보낼 수 있습니다.");
         if (!closed && !pipe.destroyed) pipe.write(line + "\n");
     };
 
@@ -117,7 +118,7 @@ export function extensionProcess(options: ProcessOptions) {
     const mute = lines(pipe,value => {
         count(0,1);
         if (reason) return;
-        const parsed = fromExtension.safeParse(value);
+        const parsed = fromPlugin.safeParse(value);
         if (!parsed.success) return kill("protocol","알 수 없는 메시지를 보내 종료했습니다.");
         const message = parsed.data;
         switch (message.t) {
@@ -130,7 +131,7 @@ export function extensionProcess(options: ProcessOptions) {
                 if (message.t === "contributions" && tooManyChanges()) return;
                 let items;
                 try { items = options.admit(readContributions(message.contributions)); }
-                catch (error) { return kill((error as ExtensionError).code ?? "contribution-refused",(error as Error).message); }
+                catch (error) { return kill((error as PluginError).code ?? "contribution-refused",(error as Error).message); }
                 if (message.t === "contributions") return options.contributions(items);
                 clearTimeout(activation);
                 if (!life) watchLife();
@@ -143,7 +144,7 @@ export function extensionProcess(options: ProcessOptions) {
                 pending.delete(message.n);
                 clearTimeout(call.late);
                 if (message.ok) call.resolve(message.value);
-                else call.reject(new (message.finished ? ExtensionError : AnsweredError)(message.error?.code ?? "extension-error",message.error?.message ?? "알 수 없는 오류"));
+                else call.reject(new (message.finished ? PluginError : AnsweredError)(message.error?.code ?? "plugin-error",message.error?.message ?? "알 수 없는 오류"));
                 break;
             }
             case "call": {
@@ -167,7 +168,7 @@ export function extensionProcess(options: ProcessOptions) {
     const streamsClosed = new Promise<void>(done => { child.on("close",() => done()); });
     const drained = Promise.race([streamsClosed,exited.then(() => new Promise<void>(done => { setTimeout(done,500).unref(); }))]);
 
-    /** `unstarted`: the system could not begin the process, which is no failure of the extension. */
+    /** `unstarted`: the system could not begin the process, which is no failure of the plugin. */
     function finish(exit: string, unstarted?: Error) {
         if (closed) return;
         closed = true;
@@ -175,7 +176,7 @@ export function extensionProcess(options: ProcessOptions) {
         // Programs it started belong to it.
         signal();
         const why = reason ?? {code:"crashed",message:"프로세스가 예기치 않게 끝났습니다" + exit + "."};
-        const error = new ExtensionError(why.code,why.message);
+        const error = new PluginError(why.code,why.message);
         failed(unstarted ?? error);
         for (const call of pending.values()) { clearTimeout(call.late); call.reject(error); }
         pending.clear();
@@ -186,15 +187,15 @@ export function extensionProcess(options: ProcessOptions) {
     }
     child.on("error",error => finish(" (" + error.message + ")",child.pid === undefined ? error : undefined));
     child.on("exit",(code,sent) => finish(" (" + (sent ?? "종료 코드 " + code) + ")"));
-    send({t:"start",directory:options.directory,main:options.main,id:options.id,version:options.version,settings:options.settings});
+    send({t:"start",directory:options.directory,main:options.main,id:options.id,version:options.version,definitions:options.definitions,settings:options.settings});
 
     return {
         started,exited,drained,pid:child.pid,
         /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
         invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
-                if (closed || reason) return reject(new ExtensionError("extension-stopped","확장이 실행 중이 아닙니다."));
-                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","확장이 처리 중인 요청이 너무 많습니다."));
+                if (closed || reason) return reject(new PluginError("plugin-stopped","플러그인이 실행 중이 아닙니다."));
+                if (pending.size >= limits.calls) return reject(new PluginError("busy","플러그인이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
                 send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {
@@ -226,4 +227,4 @@ export function extensionProcess(options: ProcessOptions) {
         },
     };
 }
-export type ExtensionProcess = ReturnType<typeof extensionProcess>;
+export type PluginProcess = ReturnType<typeof pluginProcess>;

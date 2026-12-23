@@ -11,7 +11,7 @@ import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createRegistry } from "../agent/application/registry.js";
-import { ExtensionError } from "../plugin/domain/index.js";
+import { PluginError } from "../plugin/domain/index.js";
 import { CccError } from "../failure/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand } from "../server/composition/agent-start.js";
@@ -160,7 +160,7 @@ it("counts a write as failed only if its error says for certain that nothing was
         const run = () => operations.run(id,"push",write,reconcile).catch((error: {code?: string}) => error.code ?? error.constructor.name);
         return [await run(),await run(),write.mock.calls.length];
     }
-    const open = [new TerminalError("closing","x"),new ExtensionError("unconfirmed","x"),new TypeError("x"),new CccError("internal","x"),new CccError("refused","x",{kind:"unsure"})];
+    const open = [new TerminalError("closing","x"),new PluginError("unconfirmed","x"),new TypeError("x"),new CccError("internal","x"),new CccError("refused","x",{kind:"unsure"})];
     for (const error of open) {
         const first = error instanceof TypeError ? "TypeError" : (error as CccError).code;
         expect(await repeated(error,nobodyCanTell)).toEqual([first,"unconfirmed",1]);
@@ -198,9 +198,9 @@ it("answers what happened to a write also if the disk is full or nobody can look
     await expect(createOperations(store,() => 1,operationErrors,{pid:2},() => false).run("b","push",broken,refusedLook)).rejects.toMatchObject({kind:"unsure"});
     full = false;
 
-    // A code that only an extension knows keeps its kind.
-    const own = async () => { throw new ExtensionError("code-of-an-extension","x"); };
-    for (let i = 0; i < 2; i++) await expect(operations.run("c","push",own,nobodyCanTell)).rejects.toMatchObject({code:"code-of-an-extension",kind:"outside"});
+    // A code that only a plugin knows keeps its kind.
+    const own = async () => { throw new PluginError("code-of-an-plugin","x"); };
+    for (let i = 0; i < 2; i++) await expect(operations.run("c","push",own,nobodyCanTell)).rejects.toMatchObject({code:"code-of-an-plugin",kind:"outside"});
 });
 
 it("lets only one of two servers go on if the third ends while they look at it", async () => {

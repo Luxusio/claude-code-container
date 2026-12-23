@@ -2,8 +2,8 @@
 
 Looked at: every page, tool, settings section, the usual dialogs and menus, empty lists and a failed reading, at 1440, 1024 and 390 px, dark and
 light, with nothing, with three sessions and with 33 (long Korean names). Pictures are named `<theme>-<width>/<name>`; the report of the
-review names their folder. Containers, the usage line and cards of extensions were not in these pictures: the first two need a real Docker
-or login, the last one is checked by `scripts/real-tests/extension-page.mjs`.
+review names their folder. Containers, the usage line and cards of plugins were not in these pictures: the first two need a real Docker
+or login, the last one is checked by `scripts/real-tests/plugin-cards.mjs`.
 
 ## Repaired in the shared parts
 

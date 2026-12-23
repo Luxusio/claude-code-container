@@ -1,8 +1,8 @@
-import { ExtensionError } from "../domain/index.js";
+import { PluginError } from "../domain/index.js";
 import type { Registration } from "../ports/lifecycle.js";
 
 /** Built-in and external contributions share this list. Pure bookkeeping, no lifecycle.
- *  Owners are kept apart: an external extension with the ID of a built-in module cannot replace it. */
+ *  Owners are kept apart: an external plugin with the ID of a built-in module cannot replace it. */
 export function createRegistry(report: (error: unknown) => void) {
     const builtin = new Map<string,Registration[]>(), owners = new Map<string,Registration[]>();
     const listeners = new Set<() => void>();
@@ -13,7 +13,7 @@ export function createRegistry(report: (error: unknown) => void) {
         const earlier = map.get(owner) ?? [], taken = new Set(all().filter(i => !earlier.includes(i)).map(i => i.kind + "\n" + i.id));
         for (const {kind,id} of items) {
             const key = kind + "\n" + id;
-            if (taken.has(key)) throw new ExtensionError("duplicate","이미 등록된 기능입니다: " + kind + " " + id);
+            if (taken.has(key)) throw new PluginError("duplicate","이미 등록된 기능입니다: " + kind + " " + id);
             taken.add(key);
         }
         map.set(owner,items);
@@ -26,7 +26,7 @@ export function createRegistry(report: (error: unknown) => void) {
         of:(owner: string) => owners.get(owner) ?? [],
         /** Returns the removal. */
         builtin(owner: string, items: Registration[]) {
-            if (builtin.has(owner)) throw new ExtensionError("duplicate","Already registered: " + owner);
+            if (builtin.has(owner)) throw new PluginError("duplicate","Already registered: " + owner);
             put(builtin,owner,items);
             return () => { if (builtin.get(owner) === items) { builtin.delete(owner); notify(); } };
         },

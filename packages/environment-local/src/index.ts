@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import type { Environment, Request, Execution, Output } from "@ccc/extension-sdk";
+import type { Environment, Request, Execution, Output } from "@ccc/plugin-sdk";
 import type { ChildProcess } from "node:child_process";
 
 export function observe(id: string, child: ChildProcess, output: Output, stop: () => void): Execution {

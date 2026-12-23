@@ -2,36 +2,35 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/plugin-page.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http";
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { turnOn } from "./plugin-kit.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
-const example = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin",import.meta.url));
+const example = fileURLToPath(new URL("../../packages/plugin-sdk/example",import.meta.url));
 const picture = async (page, name) => { if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,name + ".png")}); };
 
 await sandbox(async t => {
-    const one = t.folder("one"), copies = t.folder("copies"), list = join(t.home,"enabled.json");
+    const one = t.folder("one"), folder = t.folder("notes");
     execFileSync("/usr/bin/git",["-C",one,"init","-q"],{env:{HOME:t.home}});
-    /** Another version of the example. `edit` changes its document. */
-    function version(name, edit = html => html) {
-        const root = join(copies,name), board = join(root,"server/board.html");
-        cpSync(example,root,{recursive:true});
-        writeFileSync(board,edit(readFileSync(board,"utf8")));
-        return {root,revision:name};
+    cpSync(example,folder,{recursive:true});
+    /** Changes a file of the connected folder, like an editor does. */
+    function edit(path, ...changes) {
+        const file = join(folder,path);
+        const text = changes.reduce((text,[from,to]) => { assert(text.includes(from),path + " has no " + from); return text.replace(from,to); },readFileSync(file,"utf8"));
+        writeFileSync(file + ".new",text);
+        renameSync(file + ".new",file);
     }
-    const enable = entry => writeFileSync(list,JSON.stringify([entry]));
-    const first = version("v1"), program = join(first.root,"server/main.mjs");
     // Takes long for one note, and ends right after it saved another one.
-    writeFileSync(program,readFileSync(program,"utf8").replace("write([...read().notes, note]);",`if (text === "처리 중") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
-            write([...read().notes, note]);
-            if (text === "끝남") process.exit(1);`));
-    assert(readFileSync(program,"utf8").includes("Atomics"));
-    enable(first);
-    const server = await t.serve(one,{CCC_TEST_PLUGINS:list},"scripts/real-tests/plugin-server.mjs");
+    edit("server/main.mjs",["write([...read().notes, note].slice(-limit));",`if (text === "처리 중") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+            write([...read().notes, note].slice(-limit));
+            if (text === "끝남") process.exit(1);`]);
+    const server = await t.serve(one);
+    await turnOn(server.api,folder);
     const notesFile = join(t.home,".ccc/server/plugins/data/personal/notes/notes.json");
     const saved = () => existsSync(notesFile) ? JSON.parse(readFileSync(notesFile,"utf8")).notes.map(n => n.text) : [];
     const {browser} = await t.browser();
@@ -173,20 +172,15 @@ await sandbox(async t => {
     await slow.close();
 
     // Condition 4: an update asks the view to save first, and the next version finds the draft.
-    const keepsDraft = mark => html => html.replace("ask(\"ui/initialize\"",`call("notes_draft").then(d => { if (d.text) form.elements.text.value = d.text; document.title=${JSON.stringify(mark)}; });ask("ui/initialize"`)
-        .replace("return post({ id: data.id, result: {} });","return void call(\"notes_draft\",{ text: form.elements.text.value }).then(() => post({ id: data.id, result: {} }));");
-    const withDraft = name => {
-        const entry = version(name,keepsDraft(name)), main = join(entry.root,"server/main.mjs");
-        writeFileSync(main,readFileSync(main,"utf8").replace("    notes_sessions:",`    notes_draft: { description: "Draft", inputSchema: object({ text: { type: "string" } }), _meta: { ui: { visibility: ["app"] } },
+    edit("server/main.mjs",["    notes_sessions:",`    notes_draft: { description: "Draft", inputSchema: object({ text: { type: "string" } }), _meta: { ui: { visibility: ["app"] } },
         run({ text }) { const f = file + ".draft"; if (text !== undefined) writeFileSync(f, text); return { text: existsSync(f) ? readFileSync(f, "utf8") : "" }; } },
-    notes_sessions:`));
-        return entry;
-    };
+    notes_sessions:`]);
+    edit("server/board.html",["ask(\"ui/initialize\"",`call("notes_draft").then(d => { if (d.text) form.elements.text.value = d.text; document.title = "v2"; }); ask("ui/initialize"`],
+        ["return post({ id: data.id, result: {} });","return void call(\"notes_draft\", { text: form.elements.text.value }).then(() => post({ id: data.id, result: {} }));"]);
     const titled = title => t.until(async () => { for (const f of b.page.frames()) if (await f.title().catch(() => "") === title && f.url() === "about:srcdoc") return f; },"version " + title);
-    enable(withDraft("v2"));
     await titled("v2");
     await b.view.locator("input").fill("새 판에서도 남을 글");
-    enable(withDraft("v3"));
+    edit("server/board.html",["document.title = \"v2\"","document.title = \"v3\""]);
     await titled("v3");
     await t.until(async () => await b.view.locator("input").inputValue() === "새 판에서도 남을 글","draft");
 

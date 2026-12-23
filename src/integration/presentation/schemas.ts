@@ -15,7 +15,7 @@ export const byId = z.strictObject(id);
 export const tokenSet = z.strictObject({...id,
     token:typed(z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/),"토큰은 공백 없는 영문, 숫자, 기호로 4,000자까지 쓸 수 있습니다.").optional(),
     baseUrl:z.string().max(8000).optional(),place:z.string().max(100000).optional(),
-    /** Secrets of an extension by the name of the setting. Those that are left out stay as they are. */ secrets:z.record(z.string().max(100),z.string().min(1).max(8000)).optional()});
+    /** Secrets of a plugin by the name of the setting. Those that are left out stay as they are. */ secrets:z.record(z.string().max(100),z.string().min(1).max(8000)).optional()});
 export const watchSave = z.strictObject({id:z.uuid().optional(),...watchInput,query});
 export const mappingSave = z.strictObject({mapping,revision:z.int().nonnegative()});
 export const limitSave = z.strictObject({limit});

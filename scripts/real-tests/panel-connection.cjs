@@ -10,7 +10,7 @@ const { sandbox, center } = require("./web-support.cjs");
 
 /** What each panel asks for when it reads. */
 const pages = {inbox:"inboxList",graph:"dashboardQuery",dashboard:"dashboardList",automation:"automationList",accounts:"accountList",
-    environments:"environmentList",extensions:"extensionList",integrations:"integrationState"};
+    environments:"environmentList",plugins:"pluginList",integrations:"integrationState"};
 const tools = {git:"gitStatus",files:"fileList",repositories:"repositoryList",messages:"messageList"};
 /** What is there once the panel has read. The page itself also asks for some of it, so the request alone does not tell. */
 const contents = {git:"변경된 파일이 없습니다",files:"a.txt",messages:"주고받은 메시지가 없습니다."};

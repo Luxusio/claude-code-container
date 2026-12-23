@@ -114,12 +114,12 @@ export function coreBoundaryViolations(source: string, file: string, boundary: C
             errors.push("dependency must use a relative core path");
             return;
         }
-        const extensionAllowed = boundary.language === "mjs"
+        const pluginAllowed = boundary.language === "mjs"
             ? specifier.text.endsWith(".mjs") : specifier.text.endsWith(".js");
         const target = layerOf(resolve(dirname(file), specifier.text), boundary);
         const allowed = target && (layer === "application" || target === "domain"
             || layer === "ports" && target === "ports" && typeOnly);
-        if (!extensionAllowed || !allowed) errors.push(`forbidden ${layer} dependency: ${specifier.text}`);
+        if (!pluginAllowed || !allowed) errors.push(`forbidden ${layer} dependency: ${specifier.text}`);
     };
     const visit = (node: ts.Node): void => {
         if (ts.isImportDeclaration(node)) {

@@ -12,7 +12,7 @@ import { CommitBox } from "./commit";
 import { Compare } from "./compare";
 import { Detail } from "./detail";
 import { Drag } from "./drag";
-import { ExtensionActions } from "./extension-actions";
+import { PluginActions } from "./plugin-actions";
 import { Folder, type Step } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
@@ -61,7 +61,7 @@ class GitPanel implements Panel, Git {
     readonly choices = new Choices(() => this.message.settle());
     readonly stashes: Stashes = new Stashes(this);
     readonly branchActions: BranchActions = new BranchActions(this);
-    readonly extensions: ExtensionActions = new ExtensionActions(this);
+    readonly plugins: PluginActions = new PluginActions(this);
     readonly changes: Changes = new Changes(this);
     readonly commit: CommitBox = new CommitBox(this);
     readonly compare: Compare = new Compare(this);
@@ -139,7 +139,7 @@ class GitPanel implements Panel, Git {
                 this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
-        const topics = ["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"];
+        const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended"];
         this.stopEvents = app.onEvents(topics,(events,gap) => {
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
             const common = this.folder.status?.common;

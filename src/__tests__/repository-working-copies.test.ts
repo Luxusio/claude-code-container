@@ -268,8 +268,8 @@ it("finds a disconnected copy again and finishes a removal that was cut off", as
 
 it("offers repositories of a service, passes on its settings and drops addresses it would not clone", async () => {
     const {projects,events} = client(), search = vi.fn(async () => [{id:"1",name:"good",cloneUrl:"https://git.example/a/good.git",defaultBranch:"main"},{id:"2",name:"bad",cloneUrl:"ext::sh"},{id:"3"}]);
-    const provider = {id:"gitlab",title:"GitLab",settings:[{key:"host",title:"",type:"text",default:"gitlab.com"},{key:"token",title:"",type:"secret"}],search,extension:{id:"gl",version:"1"}};
-    const services = {extensions:{list:() => [provider],settings:() => ({host:"git.example",token:"s3cret"})}};
+    const provider = {id:"gitlab",title:"GitLab",settings:[{key:"host",title:"",type:"text",default:"gitlab.com"},{key:"token",title:"",type:"secret"}],search,plugin:{id:"gl",version:"1"}};
+    const services = {contributions:{list:() => [provider],settings:() => ({host:"git.example",token:"s3cret"})}};
     const context = {projects,events,operations:nativeOperations(),services,sessions:{list:async () => ({sessions:[]})}} as unknown as FeatureContext;
     const {actions} = createRepositoryFeature(context), run = (name: string, input: object) => actions![name].run(actions![name].input.parse(input) as never);
     const {repositories} = await run("repositorySearch",{provider:"gitlab",query:"go"}) as {repositories: {name: string}[]};

@@ -3,19 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createPlugins, type Plugins } from "../plugin/composition/plugins.js";
+import { createServers, type Servers } from "../plugin/composition/servers.js";
 import { isViewDomain, type Plugin } from "../plugin/domain/index.js";
 import { startViews } from "../web/presentation/views.js";
 
-const root = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin", import.meta.url));
-const notes: Plugin = {name:"notes",title:"메모",version:"0.2.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:[],server:"notes",
-    views:[{id:"board",title:"메모",tool:"notes_open"}],state:["notes://all"],
+const root = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
+const notes: Plugin = {name:"notes",title:"메모",version:"0.2.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:[],settings:[],provides:[],domains:[],server:"notes",
+    views:[{id:"board",title:"메모",tool:"notes_open",place:["panel"]}],state:["notes://all"],
     servers:{notes:{type:"stdio",command:process.execPath,args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}};
-let data: string, plugins: Plugins, changes: string[];
+let data: string, plugins: Servers, changes: string[];
 beforeEach(() => {
     data = mkdtempSync(join(tmpdir(),"ccc-views-"));
     changes = [];
-    plugins = createPlugins({enabled:project => project === "bare" ? [] : [{plugin:notes,root,revision:"1"}],space:() => "personal",data:() => data,report:() => undefined,changed:(plugin,uri) => changes.push(plugin + " " + uri)});
+    plugins = createServers({enabled:project => project === "bare" ? [] : [{plugin:notes,root,revision:"1"}],space:() => "personal",data:() => data,report:() => undefined,changed:(plugin,uri) => changes.push(plugin + " " + uri)});
 });
 afterEach(async () => { await plugins.stop(); rmSync(data,{recursive:true,force:true}); });
 const value = (result: unknown) => JSON.parse((result as {content: {text: string}[]}).content[0].text) as {revision: number; notes: {text: string; by?: string}[]};
@@ -41,9 +41,9 @@ it("refuses what a view may not do", async () => {
     const {views} = plugins.views("home","notes");
     await expect(views.ask("notes_add",{text:"x"})).rejects.toMatchObject({code:"not-allowed"});
     await expect(views.change("notes_sessions",{},crypto.randomUUID())).rejects.toMatchObject({code:"not-allowed"});
-    await expect(views.read("notes://none")).rejects.toMatchObject({code:"extension-error"});
-    await expect(views.open({id:"x",title:"x",tool:"notes_add"})).rejects.toMatchObject({code:"manifest-invalid"});
-    expect(() => plugins.views("bare","notes")).toThrow(expect.objectContaining({code:"extension-stopped"}));
+    await expect(views.read("notes://none")).rejects.toMatchObject({code:"plugin-error"});
+    await expect(views.open({id:"x",title:"x",tool:"notes_add",place:["panel"]})).rejects.toMatchObject({code:"manifest-invalid"});
+    expect(() => plugins.views("bare","notes")).toThrow(expect.objectContaining({code:"plugin-stopped"}));
 });
 it("knows only complete addresses of other computers", () => {
     expect(["https://api.example.com","wss://a.example.com:8443","https://*.example.com"].every(isViewDomain)).toBe(true);

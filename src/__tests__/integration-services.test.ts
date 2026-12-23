@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { ensureMergeRequest, findCreated } from "../integration/application/index.js";
 import { serviceAddress } from "../integration/adapters/http.js";
-import { addedService } from "../integration/adapters/extension.js";
+import { addedService } from "../integration/adapters/contributed.js";
 import { service } from "../integration/adapters/service.js";
 import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
@@ -102,7 +102,7 @@ it("answers with the present key of an issue that was moved, on GitHub and GitLa
     lab.faults.push({match:"/issues/6",status:301,headers:{Location:"/api/v4/projects/7/issues/6"}});
     expect(await gl.get("old/name#6",[])).toMatchObject({key:"group/third#6"});
 });
-it("accepts keys of an extension only if they are harmless, and compares its addresses with a remote", () => {
+it("accepts keys of a plugin only if they are harmless, and compares its addresses with a remote", () => {
     const kind = "a.b/c" as const;
     for (const key of ["12","AB-1","team/app#7","a.b_c"]) expect(issueKey(kind,key)).toBe(key);
     for (const key of ["-x","a b","a/../b","a//b","a/","/a","a.lock","a.","$(x)","a\nb","가-1","a".repeat(201)]) expect(() => issueKey(kind,key),key).toThrow();
@@ -197,14 +197,14 @@ it("tells where a moved GitLab issue went when only its ID is known, and lists n
     lab.faults.push({match:"GET /api/v4/issues",status:500});
     await expect(gl.get("group/app#1",[])).rejects.toMatchObject({code:"failed"});
 });
-it("looks for a merge request when an extension fails without a clear answer, and never sends it twice", async () => {
+it("looks for a merge request when a plugin fails without a clear answer, and never sends it twice", async () => {
     const request = {repository:"a/b",source:"s",target:"t",title:"",body:""}, tried = async (error: object, made: boolean) => {
         const merges: object[] = [];
         let sent = 0;
-        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},
+        const provider = {id:"x/y",title:"",settings:[],plugin:{id:"x",version:"1",revision:"r"},
         search:async () => [],findMergeRequest:async () => merges[0] as never,
             async createMergeRequest() { sent++; if (made) merges.push({id:"1",url:"",state:"open",source:"s",target:"t"}); throw error; }};
-        const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",extension:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
+        const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",plugin:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
         const result = await ensureMergeRequest(added.mergeRequests!(),request,async () => undefined).catch((e: {code?: string}) => e.code);
         return [typeof result === "string" ? result : result?.id,sent];
     };
@@ -214,11 +214,11 @@ it("looks for a merge request when an extension fails without a clear answer, an
     expect(await tried(coded("refused"),false)).toEqual(["refused",1]);
 });
 
-it("gives the secret of an extension only to a connection with the address of the extension", async () => {
+it("gives the secret of a plugin only to a connection with the address of the plugin", async () => {
     const settings = [{key:"address",title:"주소",type:"text" as const},{key:"token",title:"토큰",type:"secret" as const}], seen: unknown[] = [];
-    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},
+    const tracker = {id:"x/work",title:"Work",settings,plugin:{id:"x",version:"1",revision:"r"},
         search:async (given: object) => { seen.push(given); return []; },get:async () => undefined as never};
-    const kind = {kind:"x/work" as const,extension:"x",title:"Work",settings,tracker}, shared = {address:"https://mine.example",token:"SECRET"};
+    const kind = {kind:"x/work" as const,plugin:"x",title:"Work",settings,tracker}, shared = {address:"https://mine.example",token:"SECRET"};
     const ask = (own: Record<string,string>, secrets: Record<string,string> = {}) =>
         addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},{kind:() => kind,shared:() => shared,secrets:() => secrets}).search("",[],1);
     await ask({});
@@ -228,28 +228,28 @@ it("gives the secret of an extension only to a connection with the address of th
     expect(seen).toEqual([shared,{address:"https://mine.example/",token:"SECRET"},
         {address:"https://other.example"},{address:"https://other.example",token:"own"}]);
 });
-it("keeps the secret of an extension for names and for its default address, and says when it is withheld", async () => {
+it("keeps the secret of a plugin for names and for its default address, and says when it is withheld", async () => {
     const settings = [{key:"address",title:"주소",type:"text" as const,default:"https://mine.example"},{key:"user",title:"사용자",type:"text" as const},
         {key:"token",title:"토큰",type:"secret" as const}];
-    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+    const tracker = {id:"x/work",title:"Work",settings,plugin:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
         search:async (given: {token?: string}) => { if (given.token !== "SECRET") throw Object.assign(new Error("refused"),{code:"login"}); return []; }};
     const ask = (own: Record<string,string>) => addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},
-        {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => ({token:"SECRET"}),secrets:() => ({})}).search("",[],1);
+        {kind:() => ({kind:"x/work",plugin:"x",title:"Work",settings,tracker}),shared:() => ({token:"SECRET"}),secrets:() => ({})}).search("",[],1);
     const same: Record<string,string>[] = [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}];
     for (const own of same) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
     await expect(ask({address:"https://other.example"})).rejects.toMatchObject({code:"login",message:expect.stringMatching(/refused.*이 연결에 저장하세요: 토큰/)});
 });
-it("withholds the secret of an extension from another host name, site or number, whatever the setting is called", async () => {
+it("withholds the secret of a plugin from another host name, site or number, whatever the setting is called", async () => {
     const own = [{key:"hostname",title:"호스트",type:"text" as const},{key:"site",title:"사이트",type:"text" as const},
         {key:"marked",title:"표시",type:"text" as const,address:true},{key:"tenant",title:"테넌트",type:"number" as const,address:true},
         {key:"size",title:"개수",type:"number" as const},{key:"user",title:"사용자",type:"text" as const,address:false}];
     const settings = [...own,{key:"token",title:"토큰",type:"secret" as const}], seen: {token?: string}[] = [];
-    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+    const tracker = {id:"x/work",title:"Work",settings,plugin:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
         search:async (given: object) => { seen.push(given); return []; }};
     const shared = {hostname:"intranet",site:"mine.example.com",marked:"mine",tenant:1,size:5,token:"SECRET"};
     const gets = async (values: Record<string,string | number>) => {
         await addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:values},
-            {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => shared,secrets:() => ({})}).search("",[],1);
+            {kind:() => ({kind:"x/work",plugin:"x",title:"Work",settings,tracker}),shared:() => shared,secrets:() => ({})}).search("",[],1);
         return seen.at(-1)!.token !== undefined;
     };
     const sites = ["evil.example.com","evil","10.0.0.5","[::1]:80","build:8080/x"].map(site => ({site}));

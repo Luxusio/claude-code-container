@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
-import type { Contributions, Contributed } from "@ccc/extension-sdk";
+import type { Contributions, Contributed } from "@ccc/plugin-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
 export interface Services {
-    extensions?: ExtensionService;
+    contributions?: ContributionService;
     accounts?: AccountService;
     repositories?: RepositoryService;
     git?: GitService;
@@ -22,6 +22,11 @@ export interface PluginService {
     names(project: string): string[];
     /** False if the project has no plugin server of this name. The caller has checked who asks. */
     answer(name: string, caller: {session: string; project: string}, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<boolean>;
+    /** Puts the skills of the plugins where this CLI finds them, and returns how to name them to it. Their files stay until the session ends or `release`. */
+    skills(project: string, session: string, place: {provider: "claude" | "codex"; environment: "local" | "docker"; profile: string}): Promise<string[]>;
+    release(session: string): void;
+    /** All views of the plugins that are on, whatever the project. */
+    views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]}[];
 }
 
 /** Work of a feature. It runs one task without a terminal and ends with an answer. */
@@ -78,16 +83,16 @@ export interface EnvironmentService {
 }
 
 /** src/plugin */
-export interface ExtensionService {
+export interface ContributionService {
     /** Active contributions of one kind, built-in and external alike. */
     list<K extends keyof Contributions>(kind: K): Contributed<Contributions[K]>[];
-    /** With the `revision` of an earlier answer: that exact copy, also after the extension was updated. Undefined once it is disabled or removed. */
+    /** With the `revision` of an earlier answer: that exact copy, also after the plugin was updated. Undefined once it is disabled or removed. */
     get<K extends keyof Contributions>(kind: K, id: string, revision?: string): Contributed<Contributions[K]> | undefined;
-    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and extension. Survives a restart. */
-    hold(holder: string, extension: string, revision: string): void;
+    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and plugin. Survives a restart. */
+    hold(holder: string, plugin: string, revision: string): void;
     release(holder: string): void;
-    /** Saved settings of one extension or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
-    settings(extension: string): Readonly<Record<string, unknown>>;
+    /** Saved settings of one plugin or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
+    settings(plugin: string): Readonly<Record<string, unknown>>;
     /** Built-in modules use the same registration as external ones. Returns the removal. */
     registerBuiltin(id: string, version: string, contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>): () => void;
     changed(listener: () => void): () => void;

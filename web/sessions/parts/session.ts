@@ -6,7 +6,7 @@ import { nameOf, runtimes, sessionState, type ShownSession, type Work } from "./
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
-export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "extension"),attrs:{"aria-hidden":"true"}});
+export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "plugin"),attrs:{"aria-hidden":"true"}});
 
 const waitingText = (count: number) => sessionWords({state:"running",activity:"waiting"}).label + " " + count;
 const workText = ({running}: Work) => running ? "하위 작업 " + running : "하위 작업";

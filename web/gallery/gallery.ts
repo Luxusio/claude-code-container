@@ -26,7 +26,7 @@ const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],[
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
-    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","extension","up","down","more","refresh","menu"];
+    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","plugin","up","down","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
@@ -39,7 +39,7 @@ const atoms = [
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
         input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}))),
-    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
+    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"플러그인이 꺼져 있음"}],
         {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
     part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}))),

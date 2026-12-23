@@ -14,15 +14,14 @@ const callLimit = 30 * 60000;
 export async function relay(plugin: Plugin, running: RunningServer, caller: Caller, req: IncomingMessage, res: ServerResponse, body: unknown) {
     const server = new Server({name:plugin.name,version:plugin.version || "0"},{capabilities:{tools:{}}});
     const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-    const offered = async () => (await toolsOf(await running.connect(),plugin)).filter(t => isFor("model",t));
+    const offered = async () => (await running.use(client => toolsOf(client,plugin))).filter(t => isFor("model",t));
     server.setRequestHandler(ListToolsRequestSchema,async () => ({tools:await offered()}));
     server.setRequestHandler(CallToolRequestSchema,async ({params},{signal}) => {
         // Hidden tools are refused here as well: a model can guess a name.
         const tool = (await offered()).find(t => t.name === params.name);
         if (!tool) throw new McpError(ErrorCode.InvalidParams,"Unknown tool: " + params.name);
-        const client = await running.connect();
         try {
-            return await client.callTool({name:params.name,arguments:params.arguments,_meta:{[callerKey]:caller}},undefined,{signal,timeout:callLimit});
+            return await running.use(client => client.callTool({name:params.name,arguments:params.arguments,_meta:{[callerKey]:caller}},undefined,{signal,timeout:callLimit}));
         } catch (error) {
             if (!(error instanceof McpError) || ![ErrorCode.ConnectionClosed,ErrorCode.RequestTimeout].includes(error.code)) throw error;
             const isRead = tool.annotations?.readOnlyHint === true;

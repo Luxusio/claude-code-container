@@ -1,6 +1,8 @@
-import { ExtensionError } from "./errors.js";
-import { compatible, permissions, type Permission } from "./manifest.js";
+import { PluginError } from "./errors.js";
+import { compatible, permissions, platforms, provided, type Permission, type Provided } from "./kinds.js";
 import { checkPath, type SourceFile } from "./package.js";
+import { checkSetting, settingTypes, type SettingDefinition } from "./settings.js";
+import { isViewDomain } from "./view-domains.js";
 
 export const pluginFile = "plugin.json", serversFile = "mcp.json";
 /** The version of the CCC part of a plugin that this CCC offers. */
@@ -11,9 +13,11 @@ export const vendor = "io.github.luxusio.ccc";
 const schema = (name: "plugin" | "mcp") => "https://agent-plugins.org/schemas/1.0.0/" + name + ".schema.json";
 
 /** What a manifest may say to CCC. A published API keeps every name and its meaning. */
-export const vendorFields = ["api","title","permissions","sessionState","server","views","state"] as const;
-/** In the `_meta` of every call: `{session, project}`, or `{user: true, project}` for a view. Set by CCC, never by who calls. */
+export const vendorFields = ["api","title","platforms","permissions","settings","main","provides","sessionState","server","views","state","domains"] as const;
+/** In the `_meta` of every call: `{session, project}`, `{user: true, project}` for a view, or `{main: true, project}` for the `main` of the same plugin. Set by CCC, never by who calls. */
 export const callerKey = vendor + "/caller";
+/** A view tells CCC that the user typed something into it. CCC adds that to every view. */
+export const typedNotice = vendor + "/notifications/typed";
 /** In the `_meta` of a changing call of a view: a UUID, the same for the same press of a button. */
 export const requestKey = vendor + "/request";
 /** In the host context of a view: false while the page has no connection. Changes are refused then. */
@@ -25,7 +29,9 @@ export interface LocalServer { type: "stdio"; command: string; args: string[]; e
 export interface RemoteServer { type: "streamable-http"; url: string; headers: Record<string,string> }
 export type PluginServer = LocalServer | RemoteServer;
 /** A screen. Opening it calls `tool`, which must change nothing and name a `ui://` resource. */
-export interface PluginView { id: string; title: string; tool: string }
+export interface PluginView { id: string; title: string; tool: string; place: ViewPlace[] }
+export const viewPlaces = ["panel","widget"] as const;
+export type ViewPlace = typeof viewPlaces[number];
 export interface Plugin {
     name: string;
     title: string;
@@ -33,6 +39,12 @@ export interface Plugin {
     description: string;
     author?: string;
     permissions: Permission[];
+    /** What the user fills in. Known before anything of the plugin runs. */
+    settings: SettingDefinition[];
+    /** A module that changes CCC itself. It runs in a process of its own. */
+    main?: string;
+    /** The kinds `main` may register. */
+    provides: Provided[];
     /** The tool that CCC tells about sessions. Neither a model nor a view may call it. */
     sessionState?: string;
     /** The server that `views`, `state` and `sessionState` are about. */
@@ -40,12 +52,14 @@ export interface Plugin {
     views: PluginView[];
     /** Addresses of resources whose changes the views hear about. `{project}` is the ID of the shown project. */
     state: string[];
+    /** Other computers the views may reach. A view that declares more is not opened. */
+    domains: string[];
     servers: Record<string,PluginServer>;
     /** Names of the folders under `skills`. */
     skills: string[];
 }
 
-const refuse = (file: string, reason: string): never => { throw new ExtensionError("manifest-invalid",file + ": " + reason); };
+const refuse = (file: string, reason: string): never => { throw new PluginError("manifest-invalid",file + ": " + reason); };
 type Data = Record<string,unknown>;
 const isObject = (value: unknown): value is Data => typeof value === "object" && value !== null && !Array.isArray(value);
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(v => typeof v === "string");
@@ -111,6 +125,52 @@ function readServers(file: SourceFile | undefined, files: ReadonlySet<string>): 
     }));
 }
 
+function choices<T extends string>(value: unknown, name: string, allowed: readonly T[]): T[] {
+    if (!isTexts(value)) return refuse(pluginFile,name + " 목록이 필요합니다.");
+    const unknown = value.find(item => !allowed.includes(item as T));
+    if (unknown !== undefined) refuse(pluginFile,name + "에 이 CCC가 모르는 값이 있습니다: " + unknown.slice(0,60));
+    return [...new Set(value as T[])];
+}
+function readSettings(value: unknown): SettingDefinition[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 50) return refuse(pluginFile,"settings 목록을 확인하세요.");
+    const settings = value.map((item: unknown): SettingDefinition => {
+        if (!isObject(item)) return refuse(pluginFile,"settings의 항목은 객체여야 합니다.");
+        onlyKnown(pluginFile,item,["key","title","type","choices","default","description","address","env"]);
+        const key = text(pluginFile,item.key,"settings.key",80), {choices:offered,address,env} = item;
+        const wrong = (name: string): never => refuse(pluginFile,"settings의 " + key + ": " + name + " 값을 확인하세요.");
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) wrong("key");
+        const type = settingTypes.find(t => t === item.type) ?? wrong("type");
+        if ((type === "choice") !== (offered !== undefined) || (offered !== undefined && (!isTexts(offered) || !offered.length || offered.length > 100 || offered.some(c => c.length > 200)))) wrong("choices");
+        if (address !== undefined && typeof address !== "boolean") wrong("address");
+        // The first two say where the plugin lies. The others decide which program runs, before the plugin has a say.
+        if (env !== undefined && (typeof env !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(env) || /^(PLUGIN_ROOT|PLUGIN_DATA|PATH|NODE_OPTIONS|LD_\w+|DYLD_\w+)$/i.test(env))) wrong("env");
+        const definition: SettingDefinition = {key,type,title:text(pluginFile,item.title,"settings.title",120),
+            ...(offered === undefined ? {} : {choices:offered as string[]}),...(typeof address === "boolean" ? {address} : {}),...(env === undefined ? {} : {env:env as string}),
+            ...(item.description === undefined ? {} : {description:text(pluginFile,item.description,"settings.description",500)})};
+        if (item.default === undefined) return definition;
+        if (type === "secret") wrong("default");
+        try { return {...definition,default:checkSetting(definition,item.default)}; } catch { return wrong("default"); }
+    });
+    if (new Set(settings.map(s => s.key)).size !== settings.length) refuse(pluginFile,"settings.key가 겹칩니다.");
+    const names = settings.flatMap(s => s.env ?? []);
+    if (new Set(names).size !== names.length) refuse(pluginFile,"settings.env가 겹칩니다.");
+    return settings;
+}
+function readMain(value: unknown, files: ReadonlySet<string>): string | undefined {
+    if (value === undefined) return undefined;
+    const main = text(pluginFile,value,"main",400);
+    checkPath(main);
+    if (!/\.m?js$/.test(main)) refuse(pluginFile,"main은 .js 또는 .mjs 파일이어야 합니다.");
+    return files.has(main) ? main : refuse(pluginFile,"main 파일이 없습니다: " + main);
+}
+function readDomains(value: unknown): string[] {
+    if (value === undefined) return [];
+    if (!isTexts(value) || value.length > 50) return refuse(pluginFile,"domains 목록을 확인하세요.");
+    const wrong = value.find(domain => !isViewDomain(domain));
+    if (wrong !== undefined) refuse(pluginFile,"domains에는 https나 wss 주소만 쓸 수 있습니다: " + wrong.slice(0,100));
+    return [...new Set(value)];
+}
 function readViews(value: unknown): PluginView[] {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.length > 20) return refuse(pluginFile,"views 목록을 확인하세요.");
@@ -119,8 +179,9 @@ function readViews(value: unknown): PluginView[] {
         onlyKnown(pluginFile,view,["id","title","tool","place"]);
         const id = text(pluginFile,view.id,"views.id",64);
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) refuse(pluginFile,"views.id를 확인하세요: " + id);
-        if (JSON.stringify(view.place ?? ["panel"]) !== '["panel"]') refuse(pluginFile,"views.place는 아직 panel만 지원합니다.");
-        return {id,title:text(pluginFile,view.title,"views.title",100),tool:text(pluginFile,view.tool,"views.tool",128)};
+        const place = choices(view.place ?? ["panel"],"views.place",viewPlaces);
+        if (!place.length) refuse(pluginFile,"views.place에 하나 이상 적으세요: " + id);
+        return {id,title:text(pluginFile,view.title,"views.title",100),tool:text(pluginFile,view.tool,"views.tool",128),place};
     });
     if (new Set(views.map(v => v.id)).size !== views.length) refuse(pluginFile,"views.id가 겹칩니다.");
     return views;
@@ -139,25 +200,26 @@ function mainServer({server,views,state,sessionState}: Pick<Plugin,"server" | "v
     return chosen;
 }
 
-function readVendor(name: string, extensions: unknown) {
-    const none = {title:name,permissions:[] as Permission[],sessionState:undefined,server:undefined as string | undefined,views:[] as PluginView[],state:[] as string[]};
-    if (extensions === undefined) return none;
-    if (!isObject(extensions)) return refuse(pluginFile,"extensions는 객체여야 합니다.");
-    const own = extensions[vendor];
-    if (own === undefined) return none;
+type Own = Pick<Plugin,"title" | "permissions" | "settings" | "main" | "provides" | "sessionState" | "server" | "views" | "state" | "domains">;
+function readVendor(name: string, extensions: unknown, files: ReadonlySet<string>, platform: string): Own {
+    if (extensions !== undefined && !isObject(extensions)) return refuse(pluginFile,"extensions는 객체여야 합니다.");
+    const own = extensions?.[vendor];
+    if (own === undefined) return {title:name,permissions:[],settings:[],provides:[],views:[],state:[],domains:[]};
     if (!isObject(own)) return refuse(pluginFile,vendor + "는 객체여야 합니다.");
     // A part that this version does not carry out yet is refused, so that nothing is left out silently.
     onlyKnown(pluginFile,own,vendorFields);
-    const api = text(pluginFile,own.api,"api",20), wanted = own.permissions ?? [];
+    const api = text(pluginFile,own.api,"api",20);
     if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
-    if (!compatible(api,pluginApi)) throw new ExtensionError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
-    if (!isTexts(wanted)) return refuse(pluginFile,"permissions 목록이 필요합니다.");
-    const unknown = wanted.find(p => !permissions.includes(p as Permission));
-    if (unknown !== undefined) refuse(pluginFile,"이 CCC가 모르는 권한입니다: " + unknown.slice(0,60));
+    if (!compatible(api,pluginApi)) throw new PluginError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
+    if (own.platforms !== undefined && !choices(own.platforms,"platforms",platforms).some(p => p === platform))
+        throw new PluginError("incompatible","이 운영체제를 지원하지 않는 플러그인입니다.");
+    const granted = choices(own.permissions ?? [],"permissions",permissions), main = readMain(own.main,files), provides = choices(own.provides ?? [],"provides",provided);
+    if (provides.length && main === undefined) refuse(pluginFile,"provides의 기능을 등록할 main이 필요합니다.");
+    if (provides.some(kind => kind === "runtimes" || kind === "environments") && !granted.includes("session.provide")) refuse(pluginFile,"runtimes와 environments에는 session.provide 권한이 필요합니다.");
     const sessionState = own.sessionState === undefined ? undefined : text(pluginFile,own.sessionState,"sessionState",128);
-    if (sessionState !== undefined && !wanted.includes("session.read")) refuse(pluginFile,"sessionState에는 session.read 권한이 필요합니다.");
-    return {title:own.title === undefined ? name : text(pluginFile,own.title,"title",100),permissions:[...new Set(wanted as Permission[])],sessionState,
-        server:own.server === undefined ? undefined : text(pluginFile,own.server,"server",64),views:readViews(own.views),state:readState(own.state)};
+    if (sessionState !== undefined && !granted.includes("session.read")) refuse(pluginFile,"sessionState에는 session.read 권한이 필요합니다.");
+    return {title:own.title === undefined ? name : text(pluginFile,own.title,"title",100),permissions:granted,settings:readSettings(own.settings),main,provides,sessionState,
+        server:own.server === undefined ? undefined : text(pluginFile,own.server,"server",64),views:readViews(own.views),state:readState(own.state),domains:readDomains(own.domains)};
 }
 
 function readAuthor(value: unknown): string | undefined {
@@ -165,11 +227,15 @@ function readAuthor(value: unknown): string | undefined {
     return isObject(value) ? text(pluginFile,value.name,"author.name",200) : refuse(pluginFile,"author는 객체여야 합니다.");
 }
 
-/** Reads a package of the open format. Fails with the reason instead of leaving something out. */
-export function parsePlugin(files: readonly SourceFile[]): Plugin {
+/** Name of the manifest before `plugin.json`. It is not read. The message tells its author what to do. */
+export const formerFile = "ccc-extension.json";
+export const missingManifest = (hasFormer: boolean) => pluginFile + " 파일이 없습니다."
+    + (hasFormer ? " " + formerFile + "은 더 이상 읽지 않습니다. 플러그인 안내의 '옛 형식에서 옮기기'를 따라 " + pluginFile + "을 만드세요." : "");
+/** Reads a package of the open format for one operating system. Fails with the reason instead of leaving something out. */
+export function parsePlugin(files: readonly SourceFile[], platform: string): Plugin {
     const byPath = new Map(files.map(f => [f.path,f])), paths = new Set(byPath.keys());
     const manifest = byPath.get(pluginFile);
-    if (!manifest) throw new ExtensionError("manifest-invalid",pluginFile + " 파일이 없습니다.");
+    if (!manifest) throw new PluginError("manifest-invalid",missingManifest(byPath.has(formerFile)));
     const value = readObject(pluginFile,manifest.bytes);
     onlyKnown(pluginFile,value,["$schema","name","version","description","author","homepage","repository","license","keywords","extensions"]);
     if (value.$schema !== schema("plugin")) refuse(pluginFile,"이 CCC는 Agent Plugins 1.0.0만 읽습니다.");
@@ -177,7 +243,7 @@ export function parsePlugin(files: readonly SourceFile[]): Plugin {
     if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name) || /--|\.\./.test(name)) refuse(pluginFile,"name은 소문자, 숫자, 점, 줄표로 작성하세요.");
     if (/^ccc([.-]|$)/.test(name)) refuse(pluginFile,"ccc로 시작하는 name은 기본 기능이 사용합니다.");
     const skills = [...new Set(files.flatMap(f => /^skills\/([^/]+)\/SKILL\.md$/.exec(f.path)?.[1] ?? []))].sort();
-    const own = readVendor(name,value.extensions), servers = readServers(byPath.get(serversFile),paths);
+    const own = readVendor(name,value.extensions,paths,platform), servers = readServers(byPath.get(serversFile),paths);
     return {name,...own,server:mainServer(own,servers),
         version:value.version === undefined ? "" : text(pluginFile,value.version,"version",60),
         description:value.description === undefined ? "" : text(pluginFile,value.description,"description",1000),

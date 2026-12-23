@@ -23,7 +23,7 @@ The server reads all page files into memory when it starts, so until the restart
 | --- | --- | --- |
 | Terminal owner | `protocol` in `src/terminal/adapters/state.ts`, asked with `hello` | A new session is refused. Running ones continue. |
 | `spawn-helper` of node-pty, macOS only. The owner starts every terminal through it. | Nothing: the owner runs a private copy of the one it was started with | It goes on, also if the installed one moved, is missing or has no executable bit. |
-| Extension process | `extension` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. A version that the user confirms or returns to now runs after the restart. After such a return the folder of the extension is no longer followed. |
+| Plugin process | `plugin` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. A version that the user confirms or returns to now runs after the restart. After such a return the folder of the plugin is no longer followed. |
 | Container check and preparation | `environment`, same file | Nothing is started or recorded. |
 | `ccc` command of an agent in Docker | `session`, same file | Refused before a session exists. |
 | Code step of an automation | Nothing: its program is in the memory of the server | It goes on. |
@@ -66,9 +66,9 @@ The login item serves the projects that are already connected and adds no folder
 
 | Command | Real | Stand-in |
 | --- | --- | --- |
-| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged, missing and moved files, extension and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
+| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged, missing and moved files, plugin and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
 | `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus, looks after every other panel was open | the update is an edited copy of `dist`; the answer of the login switch |
-| `node scripts/real-tests/system-waiting.mjs` | page, Chromium, server, owner, extension process, a watch that starts issues, a removed temporary folder | Jira, `claude`; the update is an edited copy of `dist` |
+| `node scripts/real-tests/system-waiting.mjs` | page, Chromium, server, owner, plugin process, a watch that starts issues, a removed temporary folder | Jira, `claude`; the update is an edited copy of `dist` |
 | `node scripts/real-tests/system-state.cjs` | page, Chromium, server, owner, shell, agent links of a newer version and damaged ones, an unreadable `config.json`, a webhook that is too large | `claude` |
 | `npx vitest run src/__tests__/system-*.test.ts` | owner, shell, supervised processes, `plutil` | launchctl, the answer of the installed version |
 

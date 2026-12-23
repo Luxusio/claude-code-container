@@ -1,4 +1,4 @@
-import type { AutomationStep, AutomationTrigger, Contributed, StepContext } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, Contributed, StepContext } from "@ccc/plugin-sdk";
 import type { ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext, HookRequest } from "../../server/presentation/feature.js";
 import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platform.js";
@@ -35,7 +35,7 @@ const internal = /^(automation|inbox)\./, eventName = /^[a-z][a-zA-Z0-9.-]{0,99}
 const gitEvery = 30000;
 /** The server accepts webhooks of the same size. */
 const maxEvent = 262144;
-/** How long a trigger may fail for a reason that can pass, and an extension may be missing while it starts, before the Inbox tells it. */
+/** How long a trigger may fail for a reason that can pass, and a plugin may be missing while it starts, before the Inbox tells it. */
 const passes = 30 * 60000, starts = 60000;
 const triggers: TriggerInfo[] = [
     // The user chooses a project at the start if the rule has none.
@@ -47,19 +47,19 @@ const triggers: TriggerInfo[] = [
 
 export function createAutomations(context: FeatureContext, now: () => number = Date.now, {maxQueued = 500,kept}: {maxQueued?: number; kept?: Kept} = {}) {
     const {services,events,report} = context;
-    const registry = services.extensions ?? localRegistry();
+    const registry = services.contributions ?? localRegistry();
     const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); },now)});
 
-    const extensionOf = (id: string) => registry.get("steps",id)?.extension.id;
-    const settings = (operation: string) => { const extension = extensionOf(operation); return extension ? registry.settings(extension) : {}; };
+    const pluginOf = (id: string) => registry.get("steps",id)?.plugin.id;
+    const settings = (operation: string) => { const plugin = pluginOf(operation); return plugin ? registry.settings(plugin) : {}; };
     function operation(id: string, revisions: Record<string,string> = {}): Operation | undefined {
         const control = controls.find(c => c.id === id);
         if (control) return {...control,version:"1",execute:() => Promise.reject(new Error("Control steps run in the engine."))};
         const found = registry.get("steps",id,revisions[id.split("/")[0]]);
         if (!found) return undefined;
-        const s = found as AutomationStep, {revision} = found.extension;
+        const s = found as AutomationStep, {revision} = found.plugin;
         const names = Object.hasOwn((s.input as Schema).properties ?? {},"checkout");
-        return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
+        return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.plugin.version,...(revision ? {source:{plugin:found.plugin.id,revision}} : {}),
             ...(s.preview ? {preview:s.preview.bind(s)} : {}),
             execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call as StepContext)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
             ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
@@ -91,14 +91,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const triggerOf = (type: string) => registry.get("triggers",type);
     /** What a trigger gets for the settings of a rule, and what is wrong with them. */
     function valuesFor(trigger: Contributed<AutomationTrigger>, settings: JsonObject) {
-        const {id} = trigger.extension;
-        const shared: Declared[] = registry.list("settings").filter(s => s.extension.id === id);
+        const {id} = trigger.plugin;
+        const shared: Declared[] = registry.list("settings").filter(s => s.plugin.id === id);
         return triggerValues(trigger.settings,shared,registry.settings(id),settings);
     }
     /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
-    const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.extension,source.revision]] : []; }));
+    const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.plugin,source.revision]] : []; }));
     const holder = (run: Run) => "automation:" + run.id;
-    const hold = (run: Run) => { for (const [extension,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),extension,revision); } catch (error) { report(error); } };
+    const hold = (run: Run) => { for (const [plugin,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),plugin,revision); } catch (error) { report(error); } };
     const release = (run: Run) => { if (Object.keys(run.revisions).length) try { registry.release(holder(run)); } catch (error) { report(error); } };
     const catalog: Catalog = {
         operation,
@@ -217,12 +217,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try { services.inbox?.close(troubleKey(rule)); } catch (error) { report(error); }
         if (known) events.publish({type:"automation.rules"});
     }
-    const unconfirmed = "규칙의 값이 확장 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
+    const unconfirmed = "규칙의 값이 플러그인 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
     let refusedAt: number | undefined;
     interface Watched { key: string; rule: Rule; trigger: Contributed<AutomationTrigger>; type: string; values: ReturnType<typeof triggerValues> }
-    /** Extension triggers run exactly while a rule that uses them is on. */
+    /** Plugin triggers run exactly while a rule that uses them is on. */
     function watch() {
         const wanted = new Map<string,Watched>(), missing = new Map<string,{rule: Rule; type: string}>();
         for (const rule of rules.list()) {
@@ -234,9 +234,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 continue;
             }
             const values = valuesFor(trigger,given.settings);
-            // The settings of the extension changed since the user turned the rule on.
+            // The settings of the plugin changed since the user turned the rule on.
             if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
-            const key = JSON.stringify([rule.active,trigger.extension.revision ?? trigger.extension.version,values]);
+            const key = JSON.stringify([rule.active,trigger.plugin.revision ?? trigger.plugin.version,values]);
             wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
         for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) {
@@ -245,7 +245,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         }
         for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id)) works(id);
         for (const {rule,type} of missing.values())
-            troubled(rule,"시작 조건을 제공하는 확장을 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + type,starts);
+            troubled(rule,"시작 조건을 제공하는 플러그인을 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + type,starts);
         refusedAt = undefined;
         for (const [id,item] of wanted) if (!watchers.has(id)) begins(id,item);
     }
@@ -265,8 +265,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 else if (!heard || troubles.has(id)) works(id);
                 heard = true;
             });
-            // A trigger of an installed extension says nothing about its state. Its extension does.
-            if (trigger.extension.revision || !heard && troubles.has(id)) works(id);
+            // A trigger of an installed plugin says nothing about its state. Its plugin does.
+            if (trigger.plugin.revision || !heard && troubles.has(id)) works(id);
         } catch (error) {
             abort.abort();
             watchers.delete(id);
@@ -413,7 +413,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
         // New settings change what a trigger gets, and whether it may run at all.
-        if (e.type === "extension.changed") watch();
+        if (e.type === "plugin.changed") watch();
         const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
         engine.event(w => keys.includes(w.key) || w.reason === "limit" && e.type.startsWith("account."),e.type === "integration.issue" && e.data?.state === "started");
         if (internal.test(e.type)) return;
@@ -557,7 +557,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             // The computer may have slept, so the clock is read again instead of trusting one long timer.
             timer = setInterval(check,5000);
             timer.unref();
-            // The server may have ended between a run and the note about its extensions.
+            // The server may have ended between a run and the note about its plugins.
             for (const run of runs.list()) if (run.ended) release(run); else hold(run);
             void engine.recover();
             addresses();
