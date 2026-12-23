@@ -12,11 +12,11 @@ const published = fileURLToPath(new URL("./fixtures/plugins",import.meta.url));
 const data = mkdtempSync(join(tmpdir(),"ccc-contract-"));
 afterEach(() => rmSync(data,{recursive:true,force:true}));
 
-/** API 0.1 is experimental, so it may change. A change must be made on purpose, here and in DESIGN__next-stage.md. */
+/** API 0.2 is experimental, so it may change. A change must be made on purpose, here and in DESIGN__next-stage.md. */
 it("offers plugins exactly the names of this contract", () => {
     expect({api:pluginApi,vendor,callerKey,fields:vendorFields,permissions}).toMatchInlineSnapshot(`
       {
-        "api": "0.1",
+        "api": "0.2",
         "callerKey": "io.github.luxusio.ccc/caller",
         "fields": [
           "api",

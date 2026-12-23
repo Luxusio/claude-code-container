@@ -8,7 +8,7 @@ export interface Described { kind: Provided; id: string; data: Record<string,unk
 /** Functions the host may call. The first list is required. */
 export const methods: Record<Provided,[required: string[], optional: string[]]> = {
     steps:[["execute"],["preview","reconcile","cancel"]],
-    triggers:[["watch"],[]],
+    triggers:[["watch"],["past"]],
     issueTrackers:[["search","get"],[]],
     repositoryProviders:[["search"],["findMergeRequest","createMergeRequest"]],
     sessionListeners:[["handle"],[]],

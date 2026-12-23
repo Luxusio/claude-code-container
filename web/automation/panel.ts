@@ -12,6 +12,7 @@ import { workHead } from "./head";
 import { runHistory } from "./history";
 import { ruleList } from "./list";
 import type { Catalog, Problem, RuleDetail, RuleSummary } from "./model";
+import { namesFrom } from "./names";
 import { previewView } from "./preview";
 import { madeByAgent } from "./made";
 import { setupView } from "./setup";
@@ -39,6 +40,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Grows with everything the user does in `main`. An answer opens another view only if nothing was done since its question. */
     let used = 0;
     const offers = choicesFrom(app), question = questions();
+    /** A form that is open writes the names into its own fields. */
+    const names = namesFrom(app,() => { if (!disposed && view === "blocks") editor?.renew?.(); });
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
@@ -347,7 +350,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (disposed) return;
             const first = !catalog;
             projects = given.projects.filter(p => !p.loose);
-            catalog = known;
+            catalog = {...known,names};
             await loadChoices();
             unread = undefined;
             drawList();

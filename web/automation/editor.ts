@@ -117,7 +117,9 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 // Other fields may offer something else now.
                 if (chosen !== undefined && !ended) { set(chosen); redraw(); }
             });
-            choose.setAttribute("aria-label",label + ": " + choose.textContent);
+            const tell = () => { if (now) choose.textContent = names.of(named,given,now); choose.setAttribute("aria-label",label + ": " + choose.textContent); };
+            tell();
+            if (now) void names.read(named,given).then(tell,tell);
             choose.classList.add("auto-pick");
             content = group(label,[choose],hint);
         } else if (known && (schema.enum || known.length || named === "accounts")) {

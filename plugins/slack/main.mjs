@@ -125,6 +125,23 @@ export function activate(context) {
     }
     const words = value => String(value ?? "").split(",").map(w => w.trim()).filter(Boolean);
 
+    /** Which messages of which channel a start means. */
+    function wanted(settings) {
+        const channel = String(settings.channel ?? "").trim(), from = words(settings.from), contains = words(settings.contains), without = words(settings.without);
+        if (!/^[CG][A-Z0-9]{5,20}$/.test(channel)) throw problem("invalid", "Slack 채널을 고르세요.");
+        // Whoever can write there can start work on this computer.
+        if (!from.length) throw problem("invalid", "누구의 글로 시작할지 고르세요.");
+        const has = (list, value) => list.some(w => value.toLowerCase().includes(w.toLowerCase()));
+        /** The event for a message, or nothing if it is not meant. */
+        return { channel, fits(bot, m) {
+            const isMessage = !m.subtype || ["bot_message", "file_share", "thread_broadcast"].includes(m.subtype);
+            if (!isMessage || isOwn(bot, m) || !from.includes("*") && !authors(m).some(id => from.includes(id))) return undefined;
+            const { text: body, fields } = readable(m);
+            if (contains.length && !has(contains, body) || has(without, body)) return undefined;
+            return { id: channel + ":" + m.ts, data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } };
+        } };
+    }
+
     context.register("triggers", {
         id: "message", title: "Slack 채널에 새 글이 올라오면",
         settings: [
@@ -136,14 +153,13 @@ export function activate(context) {
         output: { type: "object", required: ["channel", "ts", "author", "text", "link", "fields"], properties: {
             channel: { type: "string", title: "채널" }, ts: { type: "string", title: "스레드 (답글을 달 곳)" }, author: { type: "string", title: "글쓴이" },
             text: { type: "string", title: "글" }, link: { type: "string", title: "Slack 링크" }, fields: { type: "object", title: "Alert의 칸" } } },
+        async past(settings, limit, signal) {
+            const { channel, fits } = wanted(settings), bot = await whoami(signal), { found } = await all(context.settings, "conversations.history", { channel }, "messages", { signal });
+            return found.flatMap(m => { const event = fits(bot, m); return event ? [{ ...event, at: Math.round(Number(m.ts) * 1000) }] : []; }).slice(0, limit);
+        },
         watch(settings, emit, signal) {
-            const channel = String(settings.channel ?? "").trim(), from = words(settings.from), contains = words(settings.contains), without = words(settings.without);
-            if (!/^[CG][A-Z0-9]{5,20}$/.test(channel)) throw problem("invalid", "Slack 채널을 고르세요.");
-            // Whoever can write there can start work on this computer.
-            if (!from.length) throw problem("invalid", "누구의 글로 시작할지 고르세요.");
-            const file = place(settings), me = {};
+            const { channel, fits } = wanted(settings), file = place(settings), me = {};
             watched.set(file, me);
-            const has = (list, value) => list.some(w => value.toLowerCase().includes(w.toLowerCase()));
             async function follow() {
                 // The first time only what comes from now on counts.
                 let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0;
@@ -157,14 +173,9 @@ export function activate(context) {
                         let late = 0;
                         for (const m of found.filter(m => m.ts > at).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
                             if (signal.aborted) return;
-                            const isMessage = !m.subtype || ["bot_message", "file_share", "thread_broadcast"].includes(m.subtype);
-                            if (isMessage && !isOwn(bot, m) && (from.includes("*") || authors(m).some(id => from.includes(id)))) {
-                                const { text: body, fields } = readable(m);
-                                if ((!contains.length || has(contains, body)) && !has(without, body)) {
-                                    if (m.ts < old) late++;
-                                    else emit({ id: channel + ":" + m.ts, data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } });
-                                }
-                            }
+                            const event = fits(bot, m);
+                            if (event && m.ts < old) late++;
+                            else if (event) emit(event);
                             at = m.ts;
                         }
                         save(file, at);
