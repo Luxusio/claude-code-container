@@ -1,6 +1,6 @@
 import { cleanName } from "../../agent/domain/name.js";
 
-export const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+export const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity",gemini:"Gemini",opencode:"OpenCode"};
 /** The name of a runtime. One of an extension brings its own. */
 export const labelOf = (runtime: string) => Object.hasOwn(labels,runtime) ? labels[runtime as keyof typeof labels] : "확장";
 /** One short line, as the terminal owner accepts it. The owner adds a number. `otherwise`: the name without a title. */

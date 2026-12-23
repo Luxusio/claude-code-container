@@ -15,8 +15,10 @@ import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
+import type { TypedSession } from "../adapters/state.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, joinedContainer, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
+import { typedCommand, typedReferences } from "./typed-session.js";
 import { conversations, forks, livesInContainer, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
 import { sessionList } from "./session-list.js";
@@ -234,6 +236,22 @@ export function createSessions(ports: SessionPorts) {
         },ports.report);
     }
 
+    /** `ccc` in a terminal finds or creates its container and its account itself, as it does without a server. */
+    async function openTyped(typed: TypedSession, project: string, checkout: string) {
+        const place = resolveFolders(projects,project,{checkout}), {profile,client,cols,rows,requestId} = typed, runtime = typed.runtime as StartSession["runtime"];
+        return Hold.during(async hold => {
+            folders.reserve(hold,project,place);
+            hold.take({opened:session => ports.started?.(session)});
+            const start: Start = {...place,profile,hold,refs:typedReferences(place,typed),request:{project,environment:"docker",runtime,origin:"user",client,cols,rows,requestId}};
+            // An earlier CCC may still serve this folder. Its agents then get no messages, but the session opens.
+            const host = isProvider(runtime) ? await ports.host(project).catch(ports.report) : undefined;
+            if (!isProvider(runtime) || !host) return openIn(start,randomUUID(),typedCommand(typed,place.cwd));
+            const {id,key} = register(start,host,runtime);
+            nameAgent(start,id);
+            return openIn(start,id,typedCommand(typed,place.cwd,{key,port:host.port}));
+        },ports.report);
+    }
+
     /** Refuses a request whose ID opened a session with other choices. */
     function checkRepeated(request: StartSession, {id,refs}: OwnerReplies["start"]) {
         const isSame = refs.runtime === request.runtime && refs.environment === request.environment && refs.parent === request.parent
@@ -265,6 +283,7 @@ export function createSessions(ports: SessionPorts) {
             await checkListed(project,session);
             names?.pin(project,session,pinned);
         },
+        startTyped:openTyped,
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
             const {client:_client,cols:_cols,rows:_rows,title:_title,...choice} = request, same = JSON.stringify(choice);

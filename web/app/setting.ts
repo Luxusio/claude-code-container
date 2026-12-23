@@ -4,7 +4,7 @@ export interface Settings { version: 1; defaultTool: string; inbox: {showRead: b
     /** Why the stored settings cannot be used as they are. */
     problem?: string;
     /** Missing in older files. The server then uses its default. */
-    sessions?: {nameFromPrompt: boolean; restore?: boolean; commit?: boolean} }
+    sessions?: {nameFromPrompt: boolean; restore?: boolean; commit?: boolean; terminal?: boolean} }
 export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
 /** The ccc command starts these, the page does not. */
 export const commandOnly = [{value:"opencode",label:"OpenCode"},{value:"gemini",label:"Gemini CLI"}];
@@ -20,6 +20,8 @@ export const fields = {
     restore:{label:"세션 복원",get:s => s.sessions?.restore ?? true,set:(s,v) => ({...s,sessions:{nameFromPrompt:true,...s.sessions,restore:Boolean(v)}}),
         say:v => v ? "켬" : "끔"},
     commit:{label:"에이전트 자동 커밋",get:s => s.sessions?.commit ?? true,set:(s,v) => ({...s,sessions:{nameFromPrompt:true,...s.sessions,commit:Boolean(v)}}),
+        say:v => v ? "켬" : "끔"},
+    terminal:{label:"터미널 세션 함께 보기",get:s => s.sessions?.terminal ?? true,set:(s,v) => ({...s,sessions:{nameFromPrompt:true,...s.sessions,terminal:Boolean(v)}}),
         say:v => v ? "켬" : "끔"},
     showRead:{label:"확인한 알림",get:s => s.inbox.showRead,set:(s,v) => ({...s,inbox:{...s.inbox,showRead:Boolean(v)}}),say:v => v ? "표시" : "숨김"},
     seconds:{label:"목록 갱신 주기",get:s => s.inbox.refreshSeconds,set:(s,v) => ({...s,inbox:{...s.inbox,refreshSeconds:Number(v)}}),say:v => v + "초"},

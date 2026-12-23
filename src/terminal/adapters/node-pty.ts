@@ -8,6 +8,7 @@ import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/
 import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
+import { heldVariable } from "../domain/held.js";
 import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
 
@@ -162,7 +163,8 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     keepDarwinHelper(directory);
     const {spawn} = load("node-pty") as typeof import("node-pty");
     function start({file,args,cwd,env}: Command, size: TerminalSize) {
-        try { return spawn(file,args,{name:"xterm-256color",cwd,env,...size}); }
+        // `ccc` in it finds a terminal that every window can show already.
+        try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
         catch (error) {
             if (terminalsLeft()) throw error;
             throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");

@@ -97,6 +97,10 @@ async function become(entry: string, folder?: string) {
     const outside = outsideRequests({server:{id,key},features,repair,report,async open(path) {
         projects.open(path);
         await changed();
+    },async start(session) {
+        const {project,checkout} = projects.open(session.folder);
+        await changed();
+        return sessions.startTyped(session,project.id,checkout.id);
     }});
     page.serve({api,image:pastedImage(projects,sessions),outside});
     const {server} = page;

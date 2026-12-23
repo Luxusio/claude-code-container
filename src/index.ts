@@ -102,6 +102,7 @@ import {
     ensureProfile,
 } from "./profile.js";
 import { getToolByName, getAllTools, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
+import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
@@ -340,6 +341,24 @@ const containerExecPorts = createNativeContainerExecPorts({
     trustedCliPath: __filename,
 });
 const containerExec = createContainerExec(containerExecPorts);
+
+/** A tool or a shell that the user opens in a terminal is a session that CCC Web shows as well. Ends this process if it was opened that way. */
+async function openShared(folder: string, tool: string, words: string[], before: string[], profile?: string): Promise<void> {
+    const held = process.env[heldVariable] !== undefined;
+    delete process.env[heldVariable];
+    // Windows was never tried. Anything without a terminal of its own works as before.
+    const direct = held || process.platform === "win32" || process.env[CONTAINER_ENV_KEY] === CONTAINER_ENV_VALUE
+        || !process.stdin.isTTY || !process.stdout.isTTY || !staysOpen(tool, words);
+    if (direct) return;
+    const { sharesTerminal } = await import("./home/presentation/settings.js");
+    if (!sharesTerminal()) return;
+    const { openTyped } = await import("./server/composition/typed-session.js");
+    const code = await openTyped({
+        program: [process.execPath, ...process.execArgv, __filename], folder, before, tool, words,
+        runtime: tool === "agy" ? "antigravity" : tool, profile: profile ?? DEFAULT_PROFILE_NAME,
+    });
+    if (code !== undefined) process.exit(code);
+}
 
 async function exec(projectPath: string, cmd: string[], options: ContainerExecOptions = {}, profile?: string): Promise<void> {
     const invocation = getRuntimeInvocation();
@@ -992,16 +1011,20 @@ export async function main(): Promise<void> {
     // An override may own stopped containers whose legacy bind paths must stay.
     const extraEnv: Record<string, string> = {};
     const cmdArgs: string[] = [];
+    // The options of ccc itself, for the same command in a terminal that CCC holds.
+    const ownArgs: string[] = [];
     let explicitRuntime = false;
     for (let i = 0; i < filteredArgs.length; i++) {
         if (filteredArgs[i] === "--env" && i + 1 < filteredArgs.length) {
             const kv = filteredArgs[++i];
+            ownArgs.push("--env", kv);
             const eqIdx = kv.indexOf("=");
             if (eqIdx > 0) extraEnv[kv.slice(0, eqIdx)] = kv.slice(eqIdx + 1);
         } else if (filteredArgs[i] === "--runtime") {
             try {
                 if (i + 1 >= filteredArgs.length) throw new Error("--runtime requires docker or podman");
                 setRuntimeOverride(filteredArgs[++i]);
+                ownArgs.push("--runtime", filteredArgs[i]);
                 explicitRuntime = true;
             } catch (e) {
                 console.error((e as Error).message);
@@ -1282,6 +1305,7 @@ export async function main(): Promise<void> {
         }
 
         case "shell":
+            await openShared(cwd, "shell", [], ownArgs, profile);
             await exec(cwd, ["bash"], { ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             break;
 
@@ -1293,6 +1317,7 @@ export async function main(): Promise<void> {
 
         case undefined: {
             const tool = resolveTool(process.env);
+            await openShared(cwd, tool.name, [], ownArgs, profile);
             await exec(cwd, buildToolInvocation(tool, []), { tool, ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             break;
         }
@@ -1301,9 +1326,11 @@ export async function main(): Promise<void> {
             const tool = getToolByName(command);
             if (tool) {
                 const toolArgs = cmdArgs.slice(1);
+                await openShared(cwd, tool.name, toolArgs, ownArgs, profile);
                 await exec(cwd, buildToolInvocation(tool, toolArgs), { tool, ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             } else if (command.startsWith("-")) {
                 const defTool = resolveTool(process.env);
+                await openShared(cwd, defTool.name, cmdArgs, ownArgs, profile);
                 await exec(cwd, buildToolInvocation(defTool, cmdArgs), { tool: defTool, ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             } else {
                 await exec(cwd, cmdArgs, { ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
