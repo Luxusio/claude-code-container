@@ -49,7 +49,7 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
         const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
-            session:{project:s.project,session:s.id},project:s.project,at:s.createdAt ?? 0});
+            session:{project:s.project,session:s.id},project:s.project,...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
     }
     for (const t of tasks) if (t.shown.state !== "done" && t.shown.state !== "todo" && !(t.session && covered.has(t.session)))
         result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,project:t.project,at:t.changed,
@@ -70,7 +70,7 @@ export async function readJobs(app: App, signal: AbortSignal) {
     return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
 }
 function card(j: Job, app: App) {
-    const open = () => j.run ? app.open("automation",{run:j.run}) : j.session ? app.select(j.session) : app.open("tasks",{task:j.task});
+    const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
     return h("button",{type:"button",class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",title:j.title},j.title),
         j.steps && h("meter",{min:0,max:j.steps.all,value:j.steps.done,ariaLabel:"끝낸 단계"}),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));

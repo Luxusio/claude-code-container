@@ -68,6 +68,7 @@ await sandbox(async ({serve,home,root,env}) => {
         const part = id => page.locator(`.home-part[data-part=${id}]`), box = page.locator("dialog[open]"), log = part("assistant").getByRole("log");
         await page.goto(server.url + "#v/home");
         await part("board").getByRole("button",{name:"이슈 목록 만들기"}).click();
+        await box.getByLabel("홈 가운데에 표시").uncheck();
         await box.getByRole("button",{name:"만들기"}).click();
         await page.locator('[data-key="SHOP-142:start"]').waitFor();
         await shot("home-first");

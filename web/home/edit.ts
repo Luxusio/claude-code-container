@@ -174,9 +174,8 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     }
     board.element.append(own);
     page.prepend(bar);
-    foot.after(adding);
+    page.append(foot,adding);
     home.classList.add("home-editing");
-    page.append(foot);
     draw();
     bar.scrollIntoView({block:"nearest"});
     done.focus({preventScroll:true});

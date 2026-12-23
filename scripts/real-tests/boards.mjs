@@ -43,6 +43,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await shot("board-form");
         assert.equal(await box.locator("select:visible").count(),2,"which issues, and what a press does");
         assert.equal(await box.locator("textarea:visible").count(),0,"no query and no prompt before the user asks for them");
+        await box.getByLabel("홈 가운데에 표시").uncheck();
         await box.getByRole("button",{name:"만들기"}).click();
         await row("AB-1").getByRole("button",{name:"개발 시작"}).waitFor();
         await make.waitFor({state:"detached"});
@@ -67,14 +68,16 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await claude.tool("task_add",{title:"로그인 버튼 고치기",steps:["원인 찾기","고치기","시험하기","기록하기"]});
         const task = async () => (await server.api("taskList",{project})).tasks[0];
         await claude.tool("task_update",{id:(await task()).id,revision:1,finished_steps:["s1","s2"]});
-        await row("AB-1").getByText("진행 중 · 2/4 단계").waitFor();
+        await row("AB-1").getByText("진행 중 · 시험하기 · 2/4 단계").waitFor();
         await shot("board-progress");
         await claude.tool("task_update",{id:(await task()).id,revision:2,state:"blocked",reason:"결정 필요"});
         await row("AB-1").getByText("확인 필요").waitFor();
         await row("AB-1").getByRole("button",{name:"확인"}).click();
+        await page.locator(".item-needs").getByText("결정 필요").waitFor();
+        await page.locator(".item-needs").getByRole("button",{name:"세션 열기"}).click();
         await page.locator(".xterm:visible").first().waitFor();
         await page.goto(server.url + "#v/home");
-        console.log("PASS the row shows the steps and that the agent needs the user, and leads to its session");
+        console.log("PASS the row shows the steps and that the agent needs the user, and leads to the work and its session");
 
         await row("AB-2").getByRole("button",{name:"개발 시작"}).click();
         await until(async () => (await server.api("boardProgress",{connection:"회사 Jira",keys:["AB-2"]})).progress["AB-2"]?.session,"the second session");

@@ -2,6 +2,3 @@
 .tasks>header{display:flex;align-items:center;gap:8px;min-height:var(--target)}
 .tasks h2,.tasks h3{margin:0;font-size:inherit;font-weight:600}.tasks>header>.ui-button{margin-left:auto}
 .tasks h3{margin-top:16px;color:var(--muted)}
-.task-more{padding:4px 12px 16px 26px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
-.task-more p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
-.task-more ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
