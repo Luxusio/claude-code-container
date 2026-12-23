@@ -163,22 +163,22 @@ describe("npm package contents", () => {
         const packages = lock.packages || {};
 
         expect(manifest.dependencies).toEqual(expect.objectContaining({
-            "@modelcontextprotocol/sdk": "^1.29.0",
+            "@modelcontextprotocol/sdk": "^1.32.3",
             appium: "^3.5.2",
             "appium-uiautomator2-driver": "^8.1.0",
-            "appium-xcuitest-driver": "^11.17.6",
+            "appium-xcuitest-driver": "^12.22.8",
         }));
         expect(packages[""]?.dependencies).toEqual(manifest.dependencies);
-        expect(packages["node_modules/appium"]?.version).toBe("3.5.2");
-        expect(packages["node_modules/appium-uiautomator2-driver"]?.version).toBe("8.1.0");
-        expect(packages["node_modules/appium-xcuitest-driver"]?.version).toBe("11.17.6");
-        expect(packages["node_modules/@appium/base-driver"]?.version).toBe("10.7.1");
-        expect(packages["node_modules/@appium/support"]?.version).toBe("7.2.5");
+        expect(packages["node_modules/appium"]?.version).toBe("3.9.1");
+        expect(packages["node_modules/appium-uiautomator2-driver"]?.version).toBe("8.7.3");
+        expect(packages["node_modules/appium-xcuitest-driver"]?.version).toBe("12.22.8");
+        expect(packages["node_modules/@appium/base-driver"]?.version).toBe("10.8.3");
+        expect(packages["node_modules/@appium/support"]?.version).toBe("7.2.9");
         expect(packages["node_modules/form-data"]?.version).toBe("4.0.6");
-        expect(packages["node_modules/morgan"]?.version).toBe("1.11.0");
+        expect(packages["node_modules/morgan"]?.version).toBe("1.12.1");
 
         const sharpVersion = packages["node_modules/sharp"]?.version;
-        expect(sharpVersion).toBe("0.35.1");
+        expect(sharpVersion).toBe("0.35.6");
         for (const [dependency, version] of Object.entries(packages["node_modules/sharp"]?.optionalDependencies || {})) {
             expect(packages[`node_modules/${dependency}`]?.version, `${dependency} must match sharp's locked optional dependency`).toBe(version);
         }
