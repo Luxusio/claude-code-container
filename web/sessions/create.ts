@@ -56,6 +56,13 @@ export async function connectFolder(app: App, project: Project, checkout?: strin
         }});
 }
 
+/** A session without a project. It gets an empty folder of its own, which stays there with what is written into it. */
+export async function createLoose(app: App, back?: Element | null) {
+    const {value:project} = await app.change({about:"새 세션",done:() => "새 세션에 쓸 폴더를 만들었습니다.",run:send => send<Project>("projectLoose")});
+    await page().store.load();
+    return createSession(app,project.id,undefined,back);
+}
+
 interface Accounts {
     accounts: {id: string; runtime: string; alias: string; blocked?: Blocked}[];
     profiles: {name: string; accounts: string[]}[];
@@ -100,7 +107,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:"새 세션 · " + project.name,action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "새 세션" : "새 세션 · " + project.name,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),
@@ -264,7 +271,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
 
     return {
         place,
-        nodes:[toolRow.root,toolNote,field("실행 위치",environment).root,why,container.root,note,further],
+        nodes:[toolRow.root,toolNote,field("실행 위치",environment).root,why,container.root,note,
+            project.loose && h("p",{class:"ui-quiet"},"만든 파일은 " + project.checkouts[0].path + " 폴더에 저장됩니다."),further].filter(n => !!n),
         draw,
         focus() { runtime.focus(); },
         main() {

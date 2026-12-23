@@ -5,12 +5,12 @@ import { found, nameOf } from "./labels";
 import { panels } from "./panels";
 import { rename as askName } from "./questions";
 import type { Project, Session, Store } from "./store";
-import { relations, workShown, type Row } from "./tree";
+import { relations, waits as waiting, workShown, type Row } from "./tree";
 import { orphansRow, sessionRow as drawRow } from "../sessions/parts/session";
 
 const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
-export function createSidebar(app: App, store: Store, actions: {newProject(): void; newSession(project: string): void}) {
+export function createSidebar(app: App, store: Store, actions: {newProject(): void; newSession(project?: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page").sort((a,b) => Number(b.id === "inbox") - Number(a.id === "inbox"))
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
@@ -53,8 +53,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         toggle.setAttribute("aria-expanded",String(shown));
         return shown ? [toggle,...rows] : [toggle];
     }
-    function projectRows(p: Project, query: string) {
-        const matches = (s?: Session) => !query || p.name.toLowerCase().includes(query) || !!s && found(s,query);
+    /** Active and archived sessions of a project that the search leaves. */
+    function sessionsOf(p: Project, query: string) {
+        const named = !p.loose && p.name.toLowerCase().includes(query);
+        const matches = (s?: Session) => !query || named || !!s && found(s,query);
         const {active,archived} = store.rows(p.id);
         // A match keeps the rows it is nested in.
         const kept = new Set<Row<Session>>();
@@ -68,7 +70,21 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             const {listed} = relations(store.sessions(p.id)), there = new Set([...active,...archived].map(row => row.id));
             for (const s of store.sessions(p.id)) if (!listed(s) && !there.has(s.id) && found(s,query)) rows.push({session:s,id:s.id,depth:0,work:{running:0,waiting:0}});
         }
-        if (query && !rows.length && !old.length && !p.name.toLowerCase().includes(query)) return [];
+        return {rows,old,named};
+    }
+    /** Sessions without a project, the newest first. Whatever waits for the user stays above. */
+    function recentRows(projects: Project[], query: string) {
+        const parts = projects.map(p => ({p,...sessionsOf(p,query)})).reverse(), waits = (row: Row<Session>) => row.work.waiting > 0 || !!row.session && waiting(row.session);
+        const sorted = [...parts.filter(part => part.rows.some(waits)),...parts.filter(part => !part.rows.some(waits))];
+        const rows = sorted.flatMap(({p,rows}) => rows.flatMap(row => sessionRow(p.id,row))), old = parts.flatMap(({p,old}) => old.map(row => ({p,row})));
+        const lost = projects.some(p => store.listed(p.id) === "failed");
+        return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
+            iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
+            ...rows,...folded("recent","보관한 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
+    }
+    function projectRows(p: Project, query: string) {
+        const {rows,old,named} = sessionsOf(p,query);
+        if (query && !rows.length && !old.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
@@ -123,11 +139,12 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         if (state === drawn) return mark();
         drawn = state;
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
-        const projects = store.projects(), hidden = projects.filter(p => p.archived);
+        const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         const list = projects.filter(p => !p.archived).flatMap(p => projectRows(p,query));
         tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
+        tree.append(...recentRows(loose,query));
         mark();
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }

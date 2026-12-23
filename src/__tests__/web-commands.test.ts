@@ -28,16 +28,19 @@ describe("search", () => {
 
 it("offers the sessions of the current project first and leaves out archived projects", () => {
     const session = (id: string) => ({session:{id,title:"Claude " + id,source:"ccc",phase:"running",refs:{runtime:"claude"}},depth:0});
-    const shown: unknown[] = [], made: string[] = [];
+    const shown: unknown[] = [], made: (string | undefined)[] = [];
     const store = {
         view:() => ({project:"b"}),show:(view: unknown) => { shown.push(view); },
-        projects:() => [{id:"a",name:"alpha",archived:false},{id:"b",name:"beta",archived:false},{id:"c",name:"old",archived:true}],
+        projects:() => [{id:"a",name:"alpha",archived:false},{id:"b",name:"beta",archived:false},{id:"c",name:"old",archived:true},{id:"d",name:"2026-12-23",archived:false,loose:true}],
         rows:(project: string) => ({active:[session(project + "1")],archived:[]}),
     } as unknown as Parameters<typeof sessionCommands>[0];
     const list = sessionCommands(store,project => made.push(project));
-    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","새 세션","새 세션","beta","alpha"]);
+    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","Claude d1","새 세션","새 세션","새 세션","beta","alpha"]);
+    // A session without a project does not name the folder that CCC made for it.
+    expect(list.slice(2,4).map(c => c.hint)).toEqual(["최근 · 종료됨","프로젝트 없이"]);
     list[1].run();
-    list[2].run();
+    list[3].run();
+    list[4].run();
     expect(shown).toEqual([{project:"a",session:"a1"}]);
-    expect(made).toEqual(["b"]);
+    expect(made).toEqual([undefined,"b"]);
 });

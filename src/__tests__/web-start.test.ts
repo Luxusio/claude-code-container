@@ -17,6 +17,13 @@ describe("the place where a page opens", () => {
         expect(firstPlace({project:"old",session:"s1"},projects,sessions)).toEqual({project:"a"});
         expect(firstPlace({},[],sessions)).toBeUndefined();
     });
+    it("is a session without a project only if there is no project, and never its unused folder", () => {
+        const loose = [{id:"b",archived:false,loose:true as const},{id:"unused",archived:false,loose:true as const}];
+        expect(firstPlace({project:"b",session:"s1"},[...projects,...loose],sessions)).toEqual({project:"b",session:"s1"});
+        expect(firstPlace({},[...loose,projects[1]],sessions)).toEqual({project:"a"});
+        expect(firstPlace({project:"unused"},loose,sessions)).toEqual({project:"b",session:"s1"});
+        expect(firstPlace({project:"unused"},[loose[1]],sessions)).toBeUndefined();
+    });
     it("survives a browser without storage and a damaged entry", () => {
         vi.stubGlobal("localStorage",{getItem() { throw new Error("denied"); },setItem() { throw new Error("denied"); }});
         remember({project:"a"});

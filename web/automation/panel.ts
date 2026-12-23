@@ -252,11 +252,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         stale = false;
         void loadAccounts();
         try {
-            const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string}[]}>("projectList"),
+            const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList"),
                 app.request<Catalog>("automationCatalog"),list()]);
             if (disposed) return;
             const first = !catalog;
-            projects = given.projects;
+            projects = given.projects.filter(p => !p.loose);
             catalog = known;
             await loadChoices();
             unread = undefined;

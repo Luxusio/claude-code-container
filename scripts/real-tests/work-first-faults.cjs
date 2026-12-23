@@ -17,6 +17,7 @@ sandbox(async t => {
     let server = await t.serve(t.home);
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1440,height:900}});
+    await context.addInitScript(() => { if (window.top === window && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
     const failed = [], extra = new Set();
     /** Goes on after a failure, so that one run shows everything that is wrong. */
     async function check(name, run) {

@@ -23,6 +23,8 @@ const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
     projectOpen:z.strictObject(path),
+    /** A folder for a session without a project. */
+    projectLoose:z.strictObject({}),
     projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
     checkoutConnect:z.strictObject({...project,...path}),
@@ -80,7 +82,7 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 export function sessionApi(ports: {
     projects: Projects;
     owner: OwnerClient;
-    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold">>;
+    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold" | "isStarting">>;
     events: Events;
     features?: Feature[];
     changed(): Promise<void>;
@@ -115,6 +117,12 @@ export function sessionApi(ports: {
         eventList,
         projectList:({archived}) => ({projects:projects.list(archived)}),
         projectOpen:({path}) => { const {project} = projects.open(path); return published(projects.list(true).find(p => p.id === project.id)); },
+        /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
+        async projectLoose() {
+            for (const project of projects.untouched())
+                if (!(await sessions.list(project.id)).sessions.length && !sessions.isStarting?.(project.id,project.checkouts[0].id)) return project;
+            return published(projects.loose());
+        },
         projectRename:({project,name}) => projects.rename(project,name),
         projectArchive:({project,archived}) => published(projects.archive(project,archived)),
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),

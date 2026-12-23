@@ -88,7 +88,7 @@ async function sandbox(run, extra = {}) {
         async page(context, url, {git = "full"} = {}) {
             if (git === "full" && !leveled.has(context)) {
                 leveled.add(context);
-                await context.addInitScript(() => { if (!localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
+                await context.addInitScript(() => { if (window.top === window && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
             }
             // Every check of the page can also say what is hard to see in one of the themes: THEME_LOOK=<file>.
             if (process.env.THEME_LOOK && !followed.has(context)) {

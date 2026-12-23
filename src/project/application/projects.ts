@@ -24,6 +24,18 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
             const folder = folders.canonical(path);
             return store.update(registry => open(registry,folder,folders.observe,clock.id,clock.now()));
         },
+        /** Projects made for a session without one, whose folder is still as it was made. */
+        untouched: () => store.read().projects.filter(p => p.loose && !p.archived && p.checkouts.length === 1
+            && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.empty(p.checkouts[0].path)).map(describe),
+        /** A new folder of its own, for a session without a project. */
+        loose() {
+            const folder = folders.canonical(folders.fresh(new Date(clock.now())));
+            return store.update(registry => {
+                const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
+                project.loose = true;
+                return describe(project);
+            });
+        },
         connect(project: string, path: string) {
             const folder = folders.canonical(path);
             return store.update(registry => { connect(registry,project,folder,folders.observe,clock.id); return describe(projectOf(registry,project)); });
