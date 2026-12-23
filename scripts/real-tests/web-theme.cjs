@@ -162,7 +162,7 @@ sandbox(async t => {
     t.problems.splice(0,t.problems.length,...t.problems.filter(p => !p.includes("ERR_INTERNET_DISCONNECTED")));
     await page.evaluate(() => { localStorage.setItem("ccc-theme","dark"); });
     await second.reload();
-    await second.locator("footer .dot.running").waitFor();
+    await second.locator("footer .line[hidden]").waitFor({state:"attached"});
     assert.deepEqual([await second.evaluate(() => window.firstTheme),await theme(second)],["dark","dark"],"kept, and set before the first paint although the system is light");
     await second.locator("#settings").click();
     await choice.selectOption("light");

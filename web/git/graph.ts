@@ -57,6 +57,8 @@ export interface GraphHost {
     labels(refs: GraphRow["refs"], most: number): Node[];
     /** Changed files of the folder. */
     changes(): {edited: number; added: number; removed: number};
+    /** The uncommitted changes are shown beside the history. */
+    working(): boolean;
     attempt: Git["attempt"];
     /** The server was replaced and the history moved on. */
     replaced(): void;
@@ -284,7 +286,7 @@ export class GraphView {
         if (i === 0) {
             if (changes) space.append(work(this.list.height,width,this.work !== undefined));
             const count = (sign: string, name: string, n: number) => n > 0 && h("span",{class:"git-sign",data:{sign},title:`${name} ${n}개`},icon(sign),String(n));
-            return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected)},onclick:() => this.choose(0)},h("span",{class:"labels"}),
+            return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected && this.host.working())},onclick:() => this.choose(0)},h("span",{class:"labels"}),
                 space,h("span",{class:"subject"},changes ? `작업 중인 변경 ${changes}개` : "작업 중인 변경 없음"),
                 count("edit","수정한 파일",edited),count("plus","새 파일",added),count("minus","삭제한 파일",removed));
         }

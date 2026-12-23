@@ -1,6 +1,6 @@
 import type { Changed } from "../git/count";
 import type { PanelEntry } from "./contract";
-import { button, h, setButton } from "../ui";
+import { button, h, setButton, type MenuItem } from "../ui";
 import { setText } from "./dom";
 import { moveFocus } from "./keys";
 
@@ -8,7 +8,7 @@ import { moveFocus } from "./keys";
 const always = ["git","files","terminal"];
 
 /** The tools of the session screen. Panels of extensions stand with the rarely used ones, so installing some does not crowd the bar. */
-export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void}) {
+export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session itself. */ session(): MenuItem[]}) {
     function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
         const made = button(label,run,{icon:name,kind:"quiet",data});
         made.classList.add("tool");
@@ -17,7 +17,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     }
     const toolOf = (tool: PanelEntry, run: () => void) => make(tool.id,tool.title,run,{tool:tool.id});
     const buttons = new Map<string,HTMLButtonElement>();
-    const menu = h("div",{id:"more",popover:"auto",ariaLabel:"다른 도구"}), external = h("div",{});
+    const menu = h("div",{id:"more",popover:"auto",ariaLabel:"다른 도구"}), external = h("div",{}), own = h("div",{}), ending = h("div",{});
     const pick = (run: () => void) => () => { menu.hidePopover(); run(); };
     for (const id of always) {
         const tool = tools.find(t => t.id === id);
@@ -29,13 +29,26 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         buttons.set(tool.id,made);
         return made;
     });
-    menu.append(...rare,external,h("hr",{}),make("layout","배치 초기화",pick(actions.reset),{action:"layout"}));
+    menu.append(own,...rare,external,h("hr",{}),make("layout","배치 초기화",pick(actions.reset),{action:"layout"}),ending);
+    /** Asked for anew each time, and never changed while the menu is open. */
+    function drawSession() {
+        const items = actions.session(), made = (some: MenuItem[]) => some.map(item => {
+            const entry = button(item.label,pick(() => void item.run()),{kind:"quiet",blocked:item.blocked,data:item.data});
+            entry.classList.toggle("ends",!!item.danger);
+            if (item.title) entry.title = item.title;
+            return entry;
+        });
+        const calm = made(items.filter(i => !i.danger)), last = made(items.filter(i => i.danger));
+        own.replaceChildren(...calm,...(calm.length ? [h("hr",{})] : []));
+        ending.replaceChildren(...(last.length ? [h("hr",{}),...last] : []));
+    }
+    menu.addEventListener("beforetoggle",event => { if ((event as ToggleEvent).newState === "open") drawSession(); });
     menu.addEventListener("keydown",event => { moveFocus(event,[...menu.querySelectorAll("button")]); });
     menu.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "open") menu.querySelector("button")?.focus(); });
-    const more = make("more","더보기");
+    const more = make("more","더보기",undefined,{action:"more"});
     more.classList.add("bare");
     more.popoverTargetElement = menu;
-    const changes = h("span",{class:"count",ariaHidden:"true",hidden:true}), git = buttons.get("git"), messages = buttons.get("messages");
+    const changes = h("span",{class:"count",ariaHidden:"true",hidden:true}), git = buttons.get("git"), messages = buttons.get("messages"), graph = buttons.get("graph");
     git?.append(changes);
     const root = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},...shown,more,menu);
 
@@ -54,6 +67,11 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             const terminal = buttons.get("terminal");
             if (!terminal) return;
             setButton(terminal,{blocked:chosen ? "" : "세션을 먼저 선택하세요."});
+        },
+        /** The relations stand beside the usual tools as long as there are some, else with the rarely used ones. */
+        related(some: boolean) {
+            if (!graph || (graph.parentElement === root) === some) return;
+            if (some) more.before(graph); else own.after(graph);
         },
         /** Whether the tool can be opened now. The command list offers the same. */
         offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true" && !buttons.get(id)?.hidden,

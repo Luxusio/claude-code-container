@@ -104,7 +104,7 @@ async function sandbox(run, extra = {}) {
             page.on("request",r => { if (r.method() === "POST") { let action = ""; try { action = r.postDataJSON()?.action; } catch { /* image */ } calls.push(action || new URL(r.url()).pathname.replace(/\/[a-f0-9]{48}/,"")); } });
             await page.goto(url);
             // The dots of sessions look the same, and in a narrow window they are hidden in the closed sidebar.
-            await page.locator("footer .dot.running").waitFor();
+            await page.locator("footer .line[hidden]").waitFor({state:"attached"});
             return Object.assign(page,{calls,cdp:await context.newCDPSession(page)});
         },
         /** Chromium without a window cannot be covered by another one, so say it to the page. */
@@ -139,8 +139,8 @@ async function sandbox(run, extra = {}) {
             await button.click();
         },
         /** What the menu of the shown session offers: 포크, 보관, 종료 or 제거. */
-        inMenu(page, name, where = center) {
-            const opener = page.locator(where + " [data-action=session-menu]"), entry = page.locator(`${where} .ui-menu [data-action=${name}]`);
+        inMenu(page, name) {
+            const opener = page.locator(".tools > [data-action=more]"), entry = page.locator(`#more [data-action=${name}]`);
             return {
                 entry, open:() => opener.click(),
                 async click() { await opener.click(); await entry.click(); },

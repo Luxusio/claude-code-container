@@ -54,7 +54,7 @@ sandbox(async t => {
     await l("dialog .ui-notice").waitFor();
     await page.keyboard.press("Escape");
     await page.unroute("**/*");
-    await l("footer .dot.running").waitFor();
+    await l("footer .line[hidden]").waitFor({state:"attached"});
     assert.equal((await server.api("projectList")).projects.find(p => p.id === id("one")).name,"one");
 
     // Files open on the right, the editor in the middle. A link is listed and not followed.
@@ -254,8 +254,8 @@ sandbox(async t => {
     assert(strip > 100 && strip < 160,"a low strip: " + strip);
     await page.setViewportSize({width:1360,height:520});
     await t.delay(300);
-    // The session is alone in its place and shows no tab, so its heading is clicked.
-    for (const place of [l('[data-panel="session"] .about'),tab("terminal")]) { await place.click(); await t.delay(200); }
+    // The session is alone in its place and shows no tab, so its terminal is clicked.
+    for (const place of [l('[data-panel="session"] .stage'),tab("terminal")]) { await place.click(); await t.delay(200); }
     await page.setViewportSize({width:1360,height:860});
     await t.delay(300);
     assert(Math.abs((await sizes())[1][1] - strip) < 3,`the strip was ${strip} and is ${(await sizes())[1][1]}`);

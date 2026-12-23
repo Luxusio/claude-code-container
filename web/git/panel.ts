@@ -19,6 +19,7 @@ import { History } from "./history";
 import { createMenu } from "./menu";
 import { Message } from "./message";
 import { Operation } from "./operation";
+import { Review } from "./review";
 import { Remotes } from "./remotes";
 import { openSheet, runDirectly, type Said, type SheetHost, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
@@ -70,6 +71,7 @@ class GitPanel implements Panel, Git {
     readonly history: History;
     readonly drag: Drag = new Drag(this);
     readonly undo: Undo = new Undo(this);
+    readonly review: Review = new Review(this);
     full = wantsFull();
     private readonly remotes = new Remotes(this);
     private readonly operation = new Operation(this);
@@ -131,16 +133,18 @@ class GitPanel implements Panel, Git {
         this.pointButton.title = "이 대화의 현재 Git 상태를 기록합니다";
         const work = h("section",{class:"git-work",ariaLabel:"변경"},this.changes.head,this.changes.body,this.commit.root);
         for (const part of [this.changes.head,this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
+        this.main.dataset.tab = this.home;
         this.main.append(this.branches.root,this.history.root,work,this.detail.root,this.compare.root);
         root.classList.add("git-panel2");
         root.dataset.level = this.full ? "full" : "simple";
         root.prepend(this.plainBar,h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
             h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton,
-                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main);
+                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main,this.review.root);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"];
         this.stopEvents = app.onEvents(topics,(events,gap) => {
+            if (gap || events.some(e => e.type.startsWith("session."))) void this.review.refresh();
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
             const common = this.folder.status?.common;
             const touched = events.some(e => e.type === "git.changed" && e.data?.repository === common);
@@ -157,6 +161,8 @@ class GitPanel implements Panel, Git {
     }
 
     // For the parts -------------------------------------------------------------
+    /** What is shown first. */
+    private get home(): Tab { return this.full ? "work" : "graph"; }
     get narrow() { return this.tabs.root.checkVisibility(); }
     /** Kept for this browser. A change of the level also changes the size. Small again, it stays what it was. */
     showFull(full: boolean, resize = true) {
@@ -166,12 +172,11 @@ class GitPanel implements Panel, Git {
         this.root.dataset.level = full ? "full" : "simple";
         keepFull(full);
         this.rowMenu.close();
-        this.showTab("work");
+        this.history.show("graph");
         this.detail.close();
         this.compare.close();
+        this.showTab(this.home);
         this.draw();
-        // What only all of Git shows was not read until now.
-        if (full && this.folder.status) void this.look(true);
     }
     enlarged(large: boolean) { if (large) this.showFull(true,false); }
     showTab(tab: Tab) {
@@ -179,6 +184,7 @@ class GitPanel implements Panel, Git {
         this.main.dataset.tab = tab;
         this.tabs.select(tab);
         if (left) this.detail.leave();
+        this.history.graph.redraw();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
@@ -274,7 +280,7 @@ class GitPanel implements Panel, Git {
     setVisible(visible: boolean) {
         if (visible === this.folder.visible) return;
         this.folder.show(visible);
-        if (!visible) this.rowMenu.close();
+        if (visible) void this.review.refresh(); else this.rowMenu.close();
     }
     setScope(scope: Scope) {
         const {folder} = this, {project,session} = folder.scope;
@@ -284,6 +290,7 @@ class GitPanel implements Panel, Git {
             if (scope.session !== session) {
                 this.choices.change("session");
                 this.history.resetPoints();
+                this.review.follow();
             }
             this.commit.draw();
             return this.drawBar();
@@ -307,6 +314,8 @@ class GitPanel implements Panel, Git {
         this.history.reset();
         this.message.reset();
         this.branches.reset();
+        this.showTab(this.home);
+        this.review.follow();
         this.draw();
     }
     /** The folder is in a new state. `own`: after a change made here. */
@@ -329,7 +338,6 @@ class GitPanel implements Panel, Git {
         const {folder,history} = this;
         // First, because it may be more than the plain reading: finding a commit in the history also shows it.
         const resumed = this.resume();
-        if (!this.full) return Promise.resolve([]);
         return Promise.all([
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             history.look(moved,resumed),
@@ -383,7 +391,7 @@ class GitPanel implements Panel, Git {
         ]);
     }
 
-    dirty() { return this.compare.conflicts.dirty || this.commit.written; }
+    dirty() { return this.compare.conflicts.dirty || this.commit.written || this.review.dirty; }
     dispose() {
         this.setVisible(false);
         this.folder.leave();

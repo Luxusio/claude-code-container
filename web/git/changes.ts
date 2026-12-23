@@ -44,7 +44,13 @@ export class Changes {
         keepWish(this.folders);
         this.draw();
     });
-    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,h("span",{class:"git-space"}),this.clear,this.shape,this.stash);
+    /** Beside the history, where the list is one of the things to look at. */
+    private readonly closer = iconButton("close","작업 중인 변경 닫기",() => {
+        this.git.compare.close();
+        this.git.showTab("graph");
+        this.git.history.graph.body.focus();
+    });
+    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,h("span",{class:"git-space"}),this.clear,this.shape,this.stash,this.closer);
     readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"변경된 파일","aria-multiselectable":"true"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     constructor(private readonly git: Git) {}
@@ -64,6 +70,7 @@ export class Changes {
         const {status} = this.git.folder, all = status?.changes ?? [];
         this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${status.truncated ? "+" : ""}개` : "변경된 파일이 없습니다";
         this.partly.hidden = !status?.truncated;
+        this.closer.hidden = this.git.full;
         this.clear.hidden = !this.picked.size;
         this.shape.hidden = !all.length;
         setButton(this.shape,{pressed:this.folders});

@@ -47,6 +47,7 @@ export class History {
             menu:(row,at) => this.commitMenu(row,at),
             labels:(refs,most) => drawLabels(git,refs,most),
             changes:() => git.folder.kinds,
+            working:() => git.full || git.main.dataset.tab === "work",
         });
         this.points = new Points(git);
         this.recovery = new Recovery(git);
@@ -151,6 +152,9 @@ export class History {
     private commitMenu(row: GraphRow, at: HTMLElement) {
         const {folder,branchActions,extensions,message} = this.git;
         if (!folder.status) return;
+        const copy = {label:"커밋 ID 복사",run:() => navigator.clipboard.writeText(row.sha).catch(() => message.say(row.sha))};
+        // What changes the history belongs to all of Git.
+        if (!this.git.full) return this.git.menu(at,[copy,...extensions.items("commit",[row.sha])]);
         // The menu of one of two compared commits is about both, in the order they were selected.
         const stash = row.refs.find(r => r.kind === "stash"), kept = stash && folder.refs?.stashes.find(s => s.sha === row.sha);
         if (kept) return this.git.menu(at,this.git.stashes.items(kept));
@@ -162,7 +166,7 @@ export class History {
             ...(row.sha === folder.status.head ? [{label:"이 커밋 취소 (내용은 스테이징에 남음)",run:() => this.git.commit.takeBack(row.sha)}]
                 : [...branchActions.integrate(row.sha,short(row.sha)),{label:"이 커밋만 가져오기 (cherry-pick)",run:() => branchActions.pick("cherry-pick",row.sha)}]),
             {label:"이 커밋 되돌리기 (revert)",run:() => branchActions.pick("revert",row.sha)},
-            {label:"커밋 ID 복사",run:() => navigator.clipboard.writeText(row.sha).catch(() => message.say(row.sha))},
+            copy,
             ...extensions.items("commit",commits),
         ]);
     }

@@ -15,6 +15,17 @@ export interface DiffActions {
     /** Text for staging or unstaging lines. Without it nothing can be selected. */
     verb?: string;
     apply?(lines: number[]): Promise<void>;
+    /** The user wants to say something about a line. Only where lines are not staged. */
+    remark?(line: Spot): void;
+    /** Something was said about this line. */
+    remarked?(line: Spot): boolean;
+}
+/** A line as it stands in one of the two versions. */
+export interface Spot { line: number; removed: boolean; code: string }
+/** Undefined for what is no line of the file. */
+function spotOf(line?: Line): Spot | undefined {
+    const removed = line?.type === "-", n = removed ? line.old : line?.now;
+    return line && n !== undefined ? {line:n,removed,code:line.text} : undefined;
 }
 function parse(diff: DiffResult): Line[] {
     const first = diff.lines.findIndex(l => l.startsWith("@@ "));
@@ -83,17 +94,24 @@ export class DiffView {
         if (next !== undefined) this.list.go(next);
         else if (event.key === " " && this.actions.apply) this.toggle(this.numbers(this.list.at),event.shiftKey);
         else if (event.key === "Enter" && this.chosen.size) this.pick.click();
+        else if (event.key === "Enter" && this.actions.remark) {
+            const spot = this.rows[this.list.at]?.map(spotOf).filter(found => found !== undefined).at(-1);
+            if (spot) this.actions.remark(spot);
+        }
         else return;
         event.preventDefault();
     }
     show(diff?: DiffResult, actions: DiffActions = {}) {
         this.lines = diff ? parse(diff) : [];
-        this.actions = diff?.partial ? actions : {};
+        const {verb,apply,...others} = actions;
+        this.actions = {...others,...(diff?.partial ? {verb,apply} : {})};
         this.chosen.clear();
         this.anchor = undefined;
         this.list.home();
         this.layout();
     }
+    /** Something was said about a line, or taken back. */
+    mark() { this.list.reset(); }
     setSplit(split: boolean) {
         this.split = split;
         this.layout();
@@ -133,13 +151,18 @@ export class DiffView {
     }
     private cell(i: number, line: Line | undefined, places: (number | undefined)[]) {
         const numbers = changed(line), can = numbers.length > 0 && !!this.actions.apply, chosen = numbers.some(n => this.chosen.has(n));
-        const gutter = h("span",{class:"gutter" + (can ? " can" : "")},...places.map(n => h("i",{},n === undefined ? "" : String(n))));
+        const {remark,remarked} = this.actions, spot = remark && spotOf(line), said = !!spot && !!remarked?.(spot);
+        const gutter = h("span",{class:["gutter",can && "can",spot && "can talk"].filter(Boolean).join(" "),title:spot ? said ? "의견 고치기" : "이 줄에 의견 남기기" : ""},...places.map(n => h("i",{},n === undefined ? "" : String(n))));
         if (can) gutter.onclick = event => {
             this.list.at = i;
             this.toggle(numbers,event.shiftKey);
         };
+        else if (spot) gutter.onclick = () => {
+            this.list.at = i;
+            remark(spot);
+        };
         const about = {role:"gridcell",...(can ? {"aria-selected":String(chosen)} : {})};
-        return h("div",{class:["cell",kindOfCell(line),chosen ? "chosen" : ""].join(" "),attrs:about},
+        return h("div",{class:["cell",kindOfCell(line),chosen ? "chosen" : "",said ? "said" : ""].join(" "),attrs:about},
             gutter,h("b",{},line && line.type !== " " ? line.type : ""),h("span",{class:"text"},line?.text ?? ""));
     }
     dispose() { this.list.dispose(); }

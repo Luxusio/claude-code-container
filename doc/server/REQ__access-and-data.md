@@ -23,7 +23,7 @@ What the server must keep, the one place in the code that ensures it, and the te
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
-| The page says where something runs with all rights of the user: new session, session, extra terminal, execution environments, automation steps, integrations, first start of an extension. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
+| The page says where something runs with all rights of the user: new session, extra terminal, execution environments, automation steps, integrations, first start of an extension. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
 
 ## Limits
 

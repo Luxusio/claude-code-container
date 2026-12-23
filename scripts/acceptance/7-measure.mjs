@@ -127,7 +127,10 @@ export const processText = (names, i) => i.processes.map((p,n) => `${names[n]} $
 export async function changes(page, targets, count) {
     for (let n = 0; n < count; n++) {
         const {click,shown} = targets[n % targets.length];
-        await page.locator(click).first().click();
+        const button = page.locator(click).first();
+        // A rarely used tool is behind one more button.
+        if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > [data-action=more]").click();
+        await button.click();
         await page.locator(shown).first().waitFor();
     }
 }

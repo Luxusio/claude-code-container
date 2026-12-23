@@ -3,6 +3,7 @@ import type { GraphRow, Outcome, Preview, Request, Status } from "../git/domain/
 import { labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
+import { requestText } from "../../web/git/review.js";
 import { agreedTo, isAgreed } from "../../web/git/agreed.js";
 
 type Ref = GraphRow["refs"][number];
@@ -24,6 +25,15 @@ describe("the names beside a commit",() => {
     });
     it("does not mix a tag with a branch of the same name, and begins with the present branch",() => {
         expect(names([ref("tag","v1"),ref("head","v1"),ref("stash","stash@{0}"),ref("head","main",true)])).toEqual(["main:head*","v1:head","v1:tag","stash@{0}:stash"]);
+    });
+});
+
+describe("the comments of a review",() => {
+    it("tell the session the version, the place and the line of each one",() => {
+        const place = {version:"커밋 1234abcd \"합계\"",path:"src/a b.ts",line:3,removed:false,code:"    return sum;"};
+        const text = requestText([{...place,words:"반올림하세요."},{...place,line:9,removed:true,code:"x".repeat(500),words:"왜 지웠나요?"}]);
+        expect(text).toContain("1. 커밋 1234abcd \"합계\" — src/a b.ts 3행\n> return sum;\n반올림하세요.");
+        expect(text).toContain("2. 커밋 1234abcd \"합계\" — src/a b.ts 9행 (지운 줄)\n> " + "x".repeat(200) + "\n왜 지웠나요?");
     });
 });
 

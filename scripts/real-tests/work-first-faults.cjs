@@ -217,7 +217,7 @@ sandbox(async t => {
     });
     await clear();
 
-    const end = page => t.inMenu(page,"stop").entry, menu = page => page.locator(center + " [data-action=session-menu]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
+    const end = page => t.inMenu(page,"stop").entry, menu = page => page.locator(".tools > [data-action=more]"), pencil = page => page.locator(".tree .session-row [data-key^='e:']").first();
     /** Another page of the same session. */
     const another = async () => {
         const other = await context.newPage();
@@ -256,16 +256,16 @@ sandbox(async t => {
             await where.locator("dialog").waitFor({state:"detached"});
         }
         server = await t.serve(t.home);
-        await system.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+        await system.locator("footer .line").waitFor({state:"hidden",timeout:20000});
         await off(system).click();
         await system.locator("dialog").getByText("서버를 끌까요?").waitFor();
-        await other.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+        await other.locator("footer .line").waitFor({state:"hidden",timeout:20000});
         await other.locator("#settings").click();
         await other.locator("[data-section=system]").click();
         await off(other).click();
         await other.locator("dialog").getByText("서버를 끌까요?").waitFor();
     });
-    await l("footer .line").getByText("연결됨").waitFor({timeout:20000});
+    await l("footer .line").waitFor({state:"hidden",timeout:20000});
     await l(center + " .stage[data-owner=true]").waitFor();
 
     await check("the command list opens while a syllable is being composed, and keeps the syllable",async () => {

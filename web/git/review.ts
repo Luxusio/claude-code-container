@@ -1,0 +1,164 @@
+import { button, h, iconButton, select, setButton, setOptions, textarea } from "../ui";
+import type { Git } from "./git";
+
+/** A line of a file in one version, as the user saw it. */
+export interface Place {
+    /** The version: a commit, two commits that are compared, or the changes that are not saved yet. */
+    version: string;
+    path: string;
+    line: number;
+    /** The line was removed, and the number is the one it had before. */
+    removed: boolean;
+    code: string;
+}
+interface Note extends Place { words: string }
+interface Known { session: {id: string; receives: boolean}; others: {id: string; receives: boolean}[] }
+
+/** The server takes no longer message. */
+const longest = 8192, codeShown = 200;
+const same = (a: Place, b: Place) => a.version === b.version && a.path === b.path && a.line === b.line && a.removed === b.removed && a.code === b.code;
+const where = ({path,line,removed}: Place) => `${path} ${line}행${removed ? " (지운 줄)" : ""}`;
+/** What the session reads. It has to find the place without this page. */
+export function requestText(notes: readonly Note[]) {
+    return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + notes.map((note,i) =>
+        `${i + 1}. ${note.version} — ${where(note)}\n> ${note.code.trim().slice(0,codeShown)}\n${note.words}`).join("\n\n");
+}
+
+/** What the user has to say about lines, collected until it goes to a session as one request. Nothing is sent before the user presses the button. */
+export class Review {
+    /** By folder. They stay while the user looks at other commits and folders. */
+    private readonly all = new Map<string,Note[]>();
+    private place: Place | undefined;
+    /** The sessions that can get a message now. Undefined: not known. */
+    private receivers: string[] | undefined;
+    /** The identity of a message whose answer may have been lost. The server recognizes it if the same is sent again. */
+    private sent: {id: string; meaning: string} | undefined;
+    private sending = false;
+    private reading = 0;
+    private readonly spot = h("p",{class:"ui-quiet"});
+    private readonly words = textarea({label:"의견",placeholder:"무엇을 어떻게 고칠지 적으세요",rows:2,oninput:() => this.enable()});
+    private readonly add = button("의견 추가",() => this.keep(),{kind:"main"});
+    private readonly editor = h("div",{class:"git-remark"},this.spot,this.words,h("div",{class:"git-line"},this.add,button("취소",() => this.leave(),{kind:"quiet"})));
+    private readonly list = h("ul",{class:"git-remarks",ariaLabel:"남긴 의견"});
+    private readonly target = select([],{label:"요청을 받을 세션"});
+    private readonly send = button("수정 요청 보내기",() => this.request(),{kind:"main"});
+    private readonly none = h("span",{class:"ui-quiet"});
+    private readonly foot = h("div",{class:"git-line"},this.target,this.send,this.none,
+        button("복사",() => this.copy(),{kind:"quiet"}));
+    readonly root = h("section",{class:"git-review",ariaLabel:"코드 리뷰 의견",hidden:true},this.list,this.editor,this.foot);
+    constructor(private readonly git: Git) {
+        this.words.addEventListener("keydown",event => {
+            if (event.isComposing) return;
+            if (event.key === "Escape") this.leave();
+            else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) this.keep();
+            else return;
+            event.preventDefault();
+            event.stopPropagation();
+        });
+    }
+    private get folder() { return this.git.folder.checkout ?? ""; }
+    private get notes() { return this.all.get(this.folder) ?? []; }
+    get dirty() { return !!this.words.value.trim() || [...this.all.values()].some(notes => notes.length > 0); }
+    has(place: Place) { return this.notes.some(note => same(note,place)); }
+
+    /** The user turned to a line. What was typed for another one is kept for that one. */
+    write(place: Place) {
+        this.keep(false);
+        this.place = place;
+        this.words.value = this.notes.find(note => same(note,place))?.words ?? "";
+        this.draw();
+        this.words.focus();
+    }
+    private keep(back = true) {
+        const {place} = this, words = this.words.value.trim();
+        if (!place || !words) return;
+        const {notes} = this, at = notes.findIndex(note => same(note,place)), note = {...place,words};
+        this.all.set(this.folder,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
+        this.leave(back);
+        void this.refresh();
+    }
+    private leave(back = true) {
+        this.place = undefined;
+        this.words.value = "";
+        this.draw();
+        if (back) this.git.compare.focus();
+    }
+    private remove(note: Note) {
+        this.all.set(this.folder,this.notes.filter(n => n !== note));
+        this.draw();
+    }
+    private enable() {
+        setButton(this.add,{blocked:this.words.value.trim() ? "" : "의견을 적으세요."});
+        const length = requestText(this.notes).length;
+        setButton(this.send,{busy:this.sending,blocked:length > longest ? "한 번에 보내기에는 너무 깁니다. 의견을 줄이거나 나누어 보내세요." : ""});
+    }
+    draw() {
+        const {notes,place,receivers} = this, {app,folder:{scope}} = this.git;
+        this.root.hidden = !notes.length && !place;
+        this.editor.hidden = !place;
+        this.spot.textContent = place ? where(place) : "";
+        this.list.hidden = this.foot.hidden = !notes.length;
+        this.list.replaceChildren(...notes.map(note => h("li",{},
+            h("button",{type:"button",class:"git-remark-text",title:note.version + "\n" + where(note),onclick:() => this.write(note)},
+                h("span",{},note.words),h("small",{class:"ui-quiet"},where(note))),
+            iconButton("close","의견 지우기",() => this.remove(note)))));
+        const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];
+        setOptions(this.target,known,known.some(o => o.value === this.target.value) ? this.target.value : known[0]?.value);
+        this.target.hidden = this.send.hidden = !known.length;
+        this.none.textContent = known.length ? "" : !scope.session ? "세션을 열면 그 세션에 보낼 수 있습니다." : receivers ? "메시지를 받을 수 있는 Claude·Codex 세션이 없습니다." : "";
+        this.enable();
+        this.git.compare.mark();
+    }
+    /** Asks who can get a message. The session beside the panel comes first. */
+    async refresh() {
+        const {app,folder} = this.git, {project,session} = folder.scope, turn = ++this.reading;
+        if (!folder.visible || !this.notes.length) return;
+        let found: string[] | undefined;
+        if (project && session) {
+            try {
+                const known = await app.request<Known>("messageList",{project,session},folder.signal);
+                found = [known.session,...known.others].filter(s => s.receives).map(s => s.id);
+            } catch (error) { if (turn === this.reading && !folder.signal.aborted) app.failed(error,{about:"요청을 받을 세션을 읽지 못했습니다."}); }
+        }
+        if (turn !== this.reading) return;
+        this.receivers = found;
+        this.draw();
+    }
+    /** The user turned to another session or folder. */
+    follow() {
+        this.receivers = undefined;
+        this.draw();
+        void this.refresh();
+    }
+    private async request() {
+        const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, text = requestText(notes);
+        if (this.sending || !project || !session) return;
+        const meaning = session + "\n" + text, name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다. 쉬고 있는 세션은 다음 입력 때 읽습니다.`;
+        if (this.sent?.meaning !== meaning) this.sent = {id:crypto.randomUUID(),meaning};
+        const {id:requestId} = this.sent;
+        this.sending = true;
+        this.enable();
+        try {
+            const {told} = await app.change({about:`‘${name}’ 세션의 수정 요청`,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
+                done:() => said,run:send => send("messageSend",{project,session,text,requestId})});
+            this.sent = undefined;
+            // The user may have added something meanwhile.
+            this.all.set(folder,(this.all.get(folder) ?? []).filter(note => !notes.includes(note)));
+            if (!told) this.git.message.say(said);
+        } catch (error) {
+            // In the panel, because a message of the page would lie over the button to send it again.
+            this.git.failed(error);
+            void this.refresh();
+        } finally {
+            this.sending = false;
+            this.draw();
+        }
+    }
+    private async copy() {
+        const text = requestText(this.notes);
+        try {
+            await navigator.clipboard.writeText(text);
+            this.git.message.say("수정 요청을 복사했습니다.");
+        } catch { this.git.message.say(text); }
+    }
+}

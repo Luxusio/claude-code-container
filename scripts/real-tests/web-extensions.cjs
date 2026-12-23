@@ -47,7 +47,7 @@ sandbox(async t => {
     await t.sees(page,"codex ready");
     assert.deepEqual((await agents())[0].refs.checkouts,[project.checkouts[0].id,second]);
     assert(t.content("argv").includes(more));
-    await l(center + " .bar").getByText("외 1개 폴더").waitFor();
+    await l("main>header small").getByText("외 1개 폴더").waitFor();
 
     // Installed while the page is open: its panel, tool and environment appear without a reload.
     assert.equal(await l("#more [data-extension]").count(),0);
@@ -66,12 +66,12 @@ sandbox(async t => {
     // Its session has an icon in the tree, and the graph calls it by its title.
     assert.notEqual(await l(".tree .session .logo").last().evaluate(e => getComputedStyle(e,"::after").content),"none");
     await l(".tree .session").last().click();
-    await l('.tree [data-key^="r:"]').click();
+    await t.tool(page,"graph");
     const nodes = l('[data-panel="graph"] .node.session');
     await nodes.filter({hasText:"Hello 도구"}).waitFor();
     assert.doesNotMatch((await nodes.allTextContents()).join(" "),/test\.kit/);
     await l('.dv-default-tab[data-tab="graph"]').getByRole("button").click();
-    await l(center + " .ui-badge").getByText("test.kit/wrap").waitFor();
+    await l("main>header small").getByText("test.kit/wrap").waitFor();
     assert.equal(await l("#usage").isVisible(),false);
     // The program is there while the dialog opens, and gone when it is started.
     t.program("claude","");
@@ -92,7 +92,7 @@ sandbox(async t => {
     await server.api("extensionEnable",{extension:"test.kit",enabled:false});
     await l('[data-panel="test.kit/board"]').waitFor({state:"detached"});
     await page.reload();
-    await l(center + " .bar").waitFor();
+    await l(center + " .stage").waitFor();
     assert.equal(await l('.dv-default-tab[data-tab="session"]').count(),1);
     assert.equal(await l(".dv-tab").count(),1);
 

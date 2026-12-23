@@ -42,9 +42,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     }
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
-        const open = () => go({project,session:s.id}), view = store.view(), here = "session" in view && view.session === s.id;
-        return drawRow(s,{depth,work,project,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); },
-            ...(here ? {openRelations() { document.body.classList.remove("menu"); app.open("graph",{project,session:s.id}); }} : {})});
+        const open = () => go({project,session:s.id});
+        return drawRow(s,{depth,work,project,alone:!!store.project(project)?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
     function folded(key: string, title: string, rows: HTMLElement[], count = rows.length) {
         if (!rows.length) return [];

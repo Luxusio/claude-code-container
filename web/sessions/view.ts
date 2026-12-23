@@ -8,26 +8,13 @@ import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
-import { badge, button, empty, h, iconButton, menu, type MenuItem } from "../ui";
-import { forkBlocked, forkSession } from "./fork";
+import { button, empty, h } from "../ui";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
-import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
-
-const archiving = "완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. "
-    + "가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. "
-    + "실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.";
-
-/** Where a session runs. A place without protection stands out. */
-function placeBadge(environment: string) {
-    if (environment === "docker") return Object.assign(badge("Docker"),{title:"프로젝트의 컨테이너에서 실행"});
-    if (environment.includes("/")) return Object.assign(badge(environment),{title:"확장이 제공하는 실행 환경"});
-    return Object.assign(badge("이 컴퓨터 · 사용자 권한 전체","wait"),{title:"이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."});
-}
 
 /** Why a session is not in the list. Only a list that was read can tell that it is gone. */
 const absent = {
@@ -79,52 +66,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
     const surface = createSurface(app);
-    // Only these two are drawn anew, so an open menu stays open while the session goes on.
-    const about = h("div",{class:"about"}), next = h("div",{class:"next"}), more = iconButton("more","세션 메뉴",undefined,{data:{action:"session-menu"}});
-    const bar = h("div",{class:"bar"},about,next,more), body = h("div",{class:"session-info",hidden:true});
+    const about = h("div",{class:"about"}), next = h("div",{class:"next"});
+    const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
     const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
-    menu(more,() => { const s = store.session(scope.project,scope.session); return s ? sessionMenu(s) : []; });
 
-    async function complete(s: Session, completed: boolean) {
-        const of = {project:s.project,session:s.id}, done = () => completed ? "완료로 표시했습니다." : "다시 목록에 표시했습니다.";
-        try { await app.change({about:"‘" + s.title + "’ 세션",of,done,run:send => send("sessionComplete",{project:s.project,id:s.id,completed})}); }
-        catch (error) { app.failed(error); }
-        await store.loadSessions(s.project);
-    }
-    function sessionBar(s: Session, p?: Project) {
-        const checkout = p?.checkouts.find(c => c.id === s.refs.cwdRef);
-        const others = p?.checkouts.filter(c => c !== checkout && s.refs.checkouts?.includes(c.id)) ?? [];
-        const own = s.source === "ccc", ended = s.state !== "running", {environment = "",profile} = s.refs;
+    /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
+    function sessionBar(s: Session) {
+        const own = s.source === "ccc", ended = s.state !== "running";
         const quiet = (label: string, action: string, run: () => unknown, title = "") => Object.assign(button(label,run,{kind:"quiet",data:{action}}),{title});
-        const folder = checkout && folderName(checkout.path), paths = checkout ? [checkout,...others].map(c => c.path).join("\n") : "";
-        about.replaceChildren(...([stateDot(s),h("b",{data:{state:s.state}},sessionState(s).label),
-            own && placeBadge(environment),
-            own && profile && profile !== "default" && badge(profile),
-            // The heading of the page names the project already.
-            folder && (folder !== p?.name || others.length) && h("span",{class:"ui-quiet ui-clip",title:paths},folder + (others.length ? " 외 " + others.length + "개 폴더" : ""))]
-            .filter(e => !!e)));
-        about.title = paths;
+        bar.hidden = !ended;
+        about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},sessionState(s).label));
         next.replaceChildren(...([own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
             own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
-        more.hidden = !sessionMenu(s).length;
     }
-    /** What is needed seldom, or ends something. */
-    function sessionMenu(s: Session): MenuItem[] {
-        const own = s.source === "ccc", item = (label: string, action: string, run: () => unknown, rest: Partial<MenuItem> = {}): MenuItem => ({label,run,data:{action},...rest});
-        return [
-            ...(own && s.fork ? [item("포크","fork",() => void forkSession(app,s),{blocked:forkBlocked(s)})] : []),
-            ...(own ? [item(s.completed ? "보관 해제" : "보관","archive",() => complete(s,!s.completed),{title:archiving})] : []),
-            ...(own || s.state !== "running" ? [item(stopLabel(s),"stop",() => void stop(s),{danger:true})] : []),
-        ];
-    }
-    async function stop(s: Session) {
-        if (await stopSession(app,s) && scope.session === s.id) app.select(after(s));
-    }
-    /** Where the user goes on when a session is removed: to the one it came from. */
-    const after = ({project,parent}: Session) => ({project,...(parent && store.session(project,parent) ? {session:parent} : {})});
     function drawPath(s: Session) {
         const above = relations(store.sessions(s.project)).above(s), now = JSON.stringify([s.id,s.title,above.map(a => [a.id,a.title])]);
         path.hidden = !above.length;
@@ -155,14 +112,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             path.hidden = true;
             work.show();
-            about.replaceChildren();
-            next.replaceChildren();
-            more.hidden = true;
+            bar.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
             return;
         }
-        if (changed) sessionBar(s,p);
+        if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
         body.hidden = s.source === "ccc";

@@ -33,7 +33,8 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator("dialog button[type=submit]").click();
     await page.locator(".overview h1").getByText("two").waitFor();
     await t.start(page,"one");
-    assert.match(await page.locator(center + " .ui-badge.wait").textContent(),/사용자 권한 전체/);
+    // This computer is the usual place. The dialog has said what it allows, and the screen has the room for the terminal.
+    assert.equal(await page.locator(center + " .bar").isVisible(),false);
     await t.line(page,"export TAB=1; stty -echo; pwd");
     await t.sees(page,one);
     await t.start(page,"one");
@@ -171,8 +172,9 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     // Everything that a terminal keeps is there: the oldest rows follow each other, and nothing on the screen speaks of a gap.
     assert.equal(await page.locator(center + " .note",{hasText:"보관 한도"}).count(),0);
     await t.toTop(page,center);
-    const oldest = await t.until(async () => { const found = (await t.screen(page)).split("\n").map(line => line.trim()).filter(line => /^8\d{4}$/.test(line)).map(Number); return found.length > 10 && found[0] < 89000 && found; },"the oldest rows");
-    assert(oldest.every((n,i) => n === oldest[0] + i) && oldest[0] < 85200,"oldest rows: " + oldest[0] + " to " + oldest.at(-1));
+    const oldest = await t.until(async () => { const found = (await t.screen(page)).split("\n").map(line => line.trim()).filter(line => /^8\d{4}$/.test(line)).map(Number); // While the bar is dragged the screen can still show a place on the way.
+        return found.length > 10 && found[0] < 85200 && found; },"the oldest rows");
+    assert(oldest.every((n,i) => n === oldest[0] + i),"oldest rows: " + oldest[0] + " to " + oldest.at(-1));
     console.log("PASS more output than is kept: the screen and the last 5000 rows are whole, the missing range is known");
 
     // The browser dies. Nothing is typed twice and no shell is started by coming back.

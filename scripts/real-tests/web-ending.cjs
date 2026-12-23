@@ -183,7 +183,7 @@ sandbox(async t => {
     await row.locator("small").getByText("상태 미확인",{exact:true}).waitFor();
     assert.doesNotMatch(await row.textContent(),/끝난 세션/);
     await row.click();
-    await old.locator(`.tree [data-key="r:${lost.id}"]`).click();
+    await t.tool(old,"graph");
     await graph.locator(`.node[data-id="${lost.id}"]`).click();
     await graph.locator(".graph-side").getByText("CCC는 이 세션이 끝났는지 모릅니다.").waitFor();
     assert.doesNotMatch(await graph.locator(".graph-side").textContent(),/끝난 세션/);

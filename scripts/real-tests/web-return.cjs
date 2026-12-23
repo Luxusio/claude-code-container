@@ -9,7 +9,7 @@ sandbox(async t => {
     const {browser} = await t.browser(), page = await browser.newPage();
     await page.goto(server.url);
     const project = page.locator(".tree .project button",{hasText:"one"}).first(), toast = page.locator(".ui-toast");
-    const online = page.locator("footer").getByText("연결됨",{exact:true}), dialog = page.locator("dialog[open]");
+    const online = page.locator("body:not(:has(footer .line:not([hidden])))"), dialog = page.locator("dialog[open]");
     await project.click();
     await online.waitFor();
     await page.locator('[data-panel="session"]').getByRole("button",{name:"보관",exact:true}).click();

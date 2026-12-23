@@ -109,7 +109,7 @@ await sandbox(async t => {
     // A reload directly after a change of the arrangement does not lose it.
     await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
     for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await t.tool(page,"layout"); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
-    await l("footer .dot.running").waitFor();
+    await l("footer .line[hidden]").waitFor({state:"attached"});
     console.log("PASS a reload keeps the last change of the arrangement");
 
     // In a narrow window all panels share one strip of tabs. What comes and goes there keeps its place in the wide arrangement.

@@ -49,7 +49,7 @@ sandbox(async t => {
             async restore() {
                 page.calls.length = 0;
                 away = false;
-                await line.getByText("연결됨",{exact:true}).waitFor({timeout:20000});
+                await line.waitFor({state:"hidden",timeout:20000});
             },
         });
     }

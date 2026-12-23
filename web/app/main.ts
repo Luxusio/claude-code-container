@@ -17,12 +17,14 @@ import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
 import { runtimes, sessionState } from "./labels";
 import { load, setPage } from "./page";
+import { placeOf } from "./where";
 import { panels } from "./panels";
 import { confirm } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
 import { startTheme } from "./theme";
+import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
 
 startTheme();
@@ -150,7 +152,9 @@ const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 �
 gone.setAttribute("role","alert");
 const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),
     iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
-const footer = h("footer",{},h("span",{class:"line clip"},state,link),reload,message);
+/** Only while there is something to say about it: everybody expects a page to be connected. */
+const line = h("span",{class:"line clip"},state,link);
+const footer = h("footer",{},line,reload,message);
 document.body.append(sidebar.root,h("main",{},header,
     h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),footer);
 
@@ -166,7 +170,10 @@ function openTool(id: string, scope?: Scope) {
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
     loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
-        const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset()});
+        const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset(),session() {
+            const {project,session} = store.scope(), s = store.session(project,session);
+            return s ? screen.sessionMenu(app,s) : [];
+        }});
         bar.extensions(external);
         header.append(bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
@@ -229,7 +236,9 @@ function draw() {
     const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? (project?.loose ? "최근" : project?.name) ?? "";
     setText(title,heading);
-    setText(place,session && project && !project.loose ? project.name : "");
+    const at = session && project ? placeOf(session,project) : {text:"",title:""};
+    setText(place,at.text);
+    place.title = at.title;
     setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
@@ -240,6 +249,7 @@ function draw() {
     dockRoot.hidden = !usable;
     if (toolbar) toolbar.root.hidden = !usable;
     toolbar?.session(!!session);
+    toolbar?.related(!!session && !!project && relations(store.sessions(project.id)).related(session));
     if (usable && "project" in view && (session || !view.session)) remember(view);
     pageRoot.hidden = page === undefined;
     if (shownPage !== undefined && !pages.has(shownPage)) {
@@ -276,8 +286,9 @@ events.on(["inbox.changed"],readAttention);
 events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
-    state.className = "dot " + (online ? "running" : "failed");
-    setText(link,online ? "연결됨" : "서버 연결 끊김 · 다시 연결하는 중");
+    line.hidden = online;
+    state.className = "dot failed";
+    setText(link,"서버 연결 끊김 · 다시 연결하는 중");
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;

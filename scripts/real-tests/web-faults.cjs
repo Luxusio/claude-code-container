@@ -176,7 +176,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.evaluate(() => { const data = new DataTransfer(); data.items.add(new File([new Uint8Array(21 * 1024 * 1024)],"a.png",{type:"image/png"})); document.activeElement.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true})); });
     await l(center + " .note").getByText(/20 MB 이하/).waitFor();
     assert(!page.calls.slice(calls).some(c => c.startsWith("/image")));
-    assert.equal(await l("footer .line").textContent(),"연결됨");
+    assert.equal(await l("footer .line").isHidden(),true);
     console.log("PASS pasted control characters and a large image");
 
     // A reload keeps the input right of this tab. A duplicated tab does not share it.
@@ -341,7 +341,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     process.kill(owner,"SIGSTOP");
     try {
         await l(center + " .note").getByText(/터미널 프로세스가 응답하지 않습니다/).waitFor({timeout:40000});
-        assert.equal(await l("footer .line").textContent(),"연결됨");
+        assert.equal(await l("footer .line").isHidden(),true);
     } finally { process.kill(owner,"SIGCONT"); }
     await l(center + " .stage[data-owner=true]").waitFor();
     await l(center + " .note").waitFor({state:"hidden"});
@@ -382,7 +382,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     if (process.env.SHOTS) await bookmark.screenshot({path:join(process.env.SHOTS,"origin.png")});
     await bookmark.close();
     // The open page goes on, also after a reload.
-    await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
+    await page.locator("footer .line").waitFor({state:"hidden",timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
     // Panels that could not be read come back without a click.
     await l('[data-panel="git"]').getByText(/요청을 보내지 못했습니다/).first().waitFor({state:"detached"});

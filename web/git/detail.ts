@@ -70,10 +70,15 @@ export class Detail {
         const d = this.shown;
         return !d ? "" : d.commit ? "커밋 " + short(d.commit.sha) : `비교 ${short(d.from)} → ${short(d.to)}`;
     }
+    /** The same for who does not see this page. */
+    get name() {
+        const {commit} = this.shown ?? {};
+        return this.title + (commit ? ` "${commit.subject}"` : "");
+    }
     private draw() {
         const d = this.shown!, c = d.commit;
         this.git.main.classList.add("chosen");
-        this.head.replaceChildren(h("strong",{},this.title),h("span",{class:"ui-quiet"},`파일 ${d.files.length}${d.truncated ? "+" : ""}`),
+        this.head.replaceChildren(h("strong",{},c && !this.git.full ? c.subject || "(제목 없음)" : this.title),h("span",{class:"ui-quiet"},`파일 ${d.files.length}${d.truncated ? "+" : ""}`),
             h("span",{class:"git-space"}),
             iconButton("close","커밋 상세 닫기",() => {
                 this.close();
@@ -85,6 +90,7 @@ export class Detail {
         this.git.history.graph.reveal();
     }
     private about(d: Chosen, c: CommitDetail): Node[] {
+        if (!this.git.full) return [...(c.body ? [h("pre",{},c.body)] : []),h("p",{class:"ui-quiet"},`${c.author} · ${when(c.at)}`)];
         const merge = c.parents.length > 1, stash = merge && /^(WIP on|On) /.test(c.subject);
         const parents: HTMLSelectElement = select(c.parents.map((p,i) => ({value:p,label:`부모 ${i + 1} · ${short(p)}`})),{label:"비교할 부모",value:d.from,
             onchange:parent => {

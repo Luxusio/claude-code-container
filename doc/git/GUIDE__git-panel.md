@@ -28,18 +28,33 @@ the browser as `ccc-git-level`). A new user begins with the simple one.
 
 | | Simple | All of Git |
 | --- | --- | --- |
-| Shows | Changed files, the lines of one, a message, saving | Also graph, branches, staging, remotes, stashes |
-| Words | No word of Git, except the button "Git 전체 보기" and the name of the branch | Those of Git |
+| Shows | The history first. Its first line opens the changes that are not saved yet, a commit opens its review | Also branches, staging, remotes, stashes, search, recovery |
+| Words | No word of Git beside the history, except the button "Git 전체 보기" and the names of branches | Those of Git |
 | "변경 저장" | Stages every listed file and commits. Never pushes | Commit of what is staged |
 | "되돌리기" of a file | Puts it into a stash, so that "되돌린 변경 다시 가져오기" brings it back | Stash, chosen by the user |
 | Conflict, unfinished operation | One sentence and the way to all of Git | Solved here |
 
+- In the simple level the history only tells: no drag, no switching, and the menu of a commit only copies its ID.
 - The button of the area "크게 보기" also leads to all of Git. Small again, the level stays until the user presses "간단히".
 - Nothing is lost between the levels: message, undo steps and staged files are the same.
 - What the simple level does must not leave anything staged that the user cannot see there. `CommitBox.takeBack` and `Stashes.takeBack` see to that.
 - The button in the toolbar is hidden if no folder of the project is a Git repository (`count.ts`).
 - A failure or a dialog that needs a decision still speaks of Git, in both levels.
-- `scripts/real-tests/git-simple.cjs` checks the simple level. The other page checks begin with all of Git (`page` in `web-support.cjs`).
+- `scripts/real-tests/git-simple.cjs` checks the changes in the simple level, `git-review.mjs` the history and the review. The other page checks begin with all of Git (`page` in `web-support.cjs`).
+
+## Review
+
+The user looks at how the agent worked, chooses a commit and says what to change (`review.ts`).
+
+- A click on the number of a line, or Enter, opens the field for a comment. In all of Git this works for files of a commit only,
+  because there the numbers of the present changes choose lines for staging.
+- Comments are collected by folder and stay while the user looks at other commits. They exist only in the page: `dirty()` asks before
+  the panel is closed. What was typed for one line is kept when the user turns to another line.
+- "수정 요청 보내기" sends all of them as one message (`messageSend`) to a session that can get messages now. The session beside the
+  panel is offered first. CCC does not know which session made a commit, so the page does not claim it.
+- It is a message, not input of the terminal. A session that is idle reads it with its next input, and the page says so.
+- A lost answer keeps the comments and the ID of the message, so sending again does not deliver it twice.
+- CCC never commits by itself. Saving stays an action of the user until they decide otherwise.
 
 ## Parts of the page
 

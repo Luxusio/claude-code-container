@@ -28,7 +28,7 @@ sandbox(async t => {
     await t.start(page,"one");
     await t.start(page,"one");
     for (const again of [false,true]) {
-        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator("footer .dot.running").waitFor(); }
+        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator("footer .line[hidden]").waitFor({state:"attached"}); }
         await session(0).click();
         await page.locator(center + " .stage[data-owner=true]").waitFor();
         await focus();

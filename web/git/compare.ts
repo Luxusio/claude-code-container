@@ -2,7 +2,7 @@ import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/m
 import { button, h, iconButton, setButton } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
-import { DiffView } from "./diff";
+import { DiffView, type DiffActions } from "./diff";
 import type { Git } from "./git";
 import { codeWord } from "./files";
 import { joined, layerName, pathText } from "./words";
@@ -133,15 +133,22 @@ export class Compare {
             try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
             finally { running = false; }
         };
-        this.view.show(data,folder.locked() || !this.git.full ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
+        if (!this.git.full) return this.view.show(data,this.remarks("아직 커밋하지 않은 변경",row.path));
+        this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }
     private async loadFile({from,to,file}: CommitFile, current: Choice) {
         const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
             ...(file.from ? {earlier:file.from} : {}),whitespace:this.whitespace});
         if (!current()) return;
         this.note.textContent = joined(this.git.detail.title,...this.about(data));
-        this.view.show(data);
+        this.view.show(data,this.remarks(this.git.detail.name,file.path));
     }
+    private remarks(version: string, path: string): DiffActions {
+        const {review} = this.git;
+        return {remark:line => review.write({version,path,...line}),remarked:line => review.has({version,path,...line})};
+    }
+    mark() { if (this.shown) this.view.mark(); }
+    focus() { this.view.body.focus({preventScroll:true}); }
     private about(data: DiffResult) {
         return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,
             data.truncated && "너무 커서 일부만 표시합니다." + (this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),

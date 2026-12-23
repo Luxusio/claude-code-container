@@ -62,6 +62,8 @@ export function relations<S extends TreeSession>(sessions: S[]) {
     return {known,listed,below,above,work,
         /** The cards of a session. */
         cards:(s: S) => waitingFirst((children.get(s.id) ?? []).filter(c => !inTool(c)).map(c => ({c,waits:waits(c) || work(c).waiting > 0}))).map(p => p.c),
+        /** Whether other sessions belong to it, or its agent has helpers. */
+        related:(s: S) => above(s).length > 0 || helpers(s) > 0 || below(s).some(c => !inTool(c)) || [...known.values()].some(o => o.forkOf === s.id || s.forkOf === o.id),
         busy:(s: S) => below(s).some(live),
         /** The row on the left that leads to a session. */
         row(id: string) {
