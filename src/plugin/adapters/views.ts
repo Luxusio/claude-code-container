@@ -1,6 +1,6 @@
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CccError } from "../../failure/domain/index.js";
-import { ExtensionError } from "../../extension/domain/index.js";
+import { ExtensionError } from "../domain/index.js";
 import { callerKey, isViewDomain, requestKey, type ViewDomains, type Plugin, type PluginView } from "../domain/index.js";
 import type { RunningServer } from "./server.js";
 import { changesNothing, isFor, toolsOf } from "./tools.js";

@@ -5,7 +5,7 @@ import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import * as extensionSource from "../extension/adapters/git-source.js";
+import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
 import * as checkouts from "../integration/adapters/checkout.js";
@@ -480,7 +480,7 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
+        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

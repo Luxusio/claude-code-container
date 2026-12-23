@@ -85,7 +85,7 @@ await sandbox(async t => {
     own(serverPid);
 
     // What the server and this Mac say. Only children of our own server count: other work uses the same dist.
-    const processes = () => { const pids = run("/usr/bin/pgrep","-P",String(serverPid),"-f","extension/composition/host-process").split("\n").filter(Boolean).map(Number); own(...pids); return pids; };
+    const processes = () => { const pids = run("/usr/bin/pgrep","-P",String(serverPid),"-f","plugin/composition/host-process").split("\n").filter(Boolean).map(Number); own(...pids); return pids; };
     const installed = async () => (await server.api("extensionList")).extensions.find(e => e.id === id);
     const kinds = ["panels","widgets","queries","gitActions","runtimes","sessionListeners","settings"];
     const contributed = async () => Object.entries((await server.api("extensionContributed",{kinds})).contributions).flatMap(([kind,list]) => list.filter(c => c.extension?.id === id).map(c => kind + " " + c.id)).sort();

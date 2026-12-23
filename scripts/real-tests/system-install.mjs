@@ -313,7 +313,7 @@ try {
     step("an update that cannot reach the shell waits and names it");
     await helpers(false);
     // Confirmed now, so it has to run after the restart without another question.
-    const {encodePackage} = await import(join(source,"dist/extension/adapters/copies.js")), upload = randomUUID();
+    const {encodePackage} = await import(join(source,"dist/plugin/adapters/copies.js")), upload = randomUUID();
     await need("extensionUpload",{upload,index:0,data:encodePackage(Object.entries({
         "ccc-extension.json":JSON.stringify({manifest:1,id:"test.late",name:"Late",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}),
         "main.mjs":'export function activate(context) { context.register("queries",{id:"late",run:async () => 42}); }'}).map(([path,text]) => ({path,bytes:Buffer.from(text)})))});

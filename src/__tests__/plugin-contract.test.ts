@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
-import { permissions } from "../extension/domain/index.js";
+import { permissions } from "../plugin/domain/index.js";
 import { pluginServer } from "../plugin/adapters/server.js";
 import { callerKey, parsePlugin, pluginApi, vendor, vendorFields } from "../plugin/domain/index.js";
 

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkExtension } from "../extension/composition/check.js";
-import { kinds, operations, permissions } from "../extension/domain/index.js";
+import { checkExtension } from "../plugin/composition/check.js";
+import { kinds, operations, permissions } from "../plugin/domain/index.js";
 import { copySample, extensionLauncher, serverWith, until, writeExtension } from "./helpers/extensions.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 

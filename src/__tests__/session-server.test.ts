@@ -11,7 +11,7 @@ import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createRegistry } from "../agent/application/registry.js";
-import { ExtensionError } from "../extension/domain/index.js";
+import { ExtensionError } from "../plugin/domain/index.js";
 import { CccError } from "../failure/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand } from "../server/composition/agent-start.js";

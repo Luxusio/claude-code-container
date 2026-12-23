@@ -1,4 +1,6 @@
-import { checkPath, compatible, ExtensionError, permissions, type Permission, type SourceFile } from "../../extension/domain/index.js";
+import { ExtensionError } from "./errors.js";
+import { compatible, permissions, type Permission } from "./manifest.js";
+import { checkPath, type SourceFile } from "./package.js";
 
 export const pluginFile = "plugin.json", serversFile = "mcp.json";
 /** The version of the CCC part of a plugin that this CCC offers. */

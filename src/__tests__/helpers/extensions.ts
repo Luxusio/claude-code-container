@@ -2,8 +2,8 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vitest";
-import { extensionFeature } from "../../extension/presentation/feature.js";
-import type { Limits } from "../../extension/adapters/process.js";
+import { extensionFeature } from "../../plugin/presentation/feature.js";
+import type { Limits } from "../../plugin/adapters/process.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { createEvents } from "../../server/application/events.js";
 import { nativeOperations } from "../../server/composition/operations.js";
@@ -16,7 +16,7 @@ startsManyProcesses();
 
 export const sample = fileURLToPath(new URL("../../../packages/extension-sdk/example",import.meta.url));
 /** Runs the real extension process from the TypeScript sources. */
-export const extensionLauncher = {command:process.execPath,args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../extension/composition/host-process.ts",import.meta.url))]};
+export const extensionLauncher = {command:process.execPath,args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../plugin/composition/host-process.ts",import.meta.url))]};
 
 export const manifest = (change: object = {}) => ({manifest:1,id:"test.one",name:"Test",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["steps","queries"],permissions:[] as string[],...change});
 export function writeExtension(folder: string, main: string, change: object = {}, files: Record<string,string> = {}) {

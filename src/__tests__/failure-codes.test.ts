@@ -6,7 +6,7 @@ import { codes, kindOf } from "../failure/domain/index.js";
 
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
-const areas = ["account","agent","automation","credentials","dashboard","environment","extension","failure","files","git","inbox","integration",
+const areas = ["account","agent","automation","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
     "project","repository","server","system","terminal","web"];
 const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Extension|Answered|Automation|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
@@ -17,8 +17,8 @@ const unrelated = new Set(["src/git/adapters/process.ts"]);
 const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/automation/adapters/sandbox.ts",
     "src/automation/presentation/feature.ts",
     "src/dashboard/presentation/feature.ts","src/environment/composition/container-jobs.ts","src/environment/presentation/feature.ts",
-        "src/extension/adapters/host.ts",
-    "src/extension/adapters/process.ts","src/extension/application/lifecycle.ts","src/extension/composition/extensions.ts","src/git/adapters/plan.ts",
+        "src/plugin/adapters/host.ts",
+    "src/plugin/adapters/process.ts","src/plugin/application/lifecycle.ts","src/plugin/composition/extensions.ts","src/git/adapters/plan.ts",
     "src/git/presentation/feature.ts","src/inbox/presentation/feature.ts","src/integration/adapters/errors.ts","src/integration/adapters/extension.ts",
     "src/integration/application/starter.ts","src/repository/application/repositories.ts","src/repository/presentation/feature.ts",
         "src/server/adapters/environments.ts",

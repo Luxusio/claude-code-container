@@ -9,7 +9,7 @@ import { nativeArguments } from "../agent/adapters/native.js";
 import { agentNotices } from "../inbox/adapters/agents.js";
 import { conflictNotices, maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { createInbox, type InboxPorts } from "../inbox/application/index.js";
-import { coreOperations } from "../extension/adapters/core-operations.js";
+import { coreOperations } from "../plugin/adapters/core-operations.js";
 import { prune, type Notice } from "../inbox/domain/index.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";

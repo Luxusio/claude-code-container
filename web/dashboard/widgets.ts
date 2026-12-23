@@ -1,6 +1,6 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import type { Blocked } from "../../src/account/domain/index.js";
-import { settingValues } from "../../src/extension/domain/index.js";
+import { settingValues } from "../../src/plugin/domain/index.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";

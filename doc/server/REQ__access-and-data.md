@@ -11,8 +11,8 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `server/adapters/json-store.ts`, `writeJsonFileAtomically` | `system-requirements` |
 | A state file that others could read or write is not used. | `private-json.ts` | `terminal-recovery`: "tells a missing, unsafe, damaged" |
 | The local socket and the key of the terminals are for this user only. | `terminal/composition/owner-process.ts` | `terminal-owner`: "keeps the socket, key and journal private" |
-| An extension gets only the [documented variables](../extension/GUIDE__extensions.md#rules). | `environment` in `extension/adapters/process.ts` | `system-requirements` |
-| An extension gets data only with the permission for it, and only the documented fields. | `extension/adapters/core-operations.ts` | `extension-lifecycle`, `extension-author` |
+| An extension gets only the [documented variables](../extension/GUIDE__extensions.md#rules). | `environment` in `plugin/adapters/process.ts` | `system-requirements` |
+| An extension gets data only with the permission for it, and only the documented fields. | `plugin/adapters/core-operations.ts` | `extension-lifecycle`, `extension-author` |
 | A widget runs in a closed frame and gets its place, its settings and declared queries, no secret. | `web/extensions/frame.ts`, manifest check | `extension-author`: "refuses a secret as a setting of a widget" |
 | A code step of an automation gets its input and the offered requests, no environment. | `automation/adapters/sandbox.ts` | `automation-sandbox` |
 | A session on this computer gets the user's environment, without what belongs to another terminal or agent. | `terminalEnvironment` in `terminal/adapters/shell.ts` | `terminal-recovery`: "gives a shell neither" |

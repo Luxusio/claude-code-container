@@ -77,7 +77,7 @@ export interface EnvironmentService {
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
 }
 
-/** src/extension */
+/** src/plugin */
 export interface ExtensionService {
     /** Active contributions of one kind, built-in and external alike. */
     list<K extends keyof Contributions>(kind: K): Contributed<Contributions[K]>[];

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import type { SourceFile } from "../extension/domain/index.js";
+import type { SourceFile } from "../plugin/domain/index.js";
 import { connectionName, parsePlugin, skillCopy } from "../plugin/domain/index.js";
 
 const example = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin", import.meta.url));

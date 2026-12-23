@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
-import { extensionFeature } from "../extension/presentation/feature.js";
+import { extensionFeature } from "../plugin/presentation/feature.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";

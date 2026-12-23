@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ExtensionError } from "../../extension/domain/index.js";
+import { ExtensionError } from "../domain/index.js";
 import type { PluginServer } from "../domain/index.js";
 
 /** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services. */

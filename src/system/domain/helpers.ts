@@ -2,7 +2,7 @@
  *  while the server still runs. Raise a number if a server of the version before cannot work with the changed program.
  *  A running server reads the installed copy of this file. Keep its path and the name, and import nothing here. */
 export const helperProtocols = {
-    /** `extension/composition/host-process.js`: the messages of `extension/adapters/protocol.ts`. */
+    /** `plugin/composition/host-process.js`: the messages of `plugin/adapters/protocol.ts`. */
     extension:1,
     /** `environment/composition/environment-process.js`: its arguments, its answers and the saved operations. */
     environment:1,

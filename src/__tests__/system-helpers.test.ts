@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
 import { sandbox } from "../automation/adapters/sandbox.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
-import { encodePackage, readFolder } from "../extension/adapters/copies.js";
+import { encodePackage, readFolder } from "../plugin/adapters/copies.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";

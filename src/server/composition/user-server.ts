@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { noted } from "../../failure/adapters/incidents.js";
 import { namesFromPrompt } from "../../home/presentation/settings.js";
-import { extendedCommand } from "../../extension/composition/session-command.js";
+import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";

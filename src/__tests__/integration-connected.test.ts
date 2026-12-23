@@ -7,7 +7,7 @@ import { accountFeature } from "../account/presentation/feature.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { stableUuid } from "../automation/adapters/platform.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
-import { extensionFeature } from "../extension/presentation/feature.js";
+import { extensionFeature } from "../plugin/presentation/feature.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";

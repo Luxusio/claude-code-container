@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, watchFile } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePlugin } from "../../dist/plugin/domain/index.js";
-import { createPluginFeature, pluginFeature } from "../../dist/plugin/presentation/feature.js";
+import { createPluginFeature, pluginFeature } from "../../dist/plugin/presentation/views.js";
 import { features } from "../../dist/server/composition/features.js";
 import { serveUser } from "../../dist/server/composition/user-server.js";
 

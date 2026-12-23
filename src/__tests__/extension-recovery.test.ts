@@ -7,11 +7,11 @@ import { join } from "node:path";
 import type { StepContext } from "@ccc/extension-sdk";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { copies } from "../extension/adapters/copies.js";
-import { readRepository } from "../extension/adapters/git-source.js";
-import { extensionHost } from "../extension/adapters/host.js";
-import { defaultLimits } from "../extension/adapters/process.js";
-import { extendedCommand } from "../extension/composition/session-command.js";
+import { copies } from "../plugin/adapters/copies.js";
+import { readRepository } from "../plugin/adapters/git-source.js";
+import { extensionHost } from "../plugin/adapters/host.js";
+import { defaultLimits } from "../plugin/adapters/process.js";
+import { extendedCommand } from "../plugin/composition/session-command.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createSessions } from "../server/composition/sessions.js";
@@ -713,7 +713,7 @@ it("gives an extension no path of a state of CCC that cannot be read, and other 
 it("survives a start for which the system has no file descriptor left, and names that cause", () => {
     const at = (path: string) => JSON.stringify(new URL(path,import.meta.url).href);
     const script = `import { openSync } from "node:fs";
-        const {extensionHost} = await import(${at("../extension/adapters/host.ts")}), {defaultLimits} = await import(${at("../extension/adapters/process.ts")});
+        const {extensionHost} = await import(${at("../plugin/adapters/host.ts")}), {defaultLimits} = await import(${at("../plugin/adapters/process.ts")});
         const none = () => undefined;
         const host = extensionHost({directory:"/",data:"/",main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],
             prepare:async () => undefined,admit:items => items,call:async () => null,failure:none,report:none,events:{},limits:defaultLimits});

@@ -40,7 +40,7 @@ async function serve() {
 }
 /** Extension processes of the servers of this run. Another check may run on the same checkout at the same time. */
 const processes = () => [...running].flatMap(({pid}) => {
-    const found = spawnSync("/usr/bin/pgrep",["-P",String(pid),"-f","extension/composition/host-process"],{encoding:"utf8"});
+    const found = spawnSync("/usr/bin/pgrep",["-P",String(pid),"-f","plugin/composition/host-process"],{encoding:"utf8"});
     assert(found.status === 0 || found.status === 1,"pgrep works");
     return found.stdout.split("\n").filter(Boolean).map(Number);
 });

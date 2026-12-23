@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { ExtensionError } from "../../extension/domain/index.js";
+import { ExtensionError } from "../domain/index.js";
 import { relay, type Caller } from "../adapters/relay.js";
 import { viewPort } from "../adapters/views.js";
 import { pluginServer, type RunningServer } from "../adapters/server.js";

@@ -8,7 +8,7 @@ import type { Projects } from "../project/application/projects.js";
 import { createEvents } from "../server/application/events.js";
 import type { Sessions } from "../server/composition/sessions.js";
 import { failed, placesOf } from "../failure/adapters/incidents.js";
-import { ExtensionError } from "../extension/domain/index.js";
+import { ExtensionError } from "../plugin/domain/index.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { action, reading, typed, type Feature } from "../server/presentation/feature.js";

@@ -1,4 +1,4 @@
-import type { SourceFile } from "../../extension/domain/index.js";
+import type { SourceFile } from "./package.js";
 import { pluginFile, type Plugin } from "./plugin.js";
 
 const json = (path: string, value: unknown): SourceFile => ({path,bytes:new TextEncoder().encode(JSON.stringify(value,null,2) + "\n")});
