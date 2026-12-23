@@ -275,10 +275,13 @@ const steps = {
         const list = page.locator(".git-work .git-list"), graph = page.locator(".git-graph"), press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
         const focused = () => page.evaluate(() => document.activeElement.className), active = where => where.evaluate(e => document.getElementById(e.getAttribute("aria-activedescendant"))?.textContent ?? "");
         // A screen reader learns the line that the keys are on.
-        await list.focus(); await press("End"); assert.match(await active(list),/c\.txt/); await press("ArrowUp"); assert.match(await active(list),/b\.txt/);
+        await list.focus(); await press("End"); assert.match(await active(list),/스테이징됨 0/); await press("ArrowUp"); assert.match(await active(list),/c\.txt/); await press("ArrowUp"); assert.match(await active(list),/b\.txt/);
         // Staging draws the lines again and moves them. The keys still work on this list.
         await press("Space"); await until(() => git("diff","--cached","--name-only") === "b.txt","staged"); await page.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); assert.match(await focused(),/git-list/);
-        await page.locator(".git-group",{hasText:"새 파일"}).getByRole("button").focus(); await press("Enter"); await until(() => git("diff","--cached","--name-only") === "b.txt\nc.txt","all staged"); await until(async () => /git-list/.test(await focused()),"the focus stays in the list although its button is gone");
+        await page.locator(".git-group",{hasText:"스테이징 안 됨 2"}).getByRole("button").focus(); await press("Enter"); await until(() => git("diff","--cached","--name-only") === "a.txt\nb.txt\nc.txt","all staged"); await until(async () => /git-list/.test(await focused()),"the focus stays in the list although its button is gone");
+        // Enter closes and opens a part, and what is below its line goes and comes back.
+        await press("Home"); await until(async () => /스테이징 안 됨 0/.test(await active(list)),"on the first part"); await press("ArrowDown"); assert.match(await active(list),/스테이징됨 3/);
+        await press("Enter"); await row("c.txt").waitFor({state:"detached"}); await press("Enter"); await row("c.txt").waitFor();
         // A menu opens on its first entry, moves with the arrows, and Escape leads back.
         await graph.focus(); await press("ArrowDown","ArrowDown"); await delay(400); await press("Shift+F10"); const entry = () => page.evaluate(() => document.activeElement.getAttribute("role") + " " + document.activeElement.textContent);
         await until(async () => await entry() === "menuitem 여기서 새 브랜치","menu"); await press("ArrowDown"); assert.equal(await entry(),"menuitem 새 작업 사본에서 열기"); await press("Escape"); await until(async () => /git-graph/.test(await focused()),"back in the graph");

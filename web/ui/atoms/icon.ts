@@ -29,6 +29,11 @@ const paths: Record<string,string[]> = {
     more:["M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0"],
     point:["M6 4h12v16l-6-4-6 4z"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
+    open:["m6 9 6 6 6-6"],
+    closed:["m9 6 6 6-6 6"],
+    tree:["M4 4v13h6M4 9h6","M13 6h8v5h-8zM13 14h8v5h-8z"],
+    renamed:["M4 12h15m-6-6 6 6-6 6"],
+    warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };
 /** Drawn in the color of the text around it, and silent for screen readers. */

@@ -1,9 +1,10 @@
 import type { CommitDetail, FileChange } from "../../src/git/domain/model";
 import { button, h, iconButton, select } from "../ui";
 import type { Choice } from "./choices";
+import { codeSign, pathLine } from "./files";
 import type { Git } from "./git";
 import { VirtualList } from "./list";
-import { pathText, short, split, when } from "./words";
+import { pathText, short, when } from "./words";
 
 /** A commit, compared with one of its parents or with another commit. */
 interface Pick { sha: string; other?: string; parent?: string }
@@ -104,9 +105,9 @@ export class Detail {
         ];
     }
     private drawFile(i: number) {
-        const file = this.shown!.files[i], {folder,name} = split(file.path);
+        const file = this.shown!.files[i];
         return h("div",{title:pathText(file),attrs:{role:"option","aria-selected":String(this.git.compare.showsFile(file))},onclick:() => this.open(i)},
-            h("b",{data:{code:file.code}},file.code),h("span",{class:"name"},name),h("span",{class:"sub"},folder));
+            codeSign(file.code),pathLine(file.path));
     }
     private key(event: KeyboardEvent) {
         const next = this.files.target(event.key);
