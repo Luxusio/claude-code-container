@@ -18,7 +18,7 @@
 .ui-toast>:first-child{flex:1;min-width:0}.ui-toast>p{margin:4px 0;overflow-wrap:anywhere}
 .ui-toast:has(>.ui-notice){padding:0;border:0;position:relative}.ui-toast>.ui-notice{padding-right:40px}.ui-toast>.ui-notice+.ui-button{position:absolute;top:6px;right:6px}
 .ui-toast>.ui-notice:is(.state,.outside,.unsure){background:linear-gradient(var(--yellow-soft),var(--yellow-soft)),var(--bg-raised)}
-.ui-count{padding:0 6px;border-radius:var(--radius-small);background:var(--chip);font-size:var(--size-small)}
+.ui-count{padding:0 6px;border-radius:var(--radius-small);background:var(--chip);color:var(--text-soft);font-size:var(--size-small)}
 .ui-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ui-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 16px;color:var(--muted)}.ui-empty p{margin:0}.ui-empty strong{color:var(--text)}
 .ui-spinner{width:16px;height:16px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:ui-turn .8s linear infinite}

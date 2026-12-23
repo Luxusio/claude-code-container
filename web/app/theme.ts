@@ -24,7 +24,14 @@ export function onTheme(listener: () => void) {
     return () => { listeners.delete(listener); };
 }
 function apply() {
-    root().dataset.theme = chosen !== "system" ? chosen : bright().matches ? "light" : "dark";
+    const next = chosen !== "system" ? chosen : bright().matches ? "light" : "dark", page = root();
+    if (page.dataset.theme !== next) {
+        // All at once. Buttons that fade while their ground has changed already cannot be read.
+        page.dataset.recolor = "";
+        page.dataset.theme = next;
+        void page.offsetWidth;
+        delete page.dataset.recolor;
+    }
     for (const listener of [...listeners]) listener();
 }
 /** Whether the page would open with this choice again. If not, the browser refused to save it and it holds until the page is closed. */
