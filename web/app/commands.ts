@@ -18,25 +18,27 @@ export interface Command {
 
 /** Sessions first, because going to one is the most frequent use. The current project comes before the others. */
 export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" | "show">,
-    newSession: (project: string, back?: Element | null) => void): Command[] {
+    newSession: (project?: string, back?: Element | null) => void): Command[] {
     const view = store.view(), here = "project" in view ? view.project : undefined;
     const projects = store.projects().filter(p => !p.archived).sort((a,b) => Number(b.id === here) - Number(a.id === here));
+    const named = projects.filter(p => !p.loose);
     const sessions = projects.flatMap(p => store.rows(p.id).active.flatMap(({session:s}) => {
         if (!s) return [];
         const name = s.source === "external" ? (runtimes[s.refs.runtime] ?? s.refs.runtime) + " · 외부 터미널" : s.title;
         const {life,label} = sessionState(s);
         const logo = Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension";
-        return [{label:name,hint:p.name + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
+        return [{label:name,hint:(p.loose ? "최근" : p.name) + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
-    return [...sessions,...projects.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
-        ...projects.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
+    return [...sessions,{label:"새 세션",hint:"프로젝트 없이",icon:"plus",run:back => newSession(undefined,back)},
+        ...named.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
+        ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
 /** Tools, pages and settings, after the sessions and projects. */
 export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
     openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
     const go = (id: string) => () => store.show({page:id});
-    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:"도구",icon,run:() => openTool(t.id)});
+    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"extension")),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
         {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},

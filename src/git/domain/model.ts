@@ -82,7 +82,9 @@ export interface GraphRow extends CommitInfo {
     into: number[];
     out: number[];
 }
-export interface GraphPage { graph: string; total: number; capped: boolean; from: number; rows: GraphRow[]; at?: number; reset?: boolean }
+/** The first lane belongs to HEAD from the top on, so that the uncommitted changes above it lead there. `work` is the first
+ *  line where another commit joins that lane, or the line of HEAD. Undefined if HEAD is not in this history. */
+export interface GraphPage { graph: string; total: number; capped: boolean; from: number; rows: GraphRow[]; at?: number; work?: number; reset?: boolean }
 
 export interface Branch { name: string; ref: string; sha: string; at: number; subject: string; upstream?: string; track?: string; current: boolean; worktree?: string; published?: boolean;
     /** The branch that this one is only another name of. */
@@ -130,6 +132,10 @@ export type Request =
     | {kind: "switch"; branch: string; loose?: boolean}
     | {kind: "merge"; source: string; mode: "ff" | "no-ff" | "ff-only"}
     | {kind: "rebase"; onto: string; published?: boolean}
+    | {kind: "cherry-pick" | "revert"; commit: string}
+    /** Takes back the last commit. Its content stays staged. */
+    | {kind: "uncommit"; commit: string; published?: boolean}
+    | {kind: "tag-create"; name: string; from: string}
     | {kind: "continue" | "skip" | "abort"; hidden?: boolean}
     | {kind: "resolve"; file: string; choice: "ours" | "theirs" | "file" | "content" | "delete"; content?: string; markers?: boolean}
     | {kind: "worktree-add"; from: string; branch?: string; detach?: boolean}
@@ -137,7 +143,9 @@ export type Request =
     | {kind: "worktree-lock"; worktree: string; locked: boolean}
     | {kind: "worktree-connect"; worktree: string}
     | {kind: "stash"; message: string; untracked: boolean; files?: string[]}
-    | {kind: "stash-apply" | "stash-drop"; stash: string};
+    /** `drop`: the stash goes once it was applied completely. */
+    | {kind: "stash-apply"; stash: string; drop?: boolean}
+    | {kind: "stash-drop"; stash: string};
 export type RequestKind = Request["kind"];
 
 /** What a request would do. `ids` go back with the request. If one of them differs by then, nothing is written. */

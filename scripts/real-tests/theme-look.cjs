@@ -60,7 +60,10 @@ function measure() {
             const style = styleOf(e), {width,height} = e.getBoundingClientRect();
             if (width < 2 || height < 2) if (!(e instanceof SVGElement)) continue;
             const svg = e instanceof SVGElement, front = c => contrast(seen(e,c),ground(e));
-            if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) low("text",e,front(svg ? style.fill : style.color),4.5);
+            // A letter in a drawing stands on the filled circle that was drawn right before it.
+            const below = e.matches("text") && e.previousElementSibling?.matches("circle") ? styleOf(e.previousElementSibling).fill : "none";
+            const drawnOn = below === "none" ? ground(e) : seen(e.previousElementSibling,below);
+            if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) low("text",e,svg ? contrast(over(parse(style.fill),drawnOn),drawnOn) : front(style.color),4.5);
             for (const part of ["::before","::after"]) {
                 const own = getComputedStyle(e,part);
                 if (/^"[^"\s]+"$/.test(own.content)) low("sign",e,front(own.color),3);

@@ -88,7 +88,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 if (!alive()) return;
                 const first = !state;
                 state = next;
-                projects = list.projects;
+                projects = list.projects.filter(p => !p.loose);
                 status.replaceChildren();
                 content.hidden = false;
                 for (const view of Object.values(views)) view.update(state);

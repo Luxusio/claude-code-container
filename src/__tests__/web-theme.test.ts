@@ -69,6 +69,8 @@ const others: [string,string[],number][] = [
         // The current line, the same word elsewhere, and what is selected.
         [["bg"],["bg","hover"],["bg","chip"],["bg","hover","chip"],["editor-selected"],["editor-selected","hover"]]
             .map((g): [string,string[],number] => ["code-" + c,g,4.5])),
+    // The letter of the author on the circle of a commit.
+    ...[1,2,3,4,5,6,7,8].map((n): [string,string[],number] => ["bg",["lane-" + n],4.5]),
     ["red",["editor-selected"],4.5],["terminal-cursor",["terminal"],3],
     // Names of branches and tags stand in the row of their commit.
     ...[1,2,3,4].flatMap(n => [["group"],["group","hover"],["selected"]].map((g): [string,string[],number] => ["lane-" + n,g,4.5])),

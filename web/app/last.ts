@@ -13,10 +13,12 @@ export function remembered(): Partial<Place> {
     } catch { return {}; }
 }
 /** Where a page without an address opens: the last session if it is still there, then its project, then any project. */
-export function firstPlace(last: Partial<Place>, projects: {id: string; archived: boolean}[],
+export function firstPlace(last: Partial<Place>, projects: {id: string; archived: boolean; loose?: true}[],
     sessions: (project: string) => {id: string}[]): Place | undefined {
-    const usable = projects.filter(p => !p.archived), project = usable.find(p => p.id === last.project) ?? usable[0];
+    // A folder of a session without a project is nothing to look at by itself.
+    const usable = projects.filter(p => !p.archived && (!p.loose || sessions(p.id).length)).sort((a,b) => Number(!!a.loose) - Number(!!b.loose));
+    const project = usable.find(p => p.id === last.project) ?? usable[0];
     if (!project) return undefined;
-    const session = project.id === last.project ? sessions(project.id).find(s => s.id === last.session) : undefined;
-    return {project:project.id,...(session ? {session:session.id} : {})};
+    const session = project.id === last.project ? sessions(project.id).find(s => s.id === last.session) : undefined, one = session ?? (project.loose && sessions(project.id)[0]);
+    return {project:project.id,...(one ? {session:one.id} : {})};
 }

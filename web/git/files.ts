@@ -16,16 +16,16 @@ export function pathLine(path: string) {
 interface Named { path: string }
 export type Line<R> = {folder: string; path: string; depth: number; open: boolean; rows: R[]} | {row: R; depth: number};
 interface Node<R> { folders: Map<string,Node<R>>; rows: R[]; all: R[] }
-const empty = <R>(): Node<R> => ({folders:new Map(),rows:[],all:[]});
+const newNode = <R>(): Node<R> => ({folders:new Map(),rows:[],all:[]});
 
 /** The files below their folders. Folders that hold only one other folder share a line with it. */
 export function tree<R extends Named>(rows: readonly R[], closed: (path: string) => boolean): Line<R>[] {
-    const root = empty<R>(), lines: Line<R>[] = [];
+    const root = newNode<R>(), lines: Line<R>[] = [];
     for (const row of rows) {
         let at = root;
         for (const part of split(row.path).folder.split("/").filter(Boolean)) {
             let next = at.folders.get(part);
-            if (!next) at.folders.set(part,next = empty());
+            if (!next) at.folders.set(part,next = newNode());
             next.all.push(row);
             at = next;
         }

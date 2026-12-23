@@ -21,6 +21,26 @@ Server: `src/git`. Page: `web/git`. Design: [dashboard and Git](../architecture/
 `src/git/domain/model.ts` has all types, also for the page. Requests that only read are marked with `reading`, so a failure
 of theirs is never shown as something that may have happened.
 
+## Two levels
+
+CCC is for developers and for people who do not know Git. So the panel is called "변경" and has two levels (`Git.full`, kept for
+the browser as `ccc-git-level`). A new user begins with the simple one.
+
+| | Simple | All of Git |
+| --- | --- | --- |
+| Shows | Changed files, the lines of one, a message, saving | Also graph, branches, staging, remotes, stashes |
+| Words | No word of Git, except the button "Git 전체 보기" and the name of the branch | Those of Git |
+| "변경 저장" | Stages every listed file and commits. Never pushes | Commit of what is staged |
+| "되돌리기" of a file | Puts it into a stash, so that "되돌린 변경 다시 가져오기" brings it back | Stash, chosen by the user |
+| Conflict, unfinished operation | One sentence and the way to all of Git | Solved here |
+
+- The button of the area "크게 보기" also leads to all of Git. Small again, the level stays until the user presses "간단히".
+- Nothing is lost between the levels: message, undo steps and staged files are the same.
+- What the simple level does must not leave anything staged that the user cannot see there. `CommitBox.takeBack` and `Stashes.takeBack` see to that.
+- The button in the toolbar is hidden if no folder of the project is a Git repository (`count.ts`).
+- A failure or a dialog that needs a decision still speaks of Git, in both levels.
+- `scripts/real-tests/git-simple.cjs` checks the simple level. The other page checks begin with all of Git (`page` in `web-support.cjs`).
+
 ## Parts of the page
 
 `panel.ts` creates the parts, puts them in their places and tells them what is new. A part asks the others only through the
@@ -34,8 +54,10 @@ interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the tex
 | Compare lines | `compare.ts`, `diff.ts` |
 | Solve conflicts, continue or end an operation | `conflicts.ts`, `conflict.ts`, `operation.ts` |
 | Work with branches and working copies | `branches.ts`, `branch-actions.ts`, `extension-actions.ts` |
+| Names beside a commit, and one branch dropped on another | `labels.ts`, `drag.ts` |
+| Take the last action back | `undo.ts` |
 | Fetch, pull, push | `remotes.ts` |
-| Confirm a change | `sheet.ts`, `facts.ts` |
+| Confirm a change, or run it at once | `sheet.ts`, `facts.ts`, `agreed.ts` |
 
 `folder.ts` holds the state of the shown folder and sends every request about it. It drops late answers and says why nothing
 can be changed (`blocked`). `list.ts` is the list of all of them: the list has the focus, the arrow keys, page keys, Home and
@@ -97,6 +119,29 @@ knows from where. A line that the user goes to before its commit was read is cho
 
 A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
 folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
+
+The graph keeps its first lane for the present commit. `work` of the first page is the line where that lane begins, so the
+uncommitted changes above can be joined to it with a dashed line. Every stash is one line: the helper commits that Git makes for
+it are left out (`withoutHelpers` in `history.ts` of the server). From 560 px on the names stand in a column of their own.
+
+The button in the strip of tabs shows one side panel over the whole area (`dock.ts`). The arrangement is kept meanwhile and not
+stored as a new one, and bringing another panel to the front ends it.
+
+## Changes without a dialog
+
+With `quick`, `ask` reads the same preview as the dialog and runs exactly that state if there is nothing to read: no refusal,
+warning, confirmation, lost commit, expected conflict or lost file, and nothing else than the panel showed. Otherwise the dialog
+opens. Commit, switch, a local branch for a remote one, Stash, Pop, Push to the branch that is followed, Pull without own commits
+and taking back are quick. Merge, rebase, cherry-pick, revert and every deletion (except taking back a new branch) always open the dialog. A switch in a folder
+that a session uses has a warning, so it is asked. Beside the commit button there is one that always opens the dialog.
+
+The hooks of a commit and the address of a push are asked about once for each repository and browser (`agreed.ts`). A session can
+change both, so the identity from the preview is kept: a hook that was written again and another address are asked about again.
+What a hook starts from other files is not part of it.
+
+Taking back (`undo.ts`) is a request of its own that is looked at like any other. It is offered only while the branch and its
+commit are where the action left them. A commit is taken back with `uncommit`: its content stays staged and its message comes back.
+A deleted branch comes back at its commit, but without its settings, such as the branch it followed. A merge, rebase or push is not taken back here.
 
 ## Rules for changes
 
@@ -219,7 +264,7 @@ What still runs without this question when the user stages, commits, switches, m
 Docker projects:
 
 - **Hooks in `.git/hooks`.** They are files and not settings, and a session in a container can write them. The commit sheet
-  names those of a commit. Others, such as `pre-push`, `post-checkout`, `post-merge`, `reference-transaction` and
+  names those of a commit, until the user has agreed to exactly these files. Others, such as `pre-push`, `post-checkout`, `post-merge`, `reference-transaction` and
   `post-index-change`, are not named. Set `core.hooksPath` in your global settings to a folder of your own to use no hook of
   a repository.
 - Filters, helpers, signing and SSH commands of the user's own settings. Files such as `.gitattributes` choose which of these
@@ -260,9 +305,10 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-direct.test.ts src/__tests__/web-git-hands.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-direct.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-copies.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part of a name]
@@ -270,8 +316,9 @@ PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
-The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
-The fifth checks hooks of new copies and the reasons that both panels give for keeping a copy.
-The sixth lets reads fail or answer late in the real page, and checks what the user typed, double clicks and a cancelled fetch.
+The fourth works with the mouse alone: double clicks, dragging, one click for what needs no question, and taking back.
+The fifth checks in the real page that commands are asked about and that work in and around a copy is kept.
+The sixth checks hooks of new copies and the reasons that both panels give for keeping a copy.
+The seventh lets reads fail or answer late in the real page, and checks what the user typed, double clicks and a cancelled fetch.
 Styles are in `web/git/panel.css`. The names starting with `git-` belong to this panel, and the colors of the graph and the
 diff are in `web/app/work-tokens.css`. (`g-` is taken by the dashboard, whose styles apply to the whole page.)

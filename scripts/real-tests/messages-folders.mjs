@@ -113,6 +113,7 @@ await sandbox(async ({home,root,env,serve}) => {
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
         const page = await browser.newPage({viewport:{width:1440,height:1000}}), errors = [];
+        await page.addInitScript(() => { if (window.top === window && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
         page.setDefaultTimeout(30000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };

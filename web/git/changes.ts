@@ -67,8 +67,13 @@ export class Changes {
         this.clear.hidden = !this.picked.size;
         this.shape.hidden = !all.length;
         setButton(this.shape,{pressed:this.folders});
-        this.stash.hidden = !all.length && !status?.truncated;
+        this.stash.hidden = !this.git.full || !all.length && !status?.truncated;
         setButton(this.stash,{blocked:this.git.folder.blocked});
+        if (!this.git.full) {
+            const rows = [...all].sort(byPath), lines: Line<Row>[] = this.folders ? tree(rows,path => this.closed.has("unstaged:" + path)) : rows.map(row => ({row,depth:0}));
+            this.items = lines.map(line => ({part:"unstaged",...line}));
+            return this.list.reset(this.items.length);
+        }
         this.items = !all.length ? [] : parts.flatMap(([part,title]): Item[] => {
             const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
             if (part === "conflict" && !rows.length) return [];
@@ -109,15 +114,31 @@ export class Changes {
     private drawFile(i: number, row: Row, depth: number) {
         const line = h("div",{title:codeWord(row.code) + ": " + pathText(row),
             attrs:{role:"option","aria-selected":String(this.picked.has(row.id) || this.git.compare.showsRow(row.id))},
-            onclick:event => this.press(event,i,row)},
+            onclick:event => this.press(event,i,row),
+            oncontextmenu:event => {
+                event.preventDefault();
+                this.menu(row,line);
+            }},
         codeSign(row.code),pathLine(this.folders ? split(row.path).name : row.path),row.submodule && h("span",{class:"sub"},"서브모듈"),
+        !this.git.full && this.twice(row) && h("span",{class:"sub"},row.layer === "staged" ? "먼저 바뀐 부분" : "그 뒤에 바뀐 부분"),
         row.layer !== "conflict" && this.mover(partOf(row),[row]));
         if (this.folders) line.style.paddingLeft = this.indent(depth);
         return line;
     }
+    /** Git holds an earlier change of this file apart from the present one. */
+    private twice(row: Row) { return row.layer !== "conflict" && !!this.git.folder.status?.changes.some(r => r !== row && r.path === row.path); }
     /** Deep folders must not push the names out of the list. */
     private indent(depth: number) { return 20 + 12 * Math.min(depth,8) + "px"; }
     private mover(part: Part, rows: Row[]) {
+        if (!this.git.full) {
+            const back = iconButton("undo",rows.length > 1 ? "이 폴더의 변경 되돌리기" : "이 파일의 변경 되돌리기",event => {
+                event.stopPropagation();
+                return this.git.stashes.takeBack(rows);
+            },{blocked:this.git.folder.blocked});
+            back.classList.add("more");
+            back.tabIndex = -1;
+            return back;
+        }
         const move = button(part === "staged" ? "스테이징 해제" : "스테이징",event => {
             event.stopPropagation();
             return this.stage(rows);
@@ -125,6 +146,17 @@ export class Changes {
         move.classList.add("more",part === "staged" ? "git-unstage" : "git-stage");
         move.tabIndex = -1;
         return move;
+    }
+    /** The menu of one of the picked files is about all of them. */
+    private menu(row: Row, at: HTMLElement) {
+        const rows = this.picked.has(row.id) ? this.chosen : [row], many = rows.length > 1 ? `파일 ${rows.length}개 ` : "";
+        if (this.git.folder.locked()) return;
+        this.git.menu(at,[
+            ...(row.layer === "conflict" ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(rows)}] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(rows)},
+                {label:many + "stash에 넣기…",run:() => this.git.stashes.create(rows)}]),
+            {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},
+            {label:"경로 복사",run:() => navigator.clipboard.writeText(rows.map(r => r.path).join("\n")).catch(() => this.git.message.say(row.path))},
+        ]);
     }
     private toggle(item: Exclude<Item,{row: Row}>) {
         const key = "folder" in item ? item.part + ":" + item.path : item.part;
@@ -159,7 +191,7 @@ export class Changes {
         } else if (event.key === "Enter") {
             if (row) this.git.compare.openRow(row);
             else if (item && !("row" in item)) this.toggle(item);
-        } else if (event.key === " ") void this.stage(this.picked.size ? this.chosen : row ? [row] : item && "folder" in item ? item.rows : []);
+        } else if (event.key === " " && this.git.full) void this.stage(this.picked.size ? this.chosen : row ? [row] : item && "folder" in item ? item.rows : []);
         else return;
         event.preventDefault();
     }

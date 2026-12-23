@@ -21,7 +21,7 @@ interface Review { container: Container; sessions: Affected[]; files?: {total: n
 interface State extends Review { operation: Operation | null; mise: string | null; newSocket: boolean }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
-interface Project { id: string; name: string; checkouts: {id: string; path: string; state: string}[] }
+interface Project { id: string; name: string; loose?: true; checkouts: {id: string; path: string; state: string}[] }
 interface Consent { container?: string; accepted: string[]; requestId: string }
 type Ending = "stop" | "replace";
 
@@ -284,7 +284,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const lists: Reader<{projects: Project[]; project?: string; list: List}> = reading.reader({of:() => project ?? "",place:wrong,waiting:"",
         events:["environment.chosen","project.changed"],about:own,
         async read(wanted,signal) {
-            const {projects} = await app.request<{projects: Project[]}>("projectList",{},signal);
+            // The folder of a session without a project is listed only if the user came from there.
+            const projects = (await app.request<{projects: Project[]}>("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
             const chosen = projects.find(p => p.id === wanted) ?? projects[0];
             return {projects,project:chosen?.id,list:await app.request<List>("environmentList",chosen ? {project:chosen.id} : {},signal)};
         },

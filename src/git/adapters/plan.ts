@@ -72,7 +72,7 @@ export async function merged<T>(repo: Repository, args: string[], use: (tree: st
     finally { await rm(folder,{recursive:true,force:true}); }
 }
 /** Whether applying the next commit of a series would change nothing. Git has many other reasons not to begin it. */
-async function contained(repo: Repository, {kind,other}: Operation, head: string) {
+export async function contained(repo: Repository, {kind,other}: Operation, head: string) {
     const [parent,second,tree] = await Promise.all([other + "^",other + "^2",head + "^{tree}"].map(name => maybe(repo,["rev-parse","--verify","--quiet",name])));
     if (!other || !parent || second) return false;
     return await merged(repo,kind === "revert" ? ["--merge-base=" + other,head,parent] : ["--merge-base=" + parent,head,other],async (after,conflicts) => !conflicts.length && after === tree) ?? false;
@@ -99,10 +99,10 @@ export function rowsOf(now: Snapshot, files: string[], layers: string[]): (Item 
     return files.map(id => known.get(id));
 }
 export const literal = (paths: string[]) => paths.map(path => ":(literal)" + path + "\0").join("");
-export async function branchName(repo: Repository, name: string) {
+export async function branchName(repo: Repository, name: string, what = "브랜치") {
     // Older rules of check-ref-format accept shortcuts such as @{-1}. Only a plain, new name is wanted here.
     if (name.startsWith("-") || name === "HEAD" || await maybe(repo,["check-ref-format","refs/heads/" + name]) === undefined)
-        throw new ServerError("invalid-name","사용할 수 없는 브랜치 이름입니다.");
+        throw new ServerError("invalid-name",`사용할 수 없는 ${what} 이름입니다.`);
     return name;
 }
 export const sessionIds = (sessions?: {id: string}[]) => sessions?.map(s => s.id).sort().join(" ") ?? "unknown";

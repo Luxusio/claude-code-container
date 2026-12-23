@@ -3,17 +3,42 @@ import { checkbox, field, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
-const pullWays = [{value:"ff-only",label:"빨리 감기만"},{value:"ff",label:"병합"},{value:"rebase",label:"내 커밋을 위로 옮기기 (rebase)"}];
+export const pullWays = [{value:"ff-only",label:"빨리 감기만"},{value:"ff",label:"병합"},{value:"rebase",label:"내 커밋을 위로 옮기기 (rebase)"}];
 const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff",label:"항상 병합 커밋 생성"},{value:"ff-only",label:"빨리 감기만"}];
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {
     constructor(private readonly git: Git) {}
-    switchTo(branch: Branch) { this.git.ask({title:"브랜치 전환",action:"전환",request:() => ({kind:"switch",branch:branch.ref})}); }
+    /** `then`: what follows on the other branch. */
+    switchTo(branch: Branch, then?: () => unknown) {
+        return this.git.ask({title:"브랜치 전환: " + branch.name,action:"전환",quick:true,request:() => ({kind:"switch",branch:branch.ref}),done:then});
+    }
+    /** Works on a remote branch: on the local one of that name, or on a new one that follows it. */
+    follow(remote: Branch) {
+        const {refs} = this.git.folder, at = refs?.remoteNames.filter(n => remote.name.startsWith(n + "/")).sort((a,b) => b.length - a.length)[0];
+        const name = remote.name.slice((at ?? remote.name.split("/")[0]).length + 1), own = refs?.branches.find(b => b.name === name);
+        if (own) return own.current ? this.git.message.say("이미 이 브랜치에서 작업 중입니다.") : this.switchTo(own);
+        return this.git.ask({title:"로컬 브랜치로 만들어 전환",action:"만들기",quick:true,
+            request:() => ({kind:"branch-create",name,from:remote.sha,track:remote.ref,switch:true})});
+    }
+    rebase(onto: string) { return this.git.ask({title:"Rebase",action:"Rebase",request:() => ({kind:"rebase",onto})}); }
+    /** Takes over one commit, or its opposite. */
+    pick(kind: "cherry-pick" | "revert", commit: string) {
+        return this.git.ask({title:kind === "revert" ? "커밋 되돌리기 (revert)" : "커밋 가져오기 (cherry-pick)",action:kind === "revert" ? "되돌리기" : "가져오기",
+            request:() => ({kind,commit})});
+    }
+    tag(from: string) {
+        let wanted = "";
+        return this.git.ask({title:"새 태그",action:"만들기",request:() => wanted.trim() ? {kind:"tag-create",name:wanted.trim(),from} : undefined,
+            fields:refresh => [field("이름",input({code:true,max:250,oninput(text) {
+                wanted = text;
+                refresh();
+            }})).root]});
+    }
     /** `track`: the remote branch that the new one follows. */
     create(from: string, {name = "",track,change = false}: {name?: string; track?: string; change?: boolean} = {}) {
         let wanted = name, go = change;
-        this.git.ask({
+        return this.git.ask({
             title:"새 브랜치",
             action:"만들기",
             request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(track ? {track} : {}),...(go ? {switch:true} : {})} : undefined,
@@ -31,7 +56,7 @@ export class BranchActions {
     }
     rename(branch: Branch) {
         let wanted = branch.name;
-        this.git.ask({
+        return this.git.ask({
             title:"브랜치 이름 변경",
             action:"변경",
             request:() => wanted.trim() && wanted.trim() !== branch.name ? {kind:"branch-rename",branch:branch.ref,name:wanted.trim()} : undefined,
@@ -42,7 +67,7 @@ export class BranchActions {
         });
     }
     remove(branch: Branch) {
-        this.git.ask({
+        return this.git.ask({
             title:"브랜치 삭제",
             action:"삭제",
             danger:true,
@@ -51,10 +76,13 @@ export class BranchActions {
                 next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
         });
     }
-    merge(source: string, name: string, pull = false) {
+    /** `way`: the user has chosen it already. */
+    merge(source: string, name: string, pull = false, way?: string) {
         const ahead = pull && !!this.git.folder.status?.ahead;
-        const how = select(pull ? pullWays : mergeWays,{value:ahead ? "ff" : undefined});
-        this.git.ask({
+        const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
+        return this.git.ask({
+            // There is only one way as long as nothing was committed here.
+            quick:pull && (!ahead || way !== undefined),
             title:pull ? "Pull: " + name : "병합: " + name,
             action:pull ? "적용" : "병합",
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
@@ -68,12 +96,12 @@ export class BranchActions {
     integrate(ref: string, name: string): MenuItem[] {
         const own = this.git.folder.status?.branch || "현재 커밋";
         return [{label:`${own}에 병합`,run:() => this.merge(ref,name)},
-            {label:`${own}을(를) 이 위로 rebase`,run:() => this.git.ask({title:"Rebase",action:"Rebase",request:() => ({kind:"rebase",onto:ref})})}];
+            {label:`${own}을(를) 이 위로 rebase`,run:() => this.rebase(ref)}];
     }
     addWorktree(from: string, branch = "") {
         const {folder} = this.git;
         let wanted = branch;
-        this.git.ask({
+        return this.git.ask({
             title:"새 작업 사본",
             action:"만들기",
             request:() => ({kind:"worktree-add",from,...(wanted.trim() ? {branch:wanted.trim()} : {detach:true})}),
@@ -90,7 +118,7 @@ export class BranchActions {
     }
     removeWorktree(tree: Worktree) {
         const {folder} = this.git;
-        this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),done:() => {
+        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),done:() => {
             void folder.loadRepositories();
             void folder.loadReferences();
         }});

@@ -2,7 +2,7 @@ import type { PanelEntry } from "./contract";
 
 /** Loaded only when first shown. */
 export const panels: PanelEntry[] = [
-    {id:"git",title:"Git",place:"right",entry:"session",load:() => import("../git/panel")},
+    {id:"git",title:"변경",place:"right",entry:"session",load:() => import("../git/panel")},
     {id:"repositories",title:"저장소",place:"right",entry:"session",load:() => import("../repositories/panel")},
     {id:"dashboard",title:"대시보드",place:"center",entry:"page",load:() => import("../dashboard/panel")},
     {id:"inbox",title:"알림",place:"center",entry:"page",load:() => import("../inbox/panel")},

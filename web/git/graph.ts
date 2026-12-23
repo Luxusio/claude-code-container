@@ -1,29 +1,50 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
-import { h, iconButton } from "../ui";
+import { h, icon, iconButton } from "../ui";
 import type { Choice, Choices } from "./choices";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
 import { short, when } from "./words";
 
-const page = 200, wide = 14, kept = 12, colors = 8, refsShown = 4;
+const page = 200, wide = 20, kept = 12, colors = 8, size = 8.5;
+/** From this width on the names of branches have a column of their own. The style sheet has the same number. */
+const roomy = 560;
 const colorOf = (lane: number) => `var(--lane-${lane % colors + 1})`;
 const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string,string | number>) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
     for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,String(value));
     return node;
 };
-/** The lines that pass by, end in and leave one commit. */
-function lanes(row: GraphRow, height: number, width: number, highlighted: boolean) {
-    const x = (lane: number) => 9 + lane * wide, own = x(row.lane), middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"});
-    const path = (lane: number, d: string) => {
-        if (x(lane) < width + wide) node.append(svg("path",{d,stroke:colorOf(lane),"stroke-width":1.7,fill:"none"}));
+const x = (lane: number) => 13 + lane * wide;
+/** The uncommitted changes: an empty circle, and the line from there to the present commit. */
+function work(height: number, width: number, leads: boolean) {
+    const node = svg("svg",{width,height,"aria-hidden":"true"}), middle = height / 2;
+    node.append(svg("circle",{cx:x(0),cy:middle,r:size,class:"work"}));
+    if (leads) node.append(svg("path",{d:`M${x(0)} ${middle + size}V${height}`,class:"work"}));
+    return node;
+}
+/** The lines that pass by, end in and leave one commit. `above`: the first lane still waits for the present commit here, and has a
+ *  line only if there are uncommitted changes. */
+function lanes(row: GraphRow, height: number, width: number, above: "" | "empty" | "work") {
+    const own = x(row.lane), middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"}), color = colorOf(row.lane);
+    const path = (lane: number, d: string, into = false) => {
+        const waits = lane === 0 && above && (into || row.lane !== 0);
+        if (x(lane) >= width + wide || (waits && above === "empty")) return;
+        node.append(svg("path",waits ? {d,class:"work"} : {d,stroke:colorOf(lane),"stroke-width":2,fill:"none"}));
     };
-    for (const lane of row.through) path(lane,`M${x(lane)} 0V${height}`);
-    for (const lane of row.into) path(lane,lane === row.lane ? `M${own} 0V${middle}` : `M${x(lane)} 0C${x(lane)} ${middle} ${own} 2 ${own} ${middle}`);
+    if (row.refs.length) node.append(svg("path",{d:`M0 ${middle}H${own}`,stroke:color,class:"link"}));
+    for (const lane of row.through) path(lane,`M${x(lane)} 0V${height}`,true);
+    for (const lane of row.into) path(lane,lane === row.lane ? `M${own} 0V${middle}` : `M${x(lane)} 0C${x(lane)} ${middle} ${own} 2 ${own} ${middle}`,true);
     for (const lane of row.out) path(lane,lane === row.lane ? `M${own} ${middle}V${height}`
         : `M${own} ${middle}C${own} ${height - 2} ${x(lane)} ${middle} ${x(lane)} ${height}`);
-    node.append(svg("circle",{cx:Math.min(own,width - 4),cy:middle,r:highlighted ? 5 : 4,fill:row.parents.length > 1 ? "var(--bg)" : colorOf(row.lane),
-        stroke:colorOf(row.lane),"stroke-width":2}));
+    const cx = Math.min(own,width - size - 2);
+    if (row.refs.some(r => r.kind === "stash")) node.append(svg("rect",{x:cx - 7,y:middle - 7,width:14,height:14,rx:3,class:"box",stroke:color}));
+    else if (row.parents.length > 1) node.append(svg("circle",{cx,cy:middle,r:4.5,fill:color}));
+    else {
+        const letter = svg("text",{x:cx,y:middle,"text-anchor":"middle","dominant-baseline":"central"});
+        letter.textContent = [...row.author.trim()][0]?.toUpperCase() ?? "";
+        node.append(svg("circle",{cx,cy:middle,r:size,fill:color}),letter);
+    }
+    if (row.refs.some(r => r.current)) node.append(svg("circle",{cx,cy:middle,r:size + 2.500,fill:"none",stroke:color,"stroke-width":1.500}));
     return node;
 }
 export interface GraphHost {
@@ -32,6 +53,10 @@ export interface GraphHost {
     select(sha: string | undefined, compareWith: string | undefined, keys: boolean): void;
     choices: Choices;
     menu(row: GraphRow, at: HTMLElement): void;
+    /** The names beside a commit, `most` of them. */
+    labels(refs: GraphRow["refs"], most: number): Node[];
+    /** Changed files of the folder. */
+    changes(): {edited: number; added: number; removed: number};
     attempt: Git["attempt"];
     /** The server was replaced and the history moved on. */
     replaced(): void;
@@ -61,9 +86,13 @@ export class GraphView {
     private going: {compare: boolean; keys: boolean} | undefined;
     /** The question for the line of the selected commit that is on its way. */
     private asked: Choice | undefined;
-    changes = 0;
+    /** The line where the present commit begins to use the first lane. */
+    private work: number | undefined;
+    /** Drawn for this room. */
+    private broad = false;
+    private readonly room = new ResizeObserver(() => { if (this.broad !== this.body.clientWidth >= roomy && this.body.clientWidth) this.redraw(); });
     scope: "all" | "head" = "all";
-    constructor(private readonly host: GraphHost) {}
+    constructor(private readonly host: GraphHost) { this.room.observe(this.body); }
     /** The selected commit, and the one it is compared with. */
     get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
     /** The commit that was chosen last. The place in the list goes with it. */
@@ -104,6 +133,7 @@ export class GraphView {
         this.host.choices.change("graph");
         this.graph = first.graph;
         this.total = first.total;
+        this.work = first.work;
         this.forget();
         if (!this.total) this.going = undefined;
         // Otherwise only the way of one and the same commit tells it.
@@ -175,10 +205,6 @@ export class GraphView {
         this.list.home();
         this.redraw();
     }
-    setChanges(count: number) {
-        this.changes = count;
-        this.redraw();
-    }
     /** Marks one commit, two that are compared, or none. Only `Detail` decides which. The keys go on from there. */
     mark(sha?: string, other?: string) {
         const before = this.last;
@@ -202,6 +228,7 @@ export class GraphView {
         this.list.draw();
     }
     redraw() {
+        this.broad = this.body.clientWidth >= roomy;
         this.list.lost = this.unplaced;
         this.list.reset(this.known ? this.total + 1 : 0);
     }
@@ -250,11 +277,17 @@ export class GraphView {
         else this.host.select(sha,undefined,keys);
     }
     private draw(i: number) {
-        const width = Math.min(Math.max(1,this.lanes) * wide + 10,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
+        const width = Math.min(Math.max(1,this.lanes) * wide + 7,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
         const space = h("span",{class:"lanes"});
         space.style.width = width + "px";
-        if (i === 0) return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected)},onclick:() => this.choose(0)},
-            space,h("span",{class:"subject"},this.changes ? `작업 중인 변경 ${this.changes}개` : "작업 중인 변경 없음"));
+        const {edited,added,removed} = this.host.changes(), changes = edited + added + removed;
+        if (i === 0) {
+            if (changes) space.append(work(this.list.height,width,this.work !== undefined));
+            const count = (sign: string, name: string, n: number) => n > 0 && h("span",{class:"git-sign",data:{sign},title:`${name} ${n}개`},icon(sign),String(n));
+            return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected)},onclick:() => this.choose(0)},h("span",{class:"labels"}),
+                space,h("span",{class:"subject"},changes ? `작업 중인 변경 ${changes}개` : "작업 중인 변경 없음"),
+                count("edit","수정한 파일",edited),count("plus","새 파일",added),count("minus","삭제한 파일",removed));
+        }
         if (!data) return h("div",{attrs:{role:"option","aria-selected":"false"}},h("span",{class:"loading"},"불러오는 중…"));
         const {refs} = data, more = iconButton("more","커밋 메뉴",event => {
             event.stopPropagation();
@@ -262,17 +295,19 @@ export class GraphView {
         });
         more.classList.add("more");
         more.tabIndex = -1;
-        space.append(lanes(data,this.list.height,width,refs.some(r => r.current)));
-        return h("div",{attrs:{role:"option","aria-selected":String(this.chosen.includes(data.sha))},
+        space.append(lanes(data,this.list.height,width,this.work === undefined || i - 1 > this.work ? "" : changes ? "work" : "empty"));
+        return h("div",{class:refs.some(r => r.kind === "stash") ? "kept" : "",attrs:{role:"option","aria-selected":String(this.chosen.includes(data.sha))},
             onclick:event => this.choose(i,event.metaKey || event.ctrlKey),
             oncontextmenu:event => {
                 event.preventDefault();
                 this.host.menu(data,more);
             }},
-        space,...refs.slice(0,refsShown).map(r => h("span",{class:"ref " + r.kind + (r.current ? " now" : ""),title:r.name},r.name)),
-        refs.length > refsShown && h("span",{class:"ref",title:refs.map(r => r.name).join("\n")},"+" + (refs.length - refsShown)),
+        h("span",{class:"labels"},...this.host.labels(refs,this.broad ? 1 : 2)),space,
         h("span",{class:"subject",title:data.subject},data.subject || "(제목 없음)"),h("span",{class:"author"},data.author),
         h("span",{class:"when"},when(data.at)),h("code",{},short(data.sha)),more);
     }
-    dispose() { this.list.dispose(); }
+    dispose() {
+        this.room.disconnect();
+        this.list.dispose();
+    }
 }

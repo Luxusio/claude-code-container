@@ -111,7 +111,7 @@ await sandbox(async t => {
         async function branchMenu(name, item) {
             await tab("브랜치");
             const remote = panel().locator(".git-refs .git-group",{hasText:"원격 브랜치"});
-            if ((await remote.textContent()).startsWith("▸")) await remote.click();
+            if (await remote.getAttribute("aria-expanded") === "false") await remote.click();
             const it = panel().locator(".git-refs .git-row").filter({has:page.locator(".name",{hasText:new RegExp("^(● )?" + name + "$")})});
             await it.hover(); await it.getByRole("button",{name:"메뉴"}).click();
             await page.getByRole("menuitem",{name:item}).click();

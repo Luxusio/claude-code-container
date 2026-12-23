@@ -6,7 +6,8 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
-import { compare } from "./history.js";
+import { digest, fileState } from "./files.js";
+import { compare, stashList } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import {
     commitOf, identify, indexHash, noteSettled, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository,
@@ -103,7 +104,13 @@ const hookNames = ["pre-commit","prepare-commit-msg","commit-msg","post-commit"]
 async function hooksOf(repo: Repository) {
     const folder = await maybe(repo,["rev-parse","--path-format=absolute","--git-path","hooks"]);
     const there = await Promise.all(hookNames.map(name => folder ? access(join(folder,name),constants.X_OK).then(() => true,() => false) : false));
-    return hookNames.filter((_,i) => there[i]);
+    const names = hookNames.filter((_,i) => there[i]);
+    // A session can write these files. Who agreed to them has to be asked again once one of them is another file.
+    const states = await Promise.all(names.map(async name => {
+        const path = join(folder!,name), real = await realpath(path).catch(() => path);
+        return [name,real,await fileState(dirname(path),name),await fileState(dirname(real),basename(real))].join("\0");
+    }));
+    return {names,state:names.length ? digest(...states) : ""};
 }
 
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
@@ -116,8 +123,8 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
     ]);
     const queue = active?.kind === "cherry-pick" || active?.kind === "revert" ? await series(repo) : undefined, more = queue && queue.kind === active?.kind ? queue.todo.length - 1 : 0;
     const open = queue && active?.waiting && (await upcoming(repo,queue)).at === 0 ? active.current : undefined;
-    const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
-    const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.length ? {hooks} : {})};
+    const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? "",hooks:hooks.state};
+    const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.names.length ? {hooks:hooks.names} : {})};
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
         : !identity ? blocked("no-author","Git에 이름과 이메일이 없습니다. user.name과 user.email을 설정하세요.")
         : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
@@ -215,13 +222,16 @@ async function isStash(repo: Repository, sha: string) {
 export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string}[]): Promise<Plan> {
     const found = list.find(s => s.sha === request.stash) ?? (request.kind === "stash-apply" && await isStash(repo,request.stash) ? {sha:request.stash,name:""} : undefined);
     const gone = found ? undefined : blocked("missing","stash가 더 이상 없습니다."), ids = {stash:found?.sha ?? "gone",...(request.kind === "stash-apply" ? {head:now.head,index:now.index} : {name:found?.name ?? ""})};
-    if (request.kind === "stash-drop") return plan(ids,{targetSha:found?.sha},async () => {
+    const drop = async (name: string) => {
         // Git only knows positions here. If another program added a stash meanwhile, its one was hit and is put back.
-        const {output} = await must(repo,["stash","drop",found!.name],"stash-failed","stash를 지우지 못했습니다."), sha = /\b[0-9a-f]{40,64}\b/.exec(output)?.[0];
+        const {output} = await must(repo,["stash","drop",name],"stash-failed","stash를 지우지 못했습니다."), sha = /\b[0-9a-f]{40,64}\b/.exec(output)?.[0];
         if (sha && sha !== found!.sha) {
             await must(repo,["stash","store","--message",(await text(repo,["log","-1","--no-show-signature","--format=%s",sha,"--"])).trim(),sha],"stash-failed","다른 stash가 지워졌습니다. 다음 커밋에서 되살리세요: " + sha);
             throw new ServerError("changed","방금 stash 목록이 바뀌었습니다. 아무것도 지우지 않았습니다. 다시 확인하세요.");
         }
+    };
+    if (request.kind === "stash-drop") return plan(ids,{targetSha:found?.sha},async () => {
+        await drop(found!.name);
         return {state:"done",note:found!.sha};
     },gone);
     const [base,index,fresh] = found ? await parentsOf(repo,found.sha) : [];
@@ -232,7 +242,14 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
         let written = await write(repo,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
         // Git tries the staged part first and stops before it touches a file if that does not fit.
         if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo,["stash","apply","--quiet",found!.sha]); plain = true; }
-        if (written.code === 0) return {state:"done",...(plain ? {note} : {})};
+        if (written.code === 0 && plain) return {state:"done",note:note + (request.drop ? " stash는 남겨 두었습니다." : "")};
+        if (written.code === 0 && request.drop) {
+            // The changes are back, whatever becomes of the stash.
+            const name = (await stashList(repo)).find(s => s.sha === found!.sha)?.name;
+            try { if (name) await drop(name); }
+            catch { return {state:"done",note:"변경을 꺼냈지만 stash를 목록에서 지우지 못했습니다."}; }
+        }
+        if (written.code === 0) return {state:"done"};
         if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
         throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
     },reason);

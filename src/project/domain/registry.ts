@@ -11,7 +11,9 @@ export interface Checkout extends KnownFolder {
 /** A folder that is about to be deleted or taken from its project, by all that names it: the connections of it and of the folders
  *  below it, also those that ended, and the paths where they were before. */
 export interface LeavingFolder { path: string; connections: {project: string; id: string}[]; earlier: string[] }
-export interface Project { id: string; name: string; createdAt: number; archived: boolean; checkouts: Checkout[] }
+/** `loose`: a session was started without a project, so CCC made a folder for it. It is a project like any other, only that the
+ *  page lists its sessions by themselves. */
+export interface Project { id: string; name: string; createdAt: number; archived: boolean; loose?: true; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder extends KnownFolder { name: string }
 export type CheckoutState = "ready" | "missing" | "replaced";

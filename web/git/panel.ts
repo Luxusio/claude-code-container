@@ -3,7 +3,7 @@ import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, h, select, setButton, setOptions, tabs } from "../ui";
+import { button, h, iconButton, select, setButton, setOptions, tabs } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
@@ -11,6 +11,7 @@ import { Choices, type Choice } from "./choices";
 import { CommitBox } from "./commit";
 import { Compare } from "./compare";
 import { Detail } from "./detail";
+import { Drag } from "./drag";
 import { ExtensionActions } from "./extension-actions";
 import { Folder, type Step } from "./folder";
 import type { Git, Tab } from "./git";
@@ -19,8 +20,10 @@ import { createMenu } from "./menu";
 import { Message } from "./message";
 import { Operation } from "./operation";
 import { Remotes } from "./remotes";
-import { openSheet, type Said, type SheetOptions } from "./sheet";
+import { openSheet, runDirectly, type Said, type SheetHost, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
+import { agreedTo, isAgreed } from "./agreed";
+import { Undo } from "./undo";
 import { joined, operations, short } from "./words";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
@@ -40,6 +43,16 @@ function toldOf(outcome: Outcome, said?: Said) {
     const {kind,text = "마쳤습니다."} = resultOf(outcome,said) ?? {};
     return kind === "state" ? {kind,text} : text;
 }
+/** Whether the user works with all of Git. Kept for this browser. */
+const level = "ccc-git-level";
+function wantsFull() {
+    try { return localStorage.getItem(level) === "full"; }
+    catch { return false; }
+}
+function keepFull(full: boolean) {
+    try { localStorage.setItem(level,full ? "full" : "simple"); }
+    catch { /* It holds until the page is closed. */ }
+}
 /** Creates the parts, puts them in their places and tells them what is new. */
 class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
@@ -55,6 +68,9 @@ class GitPanel implements Panel, Git {
     readonly detail: Detail = new Detail(this);
     readonly branches: Branches = new Branches(this);
     readonly history: History;
+    readonly drag: Drag = new Drag(this);
+    readonly undo: Undo = new Undo(this);
+    full = wantsFull();
     private readonly remotes = new Remotes(this);
     private readonly operation = new Operation(this);
     private readonly rowMenu: ReturnType<typeof createMenu>;
@@ -68,7 +84,17 @@ class GitPanel implements Panel, Git {
     private readonly folders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
     private readonly branch = button("",() => this.branchMenu(),{icon:"git"});
     private readonly distance = h("span",{class:"ui-quiet"});
-    private readonly pointButton = button("시점 기록",() => this.history.points.record(),{kind:"quiet",icon:"point"});
+    private readonly pointButton = iconButton("point","시점 기록",() => this.history.points.record());
+    private readonly undoButton = this.tool("되돌리기","undo",() => this.undo.run());
+    private readonly branchButton = this.tool("브랜치","git",() => this.branchActions.create(this.folder.status!.head,{change:true}));
+    private readonly stashButton = this.tool("Stash","stash",() => this.stashes.save());
+    private readonly popButton = this.tool("Pop","pop",() => this.stashes.pop());
+    /** The bar for who does not work with Git: what can be taken back, the branch for who knows it, and the way to all the rest. */
+    private readonly plainFolders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
+    private readonly plainUndo = button("",() => this.undo.run(),{kind:"quiet",icon:"undo"});
+    private readonly plainBranch = h("span",{class:"ui-quiet"});
+    private readonly plainBar = h("div",{class:"git-plain git-line"},this.plainFolders,this.plainUndo,h("span",{class:"git-space"}),this.plainBranch,
+        button("Git 전체 보기",() => this.showFull(true),{kind:"quiet",icon:"git"}));
     private readonly tabs = tabs("Git",[{id:"work",label:"변경"},{id:"graph",label:"기록"},{id:"refs",label:"브랜치"}],
         {onselect:id => this.showTab(id as Tab)});
 
@@ -107,8 +133,10 @@ class GitPanel implements Panel, Git {
         for (const part of [this.changes.head,this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
         this.main.append(this.branches.root,this.history.root,work,this.detail.root,this.compare.root);
         root.classList.add("git-panel2");
-        root.prepend(h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
-            h("div",{class:"git-acts"},...this.remotes.buttons,this.distance,h("span",{class:"git-space"}),this.pointButton)),this.operation.root,this.message.root,this.tabs.root,this.main);
+        root.dataset.level = this.full ? "full" : "simple";
+        root.prepend(this.plainBar,h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
+            h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton,
+                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"];
@@ -122,7 +150,30 @@ class GitPanel implements Panel, Git {
     }
     private readonly enter = () => { if (!this.folder.busy) void this.folder.poll(); };
 
+    private tool(label: string, sign: string, run: () => unknown) {
+        const made = button(label,run,{kind:"quiet",icon:sign});
+        made.classList.add("git-tool");
+        return made;
+    }
+
     // For the parts -------------------------------------------------------------
+    get narrow() { return this.tabs.root.checkVisibility(); }
+    /** Kept for this browser. A change of the level also changes the size. Small again, it stays what it was. */
+    showFull(full: boolean, resize = true) {
+        if (full === this.full) return;
+        if (resize) this.app.enlarge?.(full);
+        this.full = full;
+        this.root.dataset.level = full ? "full" : "simple";
+        keepFull(full);
+        this.rowMenu.close();
+        this.showTab("work");
+        this.detail.close();
+        this.compare.close();
+        this.draw();
+        // What only all of Git shows was not read until now.
+        if (full && this.folder.status) void this.look(true);
+    }
+    enlarged(large: boolean) { if (large) this.showFull(true,false); }
     showTab(tab: Tab) {
         const left = this.main.dataset.tab !== tab;
         this.main.dataset.tab = tab;
@@ -162,10 +213,11 @@ class GitPanel implements Panel, Git {
     }
     run(request: Request, seen: Record<string,string>, done?: string) { return this.runAll([{request,seen}],{done}); }
     async runAll(steps: Step[], {done,missed}: {done?: string; missed?(left: Request[]): string} = {}) {
+        const {status:before,checkout} = this.folder;
         const here = this.choices.now("folder"), said = done ? {text:done} : undefined, left = steps.map(({request}) => request);
         const more = (text = "") => missed && text + " " + missed(left), why = (error: unknown) => more(explain(error)?.text);
         try {
-            const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:() => left.shift()});
+            const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:outcome => this.undo.note(checkout,left.shift()!,before,outcome)});
             if (!told) this.report(value,said);
             return true;
         } catch (error) {
@@ -176,29 +228,41 @@ class GitPanel implements Panel, Git {
             return false;
         } finally { await this.folder.poll(); }
     }
-    ask(options: SheetOptions) {
+    async ask(options: SheetOptions) {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
         let told = false;
-        this.sheet = openSheet({
+        if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
+        const host: SheetHost = {
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
-            async run(request,seen) {
+            run:async (request,seen) => {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
-                const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome))});
+                const before = folder.status, ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome))});
                 ({told} = ended);
+                this.undo.note(checkout,request,before,ended.value);
                 return ended.value;
             },
+            agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
             after:() => folder.poll(),
             failed:error => this.failed(error),
             async diff({id}) {
                 const {lines,binary} = await app.request<DiffResult>("gitDiff",{project,checkout,id});
                 return binary ? ["바이너리 파일"] : lines.slice(Math.max(0,lines.findIndex(line => line.startsWith("@@ "))));
             },
-        },{...options,done:outcome => {
+        };
+        const all = {...options,done:(outcome: Outcome) => {
             if (!told) this.report(outcome,options.says?.(outcome));
             options.done?.(outcome);
-        }});
+        }};
+        if (options.quick) {
+            const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
+            const open = await folder.hold(() => runDirectly(host,all,known));
+            // Another folder is shown by now, so nobody waits for the question any more.
+            if (!open || !here()) return;
+            all.shown = open.shown;
+        }
+        this.sheet = openSheet(host,all);
     }
     private report(outcome: Outcome, said?: Said) {
         const {kind,text,next} = resultOf(outcome,said) ?? {};
@@ -252,7 +316,7 @@ class GitPanel implements Panel, Git {
         this.compare.conflicts.keep(next.changes);
         this.changes.keep(next.changes);
         this.draw();
-        this.history.graph.setChanges(this.folder.changes);
+        this.history.graph.redraw();
         await Promise.all([
             this.compare.follow(before,next,own),
             this.look(before?.refs !== next.refs),
@@ -265,6 +329,7 @@ class GitPanel implements Panel, Git {
         const {folder,history} = this;
         // First, because it may be more than the plain reading: finding a commit in the history also shows it.
         const resumed = this.resume();
+        if (!this.full) return Promise.resolve([]);
         return Promise.all([
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             history.look(moved,resumed),
@@ -283,7 +348,9 @@ class GitPanel implements Panel, Git {
                 r.changes ? `변경 ${r.changes}${r.truncated ? "+" : ""}` : "",r.operation && operations[r.operation] + " 중",r.sessions ? `세션 ${r.sessions}` : "");
             return {value:r.checkout,label:r.name + " — " + state};
         }),folder.checkout);
-        this.folders.title = current?.path ?? "";
+        this.folders.title = this.plainFolders.title = current?.path ?? "";
+        setOptions(this.plainFolders,folder.repositories.map(r => ({value:r.checkout,label:r.name + (r.changes ? ` — 변경 ${r.changes}${r.truncated ? "+" : ""}` : "")})),folder.checkout);
+        this.plainFolders.hidden = folder.repositories.length < 2;
         const name = status ? status.detached ? "분리된 HEAD " + short(status.head) : status.branch : "";
         setButton(this.branch,{label:name,blocked:folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "")});
         this.branch.title = name;
@@ -292,6 +359,17 @@ class GitPanel implements Panel, Git {
         this.distance.title = upstream ?? "";
         this.remotes.draw();
         this.pointButton.hidden = !folder.scope.session;
+        const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : ""), {label} = this.undo;
+        this.undoButton.title = label ?? "";
+        const {plain} = this.undo;
+        this.plainUndo.hidden = !plain;
+        if (plain) setButton(this.plainUndo,{label:plain,blocked:stopped});
+        this.plainBranch.textContent = name;
+        this.plainBranch.title = name && "저장하면 이 브랜치에 기록됩니다: " + name;
+        setButton(this.undoButton,{blocked:stopped || (label ? "" : "되돌릴 작업이 없습니다. 이 화면에서 한 커밋, 브랜치 전환·생성·삭제, stash를 되돌릴 수 있습니다.")});
+        setButton(this.branchButton,{blocked:stopped || (status?.head ? "" : "커밋이 아직 없습니다.")});
+        setButton(this.stashButton,{blocked:stopped || (folder.changes ? "" : "넣을 변경이 없습니다.")});
+        setButton(this.popButton,{blocked:stopped || (folder.refs?.stashes.length ? "" : "꺼낼 stash가 없습니다.")});
     }
     private branchMenu() {
         const {status,refs} = this.folder, others = refs?.branches.filter(b => !b.current).slice(0,12) ?? [];
@@ -300,7 +378,7 @@ class GitPanel implements Panel, Git {
             ...others.map(b => ({label:"전환: " + b.name,run:() => this.branchActions.switchTo(b)})),
             {label:"모든 브랜치 보기",run:() => {
                 this.showTab("refs");
-                this.branches.find();
+                this.branches.focus();
             }},
         ]);
     }

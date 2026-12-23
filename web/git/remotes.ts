@@ -1,5 +1,6 @@
-import { button, checkbox, field, input, select, setButton } from "../ui";
+import { button, checkbox, field, iconButton, input, select, setButton } from "../ui";
 import type { Send } from "../app/contract";
+import { pullWays } from "./branch-actions";
 import type { Git } from "./git";
 
 /** Fetch, pull and push. */
@@ -9,8 +10,14 @@ export class Remotes {
     private readonly cancelButton = button("",() => this.cancel(),{kind:"quiet"});
     private readonly pullButton = button("Pull",() => this.pull(),{kind:"quiet",icon:"down"});
     private readonly pushButton = button("Push",() => this.push(),{kind:"quiet",icon:"up"});
-    readonly buttons = [this.fetchButton,this.pullButton,this.pushButton,this.cancelButton];
-    constructor(private readonly git: Git) {}
+    private readonly waysButton = iconButton("open","Pull 방식 선택",() => this.git.menu(this.waysButton,pullWays.map(({value,label}) =>
+        ({label,run:() => void this.pull(value)}))));
+    readonly buttons = [this.fetchButton,this.pullButton,this.waysButton,this.pushButton,this.cancelButton];
+    constructor(private readonly git: Git) {
+        for (const tool of [this.fetchButton,this.pullButton,this.pushButton]) tool.classList.add("git-tool");
+        this.waysButton.classList.add("git-ways");
+        this.waysButton.setAttribute("aria-haspopup","menu");
+    }
 
     draw() {
         const {folder} = this.git, {status,refs,fetches} = folder, fetching = fetches.size > 0;
@@ -20,7 +27,7 @@ export class Remotes {
         const pull = status?.operation ? "진행 중인 작업을 먼저 끝내세요." : status?.upstream ? "" : "현재 브랜치가 따라가는 원격 브랜치가 없습니다.";
         const push = !status?.head ? "커밋이 아직 없습니다." : status.detached ? "브랜치에 있을 때만 보낼 수 있습니다." : "";
         setButton(this.fetchButton,{blocked:stopped || none || waits});
-        setButton(this.pullButton,{blocked:stopped || none || waits || pull});
+        for (const button of [this.pullButton,this.waysButton]) setButton(button,{blocked:stopped || none || waits || pull});
         setButton(this.pushButton,{blocked:stopped || none || push});
         this.cancelButton.hidden = !fetching;
         setButton(this.cancelButton,{label:[...fetches.values()].join(", ") + " 가져오기 취소"});
@@ -74,17 +81,21 @@ export class Remotes {
         finally { end(); }
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
-    private async pull() {
+    private async pull(way?: string) {
         const {folder,branchActions,message} = this.git, upstream = folder.status!.upstream!, here = this.git.choices.now("folder");
         if (!await this.fetch() || !here()) return;
         if (folder.status?.behind === 0) message.say("이미 최신입니다.");
-        else branchActions.merge("refs/remotes/" + upstream,upstream,true);
+        else await branchActions.merge("refs/remotes/" + upstream,upstream,true,way);
     }
     private push() {
         const {status,refs} = this.git.folder, {remote,branch} = this.target;
         const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
-        let follow = !status!.upstream;
-        this.git.ask({
+        const {upstream,ahead} = status!;
+        let follow = !upstream;
+        return this.git.ask({
+            // A branch that is new there gets its name from the user.
+            quick:!!upstream && upstream === remote + "/" + branch,
+            says:() => ({text:ahead ? `커밋 ${ahead}개를 ${where.value}/${target.value.trim()}에 보냈습니다.` : `${where.value}/${target.value.trim()}에 보냈습니다.`}),
             title:"Push",
             action:"Push",
             request:() => target.value.trim() ? {kind:"push",remote:where.value,target:target.value.trim(),...(follow ? {upstream:true} : {})} : undefined,

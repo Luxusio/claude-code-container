@@ -4,6 +4,7 @@ import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
 import { DiffView } from "./diff";
 import type { Git } from "./git";
+import { codeWord } from "./files";
 import { joined, layerName, pathText } from "./words";
 
 type CommitFile = {kind: "commit"; from?: string; to: string; file: FileChange};
@@ -49,6 +50,8 @@ export class Compare {
         this.git.choices.change("file");
     }
     openRow(row: Row) {
+        // Putting two versions together needs all of it.
+        if (row.layer === "conflict") this.git.showFull(true);
         this.conflicts.put(row);
         this.show({kind:"row",row});
         this.git.changes.draw();
@@ -97,7 +100,7 @@ export class Compare {
         this.title.textContent = this.title.title = pathText(shown.kind === "row" ? shown.row : shown.file);
         this.note.textContent = "읽는 중…";
         this.conflicts.root.hidden = !conflict;
-        this.tools.hidden = conflict;
+        this.tools.hidden = conflict || !this.git.full;
         this.view.body.hidden = conflict;
         const read = await git.attempt("lines",async current => {
             if (conflict) {
@@ -121,7 +124,7 @@ export class Compare {
         const listed = folder.status?.changes.find(r => r.id === row.id);
         if (data.seen) row.seen = data.seen;
         if (listed && data.seen) listed.seen = data.seen;
-        this.note.textContent = joined(layerName(row.layer),...this.about(data),!this.whitespace && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
+        this.note.textContent = joined(this.git.full ? layerName(row.layer) : codeWord(row.code),...this.about(data),!this.whitespace && this.git.full && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
         // The numbers of the lines fit only this diff, and after the change there is a new one.
         let running = false;
         const apply = async (lines: number[]) => {
@@ -130,7 +133,7 @@ export class Compare {
             try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
             finally { running = false; }
         };
-        this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
+        this.view.show(data,folder.locked() || !this.git.full ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }
     private async loadFile({from,to,file}: CommitFile, current: Choice) {
         const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
@@ -141,7 +144,7 @@ export class Compare {
     }
     private about(data: DiffResult) {
         return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,
-            data.truncated && "너무 커서 일부만 표시합니다. 파일 전체로만 스테이징할 수 있습니다.",
+            data.truncated && "너무 커서 일부만 표시합니다." + (this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
             !data.lines.length && !data.binary && !data.oldMode && "표시할 줄이 없습니다"];
     }
     dispose() { this.view.dispose(); }

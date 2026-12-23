@@ -8,6 +8,9 @@ export interface ProjectStore {
 export interface Folders {
     /** Follows links, so one directory has one path. Fails unless it is a directory. */
     canonical(path: string): Folder;
+    /** Makes a new empty folder for a session without a project. Its name begins with the day. */
+    fresh(day: Date): string;
+    empty(path: string): boolean;
     observe(path: string): FolderIdentity | undefined;
     /** Resolves a relative folder. Fails if it leaves the root, including through a link. */
     within(root: string, relative: string): string;

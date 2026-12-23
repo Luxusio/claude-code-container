@@ -1,0 +1,45 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createProjects } from "../project/application/projects.js";
+import { nativeFolders } from "../project/adapters/folders.js";
+import { nativeProjectStore } from "../project/adapters/store.js";
+
+vi.mock("node:os",async original => ({...await original<typeof import("node:os")>(),homedir:vi.fn()}));
+
+describe("the folder of a session without a project",() => {
+    let home = "", made = 0;
+    const file = () => join(home,"state","projects.json");
+    const open = () => createProjects(nativeProjectStore(file()),nativeFolders,
+        {id:() => `00000000-0000-4000-8000-${String(++made).padStart(12,"0")}`,now:() => new Date(2026,11,3,9).getTime()});
+    beforeEach(() => {
+        home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-loose-")));
+        vi.mocked(homedir).mockReturnValue(home);
+    });
+    afterEach(() => rmSync(home,{recursive:true,force:true}));
+
+    it("is new, empty, the user's, and never the one of another session",() => {
+        const projects = open(), first = projects.loose(), second = projects.loose();
+        expect([first,second].map(p => basename(p.checkouts[0].path))).toEqual(["2026-12-03","2026-12-03-2"]);
+        expect(dirname(first.checkouts[0].path)).toBe(join(home,"ccc-sessions"));
+        expect(first.id).not.toBe(second.id);
+        // Read again from the file, it is still known as such.
+        expect(open().list().map(p => p.loose)).toEqual([true,true]);
+    });
+    it("is offered again as long as nothing was written into it",() => {
+        const projects = open(), [first,second,third] = [projects.loose(),projects.loose(),projects.loose()];
+        writeFileSync(join(first.checkouts[0].path,"a.txt"),"1");
+        rmSync(third.checkouts[0].path,{recursive:true});
+        expect(projects.untouched().map(p => p.id)).toEqual([second.id]);
+    });
+    it("leaves ordinary projects as they are",() => {
+        const projects = open(), folder = mkdtempSync(join(home,"app-"));
+        projects.open(folder);
+        expect(projects.untouched()).toEqual([]);
+        expect(projects.list()[0]).not.toHaveProperty("loose");
+        const {id,checkouts:[{path}]} = projects.loose();
+        // Opened like any folder, it stays what it is.
+        expect(projects.open(path).project).toMatchObject({id,loose:true});
+    });
+});

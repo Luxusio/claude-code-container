@@ -93,6 +93,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             visible = next;
             if (panel) sync(); else if (visible) void load();
         },
+        enlarged(large: boolean) { safely(() => panel?.enlarged?.(large)); },
         dirty: () => panel?.dirty?.() ?? false,
         dispose() {
             if (life.signal.aborted) return;

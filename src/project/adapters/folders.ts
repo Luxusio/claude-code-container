@@ -1,5 +1,6 @@
-import { realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
 
@@ -13,8 +14,21 @@ function observe(path: string): FolderIdentity | undefined {
         return stat.isDirectory() ? {device:String(stat.dev),inode:String(stat.ino),born:String(stat.birthtimeNs)} : undefined;
     } catch { return undefined; }
 }
+/** In the open and not below ~/.ccc: what an agent writes there is the user's. */
+export const looseFolders = () => join(homedir(),"ccc-sessions");
 export const nativeFolders: Folders = {
     observe,
+    fresh(day) {
+        const two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");
+        mkdirSync(looseFolders(),{recursive:true});
+        for (let i = 1; ; i++) {
+            const path = join(looseFolders(),i === 1 ? name : name + "-" + i);
+            // Fails if anything has this name, so nobody gets the folder of someone else.
+            try { mkdirSync(path); return path; }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+        }
+    },
+    empty(path) { try { return !readdirSync(path).length; } catch { return false; } },
     canonical(path) {
         if (!isAbsolute(path) || path.includes("\0")) throw new ProjectError("folder-invalid","Enter the full path of a folder.");
         let real: string;

@@ -17,6 +17,13 @@ describe("the place where a page opens", () => {
         expect(firstPlace({project:"old",session:"s1"},projects,sessions)).toEqual({project:"a"});
         expect(firstPlace({},[],sessions)).toBeUndefined();
     });
+    it("is a session without a project only if there is no project, and never its unused folder", () => {
+        const loose = [{id:"b",archived:false,loose:true as const},{id:"unused",archived:false,loose:true as const}];
+        expect(firstPlace({project:"b",session:"s1"},[...projects,...loose],sessions)).toEqual({project:"b",session:"s1"});
+        expect(firstPlace({},[...loose,projects[1]],sessions)).toEqual({project:"a"});
+        expect(firstPlace({project:"unused"},loose,sessions)).toEqual({project:"b",session:"s1"});
+        expect(firstPlace({project:"unused"},[loose[1]],sessions)).toBeUndefined();
+    });
     it("survives a browser without storage and a damaged entry", () => {
         vi.stubGlobal("localStorage",{getItem() { throw new Error("denied"); },setItem() { throw new Error("denied"); }});
         remember({project:"a"});
@@ -95,7 +102,7 @@ describe("the number of changed files", () => {
     function watch() {
         vi.useFakeTimers();
         vi.stubGlobal("window",globalThis);
-        const request = vi.fn(async (): Promise<unknown> => ({stamp:"1",changes:[{path:"a"}],truncated:false}));
+        const request = vi.fn(async (_action: string): Promise<unknown> => ({stamp:"1",changes:[{path:"a"}],truncated:false}));
         const shown: unknown[] = [];
         const look = watchChanges({request,onEvents:() => () => undefined} as never,count => { shown.push(count); });
         look({project:"p",checkout:"c"},true);
@@ -121,13 +128,19 @@ describe("the number of changed files", () => {
     it("asks a folder without a repository rarely, and does not call that a failure", async () => {
         const {request,shown,pass} = watch();
         await pass(0);
-        request.mockRejectedValue(failure("not-a-repository"));
+        const none = {repositories:[{problem:"not-a-repository"}]}, other = {repositories:[{problem:"not-a-repository"},{changes:0}]};
+        let project: unknown = none;
+        const looks = () => request.mock.calls.filter(([action]) => action === "gitStatus").length;
+        request.mockImplementation(async (action: string) => { if (action === "gitStatus") throw failure("not-a-repository"); return project; });
         await pass(10000);
-        expect(shown.at(-1)).toBeUndefined();
+        expect(shown.at(-1)).toBe("none");
         await pass(59000);
-        expect(request).toHaveBeenCalledTimes(2);
+        expect(looks()).toBe(2);
+        // Another folder of the project has a repository, so there is something to open.
+        project = other;
         await pass(1000);
-        expect(request).toHaveBeenCalledTimes(3);
+        expect(looks()).toBe(3);
+        expect(shown.at(-1)).toBeUndefined();
         expect(shown).not.toContain("failed");
     });
 });

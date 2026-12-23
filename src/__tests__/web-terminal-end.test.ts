@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
 vi.mock("@xterm/xterm",() => ({Terminal:class {
-    options = {}; cols = 80; rows = 24; modes = {}; buffer = {active:{type:"normal"}}; parser = {registerCsiHandler() { /* not asked */ }};
+    options = {}; cols = 80; rows = 24; modes = {}; buffer = {active:{type:"normal"}}; unicode = {activeVersion:"6"}; parser = {registerCsiHandler() { /* not asked */ }};
     loadAddon() { /* nothing to load */ }
     onData() { /* nobody types */ }
     attachCustomKeyEventHandler() { /* nobody types */ }

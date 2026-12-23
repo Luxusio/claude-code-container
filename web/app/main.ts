@@ -126,7 +126,7 @@ function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<voi
     void creating().then(run).catch(failed).finally(() => { making = false; });
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
-const newSession = (project: string, like?: Session, back?: Element | null) => create(m => m.createSession(app,project,like,back));
+const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
@@ -219,7 +219,7 @@ function drawStart(shown: boolean) {
 }
 function draw() {
     const view = store.view(), asked = "page" in view ? view.page : undefined;
-    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived), fresh = location.hash.length < 2;
+    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived || p.loose && store.listed(p.id) === "read" && !store.sessions(p.id).length), fresh = location.hash.length < 2;
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
     const starting = empty && asked === "inbox" && (!attention || fresh && !store.visits());
     const opening = fresh && !empty && asked === "inbox";
@@ -233,9 +233,9 @@ function draw() {
     const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
     const state = session && sessionState(session);
-    const heading = pageName ?? sessionName ?? project?.name ?? "";
+    const heading = pageName ?? sessionName ?? (project?.loose ? "최근" : project?.name) ?? "";
     setText(title,heading);
-    setText(place,session && project ? project.name : "");
+    setText(place,session && project && !project.loose ? project.name : "");
     setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.

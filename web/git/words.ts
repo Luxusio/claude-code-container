@@ -17,6 +17,6 @@ export const requests: Record<RequestKind,string> = {stage:"스테이징",unstag
     commit:"커밋",fetch:"가져오기",push:"Push","branch-create":"새 브랜치","branch-rename":"브랜치 이름 변경","branch-delete":"브랜치 삭제",switch:"브랜치 전환",
     merge:"병합",rebase:"Rebase",continue:"작업 계속",skip:"작업 건너뛰기",abort:"작업 중단",resolve:"충돌 해결","worktree-add":"새 작업 사본",
     "worktree-remove":"작업 사본 제거","worktree-lock":"작업 사본 잠금 변경","worktree-connect":"작업 사본 연결",stash:"Stash","stash-apply":"Stash 적용",
-    "stash-drop":"Stash 삭제"};
+    "stash-drop":"Stash 삭제","cherry-pick":"Cherry-pick",revert:"커밋 되돌리기",uncommit:"커밋 취소","tag-create":"새 태그"};
 /** Joins what there is. */
 export const joined = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" · ");

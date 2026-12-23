@@ -70,6 +70,8 @@ export interface App {
     onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
     /** Shows a panel, by default for the current project. */
     open(panel: string, scope?: Scope): void;
+    /** Gives the panel the whole area, or its place back. Missing where a panel has the whole page anyway. */
+    enlarge?(large: boolean): void;
     /** Selects a session in the sidebar and shows its terminal. */
     select(scope: Scope): void;
     /** The name a session has in the sidebar, if it is listed there. */
@@ -88,6 +90,8 @@ export interface Panel {
     setVisible(visible: boolean): void;
     /** The user moved to another project or session. Drop answers for the earlier one. */
     setScope?(scope: Scope): void;
+    /** The user gave the panel the whole area, or took that back. */
+    enlarged?(large: boolean): void;
     /** Unsaved input. The page asks before it closes the panel. */
     dirty?(): boolean;
     /** Remove listeners, timers and frames. */

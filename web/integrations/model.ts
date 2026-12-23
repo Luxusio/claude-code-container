@@ -23,7 +23,7 @@ export interface Found { issues: Issue[]; complete: boolean }
 export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
     reason?: "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
 export interface State { connections: Connection[]; kinds: AddedKind[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
-export interface Project { id: string; name: string; checkouts?: {id: string; path: string}[] }
+export interface Project { id: string; name: string; loose?: true; checkouts?: {id: string; path: string}[] }
 export interface Repositories { fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[] }
 export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
 export interface Linked { checkout: string; repository?: string; source?: string; target?: string; connection?: string; service?: string; kind?: Kind; note?: string; requests?: MergeRequest[] }

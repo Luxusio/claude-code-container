@@ -4,7 +4,7 @@ import { failure } from "./failure";
 import { createFolders } from "./folders";
 
 /** The first screen of a new installation: one folder, and then its first session. */
-export function mountStart(root: HTMLElement, app: App, actions: {open(path: string): Promise<{id: string}>; newSession(project: string): void}) {
+export function mountStart(root: HTMLElement, app: App, actions: {open(path: string): Promise<{id: string}>; newSession(project?: string): void}) {
     const accept = button("폴더를 고르세요",undefined,{kind:"main",submit:true}), trouble = h("div",{class:"ui-stack"});
     const folders = createFolders(app,update);
     function update() {
@@ -26,5 +26,5 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
     }
     update();
     root.replaceChildren(h("form",{class:"start",onsubmit:(event: SubmitEvent) => void submit(event)},h("h1",{},"어느 폴더에서 일할까요?"),
-        h("p",{},"고른 폴더에서 Claude, Codex 같은 도구를 실행합니다. 파일은 옮기거나 바꾸지 않습니다."),folders.root,trouble,h("div",{class:"ui-actions"},accept)));
+        h("p",{},"고른 폴더에서 Claude, Codex 같은 도구를 실행합니다. 파일은 옮기거나 바꾸지 않습니다."),folders.root,trouble,h("div",{class:"ui-actions"},accept,button("폴더 없이 시작",() => actions.newSession()))));
 }
