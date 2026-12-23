@@ -26,7 +26,7 @@ color-scheme:dark;
 --edge:transparent;--edge-field:#ffffff24;
 --bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }
-@media(prefers-contrast:more){:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
+@media(prefers-contrast:more){:root:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
 .theme-dark{background:var(--bg);color:var(--text)}
 :root[data-theme=light]{
 color-scheme:light;

@@ -105,7 +105,13 @@ const both = `(() => {
 })()`;
 
 /** Text, marks and edges that are hard to see in one of the themes, now. */
-exports.faint = async page => [...new Set(await page.evaluate(both))];
+exports.faint = async page => {
+    // The one thin line is light on purpose. It has to be strong for whoever asks the system for more contrast, like in web-theme.test.ts.
+    const usual = (await page.evaluate(both)).filter(line => !/^(light|dark) edge /.test(line));
+    await page.emulateMedia({contrast:"more"});
+    try { return [...new Set([...usual,...await page.evaluate(both)])]; }
+    finally { await page.emulateMedia({contrast:null}); }
+};
 /** Writes what is hard to see in any state of the pages of this context into a file. */
 exports.follow = async (context, file) => {
     const told = new Set();
