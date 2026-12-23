@@ -139,6 +139,12 @@ async function sandbox(run, extra = {}) {
         },value),
         async heap(page) { await page.cdp.send("HeapProfiler.collectGarbage"); return (await page.cdp.send("Runtime.getHeapUsage")).usedSize / 1048576; },
         transfer: page => page.evaluate(() => performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name))).reduce((n,e) => n + e.encodedBodySize,0)),
+        /** The first screen, and what comes by itself soon after it (`web/app/acting.ts` with its parts). A busy computer can bring both before a check looks. */
+        opening: page => page.evaluate(() => {
+            const all = performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name)), late = all.find(e => /\/acting-/.test(e.name))?.startTime ?? Infinity;
+            const size = list => list.reduce((n,e) => n + e.encodedBodySize,0);
+            return {first:size([...performance.getEntriesByType("navigation"),...all.filter(e => e.startTime < late)]),later:size(all.filter(e => e.startTime >= late))};
+        }),
         /** Chooses the only runtime these checks may start. */
         async create(page, project, runtime = "shell") {
             await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
