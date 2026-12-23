@@ -101,7 +101,7 @@ it("keeps no title of an issue", async () => {
     await call("boardStart",{connection:"Jira",key:"AB-1",automation:await rule()});
     const saved = readFileSync(join(home,".ccc/server/board/starts.json"),"utf8");
     expect(saved).toContain("AB-1");
-    expect(Object.keys(JSON.parse(saved).content[0]).sort()).toEqual(["at","attempt","item","rule","run","sessions"]);
+    expect(Object.keys(JSON.parse(saved).content[0]).sort()).toEqual(["at","attempt","item","link","rule","run","sessions"]);
 });
 
 const at: Start = {item:"i",attempt:1,rule:"r",run:"run",sessions:[],at:0};

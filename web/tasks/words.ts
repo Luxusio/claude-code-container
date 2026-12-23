@@ -9,7 +9,7 @@ register("task",{
     limit:"작업이 너무 많습니다. 끝난 작업을 완료로 표시하거나 필요 없는 작업을 삭제하세요.",
     invalid:"작업을 이렇게 바꿀 수 없습니다. 바뀐 내용을 확인하고 다시 시도하세요.",
 });
-export type TaskRow = Omit<Task,"log" | "request" | "asked"> & {project: string; shown: Shown};
+export type TaskRow = Omit<Task,"log" | "request" | "asked" | "pieces"> & {project: string; shown: Shown};
 
 export const states: Record<Shown["state"],{label: string; tone: Tone}> = {
     attention:{label:"확인 필요",tone:"wait"},doing:{label:"진행 중",tone:"good"},todo:{label:"할 일",tone:"off"},done:{label:"완료",tone:"off"},
@@ -22,5 +22,5 @@ export function progress({steps}: Pick<Task,"steps">) {
     return steps.length ? `${steps.filter(s => s.done).length}/${steps.length} 단계` : "";
 }
 export const entryText: Record<Entry["what"],string> = {
-    added:"등록",started:"진행 중으로 바꿈",paused:"할 일로 바꿈",step:"단계 완료","step-open":"단계 완료 취소",blocked:"진행할 수 없음",done:"완료",reopened:"다시 엶",edited:"내용 수정",
+    added:"등록",started:"진행 중으로 바꿈",paused:"할 일로 바꿈",step:"단계 완료","step-open":"단계 완료 취소",blocked:"진행할 수 없음",done:"완료",reopened:"다시 엶",edited:"내용 수정",given:"세션에 맡김",
 };

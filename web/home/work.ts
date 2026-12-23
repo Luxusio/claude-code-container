@@ -1,9 +1,10 @@
 import type { Wait } from "../../src/automation/domain/run.js";
-import type { App, PanelModule } from "../app/contract";
+import type { App, Panel } from "../app/contract";
 import { nameOf, runtimes, sessionState, workTexts, type Helper, type ShownSession, type Work } from "../app/labels";
 import { createReading } from "../app/reading";
 import { archived, relations, treeRows, waits, type TreeSession } from "../app/tree";
 import { runText, runTone } from "../automation/parts/run";
+import { homes as shared } from "./homes";
 import { progress, states, whyText, type TaskRow } from "../tasks/words";
 import { dot, type Tone } from "../ui/atoms/badge";
 import { button } from "../ui/atoms/button";
@@ -19,7 +20,7 @@ export interface Job {
     /** What comes next, or why it does not go on. */
     detail?: string;
     steps?: {done: number; all: number};
-    session?: {project: string; session: string}; task?: string; run?: string; at: number;
+    session?: {project: string; session: string}; project?: string; task?: string; run?: string; at: number;
 }
 
 const works = (s: RunningSession) => (s.state === "running" || s.state === "unknown") && !archived(s);
@@ -48,19 +49,25 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
         const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
-            session:{project:s.project,session:s.id},at:s.createdAt ?? 0});
+            session:{project:s.project,session:s.id},project:s.project,at:s.createdAt ?? 0});
     }
     for (const t of tasks) if (t.shown.state !== "done" && t.shown.state !== "todo" && !(t.session && covered.has(t.session)))
-        result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,at:t.changed,
+        result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,project:t.project,at:t.changed,
             ...(t.session && known.has(t.session) ? {session:{project:t.project,session:t.session}} : {})});
     for (const r of runs) {
         const job = result.find(j => j.session && r.sessions?.some(s => s.session === j.session!.session)), tone = runTone(r);
         // What the automation itself waits for is not known by the session.
         if (job) { if (tone === "wait" || tone === "bad") Object.assign(job,{tone,run:r.id,detail:"자동화: " + runText(r)}); }
-        else if (!r.sessions?.some(s => covered.has(s.session))) result.push({id:r.id,title:r.name,tone,state:["자동화",r.project && names.get(r.project),runText(r)].filter(Boolean).join(" · "),run:r.id,at:r.createdAt});
+        else if (!r.sessions?.some(s => covered.has(s.session))) result.push({id:r.id,title:r.name,tone,state:["자동화",r.project && names.get(r.project),runText(r)].filter(Boolean).join(" · "),run:r.id,...(r.project ? {project:r.project} : {}),at:r.createdAt});
     }
     const first = (j: Job) => Number(j.tone === "wait" || j.tone === "bad");
     return result.sort((a,b) => first(b) - first(a) || b.at - a.at);
+}
+export async function readJobs(app: App, signal: AbortSignal) {
+    const [{rows},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]}>("dashboardQuery",{query:"running"},signal),
+        app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal),app.request<{tasks: TaskRow[]}>("taskList",{},signal),
+        app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+    return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
 }
 function card(j: Job, app: App) {
     const open = () => j.run ? app.open("automation",{run:j.run}) : j.session ? app.select(j.session) : app.open("tasks",{task:j.task});
@@ -69,21 +76,21 @@ function card(j: Job, app: App) {
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
 }
 
-export const mount: PanelModule["mount"] = (root, app) => {
+/** `covered`: sessions whose work another part of the page shows. */
+export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySet<string>): Panel {
+    const homes = shared();
     const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), reading = createReading(app);
     root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,list);
-    reading.reader({of:() => "all",place:problem,events:["session.*","project.*","agent.*","automation.run","task.changed","inbox.changed"],every:15000,
+    reading.reader({of:() => [homes.key(),[...covered()]],place:problem,events:["session.*","project.*","agent.*","automation.run","task.changed","inbox.changed"],every:15000,
         async read(_all,signal) {
-            const [{rows},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]}>("dashboardQuery",{query:"running"},signal),
-                app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal),app.request<{tasks: TaskRow[]}>("taskList",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
-            return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
+            return (await readJobs(app,signal)).filter(j => homes.shows(j.project) && !(j.session && covered().has(j.session.session)));
         },
         draw(now) {
+            root.toggleAttribute("data-none",!!now && !now.length && covered().size > 0);
             count.textContent = now?.length ? String(now.length) : "";
             const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined;
             list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app)) : [h("p",{class:"ui-quiet"},"진행 중인 일이 없습니다.")]));
             if (focused) list.querySelector<HTMLElement>(`[data-job="${CSS.escape(focused)}"]`)?.focus();
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});
-};
+}

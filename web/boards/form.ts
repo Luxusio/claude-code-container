@@ -1,33 +1,16 @@
-import { addWidget, freeId, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import { addWidget, updateWidget, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Catalog } from "../dashboard/widgets";
+import { homes } from "../home/homes";
+import { settingsOf } from "../home/order";
 import { queryHelp, trackers, type Tracker } from "../integrations/model";
-import { details, field, form, h, select, setOptions, textarea } from "../ui";
+import { checkbox, details, field, form, h, select, setOptions, textarea } from "../ui";
 import { firstPrompt, runtimeNames, startRule } from "./rule";
 
-interface Listing { items: {id: string; revision: number; builtin: boolean; doc: DashboardDocument}[]; selected: string }
 interface Offers { connections: Tracker[]; automations: Catalog["automations"]; projects: Catalog["projects"] }
 /** Choices that make an automation of their own. The others are automations of the user. */
 const newWork = "new:";
-
-/** Changes the dashboard that 홈 shows. The standard one only repeats what 홈 shows anyway, so the first list gets a new one. */
-async function save(app: App, send: Send, change: (doc: DashboardDocument) => DashboardDocument) {
-    for (let left = 3;; left--) {
-        const {items,selected} = await app.request<Listing>("dashboardList",{kind:"dashboard"}), chosen = items.find(i => i.id === selected);
-        const own = chosen && !chosen.builtin ? chosen : undefined;
-        const from: DashboardDocument = own?.doc ?? {schemaVersion:1,id:freeId("home",items.map(i => i.id)),title:"내 홈",columns:12,widgets:[]};
-        const doc = change(from), of = {kind:"dashboard",id:doc.id};
-        try {
-            await send("dashboardSave",{...of,base:own?.revision ?? 0,doc});
-            if (!own) await send("dashboardSelect",of);
-            return;
-        } catch (error) {
-            // Somebody else changed it. The list is put into what they left.
-            if (!(error instanceof RequestError) || error.code !== "changed" || !left) throw error;
-        }
-    }
-}
 
 async function offers(app: App): Promise<Offers> {
     const [{connections},{automations,projects}] = await Promise.all([trackers(app),app.request<Catalog>("dashboardCatalog")]);
@@ -88,10 +71,13 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
         if (now.active === undefined) await send("automationActivate",{rule:now.id,revision:now.revision});
         return now.id;
     }
+    /** The user works through it, so it takes the middle, and the conversation is one press away. */
+    let middle = homes().settings().main !== "work";
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
     await form({title:heading,action:entry ? "저장" : "만들기",body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
-        field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
+        field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place,
+        !entry && homes().settings().main === "assistant" && checkbox("홈 가운데에 표시",{checked:middle,onchange(on) { middle = on; }})].filter(e => e !== false),
         prepare() {
             const text = which.value === "own" ? own.trim() : mine();
             if (!text) { asked.error("이슈를 찾을 조건을 입력하세요."); query.focus(); throw silent; }
@@ -102,10 +88,11 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
             await app.change({about:"이슈 목록",done:() => entry ? "저장했습니다." : "홈에 이슈 목록을 추가했습니다.",async run(send) {
                 const automationId = makes() ? await made(send) : action.value;
                 const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.name,query:which.value === "own" ? own.trim() : mine()}};
-                await save(app,send,doc => {
+                await homes().save(send,doc => {
                     if (entry && doc.widgets.some(w => w.id === entry.id)) return updateWidget(doc,entry.id,change);
                     const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5]);
-                    return updateWidget(next,next.widgets.at(-1)!.id,{...change,title:"이슈"});
+                    const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
+                    return middle ? {...made,home:{...settingsOf(doc),main:"widget:" + id}} : made;
                 });
             }});
         },

@@ -1,4 +1,4 @@
-import { keep, progressOf, type Opened, type Progress, type RunState, type SessionWork, type Start } from "../domain/index.js";
+import { keep, progressOf, type Link, type Opened, type Progress, type RunState, type SessionWork, type Start } from "../domain/index.js";
 
 export interface StartStore { read(): Start[]; update<R>(change: (starts: Start[]) => R): R }
 interface Ports {
@@ -34,14 +34,14 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
         const {start,run} = followed(found);
         return progressOf(start,run,await work(start.sessions));
     }
-    async function begun(item: string, rule: string, input: unknown, again?: string): Promise<Progress> {
+    async function begun(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> {
         const before = store.read().find(s => s.item === item);
         const renew = before?.run !== undefined && before.run === again && (await progress(before)).over;
         if (before?.run !== undefined && !renew) return progress(before);
         const attempt = before ? before.attempt + (renew ? 1 : 0) : 1, id = request(item + "|" + attempt);
         // CCC may have ended before it noted the run. Then the work has begun, whichever automation is chosen now.
         let own = before && !renew ? made(before.rule,id) : undefined;
-        const used = own === undefined ? rule : before!.rule, entry: Start = {item,attempt,rule:used,sessions:[],at:now()};
+        const used = own === undefined ? rule : before!.rule, entry: Start = {item,attempt,rule:used,sessions:[],...(link ? {link} : {}),at:now()};
         const write = () => store.update(all => {
             const at = all.findIndex(s => s.item === item);
             if (at >= 0) all.splice(at,1);
@@ -77,27 +77,27 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
             return new Map(looked.map(({start,run}) => [start.item,progressOf(start,run,all.slice(at,at += start.sessions.length))] as const));
         },
         /** Starts the work once. `again`: the run that the user saw as over. Only then is there another one. */
-        begin:(item: string, rule: string, input: unknown, again?: string): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again)),
+        begin:(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again,link)),
         /** An automation begins by itself. What the user pressed is not started a second time. Several automations for one issue are left alone, and the first counts.
          *  Resolves to whether the lists show something new. */
-        automatic:(item: string, rule: string, start: () => string | undefined): Promise<boolean> => inTurn(item,() => {
+        automatic:(item: string, rule: string, start: () => string | undefined, link?: Link): Promise<boolean> => inTurn(item,() => {
             const before = store.read().find(s => s.item === item);
             if (before && !before.auto) return false;
             const run = start();
             if (run === undefined || before) return false;
             store.update(all => {
-                all.push({item,attempt:1,rule,run,sessions:[],auto:true,at:now()});
+                all.push({item,attempt:1,rule,run,sessions:[],auto:true,...(link ? {link} : {}),at:now()});
                 keep(all);
             });
             return true;
         }),
         /** Work without an automation: one session does it. `again`: the session that the user saw as over. */
-        open:(item: string, start: (request: string) => Promise<Opened>, again?: string): Promise<Progress> => inTurn(item,async () => {
+        open:(item: string, start: (request: string) => Promise<Opened>, again?: string, link?: Link): Promise<Progress> => inTurn(item,async () => {
             const before = store.read().find(s => s.item === item), last = before?.sessions.at(-1)?.session;
             const renew = last !== undefined && last === again && (await progress(before!)).over;
             if (last !== undefined && !renew) return progress(before!);
             // The request is the same until a session was noted, so one that was opened before a crash is found again.
-            const attempt = (before?.attempt ?? 0) + 1, entry: Start = {item,attempt,rule:"",sessions:[await start(request(item + "|" + attempt))],at:now()};
+            const attempt = (before?.attempt ?? 0) + 1, entry: Start = {item,attempt,rule:"",sessions:[await start(request(item + "|" + attempt))],...(link ? {link} : {}),at:now()};
             store.update(all => {
                 const at = all.findIndex(s => s.item === item);
                 if (at >= 0) all.splice(at,1);
@@ -106,6 +106,8 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
             });
             return progress(entry);
         }),
+        /** What a session was opened for, the newest start first. */
+        of:(session: Opened) => store.read().reverse().find(s => s.sessions.some(o => same(o,session))),
         /** For the event of a run, so that its sessions are noted also while nobody looks. */
         noted(id: string) {
             const found = store.read().find(s => s.run === id);

@@ -1,35 +1,38 @@
 import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
+import { keepPut } from "../app/dom";
 import { createGrid, issuesConnected } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import type { Catalog } from "../dashboard/widgets";
 import { button, h, iconButton, menu, setButton, type MenuItem } from "../ui";
 import { glide } from "../ui/motion";
 import "./edit.css";
-import { arrangementOf, movedTo, ordered, type Arrangement } from "./order";
+import { homes as shared } from "./homes";
+import { mainList, movedTo, ordered, settingsOf, type Settings } from "./order";
 import type { HomePart } from "./panel";
+import { changeHome } from "./setup";
 import "./icons";
 
-interface Item { id: string; revision: number; builtin: boolean; doc: DashboardDocument }
-interface Place { app: App; page: HTMLElement; foot: HTMLElement; parts: HomePart[]; arrange(wanted: Arrangement): void; saved(): Promise<unknown> | undefined }
+/** `page`: the column in which all parts stand below each other while they are arranged. */
+interface Place { app: App; page: HTMLElement; foot: HTMLElement; parts: HomePart[]; saved(): Promise<unknown> | undefined }
 
 /** The page itself becomes the editor: every part can be taken, moved and hidden where it stands, and one place adds something.
  *  Resolves when the user has finished. Nothing is saved before that. */
-export async function editHome({app,page,foot,parts,arrange,saved}: Place): Promise<void> {
-    const [{items,selected},catalog] = await Promise.all([app.request<{items: Item[]; selected: string}>("dashboardList",{kind:"dashboard"}),app.request<Catalog>("dashboardCatalog")]);
+export async function editHome({app,page,foot,parts,saved}: Place): Promise<void> {
+    const homes = shared(), [catalog] = await Promise.all([app.request<Catalog>("dashboardCatalog"),homes.load()]);
     const issues = catalog.widgets.find(w => w.id === "ccc.issues");
     if (issues?.available) issues.available = await issuesConnected(app,new AbortController().signal);
-    const chosen = items.find(i => i.id === selected) ?? items[0];
+    const chosen = homes.current()!, home = page.parentElement!;
     // The standard widgets repeat what the page shows anyway, so an own page begins without them.
     let doc: DashboardDocument = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
     const before = JSON.stringify(doc), ids = parts.map(p => p.id);
-    const now = () => { const wanted = arrangementOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
+    const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
 
     const grid = createGrid(app,{mode:"edit",change:next => change(next),settings:id => void settings(id)});
     const board = parts.find(p => p.id === "board")!, own = h("div",{class:"home-grid"},grid.element,grid.status);
     const live = h("span",{class:"home-said",attrs:{"aria-live":"polite"}});
     const done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}}), cancel = button("취소",() => finish(false),{kind:"quiet"});
-    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},h("strong",{},"홈 편집"),live,h("div",{class:"ui-actions"},cancel,done));
+    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},h("strong",{},"홈 편집"),live,h("div",{class:"ui-actions"},!chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),cancel,done));
     const add = button("추가",undefined,{icon:"plus",data:{action:"add"}}), adding = h("div",{class:"home-add"},add);
     menu(add,additions);
 
@@ -37,7 +40,21 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         doc = next;
         draw();
     }
-    const set = (wanted: Partial<Arrangement>) => change({...doc,home:{...doc.home as object | undefined,...now(),...wanted}});
+    const set = (wanted: Partial<Settings>) => change({...doc,home:{...doc.home as object | undefined,...now(),...wanted}});
+    async function setup() {
+        try { const next = await changeHome(app,doc); if (next) change(next); } catch (error) { app.failed(error); }
+    }
+    async function remove() {
+        const name = chosen.doc.title ?? chosen.id;
+        if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return;
+        try {
+            await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send)});
+            await finish(false);
+        } catch (error) { app.failed(error); }
+    }
+    /** What the home settings place, and not the user's hand: the middle, and the place to write below it. */
+    const center = () => mainList(doc) !== undefined ? "board" : now().main === "work" ? "work" : "assistant";
+    const fixed = (id: string) => id === "assistant" || id === center() && id !== "board";
     async function settings(id: string) {
         const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog);
         if (next) change(updateWidget(doc,id,next));
@@ -50,7 +67,7 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         }}));
         return [...back,...catalog.widgets.filter(w => w.available).map(w => ({label:w.title,run() {
             const next = addWidget(doc,w.id,firstSize(w,doc.columns)), made = next.widgets.at(-1)!;
-            change({...next,home:{...now(),hidden:hidden.filter(h => h !== "board")}});
+            change({...next,home:{...doc.home as object | undefined,...now(),hidden:hidden.filter(h => h !== "board")}});
             show(own.querySelector<HTMLElement>(`[data-id="${CSS.escape(made.id)}"]`) ?? own);
         }}))];
     }
@@ -60,7 +77,7 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         element.addEventListener("animationend",() => element.classList.remove("home-new"),{once:true});
     }
     /** The parts that can be seen, from above. */
-    const seen = () => now().order.filter(id => !now().hidden.includes(id) && (id !== "board" || doc.widgets.length));
+    const seen = () => now().order.filter(id => !fixed(id) && !now().hidden.includes(id) && (id !== "board" || doc.widgets.length));
     function step(id: string, by: number) {
         const list = seen(), at = list.indexOf(id), to = list[at + by];
         if (to === undefined) return;
@@ -69,7 +86,7 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         live.textContent = parts.find(p => p.id === id)!.title + ": " + (at + by + 1) + "번째";
     }
     function follow(event: PointerEvent, {id,element}: HomePart) {
-        if (event.button || (event.target as Element).closest("button:not(.home-grip)")) return;
+        if (event.button || (event.target as Element).closest("button:not(.home-grip)") || fixed(id)) return;
         event.preventDefault();
         const handle = event.currentTarget as HTMLElement, start = doc, end = new AbortController(), {signal} = end;
         let from = event.clientY - element.getBoundingClientRect().top;
@@ -107,14 +124,20 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         },{kind:"quiet",icon:"hide",data:{hide:id}});
         const head = h("div",{class:"home-tools"},h("span",{class:"home-grip",attrs:{"aria-hidden":"true"}},iconButton("grip","끌어서 옮기기",() => undefined)),h("b",{},title),up,down,hide);
         head.addEventListener("pointerdown",event => follow(event,part));
-        return [id,{head,up,down}] as const;
+        return [id,{head,up,down,hide}] as const;
     }));
     function draw() {
-        const wanted = now(), list = seen();
-        arrange({...wanted,hidden:[...wanted.hidden,...(doc.widgets.length ? [] : ["board"])]});
-        for (const [id,{up,down}] of tools) {
-            setButton(up,{blocked:list[0] === id ? "맨 위입니다." : ""});
-            setButton(down,{blocked:list.at(-1) === id ? "맨 아래입니다." : ""});
+        const wanted = now(), list = seen(), middle = center(), first = [middle,"assistant"].filter((id,i,all) => id !== "board" && all.indexOf(id) === i);
+        for (const id of [...first,...wanted.order.filter(id => !first.includes(id))]) {
+            const {element} = parts.find(p => p.id === id)!;
+            element.hidden = id !== middle && wanted.hidden.includes(id) || id === "board" && !doc.widgets.length;
+            keepPut(page,element,foot);
+        }
+        const placed = "가운데 화면은 홈 설정에서 바꿉니다.";
+        for (const [id,{up,down,hide}] of tools) {
+            setButton(hide,{blocked:id === middle && id !== "board" ? placed : ""});
+            setButton(up,{blocked:fixed(id) ? placed : list[0] === id ? "맨 위입니다." : ""});
+            setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }
         grid.draw(doc,catalog);
         page.dataset.changed = String(JSON.stringify(doc) !== before);
@@ -126,9 +149,11 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
             const of = {kind:"dashboard",id:doc.id};
             await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
                 await send("dashboardSave",{...of,base:chosen.revision,doc});
-                await send("dashboardSelect",of);
+                if (chosen.builtin) await send("dashboardSelect",of);
             }});
             // The parts are read again before the editor goes, so the page never shows the state before.
+            await homes.load();
+            homes.use(doc.id);
             await saved();
         } catch (error) { return app.failed(error); }
         for (const {id,element} of parts) {
@@ -139,9 +164,8 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
         grid.dispose();
         bar.remove();
         adding.remove();
-        page.classList.remove("home-editing");
+        home.classList.remove("home-editing");
         delete page.dataset.changed;
-        foot.querySelector("button")?.focus();
         ended();
     }
     for (const {id,element} of parts) {
@@ -151,7 +175,8 @@ export async function editHome({app,page,foot,parts,arrange,saved}: Place): Prom
     board.element.append(own);
     page.prepend(bar);
     foot.after(adding);
-    page.classList.add("home-editing");
+    home.classList.add("home-editing");
+    page.append(foot);
     draw();
     bar.scrollIntoView({block:"nearest"});
     done.focus({preventScroll:true});

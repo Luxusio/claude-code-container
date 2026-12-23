@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { TaskRow } from "../../web/tasks/words.js";
 import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
-import { arrangementOf, movedTo, ordered } from "../../web/home/order.js";
+import { elsewhere, mainList, movedTo, ordered, settingsOf } from "../../web/home/order.js";
 import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
@@ -52,9 +52,25 @@ it("shows one piece of work once: a session with what it and those below it repo
 });
 
 it("keeps the parts of the page in the order of the user, and shows one that is new", () => {
-    const wanted = arrangementOf({home:{order:["plan","gone","work","plan",3],hidden:["notices"]}} as never);
-    expect(wanted).toEqual({order:["plan","gone","work","plan"],hidden:["notices"]});
+    const wanted = settingsOf({home:{order:["plan","gone","work","plan",3],hidden:["notices"]}} as never);
+    expect(wanted).toEqual({order:["plan","gone","work","plan"],hidden:["notices"],main:"assistant"});
     expect(ordered(["work","notices","plan","new"],wanted)).toEqual(["plan","work","notices","new"]);
-    expect(arrangementOf(undefined)).toEqual({order:[],hidden:[]});
+    expect(settingsOf(undefined)).toEqual({order:[],hidden:[],main:"assistant"});
     expect([movedTo(["a","b","c"],"a",1),movedTo(["a","b","c"],"c",-4),movedTo(["a","b","c"],"a",9)]).toEqual([["b","a","c"],["c","a","b"],["b","c","a"]]);
+});
+
+it("shows a project in the homes that name it, and in all of them if none does", () => {
+    const home = (projects?: string[]) => ({widgets:[],home:{projects}}) as never, work = home(["shop"]), own = home(["blog","ledger"]), all = home();
+    expect(elsewhere(work,[work,own,all])).toEqual(["blog","ledger"]);
+    expect(elsewhere(own,[work,own,all])).toEqual(["shop"]);
+    expect(elsewhere(all,[work,own,all])).toEqual([]);
+    expect(elsewhere(undefined,[work])).toEqual([]);
+});
+
+it("finds the list in the middle, also if the one that was meant is gone", () => {
+    const list = (id: string, y: number) => ({id,type:"ccc.issues",rect:[0,y,12,5]}), doc = (main: string, ...widgets: object[]) => ({widgets,home:{main}}) as never;
+    expect(mainList(doc("issues",list("late",9),list("first",0)))).toMatchObject({id:"first"});
+    expect(mainList(doc("widget:late",list("late",9),list("first",0)))).toMatchObject({id:"late"});
+    expect(mainList(doc("widget:gone",list("late",9)))).toMatchObject({id:"late"});
+    expect([mainList(doc("issues")),mainList(doc("assistant",list("a",0)))]).toEqual([null,undefined]);
 });

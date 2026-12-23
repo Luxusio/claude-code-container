@@ -46,9 +46,10 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
         return text({state: "cancelling"});
     });
     server.registerTool("notify_operator", {
-        description: "Request human input, report a conflict or a quota limit. Specify one decision and options. Omit secrets. The user's reply comes from \"operator\" via read_agent_inbox or the next prompt hook.",
-        inputSchema: { kind: z.enum(["input","conflict","limit"]), text: z.string().trim().min(1).max(1000) },
-    }, ({kind, text: question}) => text({id: registry.attention(caller, kind, question)}));
+        description: "Request human input, report a conflict or a quota limit. Specify one decision, and offer its options as `choices` if there are a few. Omit secrets. The user's reply comes from \"operator\" via read_agent_inbox or the next prompt hook.",
+        inputSchema: { kind: z.enum(["input","conflict","limit"]), text: z.string().trim().min(1).max(1000),
+            choices: z.array(z.string().trim().min(1).max(80)).max(4).optional().describe("Short answers, in the language of the user, who can also write another one. The recommended one first.") },
+    }, ({kind, text: question, choices}) => text({id: registry.attention(caller, kind, question, choices)}));
     server.registerTool("send_agent_message", {
         description: "Queue a text message for a linked session, parent or child. Queued does not mean read: the receiver gets it with its next prompt or when it reads its inbox.",
         inputSchema: {id, message, message_id: messageId.optional().describe("Your own ID for this message. Repeating it with the same text never sends twice.")},

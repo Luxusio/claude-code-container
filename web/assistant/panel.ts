@@ -18,7 +18,15 @@ const day = (at: number) => {
 };
 
 /** The one conversation with the main agent. It has no end and no list of earlier ones: what was said before stands above. */
-export function mountAssistant(root: HTMLElement, app: App): Panel {
+export interface Aside {
+    /** Called when the user goes to the conversation, by its button or by saying something. */
+    open(): void;
+    back(): void;
+}
+/** `aside`: something else can stand in front of it. Then only the place to write is there, until the user turns to it. */
+export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Panel & {setAside(on: boolean, returns?: boolean): void} {
+    let behind = false;
+
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, names = new Map<string,string>();
     let visible = false, busy = false, loading = false, calm = true, told = "";
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
@@ -39,9 +47,12 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     const field = textarea({rows:1,max:8192,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
     const submit = iconButton("up","보내기",() => write());
     submit.classList.add("talk-send");
+    const talk = iconButton("messages","메인 에이전트와 나눈 대화",() => aside?.open()), back = button("돌아가기",() => aside?.back(),{kind:"quiet"});
+    talk.classList.add("talk-open");
+    talk.hidden = back.hidden = true;
     const reading = createReading(app);
     root.classList.add("assistant");
-    root.replaceChildren(h("header",{},title,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),h("div",{class:"talk-write"},field,submit),begin);
+    root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),h("div",{class:"talk-write"},field,talk,submit),begin);
     unlock.hidden = stop.hidden = terminal.hidden = true;
 
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
@@ -92,6 +103,7 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
         if (field.value.trim() === text) field.value = "";
         changed();
         find(false);
+        if (behind) aside?.open();
         if (came) came = {text:""};
         await say(crypto.randomUUID(),text);
     }
@@ -165,6 +177,7 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
         root.toggleAttribute("data-talk",!!all.length);
         setText(title,all.length ? "메인 에이전트" : "무엇을 도와드릴까요?");
         finder.hidden = !all.length;
+        talk.toggleAttribute("data-new",!!came?.text || state === "thinking");
         setText(missed,came?.text ?? "");
         missed.hidden = !came?.text;
         // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
@@ -207,7 +220,7 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     /** CCC keeps how far the user has read, for this page and every other one. Nobody has to know if that fails. */
     function saw() {
         const last = known.at(-1)?.id;
-        if (!last || last === reported || found || !visible || document.hidden || !isAtEnd()) return;
+        if (!last || last === reported || found || behind || !visible || document.hidden || !isAtEnd()) return;
         reported = last;
         app.change({about:"메인 에이전트",done:() => undefined,run:send => send("assistantSeen",{entry:last})}).catch(() => { reported = ""; });
     }
@@ -221,9 +234,19 @@ export function mountAssistant(root: HTMLElement, app: App): Panel {
     words.addEventListener("keydown",event => { if (event.key === "Escape" && !event.isComposing) { event.stopPropagation(); find(false); finder.focus(); } });
     document.addEventListener("visibilitychange",saw);
     changed();
-    return reading.panel({
+    /** `returns`: there is something to go back to. */
+    function setAside(on: boolean, returns = false) {
+        if (!aside) return;
+        behind = on;
+        root.toggleAttribute("data-aside",on);
+        field.placeholder = on ? "메인 에이전트에게 부탁하기" : "할 일을 말해 주세요";
+        talk.hidden = !on;
+        back.hidden = on || !returns;
+        draw(!on);
+    }
+    return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
         dirty:() => !!field.value.trim() || [...sending.values()].some(s => s.failed !== undefined),
         dispose() { clearTimeout(typed); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
-    });
+    }),setAside};
 }

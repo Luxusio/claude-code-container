@@ -2,6 +2,7 @@
 .inbox-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.inbox-bar>.ui-button{margin-left:auto}
 .inbox>div>:is(.ui-notice,.ui-empty){max-width:560px;margin:12px}
 .inbox-list{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;align-content:start;gap:10px}
+.inbox-own{display:grid;gap:8px}.inbox-own[hidden]{display:none}
 .inbox-card{display:grid;gap:8px;max-width:860px;}
 .inbox-card.settled{background:none}.inbox-card .ui-actions{margin:0}.inbox-card .ui-actions:empty{display:none}
 .inbox-text{margin:0;max-height:300px;overflow:auto;font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}

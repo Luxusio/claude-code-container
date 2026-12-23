@@ -46,6 +46,10 @@ export interface Session {
 export type View = {page: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
 
+/** The home that the user looks at on this device, kept so that the first drawing is right. `web/home/homes.ts` decides it.
+ *  `elsewhere`: projects that belong to other homes only. */
+export interface Home { id?: string; title?: string; elsewhere: string[] }
+
 /** A damaged link opens the first page. */
 export function parse(hash: string): View {
     let parts: string[] = [];
@@ -62,11 +66,13 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loading = new Map<string,{again: boolean; task: Promise<void>}>();
     /** What the last attempt to read the sessions of a project, or under "" the projects, came to. */
     const reads = new Map<string,"read" | "failed">();
+    let home: Home = {elsewhere:[]};
+    try { home = {...home,...JSON.parse(localStorage.getItem("ccc-home") ?? "{}")}; } catch { /* no storage */ }
     let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
     let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
     function changed() {
-        const now = JSON.stringify([projects,[...sessions],[...reads],view,loaded,visits]);
+        const now = JSON.stringify([projects,[...sessions],[...reads],view,loaded,visits,home]);
         if (now === last) return;
         last = now;
         for (const listener of [...listeners]) listener();
@@ -133,6 +139,12 @@ export function createStore(connection: Connection, events: Events, failed: (err
         load, loadSessions,
         async loadOptions() { options = await connection.request<Options>("pageOptions"); poll(); return options; },
         options: () => options,
+        home: () => home,
+        setHome(next: Home) {
+            home = next;
+            try { localStorage.setItem("ccc-home",JSON.stringify(next)); } catch { /* no storage */ }
+            changed();
+        },
         ready: () => loaded,
         view: () => view,
         /** Counts choices of the user. Choosing the same session again moves the focus there. */

@@ -34,3 +34,4 @@
 .assistant:not([data-talk]){padding:7vh 0 12px;text-align:center}.assistant:not([data-talk])>header{justify-content:center;margin-bottom:18px}
 .assistant:not([data-talk]) h2{font-size:var(--size-head)}.assistant:not([data-talk])>.talk-now{display:none}
 .assistant:not([data-talk]) .talk-write{min-height:52px;text-align:left}
+.talk-write .talk-open{position:relative}.talk-open[data-new]:after{content:"";position:absolute;inset:6px 6px auto auto;width:7px;height:7px;border-radius:50%;background:var(--blue)}

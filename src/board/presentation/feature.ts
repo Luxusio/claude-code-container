@@ -30,11 +30,11 @@ export const createBoardFeature: FeatureFactory = context => {
     const starts = createStarts({store:startStore(),now:Date.now,request:requestId,work,
         start:(rule,request,input) => automations().start(rule,request,input),made:(rule,request) => automations().made(rule,request),run:id => automations().look(id)});
     services.board = {
-        async automatic(rule,{connection,key},start) {
+        async automatic(rule,{connection,key,url},start) {
             let item: string;
             // The lists cannot show an issue of a connection that is gone, but the automation goes on.
             try { item = await issues().item(connection,key); } catch { return void start(); }
-            if (await starts.automatic(item,rule,start)) events.publish({type:"board.changed"});
+            if (await starts.automatic(item,rule,start,url ? {key,url} : undefined)) events.publish({type:"board.changed"});
         },
     };
     let stop: (() => void) | undefined;
@@ -55,10 +55,15 @@ export const createBoardFeature: FeatureFactory = context => {
                     const rule = automations().rules().find(r => r.id === automation);
                     if (!rule) throw new ServerError("not-found","삭제된 자동화입니다. 다른 자동화를 고르세요.");
                     if (!rule.enabled) throw new ServerError("disabled","꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.");
-                    const {item,data} = await issues().get(connection,key), progress = await starts.begin(item,automation,data,again);
+                    const {item,url,data} = await issues().get(connection,key), progress = await starts.begin(item,automation,data,again,{key,url});
                     events.publish({type:"board.changed"});
                     return {progress};
                 }),
+            /** What a session was opened for. Nothing if it was not started from a list. */
+            boardOf:reading(z.strictObject({project:z.uuid(),session:z.string().min(1).max(200)}),at => {
+                const found = starts.of(at);
+                return found ? {...(found.link ? {link:found.link} : {}),auto:found.auto === true,rule:services.automations?.rules?.().find(r => r.id === found.rule)?.title} : {};
+            }),
             /** What waits for the review of the user, and how far a review is that was started here. */
             boardReviews:reading(z.strictObject({}),async () => {
                 const services = await issues().reviews(), progress = await starts.look(services.flatMap(s => s.reviews.map(r => r.item)));
@@ -70,7 +75,8 @@ export const createBoardFeature: FeatureFactory = context => {
                 if (!found) throw new ServerError("not-found","더 이상 리뷰를 기다리지 않는 변경입니다. 목록을 새로 읽으세요.");
                 const {project} = found;
                 if (!project) throw new ServerError("not-found","이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트에 연결하세요.");
-                const progress = await starts.open(item,async requestId => ({project,session:(await startWork(context,{project,title:"리뷰: " + found.title.slice(0,70),text:reviewText(found),requestId,client})).session}),again);
+                const progress = await starts.open(item,async requestId => ({project,session:(await startWork(context,{project,title:"리뷰: " + found.title.slice(0,70),text:reviewText(found),requestId,client})).session}),again,
+                    {key:found.repository.split("/").at(-1) + " " + found.mark,url:found.url});
                 events.publish({type:"board.changed"});
                 return {progress};
             }),

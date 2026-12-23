@@ -15,6 +15,8 @@ export interface Notice {
     kind: "input" | "conflict" | "limit" | "failed" | "completed" | "cancelled";
     at: number;
     text: string;
+    /** Short answers that the session offers. */
+    choices?: string[];
     status: "new" | "read" | "queued" | "closed";
 }
 /** A helper that the CLI started inside its own process and announced itself. Never derived from output. */

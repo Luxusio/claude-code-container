@@ -60,7 +60,7 @@ export interface WaitingReview { item: string; repository: string; mark: string;
 export interface BoardService {
     /** An automation wants to start work on this issue by itself. `start` is not called if the user has already pressed its button.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
-    automatic(rule: string, issue: {connection: string; key: string}, start: () => string | undefined): Promise<void>;
+    automatic(rule: string, issue: {connection: string; key: string; url?: string}, start: () => string | undefined): Promise<void>;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */

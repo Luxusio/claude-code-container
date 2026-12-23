@@ -67,9 +67,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             surplus--;
         }
     }
-    function record(s: Session, kind: Notice["kind"], text: string) {
+    function record(s: Session, kind: Notice["kind"], text: string, choices: string[] = []) {
         const item: Notice = { id: host.id(), session: s.id, provider: s.provider,
-            kind, text, at: host.now(), status: "new" };
+            kind, text, ...(choices.length ? {choices} : {}), at: host.now(), status: "new" };
         notices.unshift(item);
         forgetHandled();
         try { told?.({...item}); }
@@ -284,7 +284,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,unconfirmed: _unconfirmed,...s}) => ({...s,peers:s.peers.slice()})),
         savedMessages: messages.saved,
-        attention(caller: string, kind: "input" | "conflict" | "limit", text: string) {
+        attention(caller: string, kind: "input" | "conflict" | "limit", text: string, choices: string[] = []) {
             const s = lookup(caller, caller);
             if (!working(s) || !text.trim() || text.length > 1000) throw new AgentError("invalid","Ask one short question while the session is open.");
             const pending = notices.filter(n => n.session === caller && n.status === "new");
@@ -294,7 +294,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (previous && !again) return previous.id;
             const open = pending.length - (again ? 1 : 0);
             if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
-            const id = record(s, kind, text);
+            const id = record(s, kind, text, choices);
             if (previous) previous.status = "read";
             tell(s);
             return id;

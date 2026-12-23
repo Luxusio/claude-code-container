@@ -39,9 +39,9 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
 /** Steps that begin work on the issue of their run. */
 export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
 /** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
-export function trackedIssue(data: Json): {connection: string; key: string} | undefined {
-    const key = subject({data})?.key, connection = isObject(data) ? data.connection : undefined;
-    return key && typeof connection === "string" ? {connection,key} : undefined;
+export function trackedIssue(data: Json): {connection: string; key: string; url?: string} | undefined {
+    const key = subject({data})?.key, {connection,issue} = isObject(data) ? data : {}, url = isObject(issue) ? issue.url : undefined;
+    return key && typeof connection === "string" ? {connection,key,...(typeof url === "string" && /^https?:\/\//i.test(url) ? {url} : {})} : undefined;
 }
 
 /** What is stored. The state of a run is only ever computed from this list. */
