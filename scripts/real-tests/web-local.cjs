@@ -25,12 +25,18 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     const session = (page, title) => page.locator(".tree .session").filter({hasText:title}).first();
 
     // A second project by full path, then one shell per project and one more.
-    await page.getByLabel("프로젝트 추가").click();
+    await page.getByLabel("프로젝트 만들기").click();
+    await page.locator("dialog [data-action=add-folder]").click();
     await page.locator("dialog input[name=path]").fill("relative/path");
     await page.locator("dialog .ui-problem").getByText(/전체 경로/).waitFor();
-    assert.equal(await page.locator("dialog button[type=submit]").isDisabled(),true);
+    assert.equal(await page.locator("dialog [data-action=use-folder]").isDisabled(),true);
     await page.locator("dialog input[name=path]").fill(two);
+    await page.locator("dialog [data-action=use-folder]").click();
+    assert.equal(await page.locator("dialog .project-name input").inputValue(),"two","the folder names the project");
     await page.locator("dialog button[type=submit]").click();
+    await page.locator("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog").waitFor({state:"detached"});
     await page.locator(".overview h1").getByText("two").waitFor();
     await t.start(page,"one");
     // This computer is the usual place. The dialog has said what it allows, and the screen has the room for the terminal.

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, choose } = require("./web-support.cjs");
 
 sandbox(async t => {
     const root = t.folder("work/shop-api");
@@ -61,8 +61,8 @@ sandbox(async t => {
     await press("Enter");
     await l("dialog").waitFor();
     await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
-    assert.equal(await l("dialog .further").isVisible(),false,"nothing to choose there");
-    await l("dialog select[name=runtime]").selectOption("shell");
+    assert.equal(await l("dialog .further").evaluate(e => e.open),false,"one line says where it runs, nobody has to choose");
+    await choose(page,{runtime:"shell"});
     await tabTo("취소");
     await press("Tab","Enter");
     await l(center + " .stage[data-owner=true]").waitFor();
@@ -92,6 +92,8 @@ sandbox(async t => {
     await press("Enter");
     await t.until(async () => await focused() === "보관","what can be done with the session comes first");
     await press("ArrowDown");
+    assert.match(await focused(),/에서 열기$|^폴더 열기$/);
+    await press("ArrowDown");
     assert.equal(await focused(),"저장소");
     await press("Escape");
     await t.until(async () => await focused() === "더보기","the focus comes back");
@@ -110,7 +112,7 @@ sandbox(async t => {
     const found = () => l(".commands li .clip").allTextContents(), field = l(".commands input");
     await field.waitFor();
     await t.compose(page,["ㅍ","프","플"]);
-    await t.until(async () => (await found()).includes("프로젝트 추가"),"a word that is not finished");
+    await t.until(async () => (await found()).includes("프로젝트 만들기"),"a word that is not finished");
     await press("Escape");
     if (await field.isVisible()) await press("Escape");
     await field.waitFor({state:"detached"});

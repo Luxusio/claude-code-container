@@ -1,16 +1,20 @@
-import { input } from "../ui/atoms/input";
-import { form } from "../ui/molecules/dialog";
-import { field } from "../ui/molecules/field";
-import type { App } from "./contract";
-import { failure } from "./failure";
+import { load, page } from "./page";
 
-/** Part of the page itself, so that a click opens its question at once and also while the server is away. */
-export { confirm } from "../ui/molecules/dialog";
-
-/** Asks for the name of something that has one already. `hint` says what an empty name means. Without it there has to be one. */
-export function rename(app: App, {title,name,hint,back,submit}: {title: string; name: string; hint?: string; back: Element | null;
-    submit(name: string): Promise<void>}) {
-    const control = input({value:name,max:200});
-    control.required = hint === undefined;
-    return form({title,action:"저장",back,body:[field("이름",control,{hint}).root],submit:() => submit(control.value),failed:error => failure(app,error)});
+type Acting = typeof import("./acting");
+let part: Promise<Acting> | undefined;
+/** Loads what answers the user. `main.ts` asks for it before a click needs it. */
+export function prepare(): Promise<Acting> {
+    part ??= load(() => import("./acting")).catch(error => { part = undefined; throw error; });
+    return part;
 }
+let waiting = false;
+/** Undefined if another question is still on its way, for example after a double click right after the page was opened. */
+async function acting(): Promise<Acting | undefined> {
+    if (waiting) return;
+    waiting = true;
+    try { return await prepare(); }
+    catch (error) { page().failed(error); }
+    finally { waiting = false; }
+}
+export async function ask(...question: Parameters<Acting["confirm"]>) { return await (await acting())?.confirm(...question) ?? false; }
+export async function rename(...question: Parameters<Acting["rename"]>) { return await (await acting())?.rename(...question) ?? false; }

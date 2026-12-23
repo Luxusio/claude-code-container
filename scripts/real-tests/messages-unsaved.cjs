@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { existsSync, mkdirSync, readFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, choose } = require("./web-support.cjs");
 
 void sandbox(async t => {
     t.program("claude",`require("node:fs").appendFileSync(process.env.HOME + "/started","x"); console.log("stand-in ready"); setInterval(() => {},1000);`);
@@ -20,8 +20,7 @@ void sandbox(async t => {
     block();
 
     await page.locator(".project").filter({hasText:"alpha"}).getByLabel("alpha에 새 세션").click();
-    await page.locator("dialog select[name=runtime]").selectOption("claude");
-    await page.locator("dialog select[name=environment]").selectOption("local");
+    await choose(page,{runtime:"claude",environment:"local"});
     await page.locator("dialog button[type=submit]").click();
     await page.locator("dialog").getByText("상태를 저장하지 못해 시작하지 않았습니다").waitFor();
     assert.equal((await api("sessionList",{project:projects[0].id})).sessions.length,0);

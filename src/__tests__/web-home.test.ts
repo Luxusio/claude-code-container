@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
 import { openTasks } from "../../web/home/tasks.js";
+import { arrangementOf, movedTo, ordered } from "../../web/home/order.js";
 import { shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
@@ -38,4 +39,12 @@ it("lists every rule that is on, the next one first, and offers a start only whe
 it("lists the tasks that are not done, what needs the user first", () => {
     const task = (id: string, state: string, changed: number) => ({id,changed,shown:{state}}) as unknown as Parameters<typeof openTasks>[0][number];
     expect(openTasks([task("later","todo",9),task("done","done",8),task("old","doing",1),task("new","doing",2),task("asks","attention",0)]).map(t => t.id)).toEqual(["asks","new","old","later"]);
+});
+
+it("keeps the parts of the page in the order of the user, and shows one that is new", () => {
+    const wanted = arrangementOf({home:{order:["plan","gone","work","plan",3],hidden:["notices"]}} as never);
+    expect(wanted).toEqual({order:["plan","gone","work","plan"],hidden:["notices"]});
+    expect(ordered(["work","notices","plan","new"],wanted)).toEqual(["plan","work","notices","new"]);
+    expect(arrangementOf(undefined)).toEqual({order:[],hidden:[]});
+    expect([movedTo(["a","b","c"],"a",1),movedTo(["a","b","c"],"c",-4),movedTo(["a","b","c"],"a",9)]).toEqual([["b","a","c"],["c","a","b"],["b","c","a"]]);
 });

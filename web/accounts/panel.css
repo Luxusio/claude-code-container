@@ -1,7 +1,7 @@
 .acct{line-height:1.55;overflow-wrap:anywhere}
-.acct :is(.acct-top,.acct-item,.acct-more) p{margin:0}.acct-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.acct-top>p{flex:1 1 300px}
-.acct-item{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--border-faint)}.acct-item:first-of-type{border-top:0;padding-top:4px}
-.acct-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-height:var(--target)}.acct-head>b{font-weight:600}.acct-grow{flex:1}
+.acct :is(.acct-top,.acct-more) p{margin:0}.acct-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.acct-top>p{flex:1 1 300px}
+.acct-list{margin:10px 0 18px;padding:0 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}
+.acct-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-height:var(--target);padding:4px 0}.acct-item>b{font-weight:600}.acct-grow{flex:1}
 .acct-more{display:grid;gap:8px}
 .acct-preview{display:grid;gap:10px}
 .acct>.ui-stack:not(:empty){margin:10px 0}

@@ -8,9 +8,9 @@ import type { Project, Session, Store } from "./store";
 import { relations, waits as waiting, workShown, type Row } from "./tree";
 import { orphansRow, sessionRow as drawRow } from "../sessions/parts/session";
 
-const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
-export function createSidebar(app: App, store: Store, actions: {newProject(): void; newSession(project?: string): void}) {
+export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page" && !p.within)
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
@@ -19,8 +19,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const account = h("div",{class:"account-nav"},settings);
+    const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",() => actions.newProject())),tree,
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree,
         account);
     const open = new Set<string>();
     let drawn = "";

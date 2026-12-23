@@ -4,10 +4,10 @@
 @keyframes working{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.dot.working{animation:none;border-top-color:var(--green)}}
 .session-row{position:relative;display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
-.tree .session small{font-size:12px;flex:none}.tree .session small.waiting{color:var(--yellow)}.tree .session small.ready{color:var(--blue)}
+.tree .session small{font-size:12px;flex:none}.tree .session small.waiting{color:var(--yellow)}.tree .session small.ready{color:var(--blue)}.tree .session small.working{color:var(--green)}
 /* The name takes the room it needs. A second part that does not fit goes to a second line, which is not shown. */
 .names{flex:1;min-width:0;display:flex;flex-wrap:wrap;column-gap:7px;height:18px;line-height:18px;overflow:hidden}.names>.clip{max-width:100%}
-.names:has(>:is(.waiting,.ready)){flex-wrap:nowrap}
+.names:has(>:is(.waiting,.ready,.working)){flex-wrap:nowrap}
 /* Lies in the row and is seen with the pointer or the focus there. */
 .session-row>.icon{position:absolute;right:0;opacity:0}.session-row:hover>.icon,.session-row>.icon:focus-visible{opacity:1}
 .session-row:is(:hover,:has(>.icon:focus-visible))>.session{padding-right:30px}

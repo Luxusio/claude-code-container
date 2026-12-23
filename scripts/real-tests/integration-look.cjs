@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { mkdirSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, small } = require("./web-support.cjs");
+const { sandbox, small, section } = require("./web-support.cjs");
 const { faint } = require("./theme-look.cjs");
 
 const pictures = process.argv[2], jira = randomUUID(), forge = randomUUID(), rule = randomUUID(), project = randomUUID();
@@ -74,7 +74,7 @@ sandbox(async t => {
             await page.goto("about:blank");
             await page.goto(server.url);
             await page.locator("#settings").evaluate(e => e.click());
-            await page.locator('[data-section="integrations"]').click();
+            await section(page,"integrations");
             const panel = page.locator(".ccc-integrations");
             await panel.getByRole("tab",{name:tab,exact:true}).click();
             await act?.(panel);

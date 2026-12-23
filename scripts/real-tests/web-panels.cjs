@@ -29,7 +29,7 @@ sandbox(async t => {
     // First screen: no arrangement, terminal or editor code.
     await page.waitForLoadState("networkidle").catch(() => undefined);
     await t.delay(300);
-    const first = await t.transfer(page), firstHeap = await t.heap(page);
+    const {first} = await t.opening(page), firstHeap = await t.heap(page);
     assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|attention)/.test(n)));
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
@@ -38,8 +38,11 @@ sandbox(async t => {
     const home = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url + "#v/home");
     await home.waitForLoadState("networkidle").catch(() => undefined);
     await t.delay(300);
-    const homeSize = await t.transfer(home);
-    console.log("home",kb(homeSize));
+    const {first:homeSize} = await t.opening(home);
+    await home.waitForFunction(() => performance.getEntriesByType("resource").some(e => /\/acting-/.test(e.name)));
+    await t.delay(500);
+    const {later} = await t.opening(home);
+    console.log("home",kb(homeSize),"later",kb(later));
     const parts = await home.evaluate(() => performance.getEntriesByType("resource").map(e => e.name.split("/").pop()));
     assert.deepEqual(parts.filter(n => /^(screen|dock|view|editor|surface|terminal|messages|attention|live)/.test(n)),[]);
     await home.context().close();
@@ -211,13 +214,15 @@ sandbox(async t => {
 
     // A setting applies at once, and can be taken back.
     await l("#settings").click();
-    await l(".general input[type=number]").first().fill("20");
+    await l(".general summary").click();
+    const every = l(".general").getByLabel(/^목록을 새로 읽는 간격/);
+    await every.fill("20");
     await page.keyboard.press("Enter");
     await l(".general").getByText("10초 → 20초").waitFor();
     assert.equal((await server.api("pageSettings")).inbox.refreshSeconds,20);
     await l(".general").getByRole("button",{name:"되돌리기"}).click();
     await t.until(async () => (await server.api("pageSettings")).inbox.refreshSeconds === 10,"the former setting");
-    assert.equal(await l(".general input[type=number]").first().inputValue(),"10");
+    assert.equal(await every.inputValue(),"10");
 
     // Narrow window: one group of tabs, side bar as a drawer, nothing wider than the screen.
     await page.setViewportSize({width:390,height:780});
@@ -272,5 +277,6 @@ sandbox(async t => {
     console.log("PASS every panel keeps its share while the window changes");
     // Last, so that a page that grew does not hide the other results.
     assert(first < 32653,"the first screen is smaller than the inline page before (32653 bytes), now " + first);
+    assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     assert(homeSize < 41000,"the home page grew to " + homeSize);
 });

@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { mkdirSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, choose, section } = require("./web-support.cjs");
 const { contrast, foreign } = require("./environment-look.cjs");
 const pictures = process.argv[2];
 
@@ -32,7 +32,7 @@ sandbox(async t => {
         if (action === "environmentReady" && ready) return answer(ready);
         return route.continue();
     });
-    const section = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
+    const entry = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
     const button = name => panel.getByRole("button",{name,exact:true});
     const refresh = async (next, more = []) => { state = {...state,sessions:[],operation:null,...next}; left = more; await button("새로 고침").click(); await page.waitForTimeout(150); };
     const question = page.locator("dialog"), answer = name => question.getByRole("button",{name,exact:true});
@@ -45,7 +45,7 @@ sandbox(async t => {
     const dialog = page.locator("dialog"), pick = name => dialog.locator(`select[name=${name}]`), saved = key => panel.locator(`[data-key="${key}"]`);
     const chosen = async () => [await pick("environment").inputValue(),await pick("profile").inputValue()];
     const create = async () => { await page.getByLabel("app에 새 세션").first().click(); await dialog.waitFor(); };
-    const settings = async () => { await page.locator("#settings").click(); await section("environments").click(); await saved("own-environment").waitFor(); };
+    const settings = async () => { await page.locator("#settings").click(); await section(page,"environments"); await saved("own-environment").waitFor(); };
     const [{id:project}] = (await server.api("projectList")).projects;
     const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
@@ -87,7 +87,7 @@ sandbox(async t => {
         if (key === "standard-environment") await save(key,"local");
         await create();
         assert.deepEqual(await chosen(),["local","default"]);
-        await pick("environment").selectOption("docker");
+        await choose(page,{environment:"docker"});
         assert.deepEqual(await chosen(),["docker","work"],"choosing Docker uses another login than the settings say");
         await dialog.locator(".further summary").getByText("work").waitFor();
         await page.keyboard.press("Escape");
@@ -109,7 +109,7 @@ sandbox(async t => {
         return action === "environmentPrepare" ? route.fulfill({json:{operation:"x"}}) : route.continue();
     });
     await second.locator("#settings").click();
-    await second.locator('.sections [data-section="environments"]').click();
+    await section(second,"environments");
     await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
     await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
     assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
@@ -124,18 +124,18 @@ sandbox(async t => {
     assert.equal(await dialog.locator("button[type=submit]").isDisabled(),true);
     unlisted = false;
     await dialog.getByRole("button",{name:"다시 시도"}).click();
-    await pick("environment").waitFor();
+    await pick("environment").waitFor({state:"attached"});
     assert.deepEqual(await chosen(),["docker","work"]);
     await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
     assert.deepEqual(await contrast(page,"dialog"),[]);
-    await pick("environment").selectOption("local");
+    await choose(page,{environment:"local"});
     assert.deepEqual(await chosen(),["local","default"]);
     assert.equal(await dialog.getByRole("button",{name:"실행 환경 열기"}).isVisible(),false);
-    await pick("environment").selectOption("docker");
+    await choose(page,{environment:"docker"});
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
-    await pick("runtime").selectOption("shell");
-    await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
+    await choose(page,{runtime:"shell"});
+    await dialog.getByRole("button",{name:"시작",exact:true}).click();
     await dialog.locator(".ui-notice").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
     await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
@@ -145,8 +145,8 @@ sandbox(async t => {
     await saved("profile").selectOption("default");
     await create();
     ready = {ready:false,reason:"replace-needed"};
-    await pick("environment").selectOption("local");
-    await pick("environment").selectOption("docker");
+    await choose(page,{environment:"local"});
+    await choose(page,{environment:"docker"});
     assert.deepEqual(await chosen(),["docker","work"]);
     const led = page.waitForRequest(r => r.postDataJSON()?.action === "environmentState");
     await dialog.locator(".container-state").getByRole("button",{name:"실행 환경 열기"}).click();
@@ -169,13 +169,13 @@ sandbox(async t => {
     // Styles of the other panels stay in the page after they were opened once.
     await page.locator("#settings").click();
     const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
-    for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
+    for (const name of names) if (name !== "environments") { await section(page,name); await page.waitForTimeout(120); }
     await page.evaluate(() => { location.hash = "#v/graph"; });
     await page.locator(".graph").waitFor();
     for (const name of ["home","dashboard","inbox","automation"]) {
         await page.evaluate(to => { location.hash = to; },"#v/" + name); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
-    await section("environments").click();
+    await section(page,"environments");
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
@@ -209,12 +209,12 @@ sandbox(async t => {
     review = late.promise;
     const arrived = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentReview");
     await button("중지").click();
-    await section("accounts").click();
+    await section(page,"accounts");
     late.resolve();
     await arrived;
     await t.delay(200);
     assert.equal(await question.count(),0,"a question opens over another page");
-    await section("environments").click();
+    await section(page,"environments");
     // The user looks at another browser tab while Docker is slow.
     const reviewed = () => page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentReview");
     const hold = () => { const held = Promise.withResolvers(); review = held.promise; return held.resolve; };
@@ -229,8 +229,8 @@ sandbox(async t => {
     // The way back in the browser leaves the page and its question.
     await page.goBack();
     await question.waitFor({state:"detached"});
-    assert.equal(await section("accounts").getAttribute("aria-pressed"),"true");
-    await section("environments").click();
+    assert.equal(await entry("accounts").getAttribute("aria-pressed"),"true");
+    await section(page,"environments");
     // The user decides anew before the first answer.
     release = hold();
     await button("중지").click();
@@ -247,11 +247,11 @@ sandbox(async t => {
     await button("중지").click();
     const again = page.locator(".ui-toasts").getByRole("button",{name:"다시 시도"});
     await again.waitFor();
-    await section("accounts").click();
+    await section(page,"accounts");
     broken = false;
     await again.click();
     await question.getByText("컨테이너를 중지할까요?").waitFor();
-    assert.equal(await section("environments").getAttribute("aria-pressed"),"true");
+    assert.equal(await entry("environments").getAttribute("aria-pressed"),"true");
     await answer("취소").click();
     console.log("PASS a question survives a hidden tab, goes with its page, is the only one, and can be asked again from elsewhere");
     // A container that is left over has no project. Neither a hidden tab nor the end of the last project ends its question.

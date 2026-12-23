@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, section } = require("./web-support.cjs");
 
 const shots = process.argv[2];
 void sandbox(async t => {
@@ -16,7 +16,8 @@ void sandbox(async t => {
     const before = readFileSync(own,"utf8"), damaged = '{"mcpServers":{"home":';
     writeFileSync(shared,damaged);
     await page.locator("#settings").click();
-    await page.locator("[data-section=accounts]").click();
+    await section(page,"accounts");
+    await page.locator(".acct > details > summary").click();
     const separate = async () => {
         await page.getByRole("button",{name:"work 프로필 메뉴"}).click();
         await page.getByRole("menuitem",{name:"설정 분리"}).click();

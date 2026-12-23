@@ -105,6 +105,7 @@ const others: Record<string,string> = {
     "web/git/plugin-actions.ts":"commands of plugins in the Git panel",
     "web/git/words.ts":"changes and commands of Git",
     "web/git/sheet.ts":"commands of Git",
+    "web/home/edit.ts":"the button that ends editing the home page",
     "web/inbox/parts/notice.ts":"kinds of notices, also of automations",
     "web/integrations/issues.ts":"issues that wait",
     "web/integrations/mapping.ts":"issues that wait",

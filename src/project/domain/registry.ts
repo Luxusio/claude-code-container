@@ -20,7 +20,7 @@ export type CheckoutState = "ready" | "missing" | "replaced";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
 export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-replaced" | "folder-outside"
-    | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "archived" | "in-use" | "state-newer" | "state-unreadable";
+    | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "folder-not-shown" | "name-invalid" | "archived" | "in-use" | "state-newer" | "state-unreadable";
 export class ProjectError extends CccError {
     declare readonly code: ProjectErrorCode;
     constructor(code: ProjectErrorCode, message: string, details?: object) {

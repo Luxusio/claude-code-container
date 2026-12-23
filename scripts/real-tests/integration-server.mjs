@@ -12,6 +12,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { gitlab, jira } from "./integration-standins.mjs";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
 
+const {section} = createRequire(import.meta.url)("./web-support.cjs");
+
 const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app"), lib = join(home,"lib");
 const token = "tok-SECRET-" + randomUUID();
 // /usr/bin/git of macOS searches the real one again for each new home folder, for more than a second a call.
@@ -236,7 +238,7 @@ async function page({connection,project,close}) {
         const shot = name => process.env.SHOTS ? p.screenshot({path:join(process.env.SHOTS,"integration-" + name + ".png")}) : undefined;
         const panel = p.locator(".ccc-integrations"), item = text => panel.locator("section:not([hidden]) .ig-item").filter({hasText:text}).first();
         const tab = name => panel.getByRole("tab",{name,exact:true}).click(), press = name => panel.getByRole("button",{name,exact:true}).click();
-        const open = async () => { await p.locator("#settings").click(); await p.locator('[data-section="integrations"]').click(); await panel.waitFor(); };
+        const open = async () => { await p.locator("#settings").click(); await section(p,"integrations"); await panel.waitFor(); };
         /** A started issue shows its session. Back to the issues for the next one. */
         const session = async key => {
             // On a busy computer the start may stay unconfirmed at first. The issue then says so, and gets its session later.
@@ -259,7 +261,7 @@ async function page({connection,project,close}) {
         for (const id of ["home","inbox","dashboard","automation"]) { await p.evaluate(to => { location.hash = to; },"#v/" + id); await loaded(); }
         await p.evaluate(() => { location.hash = "#v/graph"; }); await loaded();
         await p.locator("#settings").click();
-        for (const name of ["plugins","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
+        for (const name of ["plugins","accounts","environments","system"]) { await section(p,name); await loaded(); }
         await open();
         // Before the first search a queued issue shows only its key.
         await item("AB-21").getByText("굵게").waitFor();

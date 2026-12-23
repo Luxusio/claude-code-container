@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { form } from "../../web/ui/molecules/dialog.js";
+import { form } from "../../web/ui/molecules/form.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => {

@@ -39,7 +39,7 @@ describe("the container of a new session", () => {
     it("says what the button will do and never offers a start that cannot work", () => {
         const button = (answer: Parameters<typeof containerOf>[0]) => startButton("docker",containerOf(answer),true);
         expect(button({ready:true})).toEqual({label:"시작",blocked:""});
-        for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({label:"컨테이너 준비하고 시작",blocked:""});
+        for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({label:"시작",blocked:""});
         for (const reason of ["unavailable","unverified","replace-needed","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true)).toEqual({label:"시작",blocked:""});
         expect(startButton("local",unusable("x"),false).blocked).toBeTruthy();

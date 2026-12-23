@@ -2,41 +2,47 @@ import "./panel.css";
 import { sessionWords } from "../../src/agent/domain/index.js";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
+import { setText } from "../app/dom";
 import { createReading } from "../app/reading";
-import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table, timeText,
+import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
     type Child, type Field, type MenuItem } from "../ui";
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "./parts/blocked";
 import { profileName } from "./parts/profile";
+import { accountRow } from "./parts/row";
 import { questions } from "./parts/question";
-import { remainingUsage, type Remaining } from "./parts/usage";
-import { effectOf, names, place, pools, renewals, type Fact, type Runtime } from "./words";
+import type { Remaining } from "./parts/usage";
+import { effectOf, names, place, type Fact, type Runtime } from "./words";
 
 interface Account {
-    id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; blocked?: Blocked; expired?: boolean;
-    renewalFailedAt?: number; sessions: number; usage?: Remaining;
+    id: string; runtime: Runtime; alias: string; sources: string[]; blocked?: Blocked; renewalFailedAt?: number; sessions: number;
 }
 interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; routed: Runtime[] }
 interface Login {
-    runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; expired?: boolean; renewalFailedAt?: number; account?: string;
-    connected: boolean; usage?: Remaining;
+    runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; email?: string; account?: string; connected: boolean;
+}
+/** One account at its provider, with every place that holds a login of it. */
+interface Real {
+    key: string; runtime: Runtime; email?: string; account?: string; places: string[]; identified: boolean; renewalFailedAt?: number; usage?: Remaining;
 }
 interface Resume { kept: "profile" | "container"; survivesContainer: boolean; otherAccount: boolean; readsRenewedLogin: boolean }
-interface List { accounts: Account[]; logins: Login[]; profiles: Profile[]; resume: Record<Runtime,Resume> }
+interface List { real: Real[]; accounts: Account[]; logins: Login[]; profiles: Profile[]; resume: Record<Runtime,Resume> }
 interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
 
 const fixInField = ["invalid","name-taken"];
 /** Only decides when a number is marked. It applies where the setting cannot be read. */
 const usualLimit = 20;
+const all: Runtime[] = ["claude","codex","antigravity"];
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first ?? {}, editing = 0;
     const question = questions();
-    const problem = h("div",{class:"ui-stack"}), content = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
-    const page = h("div",{class:"acct"},h("div",{class:"acct-top"},
-        h("p",{class:"ui-quiet"},"여기서 연결한 계정은 Docker 컨테이너의 세션이 씁니다. 이 컴퓨터에서 직접 실행하는 세션은 컴퓨터에 로그인된 계정을 씁니다."),
-        button("프로필 만들기",() => void create()),button("사용량 확인",() => usage.refresh())),problem,content);
+    const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
+    const advanced = details("고급",[h("div",{class:"acct-top"},
+        h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
+    const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
+        iconButton("refresh","사용량 새로 고침",() => usage.refresh()),button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}})),problem,people,advanced);
     root.append(page);
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
@@ -134,7 +140,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         .map(login => ({login,usable:login.renewal === "host" || login.source === profile.name}));
     async function connect(data: List, profile: Profile) {
         const choices = offered(data,profile), key = (l: Login) => l.runtime + ":" + l.source;
-        const chosen = select(choices.map(({login,usable}) => ({value:key(login),label:names[login.runtime] + " · " + place(login.source),
+        const chosen = select(choices.map(({login,usable}) => ({value:key(login),label:names[login.runtime] + " · " + place(login.source) + (login.email ? " · " + login.email : ""),
             ...(usable ? {} : {blocked:"자기 프로필에서만 쓸 수 있음"})})));
         const alias = input({max:60,placeholder:"예: 회사",oninput:() => update()}), own = field("계정 별칭",alias,{hint:"목록에서 계정을 구분하는 이름입니다."});
         let main: (state: {blocked: string}) => void = () => undefined;
@@ -148,29 +154,66 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결","적용",false,signal);
     }
+    /** Where a CLI can be opened for a sign-in. Any folder will do, so nobody has to have a project. */
+    async function anywhere() {
+        const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean; loose?: boolean}[]}>("projectList");
+        const open = projects.filter(p => !p.archived && !p.loose);
+        return open.find(p => p.id === scope.project) ?? open[0];
+    }
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
+    async function openLogin(profile: string, runtime: Runtime, known?: {id: string}) {
+        const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => send<{id: string}>("projectLoose")})).value;
+        const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
+        const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+            done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => send<{id: string}>("sessionStart",params)});
+        // Who went on to something else stays there.
+        if (!told) app.select({project:project.id,session:id});
+    }
+    const steps = (runtime: Runtime) => names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
+        + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."));
     async function signIn(profile: string, runtime: Runtime) {
         const signal = question.next();
         let at: Scope | undefined;
         try {
-            const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
+            const project = await anywhere();
             if (signal.aborted) return;
-            const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
-            if (!project) return app.say("먼저 프로젝트를 추가하세요.");
-            at = {project:project.id,profile};
-            const otherwise = runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 "
-                + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.");
-            const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
-                + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + otherwise;
-            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text,signal})) return;
-            const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,
-                client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
-            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
-                done:() => "프로젝트 " + project.name + "에 로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",
-                run:send => send<{id: string}>("sessionStart",params)});
-            // Who went on to something else stays there.
-            if (!told) app.select({project:project.id,session:id});
+            at = {...(project ? {project:project.id} : {}),profile};
+            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime),signal})) await openLogin(profile,runtime,project);
         } catch (error) { app.failed(error,{scope:at}); }
+    }
+    /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
+    function placeFor(data: List, runtime: Runtime): {profile: string; made: boolean} {
+        const taken = (name: string) => data.logins.some(l => l.runtime === runtime && l.source === name), known = data.profiles.map(p => p.name);
+        // Nobody can tell whether a profile has an Antigravity login. Its CLI says so.
+        if (runtime === "antigravity" || !taken("default")) return {profile:"default",made:!known.includes("default")};
+        for (let n = 2; ; n++) {
+            const profile = runtime + "-" + n;
+            if (!known.includes(profile)) return {profile,made:true};
+            if (!taken(profile)) return {profile,made:false};
+        }
+    }
+    async function add() {
+        const data = accounts.value()?.data;
+        if (!data) return;
+        const service = select(all.map(value => ({value,label:names[value]})),{onchange:() => draw()}), signal = question.next();
+        const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
+        const chosen = () => service.value as Runtime;
+        function draw() {
+            const {profile} = placeFor(data!,chosen());
+            setText(note,steps(chosen()));
+            setText(own,profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
+            own.hidden = profile === "default";
+        }
+        draw();
+        await ask({signal,title:"계정 추가",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
+            const runtime = chosen(), {profile,made} = placeFor(data,runtime);
+            const project = await anywhere();
+            if (made && profile !== "default") {
+                const change = {kind:"create",profile};
+                await apply(change,await look(change),profile + " 프로필 만들기");
+            }
+            await openLogin(profile,runtime,project);
+        }});
     }
 
     function more(label: string, key: string, items: () => MenuItem[]) {
@@ -180,67 +223,62 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         menu(opener,items).addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") draw(); });
         return around;
     }
-    /** What is known about a stored login, without asking anyone. */
-    function health({expired,renewalFailedAt}: Pick<Account,"expired" | "renewalFailedAt">) {
-        if (renewalFailedAt !== undefined) return {failed:true,text:"갱신 실패 (" + timeText(renewalFailedAt) + ")" + (expired ? " · 로그인 만료됨" : "")};
-        return {failed:false,text:expired ? "로그인 만료됨 · 다음에 쓸 때 갱신" : "로그인 저장됨"};
-    }
-    const elsewhere = (runtime: Runtime) => h("p",{class:"ui-quiet"},"이 컴퓨터에서 " + names[runtime] + " CLI로 다시 로그인하세요.");
-    const left = (usage?: Remaining) => usage ? remainingUsage(usage,accounts.value()?.warning ?? usualLimit)
-        : h("span",{class:"ui-quiet"},"사용량을 아직 확인하지 않음");
+    const elsewhere = (runtime: Runtime) => "이 컴퓨터에서 " + names[runtime] + "를 열어 다시 로그인하세요.";
+    /** What the user calls an account: the name given here, otherwise its address. */
+    const called = (real: Pick<Real,"email">, account?: Account) => account?.alias ?? real.email;
 
+    /** One account. Says something about its login only if that does not work. */
+    function realRow(data: List, real: Real, warning: number, alone: boolean, waiting: boolean) {
+        const {runtime,places,usage:left} = real, account = data.accounts.find(a => a.id === real.account);
+        const problem = account?.blocked && accountProblem(account.blocked);
+        const lost = !account && (real.renewalFailedAt !== undefined || left?.state === "login");
+        const profile = (account?.sources ?? places).find(source => source !== "mac"), helps = lost || !!problem?.signIn;
+        const {email} = real, name = called(real,account);
+        const text = [problem && problem.text,helps && !profile && elsewhere(runtime),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
+        const items = (): MenuItem[] => [...(account ? [{label:"이름 변경",run:() => rename(account)}] : []),
+            ...(profile ? [{label:"다시 로그인",run:() => signIn(profile,runtime)}] : [])];
+        return accountRow({service:names[runtime],name,detail:[name === email ? undefined : email,
+            // The same address can belong to two accounts, and an unknown one has none.
+            (!name || !alone) && places.map(place).join(", "),account?.sessions && "세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label].filter(Boolean).join(" · "),
+            status:problem?.badge ?? (lost ? "로그인 필요" : undefined),text:text.filter(Boolean).join(" "),usage:left,warning,waiting,
+            actions:[helps && profile && button("로그인",() => signIn(profile,runtime),{data:{key:"login:" + real.key}}),
+                (account || profile) && more((name ?? names[runtime]) + " 계정 메뉴","real:" + real.key,items)]});
+    }
     function accountItem(data: List, profile: Profile, account: Account, index: number) {
-        const {failed,text} = health(account), problem = account.blocked && accountProblem(account.blocked);
-        const there = !problem || problem.loginWorks;
-        // The place where a sign-in helps, and a sign-in that already happened there.
-        const signInAt = account.sources.find(source => source !== "mac");
+        const problem = account.blocked && accountProblem(account.blocked), real = data.real.find(r => r.account === account.id);
+        // A sign-in that already happened at a place of this account.
         const fresh = data.logins.find(l => l.account === account.id && !l.connected && account.sources.includes(l.source));
         const use = () => review({kind:"connect",profile:profile.name,runtime:account.runtime,source:fresh!.source,alias:account.alias},account.alias + "에 새 로그인 사용");
         const order = () => review({kind:"order",profile:profile.name,accounts:[account.id,...profile.accounts.filter(id => id !== account.id)]},
             account.alias + "을(를) 먼저 선택");
         const release = () => review({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제","연결 해제",true);
         const key = profile.name + ":" + account.id;
-        // A failed renewal needs a sign-in only if the login does not work any more, but the user can do it before.
-        const helps = problem?.signIn || (there && failed);
-        const status = !there ? badge(problem.badge,"wait") : failed ? badge(text,"wait") : problem && badge(problem.badge,"wait");
-        // Said once: a failed renewal is in the badge, unless a worse problem stands there.
-        const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),
-            account.renewal && renewals[account.renewal]];
-        return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(problem || failed ? "wait" : "good"),h("b",{},account.alias),
-            h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 " + sessionWords({state:"running"}).label : "")),status,
-            h("span",{class:"acct-grow"}),
-            fresh ? button("새 로그인 사용",use,{data:{key:"use:" + key}})
-                : signInAt && helps && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
-            more(account.alias + " 메뉴","menu:" + key,() => [...(index > 0 ? [{label:"먼저 선택",run:order}] : []),{label:"이름 변경",run:() => rename(account)},
-                {label:"연결 해제",danger:true,run:release}])),
-        problem && h("p",{class:"ui-quiet"},problem.text + (problem.loginWorks ? " 그때까지 자동 선택에서 제외됩니다." : "")),
-        left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
-        !signInAt && helps && elsewhere(account.runtime));
+        return h("div",{class:"acct-item"},h("b",{},account.alias),
+            h("span",{class:"ui-quiet"},[names[account.runtime],real?.email !== account.alias && real?.email].filter(Boolean).join(" · ")),
+            problem ? badge(problem.badge,"wait") : account.renewalFailedAt !== undefined && badge("로그인 갱신 실패","wait"),h("span",{class:"acct-grow"}),
+            fresh && button("새 로그인 사용",use,{data:{key:"use:" + key}}),
+            more(account.alias + " 메뉴","menu:" + key,() => [...(index > 0 ? [{label:"먼저 선택",run:order}] : []),
+                {label:"연결 해제",danger:true,run:release}]));
+    }
+    /** What this profile uses for a service without a connected account. */
+    function ownLogin(data: List, profile: Profile, runtime: Runtime) {
+        const login = data.logins.find(l => l.runtime === runtime && l.source === profile.name);
+        const text = profile.routed.includes(runtime) ? "터미널에서 정한 계정을 씁니다. 여기서 계정을 연결하면 그 계정을 씁니다."
+            : login && (login.email ?? "이 프로필에서 로그인한 계정");
+        return text && h("div",{class:"acct-item"},h("b",{},names[runtime]),h("span",{class:"ui-quiet"},text));
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
-        const blocked = offered(data,profile).some(o => o.usable) ? ""
-            : "연결할 수 있는 로그인이 없습니다. 먼저 이 컴퓨터나 이 프로필의 세션에서 로그인하세요.";
+        const blocked = offered(data,profile).some(o => o.usable) ? "" : "연결할 수 있는 로그인이 없습니다. 먼저 계정을 추가하세요.";
         const separate = () => review({kind:"separate",profile:profile.name,separate:!profile.separate},
             profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리"));
-        return section(profileName(profile.name),[
-            ...profile.routed.map(runtime => h("p",{},names[runtime] + "는 환경 변수 " + pools[runtime] + "가 계정을 고릅니다. 여기에 계정을 연결하면 연결이 우선합니다.")),
-            !accounts.length && !profile.routed.length && h("p",{class:"ui-quiet"},"연결한 계정이 없습니다. 이 프로필 자체 로그인을 그대로 씁니다."),
-            ...accounts.map((account,index) => accountItem(data,profile,account,index)),
-            accounts.length > 1 && h("p",{class:"ui-quiet"},"이 프로필의 Docker 세션은 한 컨테이너에서 같은 사용자로 실행됩니다. 서로의 단기 인증을 읽을 수 있으므로, 계정을 확실히 나누려면 다른 프로필을 쓰세요."),
-        ],{hint:profile.separate ? "별도 설정을 씁니다." : "홈 폴더와 설정을 공유합니다.",actions:[
+        const uses = [...accounts.map((account,index) => accountItem(data,profile,account,index)),
+            ...all.filter(runtime => !accounts.some(a => a.runtime === runtime)).map(runtime => ownLogin(data,profile,runtime))].filter(e => !!e);
+        return section(profileName(profile.name),[...uses,!uses.length && h("p",{class:"ui-quiet"},"아직 로그인하지 않았습니다."),
+            accounts.length > 1 && h("p",{class:"ui-quiet"},"한 프로필에 연결한 계정은 실행 중에 서로의 로그인을 읽을 수 있습니다. 확실히 나누려면 다른 프로필을 쓰세요."),
+        ],{...(profile.separate ? {hint:"플러그인, Skill, MCP 설정을 따로 씁니다."} : {}),actions:[
             button("계정 연결",() => void connect(data,profile),{blocked,data:{key:"connect:" + profile.name}}),
             more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [{label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
-    }
-    function freeLogins(logins: Login[]) {
-        return section("연결하지 않은 로그인",logins.map(login => {
-            const {failed,text} = health(login), again = login.source !== "mac" && (login.expired || login.usage?.state === "login");
-            return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(failed || again ? "wait" : "off"),h("b",{},names[login.runtime]),
-                h("span",{class:"ui-quiet"},place(login.source) + (failed ? "" : " · " + text)),failed && badge(text,"wait"),h("span",{class:"acct-grow"}),
-                again && button("로그인",() => signIn(login.source,login.runtime),{data:{key:"login:" + login.source + ":" + login.runtime}})),
-            left(login.usage),login.source === "mac" && failed && elsewhere(login.runtime),
-            !login.stable && h("p",{class:"ui-quiet"},"어느 계정인지 아직 알 수 없습니다. 그 프로필에서 CLI를 한 번 실행하세요."));
-        }),{hint:"프로필의 '계정 연결'에서 고를 수 있습니다."});
     }
     function resumeTable(resume: List["resume"]) {
         const rows = (Object.keys(names) as Runtime[]).map(runtime => {
@@ -259,32 +297,39 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** Finds the button that was drawn again. If what it was about is gone, the first button of the same card gets the focus. */
     function refocus(gone: HTMLElement) {
-        const again = [...content.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
+        const again = [...page.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
         const card = gone.closest<HTMLElement>("[data-card]")?.dataset.card ?? "";
         (again ?? cards.get(card)?.element.querySelector<HTMLElement>("[data-key]"))?.focus({preventScroll:true});
     }
     /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
     function draw() {
         const now = accounts.value();
-        if (!now || content.querySelector(".ui-menu:popover-open")) return;
-        const {data,warning} = now, free = data.logins.filter(l => !l.account), wanted: HTMLElement[] = [];
+        if (!now || page.querySelector(".ui-menu:popover-open")) return;
+        const {data,warning} = now, waiting = usage.value() === undefined;
+        const held = document.activeElement instanceof HTMLElement && page.contains(document.activeElement) ? document.activeElement : undefined;
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
             const key = JSON.stringify(about);
             if (cards.get(id)?.key !== key) cards.set(id,{key,element:build()});
             const {element} = cards.get(id)!;
             element.dataset.card = id;
-            wanted.push(element);
+            return element;
         };
-        const places = data.logins.map(login => ({...login,usage:undefined}));
-        for (const p of data.profiles) card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,warning],() => profileCard(data,p));
-        if (!data.profiles.length) wanted.push(empty("프로필이 없습니다.",{action:{label:"프로필 만들기",run:create}}));
-        if (free.length) card("free",[free,warning],() => freeLogins(free));
-        card("resume",data.resume,() => resumeTable(data.resume));
-        const held = document.activeElement instanceof HTMLElement && content.contains(document.activeElement) ? document.activeElement : undefined;
-        for (const [i,element] of wanted.entries()) if (content.childNodes[i] !== element) content.insertBefore(element,content.childNodes[i] ?? null);
-        while (content.childNodes.length > wanted.length) content.lastChild!.remove();
-        for (const [id,{element}] of cards) if (!element.isConnected && !wanted.includes(element)) cards.delete(id);
+        const rows = [...data.real].sort((a,b) => all.indexOf(a.runtime) - all.indexOf(b.runtime)).map(real => {
+            const alone = !data.real.some(r => r !== real && r.runtime === real.runtime && r.email === real.email);
+            return card("r:" + real.key,[real,data.accounts.find(a => a.id === real.account),warning,alone,waiting && !real.usage],
+                () => realRow(data,real,warning,alone,waiting && !real.usage));
+        });
+        const places = data.logins, shown = data.real.map(r => ({...r,usage:undefined}));
+        const inside = data.profiles.map(p => card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,shown],() => profileCard(data,p)));
+        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",run:() => void add()}}));
+        fill(people,rows);
+        fill(profiles,[...inside,card("resume",data.resume,() => resumeTable(data.resume))]);
+        for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);
         if (held && !held.isConnected) refocus(held);
+    }
+    function fill(host: HTMLElement, wanted: HTMLElement[]) {
+        for (const [i,element] of wanted.entries()) if (host.childNodes[i] !== element) host.insertBefore(element,host.childNodes[i] ?? null);
+        while (host.childNodes.length > wanted.length) host.lastChild!.remove();
     }
     return reading.panel({
         setVisible:question.setVisible,

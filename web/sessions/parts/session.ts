@@ -16,7 +16,7 @@ export const workWords = (work: Work): Child[] => {
 /** The second part of a row: what the user has to know first, else the tool. */
 function besides(s: ShownSession, tool?: string) {
     const {life,mark,label} = sessionState(s);
-    if (mark === "waiting" || mark === "ready") return h("small",{class:mark},label);
+    if (mark === "waiting" || mark === "ready" || mark === "working") return h("small",{class:mark},label);
     if (s.source === "external" && life === "running") return h("small",{},"외부 터미널");
     return life === "running" ? tool && h("small",{},tool) : h("small",{},label);
 }

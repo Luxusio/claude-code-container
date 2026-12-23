@@ -36,7 +36,7 @@ export interface Reader<T> {
      *  read by itself. Something else is read as always. Ends when its effect was read as well. */
     during<R>(run: () => Promise<R>): Promise<R>;
 }
-interface Life { sync(): void; show(): void; hide(): void; listen(): () => void }
+interface Life { answered(): boolean; sync(): void; show(): void; hide(): void; listen(): () => void }
 
 /** Signals come in bursts. They are gathered for this long, however many follow. */
 const gather = 200;
@@ -44,6 +44,10 @@ const gather = 200;
 /** Everything one panel reads. The panel that `panel` returns starts and stops it, so nothing is read without that. */
 export function createReading(app: App) {
     const readers: (Life & Pick<Reader<unknown>,"refresh">)[] = [], boards = new Map<HTMLElement,ReturnType<typeof createBoard>>();
+    let settled!: () => void;
+    const ready = new Promise<void>(done => { settled = done; });
+    /** One answer can decide what another reader is about, so this is asked after each of them. */
+    function look() { if (readers.every(r => r.answered())) settled(); }
     let visible = false, state: "building" | "used" | "gone" = "building";
 
     /** To be called after what an `of` answers has changed. What was drawn for something else goes at once. */
@@ -116,7 +120,7 @@ export function createReading(app: App) {
                 due = false;
                 wait();
                 const wanted = of();
-                if (wanted === undefined) answer(true); else void load(wanted);
+                if (wanted === undefined) { look(); answer(true); } else void load(wanted);
             });
         }
         function accept(answer: T) {
@@ -147,6 +151,7 @@ export function createReading(app: App) {
             answer(!failure);
             // The answer may have settled what the other readers are about.
             moved();
+            look();
             const pause = typeof every === "function" ? every() : every;
             if (due) go(); else if (visible && pause !== undefined) later(pause);
         }
@@ -171,7 +176,7 @@ export function createReading(app: App) {
                 if (keyNow() === about) await effect;
             }
         }
-        readers.push({sync,refresh,
+        readers.push({sync,refresh,answered:() => known !== undefined || failure !== undefined || keyNow() === undefined,
             show() {
                 due = true;
                 sync();
@@ -201,7 +206,9 @@ export function createReading(app: App) {
             if (state !== "building") throw new Error("A panel has one life.");
             state = "used";
             const stops = readers.map(r => r.listen());
+            if (!readers.length) settled();
             return {
+                ready,
                 ...rest,
                 setVisible(next) {
                     if (next === visible || state === "gone") return;

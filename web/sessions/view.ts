@@ -1,6 +1,7 @@
 import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
+import { folderLabel, showFolder } from "../app/folder";
 import { load, page } from "../app/page";
 import { rename as askName } from "../app/questions";
 import type { Project, Session } from "../app/store";
@@ -49,6 +50,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
     };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
+        c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet"}),
         c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id)),
         project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c)));
     const disconnect = async (c: Project["checkouts"][number]) => {

@@ -6,7 +6,10 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW || "playwright-core"), { faint } = require("./theme-look.cjs");
+const { chromium } = require(process.env.PW || "playwright-core"), look = require("./theme-look.cjs");
+/** As the user sees it when nothing moves any more. */
+const rest = page => page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)).then(() => undefined));
+const faint = async page => { await rest(page); return look.faint(page); };
 const server = spawn(process.execPath,["scripts/ui-gallery.mjs"],{stdio:["ignore","pipe","inherit"]});
 const url = await new Promise(done => server.stdout.once("data",data => done(String(data).trim())));
 const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
@@ -72,6 +75,32 @@ try {
     await page.keyboard.press("Escape");
     await closed();
     assert.equal(await focused(),"입력 대화상자");
+    // A click beside a dialog closes it, but not one that only ends there, the second half of a double click, or one during a change.
+    const beside = async () => { const {x,y} = await page.locator("dialog").boundingBox(); return [x - 30,y + 40]; };
+    const settle = () => rest(page);
+    await opener.click(); await dialog.waitFor(); await settle();
+    await name.fill("feature/typed");
+    const field = await name.boundingBox();
+    await page.mouse.move(field.x + 20,field.y + 10); await page.mouse.down(); await page.mouse.move(...await beside(),{steps:4}); await page.mouse.up();
+    assert.equal(await dialog.count(),1,"a selection that ends beside it keeps it");
+    await page.mouse.click(...await beside()); await closed();
+    await opener.click(); await dialog.waitFor(); await settle();
+    assert.equal(await name.inputValue(),"feature/typed","what was typed is back after an accident");
+    await name.fill("a b"); await page.keyboard.press("Enter");
+    await page.mouse.click(...await beside());
+    assert.equal(await dialog.count(),1,"not while a change is being sent");
+    await dialog.getByText("예시: 저장소가 잠겨 있습니다.").waitFor();
+    await dialog.getByRole("button",{name:"취소"}).click(); await closed();
+    await page.evaluate(() => { const b = [...document.querySelectorAll('[data-part="dialog"] button')][1]; b.addEventListener("click",() => {
+        const box = document.querySelector("dialog[open]"), at = {bubbles:true,clientX:2,clientY:2,detail:2};
+        box.dispatchEvent(new PointerEvent("pointerdown",at)); box.dispatchEvent(new MouseEvent("click",at));
+    },{once:true}); });
+    await part("dialog").getByRole("button",{name:"확인"}).click();
+    assert.equal(await dialog.count(),1,"a double click opens it and leaves it open");
+    await page.keyboard.press("Escape"); await closed();
+    pass("a click beside a dialog closes it, and nothing typed is lost");
+    await opener.focus();
+
     // What opened it is drawn again behind the dialog.
     await opener.evaluate(e => { e.dataset.key = "opener"; });
     await page.keyboard.press("Enter"); await dialog.waitFor();
@@ -87,6 +116,11 @@ try {
     await closed();
     assert.equal(await focused(),"확인");
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
+
+    const group = part("choice").getByRole("radiogroup").first();
+    await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");
+    assert.equal(await group.getByRole("radio").nth(1).isChecked(),true);
+    pass("a choice works with arrows");
 
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
@@ -109,9 +143,9 @@ try {
     pass("tabs work with arrows");
 
     for (const kind of ["input","state","outside","unsure","defect"]) for (let i = 0; i < 2; i++) await part("toast").getByRole("button",{name:kind}).click();
-    const toasts = page.locator(".ui-toast");
+    const toasts = page.locator(".ui-toast:not(.leaving)");
     assert.equal(await toasts.count(),5,"the same message is there once");
-    const offers = async kind => (await page.locator(".ui-toast .ui-notice." + kind).getByRole("button").allTextContents()).join();
+    const offers = async kind => (await page.locator(".ui-toast:not(.leaving) .ui-notice." + kind).getByRole("button").allTextContents()).join();
     assert.deepEqual([await offers("input"),await offers("state"),await offers("outside"),await offers("unsure"),await offers("defect")],
         ["","","다시 시도","상태 확인","상태 확인,오류 정보 복사"]);
     await shot(page,"toasts-open");
@@ -120,7 +154,7 @@ try {
     pass("each kind offers only what is safe");
 
     // Text at least 12 px, targets at least 28 px.
-    const look = await page.evaluate(() => {
+    const flaws = await page.evaluate(() => {
         const found = [];
         for (const e of document.querySelectorAll(".gallery-part *")) {
             const style = getComputedStyle(e), own = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
@@ -131,7 +165,7 @@ try {
         }
         return found;
     });
-    assert.deepEqual(look,[]);
+    assert.deepEqual(flaws,[]);
     assert.deepEqual(await faint(page),[],"every part in both themes");
     pass("text, marks and edges are readable in both themes and targets are large enough");
 

@@ -17,7 +17,7 @@ import { gitlab, jira } from "../real-tests/integration-standins.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)),"../..");
 process.env.PW ??= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
 process.env.BIN ??= join(homedir(),"Library/Caches/ms-playwright/chromium-1247/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
-const {sandbox,accept,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,accept,center,alive,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const began = Date.now(), token = "test-" + randomUUID();
 
 // Clauses ----------------------------------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ await sandbox(async t => {
         shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,name + ".png")}).catch(() => undefined); };
         const l = s => page.locator(s), auto = l(".auto"), press = name => auto.getByRole("button",{name,exact:true}).first().click();
         const show = id => page.evaluate(to => { location.hash = to; },"#v/" + id);
-        const settings = async (section, tab) => { await l("#settings").click(); await l(`[data-section="${section}"]`).click(); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
+        const settings = async (section, tab) => { await l("#settings").click(); await section(page,section); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
         const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".ig-item").filter({hasText:text}).first();
         const notice = text => l("article.inbox-card").filter({hasText:text}).first();
         const agree = async () => { await l(accept).click(); await l("dialog").waitFor({state:"detached"}); };

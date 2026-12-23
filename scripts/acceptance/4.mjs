@@ -24,7 +24,7 @@ if (!process.env.BIN) {
     for (const folder of existsSync(root) ? readdirSync(root).filter(n => n.startsWith("chrome-mac")) : [])
         process.env.BIN = join(root,folder,"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
 }
-const {sandbox,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,center,alive,choose,unfold,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const pictures = process.argv[2];
 if (pictures) { mkdirSync(pictures,{recursive:true}); process.env.CCC_WEB_TEST_ARTIFACTS = pictures; }
 
@@ -120,9 +120,8 @@ await sandbox(async t => {
         async function start(environment, folder) {
             const before = new Set(await l('.tree [data-key^="s:"]').evaluateAll(all => all.map(e => e.dataset.key)));
             await l(".project").filter({hasText:"shop"}).getByLabel("shop에 새 세션").click();
-            await l("dialog select[name=runtime]").selectOption("shell");
-            await l("dialog select[name=environment]").selectOption(environment);
-            await t.advanced(page);
+            await choose(page,{runtime:"shell",environment:environment});
+            await unfold(page);
             await l("dialog select[name=checkout]").selectOption({label:folder});
             await l("dialog button[type=submit]").click();
             await l("dialog").waitFor({state:"detached"});
@@ -159,16 +158,16 @@ await sandbox(async t => {
             await repos.getByLabel("저장소 주소").fill("file://" + origin);
             await repos.getByRole("button",{name:"추가",exact:true}).click();
             await status(/service 저장소를 추가했습니다/);
-            const section = name => repos.locator("section").filter({has:page.locator("h3",{hasText:new RegExp("^" + name + "$")})});
-            await section("service").getByRole("button",{name:"작업 사본 만들기"}).click();
+            const repository = name => repos.locator("section").filter({has:page.locator("h3",{hasText:new RegExp("^" + name + "$")})});
+            await repository("service").getByRole("button",{name:"작업 사본 만들기"}).click();
             await repos.getByLabel("기준 브랜치 또는 커밋").fill("develop");
             await repos.getByLabel("새 브랜치 이름").fill("feature/login");
             await repos.getByRole("button",{name:"만들기",exact:true}).click();
             await status(/feature\/login 브랜치로 만들었습니다/);
-            const place = section("service").locator(".repos-folder").filter({hasText:"feature/login"});
+            const place = repository("service").locator(".repos-folder").filter({hasText:"feature/login"});
             await place.getByText(/기준 origin\/develop/).waitFor();
             folder = await place.locator(".folder-path").first().textContent();
-            await section("shop").getByText("변경 3").waitFor();
+            await repository("shop").getByText("변경 3").waitFor();
             await picture("repositories");
             assert.equal(git(folder,"branch","--show-current"),"feature/login"); assert.equal(git(folder,"rev-parse","HEAD"),git(origin,"rev-parse","develop"));
             assert.deepEqual(record(shop),untouched);
@@ -178,7 +177,7 @@ await sandbox(async t => {
         // The same folder on this computer and in Docker ---------------------------------------------------------------
         const joined = await clause("A shell on this computer and one in a real container open the same working copy","real",async () => {
             await l("#settings").click();
-            await l("[data-section=environments]").click();
+            await section(page,"environments");
             const place = l(".environments");
             await place.getByLabel("폴더").selectOption({label:folder});
             await place.getByText("컨테이너 없음").waitFor();
@@ -371,7 +370,7 @@ await sandbox(async t => {
         },forked);
         await clause("The container ends only when the user stops it, and the work stays","real",async () => {
             await l("#settings").click();
-            await l("[data-section=environments]").click();
+            await section(page,"environments");
             const place = l(".environments");
             await place.getByLabel("폴더").selectOption({label:folder});
             await place.getByRole("button",{name:"중지",exact:true}).click();

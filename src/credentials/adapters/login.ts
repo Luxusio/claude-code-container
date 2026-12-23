@@ -7,7 +7,7 @@ import { CccError } from "../../failure/domain/index.js";
 import { runDir } from "../../home-layout.js";
 import { codexCommand, codexNeedsLogin } from "../domain/session-account.js";
 import { codexLogin, forgetLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess,
-    required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
+    required, returnLogin, returnOf, shareAccess, shownEmail, type Login } from "./kept-login.js";
 import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
 
 export { loginIdentity, type Login } from "./kept-login.js";
@@ -83,10 +83,11 @@ export async function readAntigravityUsage(host = nativeLoginHost()): Promise<un
     return JSON.parse(await run(host, binary, ["--no-server", "usage", "--json"]));
 }
 
-const claudeAccount = (home: string) => {
+const claudeRecord = (home: string) => {
     const data = JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount;
-    return loginIdentity(data.accountUuid, data.organizationUuid);
+    return { identity: loginIdentity(data.accountUuid, data.organizationUuid), ...shownEmail(data.emailAddress) };
 };
+const claudeAccount = (home: string) => claudeRecord(home).identity;
 const codexFile = (home: string) => JSON.parse(readFileSync(join(home, ".codex/auth.json"), "utf8"));
 /** These make a CLI use something else than the login of this computer. */
 const redirected = { claude: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/, codex: /^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/ };
@@ -107,19 +108,19 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
             ? Buffer.from(raw.slice(prefix.length), "base64").toString("utf8") : raw);
         const { access_token, token_type, expiry } = token;
         required(access_token);
-        return { identity: loginIdentity(id_token_email, "agy"), expiresAt: Date.parse(required(expiry)),
+        return { identity: loginIdentity(id_token_email, "agy"), ...shownEmail(id_token_email), expiresAt: Date.parse(required(expiry)),
             payload: JSON.stringify({ token: { access_token, token_type, expiry }, auth_method, unified, id_token_email }) };
     }
     if (tool === "claude") {
         if (source !== "mac") throw new Error("Unsupported login");
-        const identity = claudeAccount(host.home);
+        const { identity, ...email } = claudeRecord(host.home);
         const stored = await keychain(host, "-s", "Claude Code-credentials", "-a", host.username);
         // The token and the account name live in two places. Refuse a pair read across a login change.
         if (identity !== claudeAccount(host.home)) throw new Error("Login changed while reading");
         const { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } = JSON.parse(stored).claudeAiOauth;
         required(accessToken);
         if (!Number.isSafeInteger(expiresAt)) throw new Error("Claude expiration missing");
-        return { identity, expiresAt, payload: JSON.stringify({ claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }) };
+        return { identity, ...email, expiresAt, payload: JSON.stringify({ claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }) };
     }
     const file = source === "mac" ? codexFile(host.home) : keptCodexFile(source) ?? mountedCodexFile(source);
     return codexLogin(file);

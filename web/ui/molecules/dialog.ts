@@ -1,6 +1,8 @@
-import { button, setButton } from "../atoms/button";
+import { button } from "../atoms/button";
 import { showTip } from "../atoms/tip";
-import { h, mark, newId, type Child } from "../element";
+import { h, newId, type Child } from "../element";
+import { leave } from "../leave";
+import { held, sendingNow } from "./held";
 import "./dialog.css";
 
 /** Remembers `before`, by default what has the focus. If it was drawn again meanwhile, the element with the same `data-key` in the same place gets it. */
@@ -16,91 +18,60 @@ function focusKeeper(before = document.activeElement): () => void {
     };
 }
 
-const sendingNow = "처리가 끝날 때까지 닫을 수 없습니다.", held = (box: Element) => box.getAttribute("closedby") === "none";
-/** Closes the dialog around `pressed`, for an action that leads to something behind it. While a change is being sent it stays
- *  open like for Escape, says why, and the answer is false. True also without a dialog. */
-export function leaveDialog(pressed: Element): boolean {
-    const box = pressed.closest("dialog");
-    if (box && held(box)) {
-        showTip(pressed,sendingNow);
-        return false;
-    }
-    box?.close();
-    return true;
+/** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
+ *  when a press only ends there, for example after text was selected. `left` is true for these two. */
+export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
+    let left = false, began = false;
+    const beside = (event: MouseEvent) => {
+        const {left,right,top,bottom} = box.getBoundingClientRect();
+        return event.target === box && (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom);
+    };
+    box.addEventListener("pointerdown",event => { began = beside(event); });
+    box.addEventListener("click",event => {
+        // The second half of a double click that opened the dialog is not meant for it.
+        if (!began || event.detail > 1 || !beside(event)) return;
+        began = false;
+        if (held(box)) return showTip(box.querySelector("[aria-busy=true]") ?? box,sendingNow);
+        left = true;
+        box.close();
+    });
+    box.addEventListener("cancel",event => { if (event.target === box) left = true; });
+    box.addEventListener("close",event => {
+        if (event.target !== box) return;
+        leave(box);
+        closed(left);
+    });
+    document.body.append(box);
+    box.showModal();
 }
-interface DialogOptions {
+export interface DialogOptions {
     wide?: boolean;
     /** Closes it like Escape, for example when the user leaves the page that asked. Not while a change is being sent. */
     signal?: AbortSignal;
     /** Gets the focus at the end. Default: what has it now. */
     back?: Element | null;
+    /** For a dialog in which the user types: `draftOf`, so that leaving it by accident loses nothing. */
+    draft?(title: string, box: Element): (keep: boolean) => void;
 }
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
-export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back}: DialogOptions = {}): Promise<T | undefined> {
+export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
         let value: T | undefined;
         const giveBack = focusKeeper(back ?? undefined), heading = h("h2",{id:newId()},title);
-        const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id},onclose:() => {
-            box.remove();
-            giveBack();
-            done(value);
-        }},heading);
+        const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id}},heading);
         for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
         box.addEventListener("keydown",event => { if (event.isComposing && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
         signal?.addEventListener("abort",() => { if (!held(box)) box.close(); },{once:true});
-        document.body.append(box);
-        box.showModal();
+        const draft = drafted?.(title,box);
+        openBox(box,left => {
+            draft?.(left && value === undefined);
+            giveBack();
+            done(value);
+        });
         box.querySelector<HTMLElement>("[autofocus],input,select,textarea")?.focus();
     });
-}
-export interface FormOptions extends DialogOptions {
-    title: string;
-    action: string;
-    danger?: boolean;
-    body: Child[];
-    /** What `submit` waits for, if that can take long. The dialog can be closed meanwhile, and then `submit` does not run. */
-    prepare?(): unknown;
-    /** Keeps the dialog open by throwing. */
-    submit?(): unknown;
-    /** What is shown inside when `prepare` or `submit` fails. Nothing if the field itself says it. */
-    failed(error: unknown): Child;
-    /** Gets the way to change the main button while the dialog is open. */
-    opened?(main: (state: {label?: string; blocked?: string}) => void): void;
-}
-/** A dialog with one form. Resolves with true after `submit` went well.
- *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
-export function form({title,action,danger = false,wide = false,body,submit,failed,prepare,opened,signal,back}: FormOptions): Promise<boolean> {
-    return dialog<true>(title,close => {
-        const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
-        const cancel = button("취소",() => close());
-        const sending = (on: boolean) => {
-            setButton(cancel,{blocked:on ? sendingNow : ""});
-            // Also keeps Escape from closing it. Refusing the `cancel` event does not stop a second Escape.
-            mark(accept.closest("dialog")!,"closedby",on ? "none" : undefined);
-        };
-        async function run() {
-            if (prepare) {
-                await prepare();
-                if (!accept.closest("dialog")!.open) return;
-            }
-            sending(true);
-            try { await submit?.(); }
-            finally { sending(false); }
-            close(true);
-        }
-        opened?.(state => setButton(accept,state));
-        return [h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
-            event.preventDefault();
-            if (accept.ariaBusy === "true") return;
-            setButton(accept,{busy:true});
-            problem.replaceChildren();
-            try { await run(); }
-            catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
-            finally { setButton(accept,{busy:false}); }
-        }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
-    },{wide,signal,back}).then(value => value === true);
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
 export function confirm({title,text,effects,action,

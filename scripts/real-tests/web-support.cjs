@@ -39,6 +39,29 @@ async function staysOpen(page) {
     assert.equal(await dialog.evaluate(d => d.open),true,"the form stays open");
 }
 
+/** Chooses in the new-session dialog. Only the tool is in sight, the rest is folded away. A value is chosen the way a user does it. */
+async function choose(page, {runtime,...rest}) {
+    const dialog = page.locator("dialog[open]");
+    if (runtime) await dialog.locator("label:has(input[name=runtime][value=" + JSON.stringify(runtime) + "])").click();
+    if (!Object.keys(rest).length) return;
+    await unfold(page);
+    for (const [name,value] of Object.entries(rest)) await dialog.locator("select[name=" + name + "]").selectOption(value);
+}
+/** What is chosen there now. */
+const chosen = (page, name) => page.locator(name === "runtime" ? "dialog[open] input[name=runtime]:checked" : "dialog[open] select[name=" + name + "]").inputValue();
+async function unfold(page) {
+    const more = page.locator("dialog[open] .further");
+    await more.waitFor();
+    if (!await more.evaluate(e => e.open)) await more.locator("summary").click();
+}
+/** Opens a section of the settings. The rare ones are folded away. */
+async function section(page, id) {
+    const entry = page.locator(`.sections [data-section="${id}"]`);
+    await entry.waitFor({state:"attached"});
+    if (await entry.evaluate(e => !!e.closest("details:not([open])"))) await page.locator(".sections summary").click();
+    await entry.click();
+}
+
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
@@ -85,7 +108,7 @@ async function sandbox(run, extra = {}) {
             return {browser,kill:() => server.kill()};
         },
         /** The checks work with all of Git, unless they say `git:"simple"`, which is what a new user sees. */
-        async page(context, url, {git = "full"} = {}) {
+        async page(context, url, {git = "full",motion = false} = {}) {
             if (git === "full" && !leveled.has(context)) {
                 leveled.add(context);
                 await context.addInitScript(() => { if (window.top === window && location.protocol === "http:" && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
@@ -97,6 +120,8 @@ async function sandbox(run, extra = {}) {
             }
             const page = last = await context.newPage();
             page.setDefaultTimeout(patience);
+            // Something that leaves stays for a moment while it moves. Only a check of the motion itself wants that.
+            if (!motion) await page.emulateMedia({reducedMotion:"reduce"});
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"
@@ -114,23 +139,22 @@ async function sandbox(run, extra = {}) {
         },value),
         async heap(page) { await page.cdp.send("HeapProfiler.collectGarbage"); return (await page.cdp.send("Runtime.getHeapUsage")).usedSize / 1048576; },
         transfer: page => page.evaluate(() => performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name))).reduce((n,e) => n + e.encodedBodySize,0)),
+        /** The first screen, and what comes by itself soon after it (`web/app/acting.ts` with its parts). A busy computer can bring both before a check looks. */
+        opening: page => page.evaluate(() => {
+            const all = performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name)), late = all.find(e => /\/acting-/.test(e.name))?.startTime ?? Infinity;
+            const size = list => list.reduce((n,e) => n + e.encodedBodySize,0);
+            return {first:size([...performance.getEntriesByType("navigation"),...all.filter(e => e.startTime < late)]),later:size(all.filter(e => e.startTime >= late))};
+        }),
         /** Chooses the only runtime these checks may start. */
         async create(page, project, runtime = "shell") {
             await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
-            await page.locator("dialog select[name=runtime]").selectOption(runtime);
-            await page.locator("dialog select[name=environment]").selectOption("local");
+            await choose(page,{runtime,environment:"local"});
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});
         },
         async start(page, project, runtime) {
             await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
-        },
-        /** The choices of the new-session dialog that are folded away unless they matter. */
-        async advanced(page) {
-            const more = page.locator("dialog .further");
-            await more.waitFor();
-            if (!await more.evaluate(e => e.open)) await more.locator("summary").click();
         },
         /** Opens a tool. The rarely used ones, panels of plugins and "layout" are behind one more button. */
         async tool(page, name) {
@@ -213,4 +237,4 @@ async function sandbox(run, extra = {}) {
 /** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
 const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,accept,center,below,alive,small,staysOpen};
+module.exports = {sandbox,choose,chosen,unfold,section,accept,center,below,alive,small,staysOpen};

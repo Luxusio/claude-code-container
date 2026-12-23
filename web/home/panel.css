@@ -1,7 +1,7 @@
 .home{max-width:860px;margin:0 auto;padding:28px 24px 40px}
 .home-part{margin-bottom:28px}.home .panel-body{height:auto;overflow:visible}
 .home header{display:flex;align-items:center;gap:8px;min-height:var(--target);margin-bottom:6px}
-.home h2{margin:0;font-size:inherit;font-weight:600}.home header>.ui-button{margin-left:auto}.home header>.ui-button~.ui-button{margin-left:0}
+.home h2{margin:0;font-size:inherit;font-weight:600}
 .home p.ui-quiet{margin:4px 0}.home-count{color:var(--muted)}
 .home .inbox-list{padding:0;overflow:visible}
 .home>footer{display:flex;justify-content:flex-end}

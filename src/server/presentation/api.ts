@@ -2,6 +2,7 @@ import { z } from "zod";
 import { failed, type Attempt } from "../../failure/adapters/incidents.js";
 import type { Registry } from "../../agent/application/registry.js";
 import { browseFolders } from "../../project/adapters/browse.js";
+import { revealFolder } from "../../project/adapters/folders.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { callAboutListed, fenceInput, type OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -13,6 +14,7 @@ import type { Sessions } from "../composition/sessions.js";
 import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
+const projectName = typed(z.string().trim().min(1).max(100),"프로젝트 이름은 1자부터 100자까지 쓸 수 있습니다.");
 const checkout = {...project,checkout:z.uuid()};
 const path = {path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")};
 const session = {...project,id:z.uuid()};
@@ -23,7 +25,10 @@ const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-
 const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
-    projectOpen:z.strictObject(path),
+    /** `name`: for a new project. Without it the project is named like its folder. */
+    projectOpen:z.strictObject({...path,name:projectName.optional()}),
+    /** A project with a new empty folder. */
+    projectCreate:z.strictObject({name:projectName}),
     /** A folder for a session without a project. */
     projectLoose:z.strictObject({}),
     projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
@@ -54,10 +59,12 @@ const schemas = {
     sessionRename:z.strictObject({...named,title:z.string().max(1000)}),
     /** Lists a session of an agent like one of the user. */
     sessionPin:z.strictObject({...named,pinned:z.boolean()}),
+    /** Shows a connected folder in the file manager. Only a registered one, never a path from the page. */
+    folderReveal:z.strictObject({...project,checkout:z.uuid().optional()}),
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionRead","sessionSeen","folderBrowse"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
@@ -123,7 +130,8 @@ export function sessionApi(ports: {
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
         eventList,
         projectList:({archived}) => ({projects:projects.list(archived)}),
-        projectOpen:({path}) => { const {project} = projects.open(path); return published(projects.list(true).find(p => p.id === project.id)); },
+        projectOpen:({path,name}) => { const {project} = projects.open(path,name); return published(projects.list(true).find(p => p.id === project.id)); },
+        projectCreate:({name}) => published(projects.create(name)),
         /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
         async projectLoose() {
             for (const project of projects.untouched())
@@ -189,6 +197,7 @@ export function sessionApi(ports: {
             await sessions.pin(project,session,pinned);
             events.publish({type:"session.pinned",project,session});
         },
+        folderReveal:async ({project,checkout}) => { await revealFolder(projects.resolve(project,checkout).cwd); return {}; },
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {

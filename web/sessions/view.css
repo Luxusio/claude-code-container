@@ -2,7 +2,7 @@
 .overview{padding:28px clamp(16px,4vw,56px);max-width:860px}
 .overview h1{font-size:var(--size-head);margin:0 0 14px}
 .overview h2{margin:28px 0 6px;font-size:14px}
-.checkout{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}
+.checkout{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border-faint)}
 .checkout>div{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
 .checkout code{overflow-wrap:anywhere}
 .overview>.ui-button{margin-top:12px}

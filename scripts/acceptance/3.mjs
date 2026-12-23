@@ -25,7 +25,7 @@ if (!process.env.BIN) {
     for (const folder of existsSync(root) ? readdirSync(root).filter(n => n.startsWith("chrome-mac")) : [])
         process.env.BIN = join(root,folder,"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
 }
-const {sandbox,center} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,center,choose,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const {standinLogins} = await import("../../src/__tests__/helpers/login-standin.ts");
 const pictures = process.argv[2];
 if (pictures) { mkdirSync(pictures,{recursive:true}); process.env.CCC_WEB_TEST_ARTIFACTS = pictures; }
@@ -146,7 +146,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         // What the user does ------------------------------------------------------------------------------------------
         const l = selector => page.locator(selector), panel = () => l(".section-panel:not([hidden])"), dialog = l("dialog");
         const keys = () => l('.tree [data-key^="s:"]').evaluateAll(all => all.map(e => e.dataset.key.slice(2)));
-        const settings = async section => { await l("#settings").click(); await l(`[data-section=${section}]`).click(); };
+        const settings = async name => { await l("#settings").click(); await section(page,name); };
         /** Every key that the user pressed in the terminal of a session. */
         const typed = new Map(), press = (id, text) => typed.set(id,(typed.get(id) ?? "") + text);
         async function show(id) {
@@ -163,12 +163,11 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         async function start(profile, alias) {
             const before = await keys();
             await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
-            for (const [name,value] of [["runtime","codex"],["environment","docker"]]) await dialog.locator(`select[name=${name}]`).selectOption(value);
-            await t.advanced(page);
+            await choose(page,{runtime:"codex",environment:"docker"});
             await dialog.locator("select[name=profile]").selectOption(profile);
             await dialog.locator("select[name=account] option",{hasText:alias}).waitFor({state:"attached"});
             await dialog.locator("select[name=account]").selectOption({label:alias});
-            await dialog.getByText("컨테이너가 실행 중입니다.").waitFor();
+            await dialog.locator("select[name=environment] option:checked",{hasText:"바로 시작 가능"}).waitFor({state:"attached"});
             await picture("new-session-" + profile + "-" + alias);
             await dialog.locator("button[type=submit]").click();
             await dialog.waitFor({state:"detached",timeout:30000});

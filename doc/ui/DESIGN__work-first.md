@@ -54,6 +54,6 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 
 ## 7. One language and one look
 
-- Words: 프로필, 계정, 이 컴퓨터, Docker 컨테이너, 실행 위치 (of a session), 실행 환경 (the settings section), 세션, 작업 사본, 알림 (instead of Inbox), 세션 관계 (instead of Graph), 대시보드, 자동화, 확장 (instead of Extension). Git, Fetch, Pull, Push, Stash and names of products stay.
+- Words: 프로필, 계정, 이 컴퓨터, Docker 컨테이너, 실행 위치 (of a session), 실행 환경 (the settings section), 세션, 작업 사본, 알림 (instead of Inbox), 세션 관계 (instead of Graph), 대시보드, 자동화, 플러그인 (instead of Extension). Git, Fetch, Pull, Push, Stash and names of products stay.
 - `web/app/tokens.css` holds all colors, sizes and radii, dark and light. Panels use tokens only; a test refuses new color values outside it. `화면 테마`: system (default), dark, light. The terminal, the editor and the diff follow.
 - One main button per view, the same everywhere; destructive ones are set apart and never beside the main one. Text at least 12 px, contrast 4.5:1 in both themes, targets at least 28 px, visible focus.

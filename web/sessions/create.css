@@ -1,6 +1,13 @@
-.choices-loading{min-height:170px;color:var(--muted)}.choices-loading:focus{outline:none}
-.container-state{display:grid;gap:8px;font-size:var(--size-small);color:var(--muted)}.container-state .ui-actions{margin:0}
+/* As tall as what comes in its place, so nothing moves when the choices are known. */
+.choices{display:grid;gap:10px;min-height:156px}.choices-loading{color:var(--muted)}.choices-loading:focus{outline:none}
+.start-state{min-height:38px;margin-bottom:-12px;font-size:var(--size-small);color:var(--muted)}.start-state p{margin:0 0 6px}
+.container-state{display:grid;gap:8px}.container-state .ui-actions{margin:0}
 .container-state .ui-actions:empty{display:none}.container-state [tabindex="-1"]:focus{outline:none}
-.choices{display:grid}.choices>.ui-field{margin:0 0 10px}.choices>:is(p,.why){margin:0 0 10px}.choices>.container-state{margin:-2px 0 10px}
-.further summary small{margin-left:8px}.together{border:0;padding:0;margin:10px 0}.together legend{padding:0;font-weight:500}
+.further>summary{display:flex;align-items:center;gap:8px;list-style:none;padding:4px 0}.further>summary::-webkit-details-marker{display:none}
+.further>summary>:first-child{min-width:0;overflow-wrap:anywhere}.further .change{flex:none;color:var(--blue)}
+.together{border:0;padding:0;margin:10px 0}.together legend{padding:0;font-weight:500}
 .together .ui-check{display:flex;overflow-wrap:anywhere}
+.project-name{position:relative}.project-name>svg{position:absolute;left:12px;top:50%;translate:0 -50%;color:var(--muted);pointer-events:none}.project-name .ui-input{width:100%;height:40px;padding-left:38px}
+.source-part h3{margin:6px 0 8px;font-size:var(--size-small);font-weight:500}.source{border-radius:var(--radius-group);background:var(--bg-group);padding:14px;--bg-field:var(--bg-field-in)}
+.source-empty{display:grid;justify-items:center;gap:8px;padding:8px 0}.source-empty p{margin:0}.source-empty strong{font-weight:500}.source .folders{margin:0}.source .ui-actions{margin:10px 0 0;justify-content:flex-end}
+.source-folder{display:flex;align-items:center;gap:10px}.source-folder>div{flex:1;min-width:0;display:grid}.source-folder strong{font-weight:500}.source-folder small{overflow-wrap:anywhere}.source-folder>svg{flex:none;color:var(--folder)}

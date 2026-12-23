@@ -6,7 +6,7 @@ import { cccHome, profileClaudeDir, profileClaudeJsonFile, runDir } from "../../
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { discoverAccounts } from "../application/account-routing.js";
 import { leastBusyAccount, type AccountCandidate } from "../domain/account-routing.js";
-import { keptCodexFile, mountedCodexFile } from "./kept-login.js";
+import { codexEmail, keptCodexFile, mountedCodexFile, shownEmail } from "./kept-login.js";
 import type { Tool } from "./login.js";
 import { ownedDirectory, readProfileJson } from "./private-file.js";
 import { processStarts, sameProcess } from "./process-start.js";
@@ -22,7 +22,7 @@ function present(value: unknown): value is string {
 }
 
 /** The login that a plain session of this profile uses. Undefined unless it can start a session. `stable` is false if the account behind it is not recorded yet. */
-export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; expiresAt: number} | undefined {
+export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; expiresAt: number; email?: string} | undefined {
     try {
         if (tool === "agy") return;
         if (tool === "claude") {
@@ -34,7 +34,7 @@ export function profileLogin(tool: Tool, name: string): {identity: string; stabl
             try { account = readProfileJson(profileClaudeJsonFile(name), 2 ** 24)?.oauthAccount; }
             catch { /* Group exact copies of the credential instead. */ }
             const stable = present(account?.accountUuid) && present(account.organizationUuid);
-            return {stable,expiresAt:login.expiresAt,identity:digest(stable ? account.accountUuid + ":" + account.organizationUuid : login.accessToken)};
+            return {stable,...shownEmail(account?.emailAddress),expiresAt:login.expiresAt,identity:digest(stable ? account.accountUuid + ":" + account.organizationUuid : login.accessToken)};
         }
         const login = mountedCodexFile(name) ?? keptCodexFile(name);
         const tokens = login?.tokens;
@@ -47,7 +47,7 @@ export function profileLogin(tool: Tool, name: string): {identity: string; stabl
         if (!Number.isFinite(claims.exp) || (claims.exp * 1000 <= Date.now() && !present(tokens.refresh_token))
             || (auth?.chatgpt_account_id && auth.chatgpt_account_id !== tokens.account_id)) return;
         const stable = present(auth?.chatgpt_user_id);
-        return {stable,expiresAt:claims.exp * 1000,identity:digest(stable ? tokens.account_id + ":" + auth.chatgpt_user_id : tokens.access_token)};
+        return {stable,...codexEmail(tokens.id_token),expiresAt:claims.exp * 1000,identity:digest(stable ? tokens.account_id + ":" + auth.chatgpt_user_id : tokens.access_token)};
     } catch {
         // Do not surface credential contents through JSON errors or Keychain diagnostics.
         return undefined;

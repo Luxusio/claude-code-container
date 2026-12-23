@@ -47,6 +47,8 @@ try {
     const usage = await rect("usage");
     assert.equal(usage[1],8); assert.equal(usage[2],6);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.id),"usage");
+    // The parts glide to their places.
+    await page.evaluate(() => Promise.all(document.querySelector(".dash-edit").getAnimations({subtree:true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)));
     const handle = await page.locator('.dash-widget[data-id="changes"] .dash-handle'); await handle.scrollIntoViewIfNeeded();
     const h = await handle.boundingBox(); await page.mouse.move(h.x + 10,h.y + 10); await page.mouse.down(); await page.mouse.move(h.x - 300,h.y + 10,{steps:6}); await page.mouse.up();
     assert.ok((await rect("changes"))[3] < 12);
@@ -128,6 +130,8 @@ try {
     // --- narrow screen
     await page.setViewportSize({width:420,height:800});
     await page.waitForFunction(() => document.querySelector(".dash-narrow .dash-widget"));
+    // The dialog of the import, with its sample, takes a moment to go.
+    await page.locator("dialog").waitFor({state:"detached"});
     const lefts = await page.evaluate(() => [...document.querySelectorAll(".dash-widget")].map(w => Math.round(w.getBoundingClientRect().left)));
     assert.equal(new Set(lefts).size,1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

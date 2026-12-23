@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox } = require("./web-support.cjs");
+const { sandbox, section } = require("./web-support.cjs");
 const { turnOn, writeKit } = require("./plugin-kit.cjs");
 
 sandbox(async t => {
@@ -91,7 +91,7 @@ sandbox(async t => {
         const fourth = await start("플러그인 둘","feature/3",added);
         await reaches(fourth,"unconfirmed");
         await page.locator("#settings").click();
-        await page.locator('[data-section="plugins"]').click();
+        await section(page,"plugins");
         await page.locator('input[name="test.forge/address"]').fill("https://forge.example/new");
         await page.getByRole("button",{name:"설정 저장",exact:true}).click();
         await page.getByText("설정을 저장했습니다.").first().waitFor();

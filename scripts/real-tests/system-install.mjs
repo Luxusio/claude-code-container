@@ -16,6 +16,8 @@ import { promisify } from "node:util";
 import { rebuildPage } from "./system-page-build.mjs";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
 
+const {choose,section} = createRequire(import.meta.url)("./web-support.cjs");
+
 const source = process.cwd(), run = promisify(execFile);
 const json = path => JSON.parse(readFileSync(path,"utf8"));
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -257,7 +259,7 @@ try {
         /** Settings load on demand, so this needs files that the update has replaced. */
         const settings = async tab => {
             await tab.locator("#settings").click();
-            await tab.locator("[data-section=system]").click();
+            await section(tab,"system");
             await tab.locator(".sys-panel").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
         };
         await settings(page);
@@ -321,7 +323,7 @@ try {
     assert.deepEqual([early.status,early.value.code,(await late()).state],[409,"restart-needed","failed"]);
     if (page) {
         await page.locator("#settings").click();
-        await page.locator("[data-section=plugins]").click();
+        await section(page,"plugins");
         const card = page.locator(".plugin-card").filter({hasText:"Late"});
         await card.getByText("서버를 다시 시작한 뒤").waitFor({timeout:8000});
         await card.getByRole("button",{name:"켜기"}).click();
@@ -395,8 +397,7 @@ try {
         if (page) {
             await page.keyboard.press("Escape");
             await page.getByLabel("에 새 세션").first().click();
-            await page.locator("dialog select[name=runtime]").selectOption("shell");
-            await page.locator("dialog select[name=environment]").selectOption("local");
+            await choose(page,{runtime:"shell",environment:"local"});
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").getByText("서버를 다시 시작해야 합니다").waitFor({timeout:8000});
             await page.keyboard.press("Escape");

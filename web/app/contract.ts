@@ -99,6 +99,9 @@ export interface Panel {
     setScope?(scope: Scope): void;
     /** The user gave the panel the whole area, or took that back. */
     enlarged?(large: boolean): void;
+    /** Resolves when there is something to show for everything that the panel reads, a failure too. The page keeps the room empty until
+     *  then, but not for long, and shows it at once: parts that arrive one after the other push each other around. */
+    ready?: Promise<unknown>;
     /** Unsaved input. The page asks before it closes the panel. */
     dirty?(): boolean;
     /** Remove listeners, timers and frames. */
@@ -117,6 +120,8 @@ export interface PanelEntry {
     entry: "session" | "page" | "settings";
     /** A page that another page leads to. The sidebar names only that one. */
     within?: string;
+    /** A settings section that few people need. It stands folded away under one heading. */
+    advanced?: true;
     /** Also a page of its own, about more than one session. No list names it: other panels lead there. */
     overview?: true;
     load(): Promise<PanelModule>;

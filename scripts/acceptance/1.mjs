@@ -130,10 +130,15 @@ await sandbox(async t => {
         await l(".tree").getByText("＋ 버튼으로 작업할 폴더를 연결하세요.").waitFor();
         await picture("first-page");
         assert.deepEqual((await server.api("projectList")).projects,[]);
-        await page.getByLabel("프로젝트 추가").click();
+        await page.getByLabel("프로젝트 만들기").click();
+        await l("dialog [data-action=add-folder]").click();
         await l("dialog input[name=path]").fill(root);
+        await l("dialog [data-action=use-folder]").click();
         await picture("add-project");
         await l("dialog button[type=submit]").click();
+        await l("dialog").getByRole("heading",{name:"cart에 새 세션"}).waitFor();
+        await page.keyboard.press("Escape");
+        await l("dialog").waitFor({state:"detached"});
         await l(".overview h1").getByText("cart").waitFor();
         await picture("project");
         assert.deepEqual([git("remote"),raw("status","--porcelain"),git("rev-parse","HEAD")],["","",first],"connecting changes nothing in the folder");

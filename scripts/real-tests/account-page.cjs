@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, section } = require("./web-support.cjs");
 const { contrast, foreign } = require("./environment-look.cjs");
 
 const shots = process.argv[2], outside = mkdtempSync("/tmp/ccc-f-");
@@ -82,7 +82,8 @@ sandbox(async t => {
     }
 
     await l("#settings").click();
-    await l("[data-section=accounts]").click();
+    await section(page,"accounts");
+    await l(".acct > details > summary").click();
     const work = page.locator(".acct section",{has:page.getByRole("heading",{name:"work",exact:true})}), preview = l(".acct-preview");
     const dialog = l("dialog"), field = dialog.getByLabel("계정 별칭"), answer = Promise.withResolvers();
     const press = name => dialog.getByRole("button",{name,exact:true}).click();
@@ -90,7 +91,7 @@ sandbox(async t => {
     const usageArrives = () => page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
     // The usage arrives while the user types. The field keeps the focus, the text and the cursor.
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await answer.promise; await route.continue(); });
-    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
     await work.getByRole("button",{name:"계정 연결"}).click();
     await dialog.getByLabel("연결할 로그인").selectOption("codex:work");
     await field.click();
@@ -115,12 +116,12 @@ sandbox(async t => {
         body.profiles.find(p => p.name === "work").separate = true;
         await route.fulfill({response,json:body});
     });
-    await page.evaluate(() => [...document.querySelectorAll(".acct button")].find(b => b.textContent === "사용량 확인").click());
+    await page.evaluate(() => [...document.querySelectorAll(".acct button")].find(b => b.ariaLabel === "사용량 새로 고침").click());
     await t.until(async () => !await node.evaluate(n => n.isConnected),"the card is drawn again");
     assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays");
     await page.unroute("**/api");
     // A session event reads the list again while the usage is still on its way. The usage arrives all the same.
-    await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
+    await section(page,"general");
     const slow = Promise.withResolvers(), listed = [], usages = [];
     await page.route("**/api",async route => {
         const action = route.request().postDataJSON()?.action;
@@ -131,7 +132,7 @@ sandbox(async t => {
         }
         await route.continue().catch(() => undefined);
     });
-    await l("[data-section=accounts]").click();
+    await section(page,"accounts");
     await t.until(() => usages.length === 1,"the usage is asked for");
     const before = listed.length;
     const [{id:project}] = (await server.api("projectList")).projects;
@@ -149,7 +150,7 @@ sandbox(async t => {
     // An answer that arrives inside a Korean syllable does not disturb it.
     const later = Promise.withResolvers();
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await later.promise; await route.continue(); });
-    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
     await work.getByRole("button",{name:"계정 연결"}).click();
     await dialog.getByLabel("연결할 로그인").selectOption("codex:work");
     await field.click();
@@ -166,7 +167,8 @@ sandbox(async t => {
     await preview.getByText("이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요").waitFor();
     await shot("move");
     await press("적용");
-    await work.getByText("72% 남음").waitFor();
+    await work.locator(".acct-item b",{hasText:"회사"}).waitFor();
+    await page.getByText("72% 남음").first().waitFor();
     const now = () => JSON.parse(readFileSync(file,"utf8"));
     assert.equal(now().tokens.refresh_token,"");
     assert.equal(now().tokens.access_token,token);
@@ -181,7 +183,7 @@ sandbox(async t => {
         for (const account of body.accounts) account.sessions = 2;
         await route.fulfill({response,json:body});
     });
-    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
     await work.getByRole("button",{name:"회사 메뉴"}).click();
     await entry.waitFor();
     const known = usageArrives();
@@ -189,25 +191,25 @@ sandbox(async t => {
     await known; await t.delay(300);
     assert.equal(await entry.isVisible(),true,"an open menu stays");
     await page.keyboard.press("Escape");
-    await work.getByText("세션 2개 실행 중").waitFor();
+    await page.getByText(/세션 2개 실행 중/).first().waitFor();
     await page.unroute("**/api");
     // The preview arrives after the user opened another settings page.
     const seen = Promise.withResolvers();
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await seen.promise; await route.continue(); });
     const previewed = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountPreview");
     await release();
-    await l("[data-section=environments]").click();
+    await section(page,"environments");
     seen.resolve();
     await previewed; await t.delay(200);
     assert.equal(await dialog.count(),0,"a question opens over another page");
     await page.unroute("**/api");
-    await l("[data-section=accounts]").click();
+    await section(page,"accounts");
     // Back in the browser closes the question, also the first step of a new profile.
     const left = async () => {
         await page.goBack();
         await dialog.waitFor({state:"detached"});
         assert.equal(await l("[data-section=environments]").getAttribute("aria-pressed"),"true");
-        await l("[data-section=accounts]").click();
+        await section(page,"accounts");
     };
     const inTab = Promise.withResolvers();
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await inTab.promise; await route.continue(); });
@@ -225,10 +227,10 @@ sandbox(async t => {
     await left();
     console.log("ok an open menu survives the usage, a late preview opens after a hidden tab but not over another page, and Back closes it");
     // Styles of other panels stay in the page after they were opened once. None of them may reach this panel.
-    for (const name of await l(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section))) { await l(`[data-section=${name}]`).click(); await t.delay(120); }
-    await l("[data-section=accounts]").click();
-    await work.getByText("72% 남음").waitFor();
-    assert.deepEqual(await foreign(page,".acct",["acct","usage-"]),[]);
+    for (const name of await l(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section))) { await section(page,name); await t.delay(120); }
+    await section(page,"accounts");
+    await page.getByText("72% 남음").first().waitFor();
+    assert.deepEqual(await foreign(page,".acct",["acct","account-","usage-"]),[]);
     assert.deepEqual(await contrast(page,".acct"),[]);
     for (const width of [1280,700,380]) {
         await page.setViewportSize({width,height:900});
@@ -254,7 +256,7 @@ sandbox(async t => {
     await release();
     await preview.getByText("프로필 work에 돌려놓습니다").waitFor();
     await press("연결 해제");
-    await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
+    await work.locator(".acct-item b",{hasText:"회사"}).waitFor({state:"detached"});
     assert.deepEqual(now(),login);
     assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays in the card of the profile");
     await shot("returned");
@@ -278,7 +280,7 @@ sandbox(async t => {
     await release();
     await preview.getByText("옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다").waitFor();
     await press("연결 해제");
-    await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
+    await work.locator(".acct-item b",{hasText:"회사"}).waitFor({state:"detached"});
     await connect("api-key","회사");
     assert.equal(await preview.getByText("남겨 둔 다른 계정의 로그인을 지웁니다").count(),0);
     assert.equal(await preview.getByText("저장된 로그인은 지우거나 바꾸지 않습니다").count(),1);
@@ -297,12 +299,12 @@ sandbox(async t => {
     const change = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"셋째"};
     await server.api("accountApply",{change,stamp:(await server.api("accountPreview",{change})).stamp,requestId:randomUUID()});
     await work.locator(".acct-item b",{hasText:"셋째"}).waitFor();
-    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await page.getByRole("button",{name:"사용량 새로 고침"}).click();
     await t.until(() => t.content("renewed.started") !== undefined,"renewal");
     signIn("fourth",7200);
     // The usage waits for the renewal. Opening the section again reads the list at once.
-    await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
-    await l("[data-section=accounts]").click();
+    await section(page,"general");
+    await section(page,"accounts");
     await connect("fourth","넷째");
     await press("적용");
     await dialog.getByText("CCC가 보관한 로그인을 지금 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.").waitFor();

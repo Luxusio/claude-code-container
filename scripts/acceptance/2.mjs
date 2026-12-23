@@ -22,7 +22,7 @@ if (!process.env.BIN) {
     for (const folder of existsSync(root) ? readdirSync(root).filter(n => n.startsWith("chrome-mac")) : [])
         process.env.BIN = join(root,folder,"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
 }
-const {sandbox,center,below,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,center,below,alive,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const pictures = process.argv[2];
 if (pictures) { mkdirSync(pictures,{recursive:true}); process.env.CCC_WEB_TEST_ARTIFACTS = pictures; }
 
@@ -140,9 +140,14 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     const same = async () => assert.deepEqual(await current(),before);
 
     const opened = await clause("Two projects with three real shells open at the same time","real",async () => {
-        await page.getByLabel("프로젝트 추가").click();
+        await page.getByLabel("프로젝트 만들기").click();
+        await l("dialog [data-action=add-folder]").click();
         await l("dialog input[name=path]").fill(two);
+        await l("dialog [data-action=use-folder]").click();
         await l("dialog button[type=submit]").click();
+        await l("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
+        await page.keyboard.press("Escape");
+        await l("dialog").waitFor({state:"detached"});
         await l(".overview h1").getByText("two").waitFor();
         await t.start(page,"two");
         await t.line(page,"sh job.sh");
@@ -320,7 +325,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     async function restart(running) {
         const pid = (await server.api("systemState")).pid, origin = new URL(server.url).origin;
         await l("#settings").click();
-        await l("[data-section=system]").click();
+        await section(page,"system");
         // Before the state of the server has arrived, this button does nothing and says nothing.
         await l(".sys-panel").getByText("PID " + pid).waitFor();
         await l(".sys-panel").getByRole("button",{name:"다시 시작",exact:true}).click();

@@ -8,7 +8,7 @@ import { explain, setBuild } from "./errors";
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
-import { leaveDialog } from "../ui/molecules/dialog";
+import { leaveDialog } from "../ui/molecules/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/molecules/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
@@ -19,7 +19,7 @@ import { runtimes, sessionState } from "./labels";
 import { load, setPage } from "./page";
 import { placeOf } from "./where";
 import { panels } from "./panels";
-import { confirm } from "./questions";
+import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
@@ -105,7 +105,9 @@ const app: App = {
         };
         quiet = window.setTimeout(fade,time);
     },
-    confirm:question => confirm({...question,back:document.activeElement}),
+    confirm(question) {
+        return ask({...question,back:document.activeElement});
+    },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
 const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
@@ -131,7 +133,7 @@ const newProject = (back?: Element | null) => create(m => m.createProject(app,ba
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
-const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
+const sidebar = createSidebar(app,store,{newProject,newSession});
 const setTitle = attend(app,store,sidebar.account);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
@@ -335,3 +337,11 @@ window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages
 draw();
 await connection.start();
 events.start();
+// What answers the user comes with their first move, or by itself soon after the first screen. So a click opens its question at once,
+// also when the server is away by then.
+const first = new AbortController(), ready = () => {
+    first.abort();
+    clearTimeout(soon);
+    void prepare().catch(() => undefined);
+}, soon = setTimeout(ready,2000);
+for (const type of ["pointermove","pointerdown","keydown"]) window.addEventListener(type,ready,{capture:true,passive:true,signal:first.signal});

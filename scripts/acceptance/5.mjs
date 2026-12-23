@@ -20,7 +20,7 @@ if (!process.env.BIN) {
     for (const folder of existsSync(root) ? readdirSync(root).filter(n => n.startsWith("chrome-mac")) : [])
         process.env.BIN = join(root,folder,"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
 }
-const {sandbox,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,center,alive,choose,section} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const {viewIn} = createRequire(import.meta.url)("../real-tests/plugin-kit.cjs");
 const pictures = process.argv[2];
 if (pictures) { mkdirSync(pictures,{recursive:true}); process.env.CCC_WEB_TEST_ARTIFACTS = pictures; }
@@ -134,7 +134,7 @@ await sandbox(async t => {
     // Ways of the user through the page.
     const show = async s => { await l(`.tree [data-key="s:${s.id}"]`).click(); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + s.id); };
     const card = l(".plugin-card").filter({hasText:"메모 플러그인"}), press = name => card.getByRole("button",{name,exact:true}).click();
-    const openCard = async () => { await l("#settings").click(); await l('[data-section="plugins"]').click(); await page.getByRole("button",{name:"플러그인 추가"}).waitFor(); };
+    const openCard = async () => { await l("#settings").click(); await section(page,"plugins"); await page.getByRole("button",{name:"플러그인 추가"}).waitFor(); };
     const dash = name => l(".dash-root:visible").getByRole("button",{name,exact:true}), code = l(".dash-code>textarea");
     const openDashboard = async () => { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await dash("편집").waitFor(); };
     const widget = name => l(`.dash-widget[data-id="${name}"]:visible`), tileFrame = viewIn(page,'.dash-widget[data-id="tile"]');
@@ -192,7 +192,7 @@ await sandbox(async t => {
         await picture("git-command");
         assert.deepEqual(facts("stamp").map(f => f.path),[app]);
         await page.getByLabel("app에 새 세션").click();
-        await l("dialog select[name=runtime]").selectOption(id + "/tool");
+        await choose(page,{runtime:id + "/tool"});
         await l("dialog button[type=submit]").click();
         await t.sees(page,"memo-tool-1.0.0");
         tool = (await sessions()).find(s => s.refs.runtime === id + "/tool");
@@ -474,7 +474,7 @@ await sandbox(async t => {
         const old = processes(), origin = new URL(server.url).origin;
         await other.close();
         await l("#settings").click();
-        await l("[data-section=system]").click();
+        await section(page,"system");
         await l(".sys-panel").getByText("PID " + serverPid).waitFor();
         await l(".sys-panel").getByRole("button",{name:"다시 시작",exact:true}).click();
         await l("dialog button",{hasText:"다시 시작"}).last().click();
@@ -541,8 +541,8 @@ await sandbox(async t => {
         let offered = 1;
         for (const end = Date.now() + 2000; offered && Date.now() < end;) { offered = await (await gitMenu()).count(); await page.keyboard.press("Escape"); }
         await page.getByLabel("app에 새 세션").click();
-        await l("dialog select[name=runtime]").waitFor();
-        const tools = await l("dialog select[name=runtime] option").evaluateAll(all => all.map(o => o.value));
+        await l("dialog input[name=runtime]").first().waitFor({state:"attached"});
+        const tools = await l("dialog input[name=runtime]").evaluateAll(all => all.map(o => o.value));
         await l("dialog").getByRole("button",{name:"취소"}).click();
         await editWithout("꺼진 동안");
         await widget("tile").scrollIntoViewIfNeeded();

@@ -28,7 +28,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         page.setDefaultTimeout(30000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = page.locator(".home-part[data-part=issues]"), box = page.locator("dialog[open]"), row = key => page.locator(".dash-widget .ui-row").filter({hasText:key});
+        const part = page.locator(".home-part[data-part=board]"), box = page.locator("dialog[open]"), row = key => page.locator(".dash-widget .ui-row").filter({hasText:key});
         await page.goto(server.url + "#v/home");
         const make = part.getByRole("button",{name:"이슈 목록 만들기"});
         await make.click();

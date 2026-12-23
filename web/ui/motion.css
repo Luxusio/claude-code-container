@@ -1,0 +1,36 @@
+/* How everything moves, in one place. Only transform and opacity, so nothing around it is laid out again, and nothing runs while
+   the page rests. Whoever asked the system for less motion gets none. Terminals never move: their output is not decoration.
+   Loaded right after the first view. */
+:root{--spring:linear(.0,.067,.22,.401,.575,.725,.842,.927,.983,1.017,1.033,1.038,1.037,1.031,1.024,1.017,1.011,1.007,1.003,1.001,1.0,.999,.999,.999,1);--ease-out:cubic-bezier(.2,.8,.2,1)}
+@media(prefers-reduced-motion:no-preference){
+/* Pressed at once, and back with a spring. */
+:is(button,.ui-button,.ui-tab,a.ui-row-main,.ui-choice label,.ui-toggle,.ui-check,summary){transition:scale .38s var(--spring),background-color .16s,border-color .16s,color .16s,opacity .16s}
+:is(button,.ui-button,.ui-choice label):active:not([aria-disabled=true],:disabled){scale:.96;transition-duration:.07s}
+:is(.icon,.ui-button.icon):active:not([aria-disabled=true]){scale:.88}
+:is(.ui-row-main,.ui-menu button,.session,.archive,.project>button:first-child,.sections button,.folders li button,body>aside>button):active:not([aria-disabled=true]){scale:.985}
+.dv-default-tab{transition:scale .38s var(--spring),background-color .16s}.dv-tab:active>.dv-default-tab{scale:.97;transition-duration:.07s}
+.ui-toggle input{transition:background-color .2s}.ui-toggle input:after{transition:translate .36s var(--spring),width .2s var(--ease-out)}
+.ui-toggle:active input:after{width:15px}.ui-toggle:active input:checked:after{translate:9px}
+.ui-check input{transition:scale .3s var(--spring)}.ui-check:active input{scale:.85}
+.ui-row-main[aria-expanded]:before{transition:rotate .24s var(--ease-out)}
+/* A dialog that is closed is on its way out and lets every click through. It is removed when it has gone. */
+.ui-dialog[open]{animation:ui-rise .34s var(--spring)}.ui-dialog[open]::backdrop{animation:ui-fade .2s}
+.ui-dialog:not([open]){display:block;position:fixed;inset:0;z-index:100;height:fit-content;pointer-events:none;box-shadow:0 0 0 200vmax var(--backdrop);animation:ui-sink .15s ease-in forwards}
+/* Grows out of the button that opened it. */
+:is(.ui-menu,#more,#quota,.ui-tip){transition:opacity .12s ease-in,display .12s allow-discrete,overlay .12s allow-discrete;opacity:0;z-index:100}
+:is(.ui-menu,#more,#quota,.ui-tip):popover-open{opacity:1}
+:is(.ui-menu,#more):popover-open{animation:ui-grow .28s var(--spring)}#more{transform-origin:top right}
+#quota:popover-open{animation:ui-grow .28s var(--spring);transform-origin:bottom left}.ui-tip:popover-open{animation:ui-fade .12s}
+.ui-toast{animation:ui-slide .36s var(--spring)}.ui-toast.leaving{animation:ui-sink .15s ease-in forwards}
+/* What takes the place of something else. */
+.page:not([hidden]),.section-panel:not([hidden]),.dock-panel:not([data-panel=session],[data-panel=terminal])>.panel-body,.ui-details[open]>:not(summary){animation:ui-appear .22s var(--ease-out)}
+body.menu>aside{animation:ui-drawer .3s var(--ease-out)}
+}
+@media(min-width:831px){body.menu>aside{animation:none}}
+@keyframes ui-fade{from{opacity:0}}
+@keyframes ui-appear{from{opacity:0;translate:0 5px}}
+@keyframes ui-rise{from{opacity:0;scale:.95;translate:0 8px}}
+@keyframes ui-sink{to{opacity:0;scale:.97}}
+@keyframes ui-grow{from{scale:.92}}
+@keyframes ui-slide{from{opacity:0;translate:24px 0}}
+@keyframes ui-drawer{from{translate:-100% 0}}

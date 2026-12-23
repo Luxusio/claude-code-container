@@ -93,7 +93,8 @@ sandbox(async t => {
     await t.line(page,"로그인 오류를 고쳐줘");
     await looks(first,"working");
     await row(first).getByText("로그인 오류를 고쳐줘").waitFor();
-    assert.equal(await row(first).locator("small").textContent(),"Claude 1");
+    assert.equal(await row(first).locator("small").textContent(),"작업 중");
+    assert.match(await row(first).getAttribute("title"),/Claude 1/,"which tool it is stays in the tip");
     await l("main>header strong").getByText("로그인 오류를 고쳐줘").waitFor();
     await l("[data-action=notices]").waitFor();
     await t.line(page,"!Stop");

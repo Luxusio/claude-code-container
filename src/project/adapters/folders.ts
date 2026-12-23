@@ -1,11 +1,13 @@
+import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
 
 /** One spelling per folder. macOS opens a name in other letter case or Unicode form too, and Git answers with its own form. */
 export const realPath = (path: string) => process.platform === "darwin" ? realpathSync.native(path) : realpathSync(path);
+const realPathOr = (path: string) => { try { return realPath(path); } catch { return path; } };
 function observe(path: string): FolderIdentity | undefined {
     try {
         // A path that has become a link no longer names the registered directory.
@@ -14,19 +16,38 @@ function observe(path: string): FolderIdentity | undefined {
         return stat.isDirectory() ? {device:String(stat.dev),inode:String(stat.ino),born:String(stat.birthtimeNs)} : undefined;
     } catch { return undefined; }
 }
-/** In the open and not below ~/.ccc: what an agent writes there is the user's. */
-export const looseFolders = () => join(homedir(),"ccc-sessions");
+/** Below ~/.ccc like everything that CCC makes, but the content is the user's: CCC never deletes or empties these two. Folders of
+ *  earlier versions stay in ~/ccc-sessions, where their projects know them. */
+export const looseFolders = () => join(homedir(),".ccc","sessions");
+export const newProjects = () => join(homedir(),".ccc","projects");
+/** A new empty folder. Fails for a name that is taken, so nobody gets the folder of someone else. */
+function numbered(parent: string, name: string, joint: string): string {
+    mkdirSync(parent,{recursive:true,mode:0o700});
+    for (let i = 1; ; i++) {
+        const path = join(parent,i === 1 ? name : name + joint + i);
+        try { mkdirSync(path,{mode:0o700}); return path; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+}
+/** Shows a folder in the file manager of this computer. */
+export function revealFolder(path: string): Promise<void> {
+    const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+    return new Promise((done,failed) => {
+        const child = spawn(command,[path],{stdio:"ignore",detached:true});
+        child.once("error",() => failed(new ProjectError("folder-not-shown","This computer has no program to show the folder.")));
+        child.once("spawn",() => { child.unref(); done(); });
+    });
+}
 export const nativeFolders: Folders = {
     observe,
     fresh(at) {
         const day = new Date(at), two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");
-        mkdirSync(looseFolders(),{recursive:true});
-        for (let i = 1; ; i++) {
-            const path = join(looseFolders(),i === 1 ? name : name + "-" + i);
-            // Fails if anything has this name, so nobody gets the folder of someone else.
-            try { mkdirSync(path); return path; }
-            catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-        }
+        return numbered(looseFolders(),name,"-");
+    },
+    isFresh:path => dirname(path) === realPathOr(looseFolders()),
+    named(name) {
+        if (/[/\\:*?"<>|\p{Cc}]/u.test(name) || /^\.|[. ]$/.test(name)) throw new ProjectError("name-invalid","This name cannot be the name of a folder.");
+        return numbered(newProjects(),name," ");
     },
     empty(path) { try { return !readdirSync(path).length; } catch { return false; } },
     canonical(path) {

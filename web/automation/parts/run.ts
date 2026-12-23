@@ -1,6 +1,8 @@
 import type { Status, Wait } from "../../../src/automation/domain/run.js";
 import { accountProblem } from "../../accounts/parts/blocked";
-import { badge, row, timeText, type Tone } from "../../ui";
+import { badge, type Tone } from "../../ui/atoms/badge";
+import { timeText } from "../../ui/atoms/time";
+import { row } from "../../ui/molecules/layout";
 
 /** `off` for what goes on by itself, `wait` only where the user has to do something. */
 const states: Record<Status,[text: string, tone: Tone]> = {

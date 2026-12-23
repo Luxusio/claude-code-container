@@ -74,9 +74,14 @@ await sandbox(async t => {
     const opened = await clause("Two projects, three shells","real",async () => {
         await present.shell(t,page,"MARK-first");
         await present.shell(t,page,"MARK-second");
-        await l('[aria-label="프로젝트 추가"]').click();
+        await page.getByLabel("프로젝트 만들기").click();
+        await l("dialog [data-action=add-folder]").click();
         await l("dialog input[name=path]").fill(two);
+        await l("dialog [data-action=use-folder]").click();
         await l("dialog button[type=submit]").click();
+        await l("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
+        await page.keyboard.press("Escape");
+        await l("dialog").waitFor({state:"detached"});
         await l(".overview h1").getByText("two").waitFor();
         await t.start(page,"two");
         await t.line(page,"echo MARK-third");

@@ -1,3 +1,4 @@
+import "../app/icons";
 import { addIcons } from "../ui/atoms/icon";
 
 /** Only this screen shows them. */

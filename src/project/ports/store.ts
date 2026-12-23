@@ -10,6 +10,10 @@ export interface Folders {
     canonical(path: string): Folder;
     /** Makes a new empty folder for a session without a project. Its name begins with the day. */
     fresh(at: number): string;
+    /** Whether `fresh` makes its folders beside this one. */
+    isFresh(path: string): boolean;
+    /** Makes a new empty folder for a project that begins with nothing. */
+    named(name: string): string;
     empty(path: string): boolean;
     observe(path: string): FolderIdentity | undefined;
     /** Resolves a relative folder. Fails if it leaves the root, including through a link. */

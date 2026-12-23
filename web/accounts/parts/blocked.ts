@@ -13,7 +13,7 @@ const ways: Record<BlockedReason,{badge: string; signIn?: true; usable?: true; l
     limit:{badge:"한도 도달",usable:true,loginWorks:true},
 };
 /** Where the user looks after accounts. */
-export const accountsNext = {label:"프로필과 계정 열기",panel:"accounts"};
+export const accountsNext = {label:"계정 열기",panel:"accounts"};
 
 /** The only place of the page that says why an account cannot be used: in one or two words, in a sentence, and what to do next.
  *  `whose` ends with "계정" and says how the user knows it at that place. */

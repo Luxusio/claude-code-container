@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { existsSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, section } = require("./web-support.cjs");
 
 sandbox(async t => {
     const {home} = t, at = (...parts) => join(home,...parts);
@@ -257,7 +257,8 @@ sandbox(async t => {
         },
         "a page that was left tells what became of its change": async () => {
             await go("settings");
-            await page.getByRole("tab",{name:/계정/}).or(page.getByRole("button",{name:/프로필과 계정/})).first().click();
+            await section(page,"accounts");
+            await page.locator(".acct > details > summary").click();
             await page.getByRole("button",{name:"프로필 만들기"}).click();
             await dialog.getByLabel("이름").fill("late");
             await dialog.getByRole("button",{name:"계속"}).click();
@@ -272,6 +273,7 @@ sandbox(async t => {
         "a setting that is saved while its page is left is stored, and a lost one is told by its name": async () => {
             await go("settings");
             await page.getByRole("tab",{name:/기본 설정|일반/}).or(page.getByRole("button",{name:/기본 설정|일반/})).first().click();
+            await page.locator(".general summary").click();
             const box = page.getByLabel("확인한 알림도 목록에 표시"), before = await box.isChecked();
             let held = await hold("pageSettingsApply");
             await box.click();

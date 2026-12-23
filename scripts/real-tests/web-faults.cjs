@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center, below, staysOpen } = require("./web-support.cjs");
+const { sandbox, center, below, staysOpen, choose, chosen, unfold } = require("./web-support.cjs");
 
 /** Another program that took the port. It answers everything and wants its script to run. */
 async function stranger(origin) {
@@ -216,13 +216,15 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     console.log("PASS a slow answer about the input is not shown as another window");
 
     // Settings, profiles and default tool reach the dialog without a reload.
-    const open = async name => { await page.getByLabel(name + "에 새 세션").click(); await l("dialog").waitFor(); };
+    const open = async name => { await l("dialog").waitFor({state:"detached"}); await page.getByLabel(name + "에 새 세션").click(); await l("dialog").waitFor(); };
     const settings = await server.api("pageSettings");
     await server.api("pageSettingsApply",{candidate:{...settings,defaultTool:"codex"},expected:settings});
     const change = {kind:"create",profile:"work"};
     await server.api("accountApply",{requestId:crypto.randomUUID(),change,stamp:(await server.api("accountPreview",{change})).stamp});
+    // The place of the last session would be this computer, which has no Codex.
+    await page.evaluate(() => localStorage.removeItem("ccc-last-start"));
     await open("two");
-    assert.equal(await l("dialog select[name=runtime]").inputValue(),"codex");
+    assert.equal(await chosen(page,"runtime"),"codex");
     assert.deepEqual(await l("dialog select[name=profile] option").allTextContents(),["default","work"]);
     // Two accounts of one profile. Only a Docker agent can choose one.
     const account = (alias,runtime,blocked) => ({id:crypto.randomUUID(),alias,runtime,...(blocked ? {blocked} : {})});
@@ -236,9 +238,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await open("two");
     const choice = l("dialog select[name=account]");
     assert.equal(await choice.isVisible(),false);
-    await l("dialog select[name=environment]").selectOption("docker");
-    await l("dialog .further summary").click();
-    await l("dialog select[name=profile]").selectOption("work");
+    await choose(page,{environment:"docker"});
+    await unfold(page);
+    await choose(page,{profile:"work"});
     await choice.waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)","분리 (프로필 폴더 없음)","갱신 (로그인 갱신 실패)"]);
     assert.deepEqual(await choice.locator("option:disabled").allTextContents(),["만료 (로그인 필요)","분리 (프로필 폴더 없음)"]);
@@ -247,9 +249,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     answers.accountList = route => json(route,{accounts:[accounts[3]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[3].id]}]});
     await page.keyboard.press("Escape");
     await open("two");
-    await l("dialog select[name=environment]").selectOption("docker");
-    await l("dialog .further summary").click();
-    await l("dialog select[name=profile]").selectOption("work");
+    await choose(page,{environment:"docker"});
+    await unfold(page);
+    await choose(page,{profile:"work"});
     await l("dialog").getByText(/프로필 gone의 폴더를 찾을 수 없습니다/).waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","분리 (프로필 폴더 없음)"]);
     if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-missing.png"});
@@ -257,24 +259,24 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     answers.accountList = route => json(route,{accounts:[accounts[5]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[5].id]}]});
     await page.keyboard.press("Escape");
     await open("two");
-    await l("dialog select[name=environment]").selectOption("docker");
-    await l("dialog .further summary").click();
-    await l("dialog select[name=profile]").selectOption("work");
+    await choose(page,{environment:"docker"});
+    await unfold(page);
+    await choose(page,{profile:"work"});
     await choice.selectOption(accounts[5].id);
     assert.equal(await l("dialog").getByText(/갱신하지 못했습니다/).count(),0);
     if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-renewal.png"});
     answers.accountList = listed;
     await page.keyboard.press("Escape");
     await open("two");
-    await l("dialog select[name=environment]").selectOption("docker");
-    await l("dialog .further summary").click();
-    await l("dialog select[name=profile]").selectOption("work");
+    await choose(page,{environment:"docker"});
+    await unfold(page);
+    await choose(page,{profile:"work"});
     await choice.selectOption(accounts[1].id);
     let asked;
     // A container that was there when the dialog looked.
     answers.environmentReady = route => json(route,{environment:"docker",profile:"work",ready:true});
-    await l("dialog select[name=profile]").selectOption("default");
-    await l("dialog select[name=profile]").selectOption("work");
+    await choose(page,{profile:"default"});
+    await choose(page,{profile:"work"});
     await choice.selectOption(accounts[1].id);
     await l("dialog button[type=submit]:not([aria-disabled=true])").waitFor();
     answers.sessionStart = route => { asked = route.request().postDataJSON(); return json(route,{code:"account-limit",message:"limit",details:{retryAt:new Date(2027,0,2,15,30).getTime()}},409); };
@@ -292,8 +294,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.doesNotMatch(t.content("docker.log"),/\b(pull|run|create|start|rm|stop|build)\b/);
 
     // The shell runs, but its protection failed: the same request again, no second shell.
-    await l("dialog select[name=runtime]").selectOption("shell");
-    await l("dialog select[name=environment]").selectOption("local");
+    await choose(page,{runtime:"shell",environment:"local"});
     const requests = [];
     answers.sessionStart = async route => {
         requests.push(route.request().postDataJSON().requestId);
@@ -310,8 +311,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const held = new Promise(done => { release = done; }), earlier = new Set((await sessions("two")).map(s => s.id));
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
     await open("two");
-    await l("dialog select[name=runtime]").selectOption("shell");
-    await l("dialog select[name=environment]").selectOption("local");
+    await choose(page,{runtime:"shell",environment:"local"});
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
     await staysOpen(page);

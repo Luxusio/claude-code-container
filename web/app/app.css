@@ -12,11 +12,11 @@ h1,h2,h3,p{margin:0}h2{font-size:var(--size-title)}h3{font-size:var(--size);font
 code{font:var(--size-small) var(--mono);color:var(--text-code)}
 small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .warn{color:var(--yellow)!important}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.plain{border:1px solid var(--border-control);min-height:var(--target);padding:4px 11px}
+.plain{border:1px solid var(--edge);background:var(--chip);min-height:var(--target);padding:4px 11px}
 .icon{flex:none;padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-:is(input:not([type=checkbox]),select){border:1px solid var(--border-field);background:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
-body>aside{display:flex;flex-direction:column;min-height:0;background:var(--bg-side);border-right:1px solid var(--border-side);padding:0 10px}
+:is(input:not([type=checkbox]),select){border:1px solid var(--edge-field);background-color:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
+body>aside{display:flex;flex-direction:column;min-height:0;background:var(--bg-side);padding:0 10px}
 body>aside>*{flex:none}
 body>aside button{height:32px;color:var(--text-side);width:100%}
 body>aside .icon{width:28px;height:28px;flex:none;color:var(--muted)}
@@ -47,10 +47,14 @@ main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main
 .alerts{grid-row:2}.alerts>div{padding:7px 14px;background:var(--alert);color:var(--on-alert);border-bottom:1px solid var(--alert-line)}
 .content{grid-row:3;min-height:0;min-width:0;position:relative}
 .pages,.page,.panel-body,.dock-panel{height:100%;min-width:0;overflow:auto}
+/* What is read is not there yet, but has its size and can take the focus. The note about it takes no room. */
+:has(>.settling){position:relative}.settling{opacity:0;pointer-events:none}.settling-note{position:absolute;inset:0 0 auto}
+/* The dock puts a new panel to its place one frame late. */
+.dv-render-overlay:not([style*=width]){opacity:0}
 .panel-failed{padding:18px}
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:var(--text);margin-bottom:6px}
 /* The last line of the side bar. Without the side bar it goes below the page. */
-body>footer{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px;padding:0 10px 4px 18px;border-right:1px solid var(--border-side);font-size:var(--size-small);background:var(--bg-side);color:var(--muted);min-width:0}
+body>footer{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px;padding:0 10px 4px 18px;font-size:var(--size-small);background:var(--bg-side);color:var(--muted);min-width:0}
 body>main{grid-area:1/2/-1}
 body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1 1 0}#status:empty{display:none}
 @media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0}}

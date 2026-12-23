@@ -1,0 +1,14 @@
+/* The page while it is arranged. Everything that can be taken has a frame and its handles in sight. */
+.home-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;margin:-14px 0 18px;padding:8px 8px 8px 14px;border:1px solid var(--border-faint);border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
+.home-bar .ui-actions{margin:0 0 0 auto;flex-wrap:nowrap}.home-said{color:var(--muted);font-size:var(--size-small)}
+.home-editing .home-part{margin-bottom:12px;padding:0 14px 12px;border:1.5px dashed var(--border-field);border-radius:var(--radius-dialog);background:var(--bg)}
+.home-tools{display:flex;align-items:center;gap:2px;margin:0 -8px 4px;padding:6px 0;cursor:grab;touch-action:none;user-select:none}
+.home-tools b{flex:1;font-weight:600}.home-grip{pointer-events:none;color:var(--muted)}
+/* The name stands beside the handles, and what is inside is only there to be recognised. */
+.home-editing .home-part :is(header:has(>h2)){display:none}.home-editing .home-part>[inert]{max-height:150px;overflow:hidden;opacity:.55}
+.home-editing [data-part=board]>[inert]{display:none}
+.home-moving{position:relative;z-index:3;cursor:grabbing;box-shadow:var(--shadow-small)}.home-moving .home-tools{cursor:grabbing}
+.home-add{display:grid}.home-add>.ui-button{min-height:56px;border:1.5px dashed var(--border-field);border-radius:var(--radius-dialog);color:var(--text-soft)}
+.home-editing>footer{display:none}
+@media(prefers-reduced-motion:no-preference){.home-new{animation:home-new .9s ease-out}}
+@keyframes home-new{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 0 0 12px transparent}}
