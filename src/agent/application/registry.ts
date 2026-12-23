@@ -1,6 +1,6 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
-import { assigned as assignment, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
+import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
@@ -34,7 +34,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     const notices: Notice[] = [];
     let told: ((notice: Notice) => void) | undefined;
     /** Terminals that are being opened count as children already. `session` is set once they are registered. */
-    const opening = new Map<string, {parent?: string; meaning: string; fields?: Field[]; session?: string; task: Promise<string>}>();
+    const opening = new Map<string, {parent?: string; meaning: string; fields?: Field[]; kept?: string; session?: string; task: Promise<string>}>();
     const jobs: {id: string; cancel: () => void}[] = [];
     /** Finished jobs of an earlier server whose text is being read again. */
     const reading = new Set<string>();
@@ -201,7 +201,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         return provider;
     }
     const meant = ({provider,task,mode = "job",environment,work}: ChildRequest) => fingerprint(provider,mode,environment ?? "",task,
-        ...(work ? [JSON.stringify([work.checkout,work.checkouts,work.folder,work.profile,work.account,...(work.fields?.length ? [work.fields] : [])])] : []));
+        ...(work ? [JSON.stringify([work.checkout,work.checkouts,work.folder,work.profile,work.account,...(work.fields?.length || work.skill || work.continues ? [work.fields ?? []] : []),...(work.skill || work.continues ? [work.skill ?? null] : []),...(work.continues ? [work.continues] : [])])] : []));
     /** The child an earlier request with this ID started. */
     function started(parent: string | undefined, asked: ChildRequest) {
         const {request} = asked;
@@ -269,10 +269,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
         host.checkProject?.();
         room(caller,parent,request,place);
-        const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(work ? {work,task:assignment(task)} : {}),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
+        const {message,kept} = !work ? {message:task} : work.skill ? called(provider,work.skill,task) : {message:assignment(task)};
+        if (kept !== undefined && !host.reports) throw new AgentError("unsupported","This CCC server cannot hand over the input of a task.");
+        const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(work ? {work,task:message} : {}),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
         const meaning = meant(request);
         const opened = Promise.resolve().then(() => host.terminal!(details)).finally(() => opening.delete(requestId));
-        opening.set(requestId,{...(parent ? {parent} : {}),...(work ? {fields:work.fields ?? []} : {}),meaning,task:opened});
+        opening.set(requestId,{...(parent ? {parent} : {}),...(work ? {fields:work.fields ?? []} : {}),...(kept === undefined ? {} : {kept}),meaning,task:opened});
         return opened;
     }
     // Its end was asked for, but not seen.
@@ -382,6 +384,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const s = find(caller);
             return s && unreported(s) ? s.assigned!.fields.map(field => ({...field})) : undefined;
         },
+        /** The input of its task, if that is more than its first message says. */
+        input(caller: string) { return host.reports?.given(lookup(caller,caller).id); },
         /** Its report did not fit. The CLI told the agent why. */
         misreported(caller: string) {
             const s = find(caller);
@@ -477,11 +481,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** `parent` records who created the terminal. It grants nothing to sessions outside this project. */
         open(provider: string, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
-            const session = create(provider, "open", parent, environment, beginning), pending = request && opening.get(request);
+            const session = create(provider, "open", parent, environment, beginning), pending = request ? opening.get(request) : undefined;
             if (place) session.place = place;
+            if (pending?.kept !== undefined) try { host.reports!.give(session.id,pending.kept); }
+            catch (error) {
+                // The agent would start without knowing what to do.
+                sessions.splice(sessions.indexOf(session),1);
+                throw error;
+            }
             if (pending) {
                 pending.session = session.id;
-                session.request = {id:request,meaning:pending.meaning};
+                session.request = {id:request!,meaning:pending.meaning};
                 if (pending.fields) session.assigned = {fields:pending.fields,at:host.now()};
             }
             changed(session.id);
@@ -614,6 +624,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** Work of CCC itself. It runs in an ordinary terminal and reports its result. A CLI without tools of CCC runs it as a job, which reports nothing but its answer. */
         async begin(request: ChildRequest & {work: WorkPlace}) {
             if (hasChannel(request.provider)) return terminal(undefined,undefined,request,request.environment);
+            if (request.work.skill || request.work.continues) throw new AgentError("unsupported","This CLI gets no skills from CCC and names no conversation. Use Claude or Codex.");
             if (request.work.fields?.length) throw new AgentError("unsupported","This CLI cannot report values. Use Claude or Codex.");
             return job(undefined,undefined,request,request.environment);
         },

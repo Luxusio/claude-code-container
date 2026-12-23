@@ -143,6 +143,7 @@ export function delegation(ports: DelegationPorts) {
             cols:100,
             rows:30,
             requestId,
+            ...(work?.continues ? {resumeOf:work.continues} : {}),
             ...(work?.account ? {account:work.account} : {}),
             ...(work?.title ? {title:work.title} : {}),
             prompt:work ? {text:task,mode:"terminal",reports:true} : {text:delegatedLine + "\n" + task,mode:"terminal"},
@@ -244,8 +245,8 @@ export function delegation(ports: DelegationPorts) {
         }
         return {
             registry:project => hosted(project)?.coordinator.registry,
-            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields}) {
-                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields};
+            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields,skill,continues}) {
+                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields,...(skill ? {skill} : {}),...(continues ? {continues} : {})};
                 const session = await plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
                 await beginnings.get(session)?.task;
                 return {session};

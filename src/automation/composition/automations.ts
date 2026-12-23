@@ -517,6 +517,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (!activeVersion(found)) throw new AutomationError("invalid","먼저 내용을 적용하세요.");
             if (!found.enabled && !off) throw new AutomationError("disabled","자동화가 꺼져 있습니다.");
             if (!project && !found.project && rules.needsProject(activeVersion(found)!.definition)) throw new AutomationError("project-needed","프로젝트가 정해지지 않은 자동화입니다. 자동화 화면에서 프로젝트를 고른 뒤 시작하세요.");
+            rules.trusted(found,activeVersion(found)!.definition,found.project ?? project);
             const {runs:[run]} = begin({id:"manual:" + requestId,type:"manual",data,...(project ? {project} : {})},undefined,rule,off);
             if (!run) throw new AutomationError("no-match","이 입력은 자동화의 조건에 맞지 않습니다.");
             return {run};

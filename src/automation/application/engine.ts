@@ -1,7 +1,7 @@
 import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
-import { scope, withProfile, type StepDefinition } from "../domain/rule.js";
+import { allSteps, scope, withProfile, type StepDefinition } from "../domain/rule.js";
 import { admissible, asks, causes, failureOf, isAfter, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
@@ -162,9 +162,14 @@ export function createEngine(ports: EnginePorts) {
         try { return await Promise.race([work,aborted]); }
         finally { signal.removeEventListener("abort",stop); }
     }
+    function previous({definition,activities}: Run, path: string, operation: string) {
+        const steps = allSteps(definition), at = steps.findIndex(s => s.id === path);
+        const last = steps.slice(0,Math.max(at,0)).map(s => activities[s.id]).filter(a => a?.operation === operation && a.state === "done" && a.output !== undefined).at(-1);
+        return last && {input:last.input,output:last.output!};
+    }
     function call(run: Run, path: string, operation: Operation, requestId: string, signal: AbortSignal, answer?: Activity["answer"]): StepCall {
-        const {session,late,requestId:current} = run.activities[path] ?? {}, same = current === requestId;
-        return {run:run.id,automation:run.rule,event:{id:run.event.id,at:run.event.at},step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(same && session ? {session} : {}),...(same && late ? {late} : {}),
+        const {session,late,requestId:current} = run.activities[path] ?? {}, same = current === requestId, before = previous(run,path,operation.id);
+        return {run:run.id,automation:run.rule,event:{id:run.event.id,at:run.event.at},step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(before ? {previous:before} : {}),...(answer ? {answer} : {}),...(same && session ? {session} : {}),...(same && late ? {late} : {}),
             // A step works alone. Combining operations is what rules and code steps are for.
             call:() => Promise.reject(new AutomationError("not-allowed","이 단계는 다른 작업을 실행할 수 없습니다."))};
     }

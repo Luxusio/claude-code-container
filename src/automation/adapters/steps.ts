@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
-import { maximumFields, notKnown, type Field } from "../../agent/domain/assignment.js";
+import { maximumFields, notKnown, type Field, type SkillCall } from "../../agent/domain/assignment.js";
 import { hasChannel, isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -9,13 +9,13 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { refusal, retryPause } from "../domain/refusal.js";
 import { trustText } from "../domain/rule.js";
-import type { Operation, StepOutcome } from "../ports/engine.js";
+import type { Operation, StepCall, StepOutcome } from "../ports/engine.js";
 
 export const builtin = "automation";
 const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
 interface Place { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; profile?: string; account?: string }
 interface Start extends Place { runtime: "shell" | "claude" | "codex" | "antigravity"; prompt?: string }
-interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number; fields?: Field[] }
+interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number; fields?: Field[]; skill?: { plugin?: string; skill: string }; fresh?: boolean }
 /** A step of CCC itself also knows the session it waited for, and can say that it waits for a container or a job. */
 type OwnStep = Omit<AutomationStep,"execute" | "reconcile" | "cancel"> & Pick<Operation,"execute" | "reconcile" | "cancel">;
 type Waiting = Extract<StepOutcome,{wait: unknown}>;
@@ -136,8 +136,29 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (!services.delegation) throw new ServerError("unavailable","작업을 맡기는 기능을 사용할 수 없습니다.");
         return services.delegation;
     };
+    /** What a session of the project will find under the name that the block keeps, or what to wait for. The user's own skills are in no list of CCC. */
+    async function skillOf(project: string, {skill:wanted}: Job): Promise<{skill?: SkillCall} | Waiting> {
+        if (!wanted) return {};
+        const {plugin,skill} = wanted;
+        if (!plugin) return {skill:{command:skill}};
+        const list = await services.plugins?.skillList(project) ?? [], found = list.find(s => s.plugin === plugin && s.skill === skill);
+        if (found && !found.callable) throw new ServerError("invalid",`플러그인 ${plugin}의 스킬 ${skill}은 직접 부를 수 없게 만들어졌습니다. 다른 스킬을 고르세요.`);
+        if (found) return {skill:{plugin,command:found.command}};
+        return limited({cause:"plugin",key:"plugin.changed",question:list.some(s => s.plugin === plugin) || services.plugins?.names(project).includes(plugin)
+            ? `플러그인 ${plugin}에 스킬 ${skill}이 없습니다. 플러그인을 확인하세요.` + goesOn : `플러그인 ${plugin}을(를) 이 프로젝트에서 켜세요. 켜면 이어서 진행합니다.`});
+    }
+    /** The session whose conversation goes on: that of the AI block before, if it worked in the same place. `Waiting`: until its CLI has ended. */
+    async function before(project: string, input: Job, previous: StepCall["previous"]): Promise<{continues?: string} | Waiting> {
+        const place = ({runtime,environment,profile,account,checkout,checkouts}: Job) => JSON.stringify([runtime,environment,profile,account,checkout,checkouts]);
+        if (!previous || input.fresh || !hasChannel(input.runtime) || place(placed(project,previous.input as unknown as Job)) !== place(input)) return {};
+        const {session} = previous.output as {session: string}, known = (await sessions.list(project)).sessions.find(s => s.id === session);
+        // Its text may speak of what was said before. A new agent would not know that.
+        if (!known || known.state === "unknown") throw new ServerError("job-failed","앞 블록의 세션이 목록에 없거나 끝났는지 알 수 없어 대화를 이어 갈 수 없습니다. 자동화를 처음부터 다시 실행하세요.");
+        return known.state === "running" ? {wait:{reason:"event",cause:"job",key:"session.ended:" + session,question:"앞 블록의 세션이 아직 열려 있습니다. 세션을 끝내면 같은 대화에서 이어서 진행합니다."}} : {continues:session};
+    }
     const checked = (value: unknown) => {
         const input = value as Job;
+        if (input.skill && !hasChannel(input.runtime)) throw new ServerError("invalid","Antigravity에는 스킬을 전달하지 않습니다. Claude나 Codex를 고르세요.");
         if (input.environment === "local" && (input.profile || input.account))
             throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
         if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
@@ -183,7 +204,10 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         id:"session.delegate",title:"에이전트에게 작업 맡기기",effect:"write",
         input:{type:"object",description:"세션을 열어 작업 하나를 맡기고, 에이전트가 알린 결과를 다음 단계로 넘깁니다. 도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다. 결과를 기다리지 않으려면 '터미널 세션 열기'를 쓰세요. Antigravity는 터미널 없이 실행하고 답변만 돌려줍니다.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
             runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment,
-            prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true},...places,
+            prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true,"x-ccc-command-in":"skill"},
+            skill:{type:"object",title:"스킬",description:"고르면 이 스킬을 바로 부르고, 맡길 작업을 입력으로 줍니다. Claude와 Codex만 쓸 수 있습니다.",additionalProperties:false,required:["skill"],properties:{
+                plugin:{type:"string",title:"플러그인",pattern:"^[a-z0-9][a-z0-9.-]{0,63}$"},skill:{type:"string",title:"스킬 이름",pattern:"^[^\\s/:$\"'`<>-][^\\s/:$\"'`<>]{0,63}$"}}},...places,
+            fresh:{type:"boolean",title:"새 대화에서 시작",description:"켜면 앞의 AI 블록이 나눈 대화를 모르는 에이전트가 맡습니다. 검토처럼 새로운 눈으로 봐야 하는 일에 켜세요. 끄면 같은 도구, 계정과 폴더에서 일한 앞 블록의 대화를 이어 갑니다."},
             profile:{type:"string",title:"프로필",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다.",maxLength:64,"x-ccc-choices":"profiles"},account:{...uuid,title:"계정",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 비워 두면 프로필의 계정 가운데 하나를 씁니다.","x-ccc-choices":"accounts"},
             minutes:{type:"integer",title:"최대 시간(분)",description:"지나면 작업을 끝내고 이 단계를 실패로 표시합니다. 비워 두면 끝날 때까지 기다립니다.",minimum:1,maximum:10080},
             fields:{type:"array",title:"받을 값",description:"답변과 함께 받을 값입니다. 다음 단계의 조건과 입력에 쓸 수 있습니다. Claude와 Codex만 알려 줍니다.",maxItems:maximumFields,items:{type:"object",additionalProperties:false,required:["name","title","type"],properties:{
@@ -193,7 +217,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             shortened:{type:"boolean",title:"답변의 앞부분이 잘림"},fields:{type:"object",title:"받은 값"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
         async preview(value,context) {
             const input = checked(value);
-            return {...shown(input,context),...(input.account ? {account:input.account} : {}),...(input.minutes ? {minutes:input.minutes} : {}),...(input.fields?.length ? {fields:input.fields.map(f => f.title)} : {}),prompt:input.prompt};
+            return {...shown(input,context),...(input.account ? {account:input.account} : {}),...(input.minutes ? {minutes:input.minutes} : {}),...(input.fields?.length ? {fields:input.fields.map(f => f.title)} : {}),...(input.skill ? {skill:[input.skill.plugin,input.skill.skill].filter(Boolean).join(":")} : {}),prompt:input.prompt};
         },
         /** Started once under the request ID, which the run stored before. Every later attempt only looks. */
         async execute(value,context) {
@@ -202,9 +226,13 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             if (session === undefined) {
                 const wait = await obstacle(project,input);
                 if (wait) return wait;
+                const call = await skillOf(project,input);
+                if ("wait" in call) return call;
+                const conversation = await before(project,input,context.previous);
+                if ("wait" in conversation) return conversation;
                 context.signal.throwIfAborted();
-                const {minutes:_minutes,...work} = input;
-                try { ({session} = await jobs().start({...work,project,requestId,title:nameOf(context.run)})); }
+                const {minutes:_minutes,skill:_skill,fresh:_fresh,...work} = input;
+                try { ({session} = await jobs().start({...work,...call,...conversation,project,requestId,title:nameOf(context.run)})); }
                 catch (error) { return refused(project,input.runtime,"delegate.changed",error); }
             }
             return progress(project,session,input,context);

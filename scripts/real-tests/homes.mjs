@@ -24,6 +24,7 @@ await sandbox(async ({serve,home,root,env}) => {
     const work = await api("projectOpen",{path:shop,name:"shop-api"}), own = await api("projectOpen",{path:blog,name:"blog"});
     const ids = {shop:work.project?.id ?? work.id,blog:own.project?.id ?? own.id}, first = (await api("projectList")).projects.find(p => !Object.values(ids).includes(p.id));
     await api("projectArchive",{project:first.id,archived:true});
+    await api("projectTrust",{project:ids.shop,trusted:true});
     for (const project of Object.values(ids)) await api("environmentChoose",{project,choice:{environment:"local",profile:"default"}});
     for (const [kind,name,baseUrl] of [["jira-server","회사 Jira",tracker.url],["gitlab","GitLab",lab.url]]) {
         const {id} = await api("integrationConnectionSave",{kind,name,baseUrl});

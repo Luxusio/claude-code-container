@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { askTool, reportServer, reportTool } from "../domain/assignment.js";
+import { askTool, inputTool, reportServer, reportTool } from "../domain/assignment.js";
 import type { Delivered } from "../domain/message.js";
 import { waitingNotifications } from "../domain/activity.js";
 import { delegatedLine } from "../domain/name.js";
@@ -171,7 +171,7 @@ const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => repor
 /** They only write into the user's own list of tasks. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
 const unasked = ["task_list","task_add","task_update"];
 const claudeSettings = (reports: boolean) => ({statusLine: {type: "command", command: statusLine},
-    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool)},
+    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool)},
     hooks: Object.fromEntries(Object.entries(withTask(claudeHooks,reports)).map(([event,groups]) =>
         [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))});
 
@@ -196,10 +196,11 @@ const codexSettings = (hooks: Record<string, HookGroup[]>) => [
 export interface Prompt { text: string; mode: "terminal" | "job"; /** The session has a task and reports its result with a tool of CCC. */ reports?: boolean }
 
 /** `main`: what the main agent is told. It gets no tools but those of CCC, so it cannot touch a file. Claude only. */
-export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string }
+export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string;
+    /** Arguments that open an earlier conversation. The first message has to follow them. */ conversation?: readonly string[] }
 /** `folders`: further folders the CLI may use besides the one it starts in. `plugins`: names of the plugin servers it can reach.
  *  `skills`: of plugins, a folder each for Claude and `<plugin>@<marketplace>` for Codex. */
-export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main}: AgentPlugins = {}) {
+export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, conversation = []}: AgentPlugins = {}) {
     // `=` keeps the option of Claude from also taking the arguments that follow.
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
@@ -213,20 +214,20 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         const settings = main === undefined ? claudeSettings(reports) : {...claudeSettings(reports), permissions: {allow: ["mcp__ccc_agent"]}};
         const limits = main === undefined ? [] : ["--tools=", "--strict-mcp-config", "--no-chrome", "--append-system-prompt=" + main];
         return ["claude", ...more, ...limits, ...skills.map(folder => "--plugin-dir=" + folder), "--mcp-config", JSON.stringify({mcpServers}),
-            "--settings", JSON.stringify(settings), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
+            "--settings", JSON.stringify(settings), ...conversation, ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
-            ...(reports ? [reportTool,askTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
+            ...(reports ? [reportTool,askTool,inputTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
             ...plugins.flatMap(name => ["-c", `mcp_servers.${name}.url="${url}/plugin/${name}"`, "-c", `mcp_servers.${name}.bearer_token_env_var="CCC_AGENT_KEY"`]),
             // A dotted key would break at a dot in the name of a plugin. Several of these tables add up.
             ...skills.flatMap(name => ["-c", `plugins={${JSON.stringify(name)}={enabled=true}}`]),
             ...codexSettings(withTask(codexHooks,reports)),
-            ...(prompt ? [prompt] : [])];
+            ...conversation, ...(prompt ? [prompt] : [])];
     }
-    return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : [])];
+    return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : []), ...conversation];
 }
 
 export function finalText(provider: Provider, stdout: string): string | undefined {

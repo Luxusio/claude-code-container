@@ -17,7 +17,8 @@ Object.assign(window,{calls:[],failures:[],said:[],asked:[],selected:[]});
 const app = {request,open() {},select:s => window.selected.push(s),say:t => window.said.push(t),failed:e => window.failures.push(e.code ?? String(e)),confirm:async q => { window.asked.push(q); return true; },
   async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
   onEvents(types,handle) { let on = true; (async () => { let after = 0; while (on) { const v = await request("eventList",{after,wait:5000}).catch(() => undefined); if (!v) return; after = v.sequence; const e = v.events.filter(e => types.includes(e.type)); if (e.length || v.gap) handle(e,v.gap); } })(); return () => { on = false; }; }};
-request("projectList").then(({projects}) => { window.panel = mount(document.getElementById("panel"),app,{project:projects[0].id}); window.panel.setVisible(true); });
+// The question for it belongs to the real page.
+request("projectList").then(async ({projects}) => { await request("projectTrust",{project:projects[0].id,trusted:true}); window.panel = mount(document.getElementById("panel"),app,{project:projects[0].id}); window.panel.setVisible(true); });
 `;
 (async () => {
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), root = join(home,"app");

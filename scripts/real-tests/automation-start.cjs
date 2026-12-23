@@ -62,6 +62,7 @@ sandbox(async t => {
     // Trying it runs once and leaves it off.
     await press("한 번 실행해 보기");
     await page.locator("dialog[open]").getByRole("button",{name:"실행",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:"허용하고 계속"}).click();
     await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
     assert.equal((await rules())[0].enabled,false);
     await shot("tried");

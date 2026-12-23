@@ -28,17 +28,17 @@ export function createRules(ports: RulePorts) {
     const same = (rule: Rule, revision: number) => {
         if (rule.revision !== revision) throw new AutomationError("changed","다른 곳에서 바뀌었습니다. 최신 내용을 확인한 뒤 다시 저장하세요.",{revision:rule.revision});
     };
-    /** Asked when a rule is turned on. A rule for every project is asked about when it gets to one. */
-    function trusted(rule: Rule, d: Definition) {
-        const name = rule.project && needsTrust(d) ? ports.untrusted(rule.project) : undefined;
-        if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project:rule.project});
+    /** Asked when the user turns a rule on or starts it. A rule for every project is asked about when it gets to one. */
+    function trusted(rule: Rule, d: Definition, project = rule.project) {
+        const name = project && needsTrust(d) ? ports.untrusted(project) : undefined;
+        if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project});
     }
     const list = () => store.read().filter(r => !r.deleted);
     const unread = (rule: Rule, d: Definition) => reviews(d,ports.catalog).map(({of,text}) => ({...of,hash:hash(text)})).filter(r => !rule.reviewed.includes(r.hash));
     return {
         list,
         read: (id: string) => known(store.read(),id),
-        unread,
+        unread,trusted,
         check: (d: Definition, project: string | undefined) => check(d,ports.catalog,ports.codeError,project),
         needsProject: (d: Definition) => needsProject(d,ports.catalog).length > 0,
         /** A deleted rule has none. Its open runs keep the limit they were created with. */

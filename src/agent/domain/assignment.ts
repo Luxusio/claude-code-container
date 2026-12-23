@@ -5,6 +5,9 @@ export type FieldValue = string | number | boolean;
 export const notKnown = "unknown";
 export interface Report { answer: string; fields: Record<string,FieldValue> }
 
+/** One skill that the first message calls by its name in the CLI. Without `plugin` it is one of the user's own. */
+export interface SkillCall { plugin?: string; command: string }
+
 /** Work of CCC itself in an ordinary terminal session. The agent says with `finish_task` that it is done. Nothing is read from its output.
  *  Neither the task nor the report is kept here. */
 export interface Assignment {
@@ -28,13 +31,23 @@ export interface Assignment {
 export const maximumFields = 20;
 export const maximumAnswer = 32768;
 /** The tool, as both CLIs name the server that has it. */
-export const reportServer = "ccc_agent", reportTool = "finish_task", askTool = "ask_user";
+export const reportServer = "ccc_agent", reportTool = "finish_task", askTool = "ask_user", inputTool = "task_input";
 /** Room for `assigned` behind the longest prompt. */
 export const longestAssigned = 400;
 const instruction = "\n\n(This task comes from an automation of the user in CCC. When it is done, call the tool " + reportTool
     + " once with your result. Only that ends the task. If you need a decision of the user, call " + askTool + " and end your turn.)";
 /** A command of the CLI takes the text behind it as its arguments, so nothing is added there. The agent is then asked when it stops. */
 export const assigned = (task: string) => task.trimStart().startsWith("/") ? task : task + instruction;
+/** Words, numbers and names, on one line and with nothing that a shell or Claude reads as more than text. No word is an option, another command or the path of a file to attach. */
+const plainInput = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_.,:/#@+?!-]| (?![-/@#!]))*$/u;
+/** The first message that calls a skill. Claude puts what follows the command into the text of the skill and into shell commands that the skill runs by itself,
+ *  so an input that is more than plain words waits for the agent as `kept`, to be read with a tool. Codex passes on the message as it is. */
+export function called(provider: string, {plugin,command}: SkillCall, input: string): {message: string; kept?: string} {
+    const name = (plugin ? plugin + ":" : "") + command, text = input.trim();
+    if (provider !== "claude") return {message:assigned("$" + name + " " + text)};
+    return plainInput.test(text) ? {message:"/" + name + " " + text}
+        : {message:"/" + name + " Read the input of this task with the tool " + inputTool + " of " + reportServer + " first.",kept:text};
+}
 /** What the agent hears when it stops too early. */
 export const reminder = "CCC has no result of this task yet. If it is done or cannot be done, call the tool " + reportTool
     + " now. If you need something from the user, call " + askTool + ". If you wait for work in the background, stop again.";
