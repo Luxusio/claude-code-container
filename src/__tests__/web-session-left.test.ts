@@ -18,6 +18,8 @@ beforeEach(() => {
     standInPage();
     [away,sent,toasts,said] = [false,[],[],[]];
     const request = (action: string) => {
+        // The overview reads this by itself.
+        if (action === "conversationList") return Promise.resolve({talks:[],incomplete:false});
         sent.push(action);
         return new Promise((done,failed) => { answer = {done,failed}; });
     };

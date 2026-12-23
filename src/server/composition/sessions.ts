@@ -21,7 +21,8 @@ import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type Fin
 import { typedCommand, typedReferences } from "./typed-session.js";
 import { conversations, forks, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
-import { sessionList } from "./session-list.js";
+import type { PastTalks } from "./past-talks.js";
+import { sessionList, type ElsewherePort } from "./session-list.js";
 import { placeOf, referencesOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labelOf, named } from "./session-title.js";
 
@@ -39,6 +40,8 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
+    /** Continues a conversation that a CLI kept here, by its ID. No session of CCC has to know it. */
+    conversation?: string;
     /** Opens a copy of the conversation of this session, which goes on unchanged, with the account it had. */
     forkOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
@@ -72,6 +75,10 @@ export interface SessionPorts {
         hold: Hold): Promise<{command: Command; title?: string}>;
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
+    /** Conversations from before. */
+    past?: PastTalks;
+    /** `ccc` commands that run in other terminals. */
+    elsewhere?: ElsewherePort;
     names?: SessionNames;
     closed?: ClosedSessions;
     restored?: RestoredSessions;
@@ -100,7 +107,7 @@ export function createSessions(ports: SessionPorts) {
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
-    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
+    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
 
     async function checkListed(project: string, session: string) {
         if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
@@ -133,8 +140,8 @@ export function createSessions(ports: SessionPorts) {
 
     /** Refuses choices that do not fit together. */
     async function check(request: StartSession, project: string, others: number) {
-        const {runtime,environment,parent,resumeOf,forkOf,signIn} = request;
-        const special = [resumeOf,forkOf,signIn].filter(Boolean).length;
+        const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
+        const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
         const possible = isProvider(runtime) && request.prompt === undefined && special === 1 && (!forkOf || forks(runtime));
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
@@ -180,12 +187,21 @@ export function createSessions(ports: SessionPorts) {
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const earlier = forkOf ?? resumeOf;
-        const resumed = earlier === undefined ? undefined : talks.take(request,checkout.id,profile,await terminals(project.id),hold);
+        const resumed = request.conversation !== undefined ? await openPast(start,runtime,request.conversation)
+            : earlier === undefined ? undefined : talks.take(request,checkout.id,profile,await terminals(project.id),hold);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
+    }
+    /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
+    async function openPast({request:{environment,requestId},project,checkout,folder,profile,hold}: Start, runtime: Provider, id: string): Promise<Resumed> {
+        const found = runtime === "antigravity" || folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
+            : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
+        if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
+        talks.keep(id,await terminals(project.id),requestId,hold);
+        return {id,about:found.title};
     }
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */
     function register({request,refs,hold}: Start, {coordinator,watch}: HostedProject, runtime: Provider) {
@@ -261,8 +277,14 @@ export function createSessions(ports: SessionPorts) {
         await protect(session);
         return session;
     }
+    /** Those of the listed sessions are continued there. */
+    async function past(project: string) {
+        const {sessions} = await list(project), found = await ports.past?.list(project,new Set(talks.of(sessions).values()));
+        return found ?? {talks:[],incomplete:false};
+    }
     return {
         list,
+        past,
         remove,
         ...folders,
         async rename(project: string, session: string, title: string) {

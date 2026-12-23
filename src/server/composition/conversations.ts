@@ -37,8 +37,12 @@ export function conversations({accounts}: Ports) {
     /** The one that the CLI of the earlier session reported. */
     function takeReported(earlier: Listed, all: Listed[], known: Map<string,string>, request: string, hold: Hold) {
         const id = known.get(earlier.id)!;
-        const isOpen = isOpening(id,request) || all.some(s => mayRun(s) && (s.id === earlier.id || known.get(s.id) === id));
-        if (isOpen) throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        if (mayRun(earlier)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        keepFrom(id,all,known,request,hold);
+    }
+    /** Nobody else can open it until this start is decided. */
+    function keepFrom(id: string, all: Listed[], known: Map<string,string>, request: string, hold: Hold) {
+        if (isOpening(id,request) || all.some(s => mayRun(s) && known.get(s.id) === id)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
         reserve(hold,request,id);
     }
     /** The last one can be that of any session that shares its files. Profiles without settings of their own share those of the home folder. */
@@ -54,6 +58,8 @@ export function conversations({accounts}: Ports) {
     }
     return {
         of,
+        /** Keeps a conversation, named by its ID, for one start. */
+        keep:(id: string, all: Listed[], request: string, hold: Hold) => keepFrom(id,all,of(all),request,hold),
         /** The conversation that this request continues or copies. Other choices than the earlier session had would open it elsewhere, or not at all.
          *  One to continue is kept from other requests. */
         take(request: StartSession, checkout: string, profile: string, all: Listed[], hold: Hold): Resumed {
