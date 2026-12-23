@@ -359,7 +359,7 @@ await sandbox(async t => {
         },prepared);
 
         await clause("The other repository was never touched","real",async () => {
-            await panel().getByLabel("저장소",{exact:true}).selectOption({label:"shop — main · 변경 3"});
+            await panel().getByRole("combobox",{name:"저장소",exact:true}).selectOption({label:"shop — main · 변경 3"});
             await panel().locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
             await tab("변경"); await row("cart.txt").waitFor();
             await picture("other-repository");
