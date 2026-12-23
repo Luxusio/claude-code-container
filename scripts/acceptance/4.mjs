@@ -218,7 +218,7 @@ await sandbox(async t => {
             put(join(profile,"ai.sh"),"while [ ! -f ~/.claude/go ]; do sleep 0.1; done\necho 'from the AI' > ai.txt\ngit add ai.txt\necho done > ~/.claude/went\n");
             await say(docker,"sh ~/.claude/ai.sh > /dev/null 2>&1 & echo ok");
             await panel().locator(".git-commit textarea").fill("로그인 두 줄");
-            await button("커밋…").click();
+            await button(/커밋…$/).click();
             await sheet().getByText("커밋할 파일 1").waitFor();
             put(join(profile,"go"),"");
             await until(() => existsSync(join(profile,"went")),"the AI stages its file");
@@ -232,7 +232,7 @@ await sandbox(async t => {
             await row("ai.txt").hover(); await row("ai.txt").getByRole("button",{name:"스테이징 해제"}).click();
             await panel().locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
             assert.equal(await panel().locator(".git-commit textarea").inputValue(),"로그인 두 줄");
-            await button("커밋…").click();
+            await button(/커밋…$/).click();
             await sheet().getByText("커밋할 파일 1").waitFor();
             await press("커밋");
             assert.equal(git(folder,"show","--format=%s","--name-only"),"로그인 두 줄\n\nlogin.txt");

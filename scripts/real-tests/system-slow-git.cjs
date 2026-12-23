@@ -59,7 +59,7 @@ exec ${real} "$@"
     const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet");
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await panel.locator(".git-commit textarea").fill("three");
-    await panel.getByRole("button",{name:"커밋…",exact:true}).click();
+    await panel.getByRole("button",{name:/커밋…$/,exact:true}).click();
     await sheet.getByText("커밋할 파일 1").waitFor();
     await sheet.getByRole("button",{name:"커밋",exact:true}).click();
     await panel.getByText(/커밋된 것을 확인했습니다: [0-9a-f]{8}/).waitFor();

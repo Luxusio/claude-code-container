@@ -22,8 +22,7 @@ export class CommitBox {
     private readonly amendLabel = checkbox("마지막 커밋 고치기",{onchange:() => void this.fillAmend()});
     private readonly amend = this.amendLabel.querySelector("input")!;
     private readonly commitButton = button("커밋…",() => this.commit(),{kind:"main"});
-    private readonly stashButton = button("Stash…",() => this.git.stashes.create());
-    readonly root = h("div",{class:"git-commit"},this.message,h("div",{class:"git-line"},this.amendLabel,this.commitButton,this.stashButton));
+    readonly root = h("div",{class:"git-commit"},this.amendLabel,this.message,this.commitButton);
     constructor(private readonly git: Git) {}
 
     get written() { return [...this.drafts.values()].some(text => text.trim()); }
@@ -47,8 +46,15 @@ export class CommitBox {
         this.follow();
         const {status,blocked} = this.git.folder;
         this.amendLabel.hidden = !status?.head || !!status.operation;
-        setButton(this.stashButton,{blocked});
-        setButton(this.commitButton,{blocked:blocked || this.missing()});
+        const missing = blocked ? "" : this.missing();
+        setButton(this.commitButton,{label:missing || this.action(),blocked:blocked || missing});
+    }
+    /** What the button does now, so the user knows it before the dialog opens. */
+    private action() {
+        const {status} = this.git.folder, staged = status?.changes.filter(r => r.layer === "staged").length;
+        if (this.amend.checked) return "마지막 커밋 고치기…";
+        if (status?.operation?.kind === "merge") return "병합 커밋…";
+        return staged && !status.truncated ? `파일 ${staged}개 커밋…` : "커밋…";
     }
     /** What a commit still needs. */
     private missing() {

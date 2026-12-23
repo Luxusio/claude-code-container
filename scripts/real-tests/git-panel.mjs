@@ -93,7 +93,7 @@ const steps = {
         await until(() => git("diff","--cached").includes("+추가 A"),"staged line");
         assert(!git("diff","--cached").includes("추가 B") && !git("diff","--cached").includes("메인 5"));
         await page.locator(".git-commit textarea").fill("한 줄만 커밋");
-        await text("커밋…").click();
+        await text(/커밋…$/).click();
         await sheet().getByText("커밋할 파일 1").waitFor();
         put("AI.txt","AI\n"); git("add","AI.txt"); // another program, after the user looked
         await sheet().getByRole("button",{name:"커밋",exact:true}).click();
@@ -228,7 +228,7 @@ const steps = {
         const remotes = ["origin","upstream"].map(name => { const bare = folder("guard/" + name); gitIn(bare)("init","-q","--bare"); git("remote","add",name,bare); git("push","-q",name,"main"); return gitIn(bare); });
         git("branch","-q","--set-upstream-to=origin/main"); await serve(root);
         const project = (await api("projectList",{})).projects.find(p => p.checkouts[0].path === root).id; await open({project});
-        put("a.txt","mine\n"); git("add","a.txt"); await row("a.txt").waitFor(); await page.locator(".git-commit textarea").fill("내 커밋"); await text("커밋…").click(); await sheet().getByText("커밋할 파일 1").waitFor();
+        put("a.txt","mine\n"); git("add","a.txt"); await row("a.txt").waitFor(); await page.locator(".git-commit textarea").fill("내 커밋"); await text(/커밋…$/).click(); await sheet().getByText("커밋할 파일 1").waitFor();
         put("a.txt","AI REPLACED\n"); git("add","a.txt"); await button("커밋").click();
         await sheet().getByText("내용이 바뀜 M a.txt").waitFor(); await sheet().locator(".git-change .plus",{hasText:"AI REPLACED"}).waitFor(); await shot("content-changed"); assert.equal(git("rev-parse","HEAD"),first);
         await button("커밋").click(); await sheet().waitFor({state:"detached"}); assert.equal(git("show","HEAD:a.txt"),"AI REPLACED");
@@ -288,7 +288,7 @@ const steps = {
         await press("Enter"); await delay(300); assert(await sheet().isVisible(),"without a name nothing runs"); assert.match(await sheet().getByRole("button",{name:"만들기"}).getAttribute("aria-description"),/빈 칸/);
         await page.keyboard.type("keys"); await until(() => sheet().getByRole("button",{name:"만들기"}).isEnabled(),"looked at"); await press("Enter"); await sheet().waitFor({state:"detached"}); assert.equal(git("rev-parse","keys"),git("rev-parse","HEAD^"));
         // One thing that cannot be done says why, and is not left out of the way of the keys.
-        await page.getByLabel("커밋 상세 닫기").focus(); await press("Enter"); assert.match(await focused(),/git-graph/); const commit = text("커밋…"); assert.equal(await commit.getAttribute("aria-description"),"커밋 메시지를 입력하세요."); await commit.focus(); assert(await commit.evaluate(e => e === document.activeElement)); await press("Enter"); assert.equal(await sheet().count(),0);
+        await page.getByLabel("커밋 상세 닫기").focus(); await press("Enter"); assert.match(await focused(),/git-graph/); const commit = page.locator(".git-commit button"); assert.equal(await commit.getAttribute("aria-description"),"커밋 메시지를 입력하세요."); await commit.focus(); assert(await commit.evaluate(e => e === document.activeElement)); await press("Enter"); assert.equal(await sheet().count(),0);
         await page.locator(".git-commit textarea").fill("키로 커밋"); await commit.focus(); await press("Enter"); await sheet().waitFor(); await press("Escape"); await sheet().waitFor({state:"detached"}); assert(await commit.evaluate(e => e === document.activeElement),"back at the button"); assert.equal(git("log","-1","--format=%s"),"셋째");
         // Closing a commit while the history is read again does not select it once more.
         await graph.locator(".git-row",{hasText:"둘째"}).click(); await page.locator(".git-detail").waitFor();

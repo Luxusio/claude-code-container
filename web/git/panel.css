@@ -52,7 +52,8 @@
 /* The names of branches give way first. */
 .git-graph .subject{min-width:80px}.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
 
-.git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}.git-commit textarea{min-height:54px;height:70px}
+.git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}/* As high as the message, so the list above keeps the rest. */
+.git-commit textarea{field-sizing:content;min-height:var(--target);max-height:130px}
 .git-detail{flex:none;padding:8px;max-height:45%;overflow:auto;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
 .git-detail :is(p,pre){white-space:pre-wrap;overflow-wrap:anywhere}.git-detail pre{font:inherit}.git-detail code{font:var(--size-small) var(--mono);color:var(--muted);overflow-wrap:anywhere}
 

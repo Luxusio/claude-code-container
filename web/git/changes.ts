@@ -1,5 +1,5 @@
 import type { Row } from "../../src/git/domain/model";
-import { button, h, iconButton } from "../ui";
+import { button, h, iconButton, setButton } from "../ui";
 import type { Git } from "./git";
 import { VirtualList } from "./list";
 import { layers, pathText, split } from "./words";
@@ -18,7 +18,8 @@ export class Changes {
         this.body.focus();
     },{kind:"quiet"});
     private readonly partly = h("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시");
-    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,this.clear);
+    private readonly stash = button("Stash…",() => this.git.stashes.create(),{kind:"quiet"});
+    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,h("span",{class:"git-space"}),this.clear,this.stash);
     readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"변경된 파일","aria-multiselectable":"true"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     constructor(private readonly git: Git) {}
@@ -38,6 +39,8 @@ export class Changes {
         this.title.textContent = !status ? "" : all.length ? "작업 중인 변경" : "변경된 파일이 없습니다";
         this.partly.hidden = !status?.truncated;
         this.clear.hidden = !this.picked.size;
+        this.stash.hidden = !all.length && !status?.truncated;
+        setButton(this.stash,{blocked:this.git.folder.blocked});
         this.items = layers.flatMap(([layer,title]): Item[] => {
             const rows = all.filter(r => r.layer === layer), chosen = rows.filter(r => this.picked.has(r.id));
             if (!rows.length) return [];

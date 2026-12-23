@@ -104,7 +104,7 @@ class GitPanel implements Panel, Git {
         this.tabs.root.classList.add("git-tabs");
         this.pointButton.title = "이 대화의 현재 Git 상태를 기록합니다";
         const work = h("section",{class:"git-work",ariaLabel:"변경"},this.changes.head,this.changes.body,this.commit.root);
-        for (const part of [this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
+        for (const part of [this.changes.head,this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
         this.main.append(this.branches.root,this.history.root,work,this.detail.root,this.compare.root);
         root.classList.add("git-panel2");
         root.prepend(h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),

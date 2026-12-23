@@ -217,7 +217,8 @@ await sandbox(async t => {
     let partial;
     const committed = await clause("The commit holds exactly the chosen lines, the rest is still an uncommitted change",async () => {
         await panel.locator(".git-commit textarea").fill("세금과 빈 장바구니 처리");
-        await panel.getByRole("button",{name:"커밋…"}).click();
+        await picture("message");
+        await panel.getByRole("button",{name:"파일 1개 커밋…",exact:true}).click();
         await sheet.getByText("커밋할 파일 1").waitFor();
         await sheet.getByText("김 신입 <new@example.org>").waitFor();
         await confirm("커밋","commit");
@@ -288,7 +289,7 @@ await sandbox(async t => {
         }
         await group("스테이징됨 1").waitFor();
         await panel.locator(".git-commit textarea").fill("할인 추가");
-        await panel.getByRole("button",{name:"커밋…"}).click();
+        await panel.getByRole("button",{name:"파일 1개 커밋…",exact:true}).click();
         await sheet.getByText("커밋할 파일 1").waitFor();
         await confirm("커밋");
         work = git("rev-parse","HEAD");
