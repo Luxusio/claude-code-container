@@ -2,7 +2,7 @@
 
 [설계 결정](DESIGN__extension-platform.md) · [대시보드와 Git 사용자 흐름](DESIGN__dashboard-git.md) · [기존 코드 계층](GUIDE__feature-modules.md)
 
-이 문서는 구현 순서와 검증 계획이다.
+이 문서는 구현 순서와 검증 계획이다. 플러그인, TODO, 지휘 세션, 다른 기기 접속의 순서는 [다음 단계 설계](DESIGN__next-stage.md#구현-순서와-완료-조건)에 있다.
 
 ## 구현 상태 (2026-12-22)
 
