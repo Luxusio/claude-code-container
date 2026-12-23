@@ -20,7 +20,8 @@ function changed(path: string, change: (value: ReturnType<typeof json>) => void)
 const ccc = "io.github.luxusio.ccc";
 
 it("reads the example", () => {
-    expect(parsePlugin(files)).toEqual({name:"notes",title:"메모",version:"0.1.0",description:expect.any(String),author:"CCC",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
+    expect(parsePlugin(files)).toEqual({name:"notes",title:"메모",version:"0.2.0",description:expect.any(String),author:"CCC",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
+        server:"notes",views:[{id:"board",title:"메모",tool:"notes_open"}],state:["notes://all"],
         servers:{notes:{type:"stdio",command:"node",args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}});
 });
 it("reads a package that knows nothing of CCC", () => {
@@ -32,7 +33,11 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
     ["another version of the format","plugin.json",v => { v.$schema = v.$schema.replace("1.0.0","1.1.0"); }],
     ["a reserved name","plugin.json",v => { v.name = "ccc-notes"; }],
     ["an unknown field","plugin.json",v => { v.hooks = {}; }],
-    ["a part CCC does not carry out yet","plugin.json",v => { v.extensions[ccc].views = []; }],
+    ["a part CCC does not carry out yet","plugin.json",v => { v.extensions[ccc].provides = []; }],
+    ["a view in a place that does not exist yet","plugin.json",v => { v.extensions[ccc].views[0].place = ["widget"]; }],
+    ["two views with one name","plugin.json",v => { v.extensions[ccc].views.push(v.extensions[ccc].views[0]); }],
+    ["a view of an unknown server","plugin.json",v => { v.extensions[ccc].server = "other"; }],
+    ["a view without a named server among several","mcp.json",v => { v.mcpServers.second = v.mcpServers.notes; }],
     ["a later API","plugin.json",v => { v.extensions[ccc].api = "0.2"; }],
     ["an unknown permission","plugin.json",v => { v.extensions[ccc].permissions.push("all"); }],
     ["session facts without the permission","plugin.json",v => { v.extensions[ccc].permissions = []; }],

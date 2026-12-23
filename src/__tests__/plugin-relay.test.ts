@@ -11,13 +11,13 @@ import { createPlugins, type Plugins } from "../plugin/composition/plugins.js";
 import type { Plugin } from "../plugin/domain/index.js";
 
 const root = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin", import.meta.url));
-const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],
+const notes: Plugin = {name:"notes",title:"메모",version:"0.1.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:["notes"],server:"notes",views:[],state:[],
     servers:{notes:{type:"stdio",command:process.execPath,args:["${PLUGIN_ROOT}/server/main.mjs"],env:{},cwd:"${PLUGIN_ROOT}"}}};
 const spaces: Record<string,string> = {home:"personal",blog:"personal",office:"acme"};
 let data: string, plugins: Plugins, open: Coordinator[], clients: Client[];
 beforeEach(() => {
     data = mkdtempSync(join(tmpdir(),"ccc-plugin-"));
-    plugins = createPlugins({enabled:project => project === "bare" ? [] : [{plugin:notes,root}],space:project => spaces[project],data,report:() => undefined});
+    plugins = createPlugins({enabled:project => project === "bare" ? [] : [{plugin:notes,root,revision:"1"}],space:project => spaces[project],data:() => data,report:() => undefined});
     open = []; clients = [];
 });
 afterEach(async () => {
@@ -62,7 +62,7 @@ it("says itself who calls, whatever the client claims", async () => {
 });
 it("hides and refuses the tools that are not for a model", async () => {
     const a = await session("home");
-    expect(await a.tools()).toEqual(["notes_add","notes_list"]);
+    expect(await a.tools()).toEqual(["notes_add","notes_list","notes_open"]);
     await expect(a.call("notes_clear")).rejects.toThrow("Unknown tool");
     await expect(a.call("notes_sessions")).rejects.toThrow("Unknown tool");
 });

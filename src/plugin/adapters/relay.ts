@@ -1,34 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { callerKey, type Plugin } from "../domain/index.js";
 import type { RunningServer } from "./server.js";
+import { isFor, toolsOf } from "./tools.js";
 
 /** Who calls. Set by CCC from the key of the session, never from what a model wrote. */
 export interface Caller { session: string; project: string }
 const callLimit = 30 * 60000;
 
-/** MCP Apps: a tool without the field is for the model and the view. */
-function isForModel({_meta}: Tool) {
-    const visibility = (_meta?.ui as {visibility?: unknown} | undefined)?.visibility;
-    return !Array.isArray(visibility) || visibility.includes("model");
-}
-
 /** Answers one request of a session with the shared server of its space. */
 export async function relay(plugin: Plugin, running: RunningServer, caller: Caller, req: IncomingMessage, res: ServerResponse, body: unknown) {
     const server = new Server({name:plugin.name,version:plugin.version || "0"},{capabilities:{tools:{}}});
     const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-    const offered = async (): Promise<Tool[]> => {
-        const client = await running.connect(), tools: Tool[] = [];
-        let cursor: string | undefined;
-        do {
-            const page = await client.listTools({cursor});
-            tools.push(...page.tools);
-            cursor = page.nextCursor;
-        } while (cursor);
-        return tools.filter(tool => tool.name !== plugin.sessionState && isForModel(tool));
-    };
+    const offered = async () => (await toolsOf(await running.connect(),plugin)).filter(t => isFor("model",t));
     server.setRequestHandler(ListToolsRequestSchema,async () => ({tools:await offered()}));
     server.setRequestHandler(CallToolRequestSchema,async ({params},{signal}) => {
         // Hidden tools are refused here as well: a model can guess a name.

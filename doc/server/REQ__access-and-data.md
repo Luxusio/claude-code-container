@@ -62,6 +62,7 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `integration/settings.json` | Connections and mapping, without tokens | The start command of the user |
 | `operations/records.json` | Requests that change something, and their answers | Can hold text. [A repeated request must not run twice](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `operations/used-requests` | Hashes of the IDs of older requests | No |
+| `plugins/data/` | Data folder of each plugin, one for each space | What a plugin writes there is its own. CCC does not read it |
 | `projects.json` | Projects and the paths of their folders | No |
 | `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |

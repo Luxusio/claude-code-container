@@ -136,8 +136,14 @@ const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...wor
 let toolbar: Toolbar | undefined, usage: Usage | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
+/** Plugins are on per project, so another project has other panels. */
+let externalOf: string | undefined;
 async function loadExternal() {
-    external = await load(() => import("./screen")).then(m => m.extensionPanels(app));
+    const {project} = store.scope();
+    externalOf = project;
+    const found = await load(() => import("./screen")).then(m => m.extensionPanels(app,project));
+    if (project !== externalOf) return;
+    external = found;
     toolbar?.extensions(external);
     dock?.setEntries([...tools,...external]);
 }
@@ -259,6 +265,7 @@ function draw() {
         const front = visits !== store.visits();
         visits = store.visits();
         dock.show(store.scope(),front);
+        if (store.scope().project !== externalOf) void loadExternal().catch(() => undefined);
         for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
     }
     showChanges?.(store.scope(),usable && !document.hidden);
@@ -278,6 +285,8 @@ document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
     state.className = "dot " + (online ? "running" : "failed");
     setText(link,online ? "연결됨" : "서버 연결 끊김 · 다시 연결하는 중");
+    // Panels that show something of the server dim it by this.
+    document.documentElement.toggleAttribute("data-offline",!online);
     gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;

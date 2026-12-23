@@ -71,7 +71,7 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
-        events,operations:nativeOperations(),services,origin:() => page.origin,report,
+        events,operations:nativeOperations(),services,origin:() => page.origin,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
@@ -115,6 +115,7 @@ async function become(entry: string, folder?: string) {
         owner.close();
         ending.push(new Promise<void>(done => server.close(() => done())));
         server.closeAllConnections();
+        ending.push(page.views.close());
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);

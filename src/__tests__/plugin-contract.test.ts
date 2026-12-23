@@ -23,6 +23,9 @@ it("offers plugins exactly the names of this contract", () => {
           "title",
           "permissions",
           "sessionState",
+          "server",
+          "views",
+          "state",
         ],
         "permissions": [
           "project.read",

@@ -7,6 +7,7 @@ import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
 import type { Events } from "../application/events.js";
 import type { Operations } from "../application/operations.js";
 import type { Sessions } from "../composition/sessions.js";
+import type { ViewDomains } from "../../plugin/domain/index.js";
 import type { Services } from "./services.js";
 
 /** One request of the web page. Its input is validated before `run` is called. */
@@ -63,6 +64,8 @@ export interface FeatureContext {
     holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
+    /** Address of an empty isolated frame for a view of a plugin, which may use these outside addresses only. */
+    viewAddress?(domains: ViewDomains): string;
     /** Reports a background problem without failing the server. */
     report(error: unknown): void;
 }

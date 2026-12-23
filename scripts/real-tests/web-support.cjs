@@ -54,8 +54,8 @@ async function sandbox(run, extra = {}) {
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
         ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
-        async serve(cwd, more = {}) {
-            const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env:{...env,...more},stdio:["ignore","pipe","pipe"]});
+        async serve(cwd, more = {}, program) {
+            const child = spawn(process.execPath,program ? [join(process.cwd(),program)] : [join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env:{...env,...more},stdio:["ignore","pipe","pipe"]});
             servers.add(child);
             let text = "";
             for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
@@ -68,7 +68,7 @@ async function sandbox(run, extra = {}) {
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
             };
-            return {url,api,async end(signal) {
+            return {url,api,text:() => hide(text),async end(signal) {
                 // Ended already, for example by a check that failed after it had killed the server.
                 if (child.exitCode !== null || child.signalCode !== null) return;
                 const closed = once(child,"exit");

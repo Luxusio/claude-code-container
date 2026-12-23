@@ -46,7 +46,7 @@ it("serves one private address: known files, own origin, strict policy", async (
         for (const secret of [path,page.address.key]) expect(hint + JSON.stringify([...root.headers])).not.toContain(secret);
         expect((await fetch(page.origin,{headers:{Origin:"https://example.com"}})).status).toBe(404);
         const html = await fetch(page.url), policy = html.headers.get("content-security-policy")!;
-        for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
+        for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data: http://127.0.0.1:","'strict-dynamic'"]) expect(policy).toContain(rule);
         expect(policy).not.toMatch(/script-src[^;]*unsafe/);
         const nonce = /'nonce-(\w+)'/.exec(policy)![1], text = await html.text();
         expect(text.match(/<script/g)).toHaveLength(3);
@@ -148,7 +148,7 @@ it("gives every server a new private path, and only a page with the key learns i
 it("uses another port while the usual one is taken, and returns to it", async () => {
     const usual = await ready(), other = await ready({address:usual.address});
     expect(other.port).not.toBe(usual.port);
-    expect(other.address).toEqual({ports:[usual.port,other.port],key:usual.address.key});
+    expect(other.address).toEqual({ports:[usual.port,other.port],key:usual.address.key,views:other.views.port});
     await stopped(other);
     const again = await ready({address:other.address});
     expect(again.port).toBe(other.port);

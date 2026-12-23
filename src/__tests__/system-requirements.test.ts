@@ -179,6 +179,7 @@ const writers: Record<string,string[]> = {
     "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],
     "extension/adapters/copies.ts":["extensions/copies/","extensions/data/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
+    "plugin/presentation/feature.ts":["plugins/data/"],
     "project/adapters/store.ts":["projects.json"],
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],

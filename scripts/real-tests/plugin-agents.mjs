@@ -21,7 +21,7 @@ const root = fileURLToPath(new URL("../../packages/extension-sdk/example-plugin"
 const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
     .map(e => join(e.parentPath, e.name)).map(path => ({ path: path.slice(root.length + 1), bytes: readFileSync(path) }));
 const data = mkdtempSync(join(tmpdir(), "ccc-plugin-"));
-const plugins = createPlugins({ enabled: () => [{ plugin: parsePlugin(files), root }], space: () => "personal", data, report: console.error });
+const plugins = createPlugins({ enabled: () => [{ plugin: parsePlugin(files), root, revision: "test" }], space: () => "personal", data: () => data, report: console.error });
 const agents = coordinator(() => () => undefined, undefined, undefined, {
     plugins: { names: () => plugins.names("test"), answer: (name, session, ...request) => plugins.answer(name, { session, project: "test" }, ...request) },
 });

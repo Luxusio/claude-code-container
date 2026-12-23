@@ -634,7 +634,20 @@ Git은 세션 도구 막대의 버튼 하나로 두고, 커밋하지 않은 변�
 - 같은 원본이 CCC 없이 Codex에 설치됐고, 변환한 스킬이 Claude에서 열렸다.
 - 계약의 이름이 바뀌거나 `src/__tests__/fixtures/plugins`의 예전 플러그인이 실행되지 않으면 `plugin-contract.test.ts`가 실패한다. CI의 전체 시험에 포함된다.
 - **아직 사용자가 플러그인을 켤 수 없다.** 세션 시작과 중계는 `PluginService`를 부르지만, 설치된 플러그인을 알려 주는 쪽이 없다. 설치 저장소를 두 벌 만들지 않도록 기존 Extension의 설치를 `plugin.json`으로 옮기는 1C에서 채운다. 스킬 복사본을 세션에 전달하는 것도 그때 한다.
-- `views`, `state`, `server`, `main`, `provides`, `settings`는 아직 거절한다. 실행하지 못하는 선언을 조용히 무시하지 않기 위해서다. 중계는 도구만 전달하고, 원격 서버의 로그인과 변경 호출의 요청 ID는 없다.
+- `main`, `provides`, `settings`는 아직 거절한다. 실행하지 못하는 선언을 조용히 무시하지 않기 위해서다. 세션 중계는 도구만 전달하고, 원격 서버의 로그인은 없다. AI가 부르는 변경에는 요청 ID가 없다.
+
+### 1B 구현 상태 (2026-12-23)
+
+`plugin.json`의 `views`, `state`, `server`를 읽고, 화면을 세션 도구 옆의 패널로 연다. 설치가 없으므로 이것도 1C까지는 시험에서만 켤 수 있다.
+
+- 화면은 별도의 loopback 포트에서 열린다. 그 포트는 빈 틀 하나만 내보내며 키, API, CCC 파일이 없다. 화면 자체는 그 안에서 출처가 없는 프레임으로 실행된다. 틀의 CSP는 플러그인이 선언한 주소만 허용한다. `localhost`, IP 주소, 암호화하지 않은 주소는 선언해도 거절한다.
+- 화면은 테마, 크기, 연결 상태를 받는다. 할 수 있는 것은 자기 플러그인의 도구 호출, 리소스 읽기, 링크 열기(사용자 확인 뒤)다. 호출에는 `_meta["io.github.luxusio.ccc/caller"] = {user: true, project}`가 붙고, 변경에는 `io.github.luxusio.ccc/request`에 요청 ID가 붙는다. `readOnlyHint`가 없는 도구는 모두 변경으로 다룬다. 화면을 여는 도구는 `readOnlyHint`여야 한다.
+- MCP Apps에 없어서 CCC가 더한 이름은 두 개다. `io.github.luxusio.ccc/notifications/state-changed`(`{uri}`)와 host context의 `io.github.luxusio.ccc/online`이다. 모르는 화면은 무시하면 된다.
+- 응답을 잃은 변경은 요청 ID로 결과를 묻는다. 도착하지 않은 요청은 그때 취소로 기록하므로 늦게 도착해도 실행되지 않는다.
+- 새 버전이 오면 옛 화면에 `ui/resource-teardown`을 보내고 최대 1.5초 기다린다. 이때의 저장은 **새 버전의 서버**가 받는다. 그 밖에는 옛 화면의 호출을 거절한다.
+- 확인: `src/__tests__/plugin-views.test.ts`와 실제 Chromium 시험 `scripts/real-tests/plugin-page.mjs`. 격리, 200ms 지연, 세 시점의 연결 끊김과 플러그인 종료, 두 화면의 같은 상태, 업데이트 중 초안 유지, 이 컴퓨터의 다른 주소로는 두 포트에 접속되지 않음을 본다.
+- **확인하지 못한 것:** 실제로 다른 기기의 브라우저에서 연 적은 없다. 컨테이너와 로컬 세션이 같은 작업본을 가리키는 조건은 두 세션이 한 서버와 같은 프로젝트 ID를 쓰는 것까지만 확인했다.
+- 아직 없는 것: `place`의 `widget`, `ui/message`, 설치할 때 외부 주소를 보여 주는 화면.
 
 ## 아직 확인하지 못한 것
 
