@@ -29,7 +29,7 @@ interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the tex
 
 | What the user does | Files |
 | --- | --- |
-| Look at changes, stage, commit, put aside | `changes.ts`, `commit.ts`, `stash.ts` |
+| Look at changes, stage, commit, put aside | `changes.ts`, `files.ts`, `commit.ts`, `stash.ts` |
 | Read the history and bring something back | `history.ts`, `graph.ts`, `detail.ts`, `recovery.ts`, `points.ts` |
 | Compare lines | `compare.ts`, `diff.ts` |
 | Solve conflicts, continue or end an operation | `conflicts.ts`, `conflict.ts`, `operation.ts` |
@@ -40,6 +40,11 @@ interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the tex
 `folder.ts` holds the state of the shown folder and sends every request about it. It drops late answers and says why nothing
 can be changed (`blocked`). `list.ts` is the list of all of them: the list has the focus, the arrow keys, page keys, Home and
 End move the line, Enter opens it, Shift+F10 opens its menu.
+
+The changed files are in up to three parts, in the order of work: conflicts, not staged (new files too), staged. The last two are
+always there while anything is changed. Each part can be closed, and the button beside 변경된 파일 shows the files below
+their folders (`tree` in `files.ts`), which is kept for the browser. Files that are picked stay picked in a closed part, and the
+button of the part names their number.
 
 What only reads goes through `attempt(about, work)`. A failure is shown with 다시 시도, and only the next success of the same
 reading, or closing what it was for, removes it. Branches, graph, list of moves and recorded points that could not be read

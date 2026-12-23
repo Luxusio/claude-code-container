@@ -1,16 +1,36 @@
 import type { Row } from "../../src/git/domain/model";
-import { button, h, iconButton, setButton } from "../ui";
+import { button, h, icon, iconButton, setButton } from "../ui";
 import type { Git } from "./git";
+import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
 import { VirtualList } from "./list";
-import { layers, pathText, split } from "./words";
+import { pathText, split } from "./words";
 
-type Item = {title: string; count: number; act?: {label: string; rows: Row[]}} | {row: Row};
+type Part = "conflict" | "unstaged" | "staged";
+type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; rows: Row[]}} | Line<Row> & {part: Part};
+/** What is not staged comes first, as the user works from there to the commit below. */
+const parts: [Part,string][] = [["conflict","충돌"],["unstaged","스테이징 안 됨"],["staged","스테이징됨"]];
+const partOf = ({layer}: Row): Part => layer === "untracked" ? "unstaged" : layer;
+const byPath = (a: Row, b: Row) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+
+/** Whether the files are shown below their folders. Kept for this browser. */
+const wish = "ccc-git-tree";
+function wished() {
+    try { return localStorage.getItem(wish) === "on"; }
+    catch { return false; }
+}
+function keepWish(on: boolean) {
+    try { localStorage.setItem(wish,on ? "on" : "off"); }
+    catch { /* It holds until the page is closed. */ }
+}
 
 /** The changed files of the folder, by layer, and what is staged of them. */
 export class Changes {
     private items: Item[] = [];
     /** IDs of the rows that the user picked for one action. */
     private readonly picked = new Set<string>();
+    /** Closed parts, and closed folders with their part in front. */
+    private readonly closed = new Set<string>();
+    private folders = wished();
     private readonly title = h("strong");
     private readonly clear = button("선택 해제",() => {
         this.picked.clear();
@@ -19,7 +39,12 @@ export class Changes {
     },{kind:"quiet"});
     private readonly partly = h("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시");
     private readonly stash = button("Stash…",() => this.git.stashes.create(),{kind:"quiet"});
-    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,h("span",{class:"git-space"}),this.clear,this.stash);
+    private readonly shape = iconButton("tree","폴더별로 보기",() => {
+        this.folders = !this.folders;
+        keepWish(this.folders);
+        this.draw();
+    });
+    readonly head = h("div",{class:"git-head git-line"},this.title,this.partly,h("span",{class:"git-space"}),this.clear,this.shape,this.stash);
     readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"변경된 파일","aria-multiselectable":"true"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     constructor(private readonly git: Git) {}
@@ -27,6 +52,7 @@ export class Changes {
     get chosen() { return this.git.folder.status?.changes.filter(r => this.picked.has(r.id)) ?? []; }
     reset() {
         this.picked.clear();
+        this.closed.clear();
         this.list.home();
     }
     /** Files that are no longer changed cannot stay picked. */
@@ -36,35 +62,74 @@ export class Changes {
     }
     draw() {
         const {status} = this.git.folder, all = status?.changes ?? [];
-        this.title.textContent = !status ? "" : all.length ? "작업 중인 변경" : "변경된 파일이 없습니다";
+        this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${status.truncated ? "+" : ""}개` : "변경된 파일이 없습니다";
         this.partly.hidden = !status?.truncated;
         this.clear.hidden = !this.picked.size;
+        this.shape.hidden = !all.length;
+        setButton(this.shape,{pressed:this.folders});
         this.stash.hidden = !all.length && !status?.truncated;
         setButton(this.stash,{blocked:this.git.folder.blocked});
-        this.items = layers.flatMap(([layer,title]): Item[] => {
-            const rows = all.filter(r => r.layer === layer), chosen = rows.filter(r => this.picked.has(r.id));
-            if (!rows.length) return [];
-            const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (layer === "staged" ? "해제" : "스테이징");
-            const act = layer === "conflict" ? {} : {act:{label,rows:chosen.length ? chosen : rows}};
-            return [{title,count:rows.length,...act},...rows.map(row => ({row}))];
+        this.items = !all.length ? [] : parts.flatMap(([part,title]): Item[] => {
+            const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
+            if (part === "conflict" && !rows.length) return [];
+            const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (part === "staged" ? "해제" : "스테이징");
+            const act = part === "conflict" || !rows.length ? {} : {act:{label,rows:chosen.length ? chosen : rows}}, open = !this.closed.has(part);
+            const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
+            return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
-        const item = this.items[i], {blocked} = this.git.folder;
-        if (!("row" in item)) return h("div",{class:"git-group"},h("span",{class:"name"},`${item.title} ${item.count}`),
-            item.act && button(item.act.label,() => this.stage(item.act!.rows),{kind:"quiet",blocked}));
-        const {row} = item, staged = row.layer === "staged", {folder,name} = split(row.path);
-        const move = iconButton(staged ? "minus" : "plus",staged ? "스테이징 해제" : "스테이징",event => {
-            event.stopPropagation();
-            return this.stage([row]);
-        },{blocked});
-        move.classList.add("more");
-        move.tabIndex = -1;
-        return h("div",{title:pathText(row),attrs:{role:"option","aria-selected":String(this.picked.has(row.id) || this.git.compare.showsRow(row.id))},
+        const item = this.items[i];
+        if ("row" in item) return this.drawFile(i,item.row,item.depth);
+        const line = h("div",{attrs:{role:"option","aria-selected":"false","aria-expanded":String(item.open)},onclick:() => {
+            this.list.at = i;
+            this.toggle(item);
+        }},icon(item.open ? "open" : "closed"));
+        if ("folder" in item) {
+            line.className = "git-folder";
+            line.title = item.path;
+            line.style.paddingLeft = this.indent(item.depth);
+            line.append(h("span",{class:"name"},item.folder));
+            if (item.part !== "conflict") line.append(this.mover(item.part,item.rows));
+            return line;
+        }
+        line.className = "git-group";
+        line.append(h("span",{class:"name"},`${item.title} ${item.count}`));
+        if (item.act) {
+            const {label,rows} = item.act, all = button(label,event => {
+                event.stopPropagation();
+                return this.stage(rows);
+            },{blocked:this.git.folder.blocked});
+            all.classList.add(item.part === "staged" ? "git-unstage" : "git-stage");
+            line.append(all);
+        }
+        return line;
+    }
+    private drawFile(i: number, row: Row, depth: number) {
+        const line = h("div",{title:codeWord(row.code) + ": " + pathText(row),
+            attrs:{role:"option","aria-selected":String(this.picked.has(row.id) || this.git.compare.showsRow(row.id))},
             onclick:event => this.press(event,i,row)},
-        h("b",{data:{code:row.code}},row.code),h("span",{class:"name"},name),h("span",{class:"sub"},(row.submodule ? "서브모듈 " : "") + folder),
-        row.layer !== "conflict" && move);
+        codeSign(row.code),pathLine(this.folders ? split(row.path).name : row.path),row.submodule && h("span",{class:"sub"},"서브모듈"),
+        row.layer !== "conflict" && this.mover(partOf(row),[row]));
+        if (this.folders) line.style.paddingLeft = this.indent(depth);
+        return line;
+    }
+    /** Deep folders must not push the names out of the list. */
+    private indent(depth: number) { return 20 + 12 * Math.min(depth,8) + "px"; }
+    private mover(part: Part, rows: Row[]) {
+        const move = button(part === "staged" ? "스테이징 해제" : "스테이징",event => {
+            event.stopPropagation();
+            return this.stage(rows);
+        },{blocked:this.git.folder.blocked});
+        move.classList.add("more",part === "staged" ? "git-unstage" : "git-stage");
+        move.tabIndex = -1;
+        return move;
+    }
+    private toggle(item: Exclude<Item,{row: Row}>) {
+        const key = "folder" in item ? item.part + ":" + item.path : item.part;
+        if (!this.closed.delete(key)) this.closed.add(key);
+        this.draw();
     }
     private press(event: MouseEvent, i: number, row: Row) {
         if (event.shiftKey) return this.range(i);
@@ -75,6 +140,8 @@ export class Changes {
             return;
         }
         this.picked.clear();
+        // The lines of the file take room from this list.
+        this.list.want("near");
         this.git.compare.openRow(row);
     }
     private range(to: number) {
@@ -91,7 +158,8 @@ export class Changes {
             this.list.go(next);
         } else if (event.key === "Enter") {
             if (row) this.git.compare.openRow(row);
-        } else if (event.key === " ") void this.stage(this.picked.size ? this.chosen : row ? [row] : []);
+            else if (item && !("row" in item)) this.toggle(item);
+        } else if (event.key === " ") void this.stage(this.picked.size ? this.chosen : row ? [row] : item && "folder" in item ? item.rows : []);
         else return;
         event.preventDefault();
     }

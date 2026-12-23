@@ -183,7 +183,7 @@ await sandbox(async t => {
     const seen = await clause("The Git diff beside the shell shows exactly these changes",async () => {
         await tool("git");
         await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
-        await group("작업 중 2").waitFor(); await group("새 파일 1").waitFor();
+        await group("스테이징 안 됨 3").waitFor();
         for (const name of ["Fetch","Pull","Push"]) assert(await panel.getByRole("button",{name,exact:true}).isDisabled(),name + " without a remote");
         await row("README.md").click();
         await panel.locator(".git-code .plus",{hasText:"- 세금"}).waitFor();
@@ -204,7 +204,7 @@ await sandbox(async t => {
         await panel.getByRole("button",{name:"선택한 4줄 스테이징"}).click();
         await shows(["@@","+" + discount],"the staged lines leave the diff");
         assert.equal(raw("show",":src/cart.js"),swap(edited,discount + "\n",""));
-        await row("cart.js").first().click();
+        await row("cart.js").last().click();
         await panel.locator(".git-diff .note",{hasText:"스테이징됨"}).waitFor();
         await line("plus","debug").click();
         await panel.getByRole("button",{name:"선택한 1줄 스테이징 해제"}).click();
@@ -244,7 +244,7 @@ await sandbox(async t => {
     },committed);
     await clause("Back from the history, the diff below the working changes is not that of the commit",async () => {
         await tab("변경");
-        await group("작업 중 2").waitFor();
+        await group("스테이징 안 됨 2").waitFor();
         await t.delay(500);
         await picture("back-from-history");
         if (!await panel.locator(".git-diff").isVisible()) return "it is closed";

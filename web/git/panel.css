@@ -44,7 +44,18 @@
 .git-row .more{flex:none;visibility:hidden}.git-row:is(:hover,.current,:focus-within) .more{visibility:visible}
 @media(hover:none){.git-row .more{visibility:visible}}
 .git-group{color:var(--muted);font-size:var(--size-small)}.git-group .name{font-weight:600}
-.git-row b[data-code]{flex:none;width:12px;color:var(--yellow);font:var(--size-small) var(--mono)}.git-row b[data-code="?"],.git-row b[data-code=A]{color:var(--green)}.git-row b[data-code=D],.git-row b[data-code=U]{color:var(--red)}
+.git-row .glyph{flex:none;width:14px;height:14px}
+/* The signs of files: what is new, gone, renamed or changed. */
+.git-sign{flex:none;display:flex;color:var(--yellow)}.git-sign[data-sign=plus]{color:var(--green)}.git-sign:is([data-sign=minus],[data-sign=warning]){color:var(--red)}.git-sign[data-sign=renamed]{color:var(--blue)}
+.git-path{flex:1;min-width:0;display:flex}.git-path>*{overflow:hidden;text-overflow:ellipsis}.git-path .folder{flex:0 1000 auto;color:var(--muted)}.git-path .file{flex:0 1 auto}
+/* What is not staged and what is, each below its own line. */
+.git-work .git-group{color:var(--text);border-bottom:1px solid var(--border)}.git-work .git-row:not(.git-group){padding-left:20px}
+.git-work :is(.git-stage,.git-unstage){--tone:var(--green);flex:none;min-height:0;height:22px;padding:0 8px;font-size:var(--size-small);border-color:color-mix(in srgb,var(--tone) 55%,transparent);color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--bg))}
+.git-work .git-unstage{--tone:var(--red)}
+.git-work :is(.git-stage,.git-unstage):not([aria-disabled=true]):hover{background:color-mix(in srgb,var(--tone) 20%,var(--bg))}
+.git-work :is(.git-stage,.git-unstage)[aria-disabled=true]{color:var(--muted);border-color:var(--border)}
+/* Over the end of the path, so the names keep their room while the pointer is elsewhere. */
+@media(hover:hover){.git-work .more{position:absolute;right:8px}}
 
 .git-graph .git-row{padding-left:0}.git-graph .lanes{flex:none;overflow:hidden;height:100%;display:block}.git-graph .lanes svg{display:block;max-width:none}
 .git-graph .author{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}.git-graph :is(.when,code){flex:none;color:var(--muted);font-size:var(--size-small)}.git-graph code{font-family:var(--mono)}
