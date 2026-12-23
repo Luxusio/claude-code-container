@@ -6,3 +6,4 @@
 .env-actions{display:flex;flex-wrap:wrap;gap:8px}.env-actions .env-apart{margin-left:auto}
 .env-left{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.env-left>:first-child{flex:1 1 200px}
 .env-review{display:grid;gap:10px}.env-review ul{margin:4px 0 0;padding-left:18px}.env-more>p{margin-top:6px}.env-more ul{list-style:disc;margin:4px 0;padding-left:18px}
+.env-container{padding-top:12px;border-top:1px solid var(--border-faint)}.env-state{align-items:center}

@@ -176,6 +176,7 @@ sandbox(async t => {
         await page.evaluate(to => { location.hash = to; },"#v/" + name); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section(page,"environments");
+    await save("own-environment","docker");
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
