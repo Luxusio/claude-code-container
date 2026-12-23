@@ -463,7 +463,7 @@ it("actual application and native preparation preserve environment duplicates an
     expect(f.envEntries).toEqual([
         ["container", "docker"], ...f.forwarded, ["MISE_TRUSTED_CONFIG_PATHS", "/project/repo-id"], ["TZ", "Host/Zone"],
         ["CCC_CLIPBOARD_URL", "http://127.0.0.1:4321"], ["CCC_CLIPBOARD_TOKEN", "token:with:colon"],
-        ["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
+        ["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
         ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"],
         ["LANG", "session-lang"], ["TZ", "Session/Zone"], ["MISE_NODE_VERSION", "23"],
     ]);

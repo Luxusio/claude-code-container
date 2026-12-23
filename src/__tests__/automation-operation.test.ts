@@ -3,7 +3,6 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, wri
 import { basename, join } from "node:path";
 import type { AutomationStep, AutomationTrigger, StepResult } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { codeSupported } from "../automation/adapters/sandbox.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
@@ -624,7 +623,7 @@ it("stores the small values of a result that is too large, and never repeats the
     expect([execute.mock.calls.length,lookup.mock.calls.length]).toEqual([1,0]);
 });
 
-it.skipIf(!codeSupported())("waits for requests that the code did not wait for",async () => {
+it("waits for requests that the code did not wait for",async () => {
     const s = await serve();
     const code = `export default async (ccc: any) => { ccc.call("fake/write",{}); return {ok:true}; }`;
     const rule = enable(s,manual([step("a","code",{},{code,grants:["fake/write"]}),step("b","ask",{question:"?"})]));

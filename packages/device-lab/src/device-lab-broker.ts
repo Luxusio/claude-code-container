@@ -1450,9 +1450,6 @@ export async function readHostBrokerHttpJson(response: HostBrokerHttpResponse, m
 // already been fenced by pid and process start token above, so it is the broker
 // this caller launched or nothing, and a long create legitimately looks like a
 // long silence. It is the same reason the header deadline had to go.
-// `Readable.toWeb` would be the one-liner here, but it is experimental below Node 22.17.0 and this
-// package declares `engines.node: ">=20.19.0"`, so the repo's own lint gate rejects it.
-//
 // Driven from the async iterator inside pull(), NOT from 'data' events, and the difference is a
 // crash. An event-driven version enqueues from a listener, and `cancel()` -> `response.destroy()`
 // does not suppress 'data': chunks already buffered in the IncomingMessage still arrive after the

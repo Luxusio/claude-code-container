@@ -4,7 +4,7 @@ Claude, Codex, Antigravity와 셸을 내 컴퓨터에서 실행하고 Chrome 한
 
 ## 설치
 
-macOS와 Node.js 20.19 이상이 필요합니다. 컨테이너를 쓰려면 Docker 또는 Podman도 설치하세요.
+macOS와 Node.js 24.15 이상이 필요합니다. 25는 지원하지 않습니다. 컨테이너를 쓰려면 Docker 또는 Podman도 설치하세요.
 
 ```bash
 git clone <저장소 주소> ccc

@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { expect, it, vi } from "vitest";
-import { codeSupported, sandbox } from "../automation/adapters/sandbox.js";
+import { sandbox } from "../automation/adapters/sandbox.js";
 import type { Json } from "../automation/domain/json.js";
 
 const main = (body: string) => "export default async function (ccc: any): Promise<unknown> { " + body + " }";
 const run = (source: string, call = vi.fn(async (_operation: string, input: Json): Promise<Json> => ({got:input})), limits = {}) =>
     sandbox({ownTime:1500,...limits}).run({source,input:{a:1},event:{type:"t"},now:5,signal:new AbortController().signal,call});
 
-it.skipIf(!codeSupported())("runs typed code that only sees its input and the offered requests", async () => {
+it("runs typed code that only sees its input and the offered requests", async () => {
     const call = vi.fn(async (_operation: string, input: Json): Promise<Json> => ({got:input}));
     expect(await run(main("const r: any = await ccc.call('x/y',{n:ccc.input.a}); return {r,now:ccc.now,type:ccc.event.type as string};"),call)).toEqual({r:{got:{n:1}},now:5,type:"t"});
     expect(call).toHaveBeenCalledExactlyOnceWith("x/y",{n:1});
@@ -16,7 +16,7 @@ it.skipIf(!codeSupported())("runs typed code that only sees its input and the of
     await expect(run(main("throw new Error('내 오류')"))).rejects.toThrow("내 오류");
 });
 
-it.skipIf(!codeSupported())("keeps environment, files, programs, network and modules away", async () => {
+it("keeps environment, files, programs, network and modules away", async () => {
     vi.stubEnv("SECRET_FOR_TEST","do-not-leak");
     try {
         expect(await run(main("return [typeof process,typeof require,typeof fetch,typeof setTimeout,typeof console,typeof ArrayBuffer,typeof WebAssembly]"))).toEqual(Array(7).fill("undefined"));
@@ -29,7 +29,7 @@ it.skipIf(!codeSupported())("keeps environment, files, programs, network and mod
     } finally { vi.unstubAllEnvs(); }
 });
 
-it.skipIf(!codeSupported())("ends loops, floods and large memory use, and leaves no process behind", async () => {
+it("ends loops, floods and large memory use, and leaves no process behind", async () => {
     await expect(run(main("for (;;);"))).rejects.toMatchObject({code:"time-limit"});
     await expect(run("for (;;); export default 1")).rejects.toMatchObject({code:"time-limit"});
     await expect(run(main("await new Promise(() => {})"))).rejects.toMatchObject({code:"time-limit"});

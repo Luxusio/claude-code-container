@@ -195,7 +195,7 @@ export function containerReplacementBlockReason(
 // === Helpers ===
 const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 # No tools detected - add your tools here
-# node = "22"
+# node = "24"
 `;
 
 // Detect project tools using Claude CLI and write mise.toml
@@ -219,7 +219,7 @@ Rules:
 - DO NOT invent tools not found above
 - Allowed tools: node, java, python, go, rust, ruby, php, deno, bun, terraform, kotlin, elixir, zig, dotnet
 - Java format: "temurin-17" or "temurin-21"
-- Defaults (only if unclear): node="22", python="3.12", java="temurin-21", go="1.23", rust="1.83"
+- Defaults (only if unclear): node="24", python="3.12", java="temurin-21", go="1.23", rust="1.83"
 
 Format:
 [tools]

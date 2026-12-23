@@ -91,12 +91,12 @@ describe('native owned env-file authority', () => {
     it('serializes ordered duplicate environment entries into its owned file', () => {
         const resource = writeOwnedEnvFile([
             ['LANG', 'host-lang'], ['TZ', 'Host/Zone'], ['MISE_NODE_VERSION', 'host-node'],
-            ['CCC_CLIPBOARD_TOKEN', 'token:with:colon'], ['MISE_NODE_VERSION', '22'],
+            ['CCC_CLIPBOARD_TOKEN', 'token:with:colon'], ['MISE_NODE_VERSION', '24'],
             ['LANG', 'session-lang'], ['TZ', 'Session/Zone'], ['MISE_NODE_VERSION', '23'],
         ]);
         resources.push(resource);
         expect(native.fs.readFileSync(resource.path, 'utf8')).toBe(
-            'LANG=host-lang\nTZ=Host/Zone\nMISE_NODE_VERSION=host-node\nCCC_CLIPBOARD_TOKEN=token:with:colon\nMISE_NODE_VERSION=22\nLANG=session-lang\nTZ=Session/Zone\nMISE_NODE_VERSION=23\n',
+            'LANG=host-lang\nTZ=Host/Zone\nMISE_NODE_VERSION=host-node\nCCC_CLIPBOARD_TOKEN=token:with:colon\nMISE_NODE_VERSION=24\nLANG=session-lang\nTZ=Session/Zone\nMISE_NODE_VERSION=23\n',
         );
         resource.dispose();
         expect(native.fs.existsSync(resource.path)).toBe(false);

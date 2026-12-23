@@ -96,7 +96,7 @@ The server looks at due times every 5 seconds and reads files only. A schedule t
 
 `export default async function (ccc) { ... }` gets `ccc.input`, `ccc.event`, `ccc.now` and `ccc.call(operation, input)`. Each call is stored like a step. After a wait or restart the code runs again from the top and receives the stored results, so it must ask for the same operations in the same order. Use `ccc.now` instead of the current time.
 
-The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time. It needs Node.js 22.13 or later.
+The code runs in its own Node.js process with an empty environment, Node's permission model (no files, programs, workers or addons), its own global object without modules, 64 MB heap, 10 seconds of own time and 15 seconds of CPU time.
 
 This is not a virtual machine:
 

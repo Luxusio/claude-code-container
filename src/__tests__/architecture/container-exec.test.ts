@@ -1025,7 +1025,7 @@ describe("container exec semantic workflow", () => {
     it("preserves original Claude argument intent and requests its Node environment", async () => {
         const f = fixture(), args = ["literal with spaces", "$(never executed)"];
         await f.exec("/repo", ["claude", ...args]);
-        expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual([...f.entries, ["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"], ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]]);
+        expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual([...f.entries, ["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"], ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]]);
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].command).toEqual({kind: "claude", arguments: args});
         expect(f.ports.prepareCodexCommand).not.toHaveBeenCalled();
     });
@@ -1054,7 +1054,7 @@ describe("container exec semantic workflow", () => {
         expect(environment).toEqual([
             ["container", "docker"], ["BROWSER", "/host/browser"], ["MISE_TRUSTED_CONFIG_PATHS", "/project/repo-id"], ["TZ", "Host/Zone"],
             ["CCC_CLIPBOARD_URL", connection.url], ["CCC_CLIPBOARD_TOKEN", connection.token], ["CCC_CLIPBOARD_GENERATION", connection.generation],
-            ...(tool === "claude" ? [["MISE_NODE_VERSION", "22"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
+            ...(tool === "claude" ? [["MISE_NODE_VERSION", "24"], ["BASH_ENV", "/home/ccc/.bashrc_hooks"],
                 ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"]] : []),
             ["BROWSER", "/usr/local/bin/ccc-open-url"], ["BROWSER", "/session/custom-browser"],
         ]);

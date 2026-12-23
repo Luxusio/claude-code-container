@@ -17,7 +17,7 @@ test("both mcp-builder recipes supply the workspace script's local module graph"
     const repository = fileURLToPath(new URL("../../", import.meta.url));
     for (const recipe of ["Dockerfile", "Containerfile"]) {
         const text = fs.readFileSync(join(repository, recipe), "utf8");
-        const builder = text.split(/FROM node:22-slim AS mcp-builder\r?\n/)[1].split(/\r?\nFROM /)[0];
+        const builder = text.split(/FROM node:24-slim AS mcp-builder\r?\n/)[1].split(/\r?\nFROM /)[0];
         const copies = new Map();
         for (const line of builder.split(/\r?\n/)) {
             if (!line.startsWith("COPY ")) continue;
