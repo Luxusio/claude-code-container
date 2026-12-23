@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { jira } from "../../scripts/real-tests/integration-standins.mjs";
+import { gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { startStore } from "../board/adapters/store.js";
@@ -14,23 +15,32 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import { createTaskFeature } from "../task/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** Real board, automation and integration features. Stand-ins: Jira, the sessions, the tasks and the Inbox. */
 const report = vi.fn();
-let home: string, features: Feature[], tracker: Awaited<ReturnType<typeof jira>>;
+const opened: {project: string; requestId: string; prompt: {text: string}}[] = [], listed: {id: string; state: string}[] = [];
+let home: string, projects: ReturnType<typeof nativeProjects>, features: Feature[], tracker: Awaited<ReturnType<typeof jira>>;
 beforeEach(async () => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
-    const context = {projects:nativeProjects(),owner:{},events:createEvents(Date.now,report),operations:nativeOperations(),report,origin:() => "",
-        sessions:{list:async () => ({sessions:[]})},services:{contributions:localRegistry()}} as unknown as FeatureContext;
-    features = [createAutomationFeature,createIntegrationFeature,createBoardFeature].map(create => create(context));
+    projects = nativeProjects();
+    const context = {projects,owner:{},events:createEvents(Date.now,report),operations:nativeOperations(),report,origin:() => "",
+        sessions:{list:async () => ({sessions:listed}),start:async (request: typeof opened[number]) => {
+            const id = "s-" + request.requestId;
+            opened.push(request);
+            if (!listed.some(l => l.id === id)) listed.push({id,state:"running"});
+            return {id};
+        }},services:{contributions:localRegistry()}} as unknown as FeatureContext;
+    features = [createTaskFeature,createAutomationFeature,createIntegrationFeature,createBoardFeature].map(create => create(context));
     for (const f of features) await f.start?.();
     tracker = await jira("tok-1",[{key:"AB-1",versions:["TMF 1"],cycle:"정기"},{key:"AB-2",versions:["TMF 1"],cycle:"정기"}]);
 });
 afterEach(async () => {
     for (const f of features.reverse()) await f.stop?.();
     tracker.close();
+    opened.length = listed.length = 0;
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
     expect(report.mock.calls).toEqual([]);
@@ -155,4 +165,35 @@ it("lets no automation begin what the user has started", async () => {
     await byItself();
     await vi.waitFor(async () => expect((await runs()).map(r => r.subject?.key)).toContain("AB-2"),{timeout:5000});
     expect((await runs()).filter(r => r.subject?.key === "AB-1")).toHaveLength(1);
+});
+
+it("opens one session for a review, in the project that has the repository", async () => {
+    const lab = await gitlab("tok-2");
+    try {
+        const {id} = await call("integrationConnectionSave",{kind:"gitlab",name:"GitLab",baseUrl:lab.url});
+        await call("integrationTokenSet",{id,token:"tok-2",baseUrl:lab.url});
+        lab.reviews.push({number:318,title:"배송지 저장",repository:"team/shop-api",author:"kim",files:9},{number:5,title:"다른 곳",repository:"team/unknown",author:"lee"});
+        const folder = join(home,"shop-api");
+        mkdirSync(folder);
+        execFileSync("git",["init","-q"],{cwd:folder});
+        execFileSync("git",["remote","add","origin",lab.url + "/team/shop-api.git"],{cwd:folder});
+        const {project} = projects.open(folder);
+        const reviews = async () => (await call("boardReviews")).services[0].reviews;
+        const [first,unknown] = await reviews();
+        expect(first).toMatchObject({mark:"!318",title:"배송지 저장",files:9,project:project.id});
+        expect(first.progress).toBeUndefined();
+        await expect(call("boardReviewStart",{item:unknown.item})).rejects.toMatchObject({code:"not-found"});
+        await Promise.all([call("boardReviewStart",{item:first.item}),call("boardReviewStart",{item:first.item})]);
+        expect(opened).toHaveLength(1);
+        expect(opened[0]).toMatchObject({project:project.id});
+        expect(opened[0].prompt.text).toContain("refs/merge-requests/318/head");
+        const {progress} = (await reviews())[0];
+        expect(progress).toMatchObject({state:"doing",over:false});
+        listed.length = 0;
+        expect((await reviews())[0].progress).toMatchObject({state:"ended",over:true});
+        await call("boardReviewStart",{item:first.item,again:progress.session.session});
+        expect(new Set(opened.map(o => o.requestId)).size).toBe(2);
+        lab.reviews.length = 0;
+        await expect(call("boardReviewStart",{item:first.item})).rejects.toMatchObject({code:"not-found"});
+    } finally { lab.close(); }
 });

@@ -71,7 +71,7 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
     return {
         /** How far the work on these items is. An item that nobody started is missing. */
         async look(items: string[]) {
-            const wanted = new Set(items), looked = store.read().filter(s => wanted.has(s.item) && s.run !== undefined).map(followed);
+            const wanted = new Set(items), looked = store.read().filter(s => wanted.has(s.item) && (s.run !== undefined || s.sessions.length > 0)).map(followed);
             const all = await work(looked.flatMap(l => l.start.sessions));
             let at = 0;
             return new Map(looked.map(({start,run}) => [start.item,progressOf(start,run,all.slice(at,at += start.sessions.length))] as const));
@@ -90,6 +90,21 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
                 keep(all);
             });
             return true;
+        }),
+        /** Work without an automation: one session does it. `again`: the session that the user saw as over. */
+        open:(item: string, start: (request: string) => Promise<Opened>, again?: string): Promise<Progress> => inTurn(item,async () => {
+            const before = store.read().find(s => s.item === item), last = before?.sessions.at(-1)?.session;
+            const renew = last !== undefined && last === again && (await progress(before!)).over;
+            if (last !== undefined && !renew) return progress(before!);
+            // The request is the same until a session was noted, so one that was opened before a crash is found again.
+            const attempt = (before?.attempt ?? 0) + 1, entry: Start = {item,attempt,rule:"",sessions:[await start(request(item + "|" + attempt))],at:now()};
+            store.update(all => {
+                const at = all.findIndex(s => s.item === item);
+                if (at >= 0) all.splice(at,1);
+                all.push(entry);
+                keep(all);
+            });
+            return progress(entry);
         }),
         /** For the event of a run, so that its sessions are noted also while nobody looks. */
         noted(id: string) {

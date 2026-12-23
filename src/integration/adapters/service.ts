@@ -1,4 +1,4 @@
-import type { BuiltinKind, Connection, Issue, RemoteRepository } from "../domain/index.js";
+import type { BuiltinKind, Connection, Issue, RemoteRepository, ReviewRequest } from "../domain/index.js";
 import type { IssuePage, MergeRequests } from "../ports/index.js";
 import { github } from "./github.js";
 import { gitlab } from "./gitlab.js";
@@ -14,6 +14,8 @@ export interface Service {
     get(key: string, fields: string[], signal?: AbortSignal): Promise<Issue>;
     repositories?(query: string, signal?: AbortSignal): Promise<RemoteRepository[]>;
     mergeRequests?(signal?: AbortSignal): MergeRequests;
+    /** The first of those that wait for the review of the user. */
+    reviews?(max: number, signal?: AbortSignal): Promise<ReviewRequest[]>;
 }
 const kinds = {"jira-cloud":jira,"jira-server":jira,github,gitlab};
 /** `signal` of the options ends every call of this service. */

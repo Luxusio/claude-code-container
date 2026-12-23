@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Piece } from "./piece.js";
 
 /** Who changed something. A session is an agent that said so itself. */
 export type Actor = {kind: "user"} | {kind: "agent"; session: string};
@@ -6,7 +7,7 @@ export type Actor = {kind: "user"} | {kind: "agent"; session: string};
 export type TaskState = "todo" | "doing" | "blocked" | "done";
 export interface Step { id: string; title: string; done: boolean }
 /** One line of the history. `text`: the title of a step, the reason or the result. */
-export interface Entry { at: number; by: Actor; what: "added" | "started" | "paused" | "step" | "step-open" | "blocked" | "done" | "reopened" | "edited"; text?: string }
+export interface Entry { at: number; by: Actor; what: "added" | "started" | "paused" | "step" | "step-open" | "blocked" | "done" | "reopened" | "edited" | "given"; text?: string }
 export interface Task {
     id: string;
     title: string;
@@ -22,6 +23,8 @@ export interface Task {
     /** What came of it, in one line, and what shows it: a commit, a test run. */
     result?: string;
     evidence?: string[];
+    /** What the agent put on the page of the task. */
+    pieces?: Piece[];
     /** Questions to the user that were open when it was reported as done. */
     asked?: string[];
     /** Lets a repeated request find its task. */
@@ -126,6 +129,16 @@ export function change(task: Task, wanted: Change, when: When) {
         }
     }
     if (by.kind === "agent" && (state === "doing" || state === "blocked")) task.session = by.session;
+    task.revision++;
+    task.changed = when.at;
+}
+
+/** The user gives the work to a session that was opened for it. */
+export function give(task: Task, session: string, when: When) {
+    for (const key of ["reason","result","evidence","asked"] as const) delete task[key];
+    task.state = "doing";
+    task.session = session;
+    note(task,when,"given");
     task.revision++;
     task.changed = when.at;
 }

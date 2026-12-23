@@ -260,3 +260,15 @@ it("withholds the secret of a plugin from another host name, site or number, wha
     for (const values of same)
         expect(await gets(values),JSON.stringify(values)).toBe(true);
 });
+
+it("reads what waits for the review of the user, with the number of files where the service tells it", async () => {
+    const hub = await github(token), lab = await gitlab(token);
+    open.push(hub,lab);
+    const waiting = (repository: string) => [{number:7,title:"배송지 저장",repository,author:"kim",files:9},{number:8,title:"문구 수정",repository,author:"lee"}];
+    hub.reviews.push(...waiting("team/app"),{number:9,title:"x",repository:"../evil",author:"x"});
+    lab.reviews.push(...waiting("group/sub/app"));
+    const path = (at: string, repository: string, way: string) => [{repository,number:7,title:"배송지 저장",author:"kim",files:9,url:at + "/" + repository + way + "7"},{repository,number:8,title:"문구 수정",author:"lee",url:at + "/" + repository + way + "8"}];
+    expect(await connect("github",hub.url).reviews!(20)).toEqual(path(hub.url,"team/app","/pull/"));
+    expect(hub.requests[0].query.get("q")).toContain("review-requested:@me");
+    expect(await connect("gitlab",lab.url).reviews!(20)).toEqual(path(lab.url,"group/sub/app","/-/merge_requests/"));
+});

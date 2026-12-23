@@ -1,8 +1,8 @@
-import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type Issue, type MergeRequest } from "../domain/index.js";
+import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
 import { httpClient, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
-interface RawIssue { number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {login?: unknown}[]; pull_request?: unknown }
+interface RawIssue { number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {login?: unknown}[]; user?: {login?: unknown} | null; pull_request?: unknown }
 interface RawPull { number?: unknown; state?: unknown; merged_at?: unknown; head?: {ref?: unknown}; base?: {ref?: unknown} }
 interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
@@ -51,6 +51,18 @@ export function github(connection: Connection, token: () => string, options?: Ht
             const raw = (await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],moved:/^\/repositories\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
             // After a transfer or a new name of the repository the answer tells where the issue is now.
             return issue(raw,raw?.repository_url ? undefined : repository);
+        },
+        async reviews(max, signal) {
+            const {value} = await call({path:"/search/issues",query:{q:"is:pr is:open archived:false review-requested:@me",per_page:String(max)},signal});
+            return Promise.all(list<RawIssue>((value as {items?: unknown})?.items).slice(0,max).flatMap(raw => {
+                const repository = plain(raw?.repository_url).split("/").slice(-2).join("/"), {number} = raw ?? {};
+                return typeof number === "number" && validRepository("github",repository) ? [{raw,repository,number}] : [];
+            }).map(async ({raw,repository,number}): Promise<ReviewRequest> => {
+                const [owner,name] = at(repository);
+                // The search does not tell it. The request is listed without it, too.
+                const files = await call({path:"/repos/{0}/{1}/pulls/{2}",segments:[owner,name,String(number)],signal}).then(a => (a.value as {changed_files?: unknown})?.changed_files,() => undefined);
+                return {repository,number,title:plain(raw.title),author:plain(raw.user?.login,100),url:baseUrl + "/" + repository + "/pull/" + number,...(typeof files === "number" ? {files} : {})};
+            }));
         },
         async repositories(query, signal) {
             const {value} = await call(query.trim() ? {path:"/search/repositories",query:{q:query,per_page:"100"},signal} : {path:"/user/repos",query:{sort:"updated",per_page:"100"},signal});

@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { FeatureContext } from "../../server/presentation/feature.js";
+import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
 import { AssistantError } from "../application/index.js";
 import { limits } from "../domain/index.js";
@@ -45,11 +46,8 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         projectOf(project);
         assistant.doing("starting");
         await assistant.room();
-        const place = services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
-        const environment = place.environment as "local" | "docker";
-        const {id} = await sessions.start({project,environment,runtime:tool,...(environment === "docker" ? {profile:place.profile} : {}),origin:"automation",client,cols:120,rows:32,requestId:request_id,title,
-            linked:true,prompt:{text:task + howToReport,mode:"terminal"}});
-        assistant.noted({project,session:id,at:Date.now(),...(tool === "claude" && environment === "local" ? {linked:true} : {})},"started",title,"work:" + request_id);
+        const {session:id,wakes} = await startWork(context,{project,title,text:task + howToReport,tool,requestId:request_id,client});
+        assistant.noted({project,session:id,at:Date.now(),...(wakes ? {linked:true} : {})},"started",title,"work:" + request_id);
         return answer({session:id,state:"started"});
     });
     server.registerTool("message_session",{

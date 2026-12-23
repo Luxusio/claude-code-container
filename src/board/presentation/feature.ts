@@ -1,16 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
+import { startWork } from "../../server/presentation/start-work.js";
 import { requestId } from "../adapters/platform.js";
 import { startStore } from "../adapters/store.js";
 import { createStarts } from "../application/index.js";
-import type { Opened, SessionWork } from "../domain/index.js";
+import { reviewText, type Opened, type SessionWork } from "../domain/index.js";
 
 const connection = z.string().max(200), issueKey = z.string().min(1).max(300);
 
 /** Lists of issues whose rows start an automation and show how its work goes. */
 export const createBoardFeature: FeatureFactory = context => {
-    const {services,events,report} = context;
+    const {services,events,report} = context, client = randomUUID();
     const automations = () => {
         const found = services.automations;
         if (!found?.look || !found.made || !found.rules) throw new ServerError("unavailable","자동화 기능을 사용할 수 없습니다.");
@@ -57,6 +59,21 @@ export const createBoardFeature: FeatureFactory = context => {
                     events.publish({type:"board.changed"});
                     return {progress};
                 }),
+            /** What waits for the review of the user, and how far a review is that was started here. */
+            boardReviews:reading(z.strictObject({}),async () => {
+                const services = await issues().reviews(), progress = await starts.look(services.flatMap(s => s.reviews.map(r => r.item)));
+                return {services:services.map(s => ({...s,reviews:s.reviews.map(r => ({...r,progress:progress.get(r.item)}))}))};
+            }),
+            boardReviewStart:action(z.strictObject({item:z.string().max(1000),again:z.string().max(200).optional()}),async ({item,again}) => {
+                // Read again: the page only names it, and it may have been merged meanwhile.
+                const found = (await issues().reviews()).flatMap(s => s.reviews).find(r => r.item === item);
+                if (!found) throw new ServerError("not-found","더 이상 리뷰를 기다리지 않는 변경입니다. 목록을 새로 읽으세요.");
+                const {project} = found;
+                if (!project) throw new ServerError("not-found","이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트에 연결하세요.");
+                const progress = await starts.open(item,async requestId => ({project,session:(await startWork(context,{project,title:"리뷰: " + found.title.slice(0,70),text:reviewText(found),requestId,client})).session}),again);
+                events.publish({type:"board.changed"});
+                return {progress};
+            }),
         },
         start() {
             stop = events.subscribe(e => {

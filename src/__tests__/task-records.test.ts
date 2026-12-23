@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // The real store and a real coordinator over HTTP. Only the list of terminals is made up.
 interface Row { id: string; title: string; state: string; revision: number; steps: {id: string; title: string; done: boolean}[]; session?: string; parent?: string; why?: string; shown?: {state: string; why?: string; unsure?: true}; log?: {what: string; text?: string}[] }
-interface Listed { id: string; state: string; parent?: string; restored?: string; activity?: {state: string} }
+interface Listed { id: string; state: string; refs?: {cwdRef: string; folder?: string}; parent?: string; restored?: string; activity?: {state: string} }
 const project = randomUUID();
 let home: string, hosts: Coordinator[] = [];
 beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); });
@@ -22,7 +23,8 @@ afterEach(() => {
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
 });
-async function server() {
+async function server(folder = "/nowhere") {
+    const starts: {requestId: string; prompt: {text: string}}[] = [];
     const sessions: Listed[] = [], services: FeatureContext["services"] = {}, events = createEvents(Date.now,e => { throw e; }), report = vi.fn();
     let readable = true;
     const host = coordinator(() => () => {},20000,undefined,{tasks:{tools:(server,session) => services.tasks!.tools(server,project,session),
@@ -31,11 +33,17 @@ async function server() {
     host.server.listen(0,"127.0.0.1");
     await once(host.server,"listening");
     const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port;
-    const feature = createTaskFeature({events,services,report,projects:{list:() => [{id:project}]},agents:() => [{project,registry:host.registry}],
-        sessions:{list:async () => { if (!readable) throw new Error("no owner"); return {sessions}; }}} as unknown as FeatureContext);
+    const feature = createTaskFeature({events,services,report,projects:{list:() => [{id:project,checkouts:[{id:"c1",path:folder}]}]},agents:() => [{project,registry:host.registry}],
+        sessions:{list:async () => { if (!readable) throw new Error("no owner"); return {sessions}; },
+            start:async (request: typeof starts[number]) => {
+                starts.push(request);
+                const id = "given-" + request.requestId;
+                if (!sessions.some(s => s.id === id)) sessions.push({id,state:"running"});
+                return {id};
+            }}} as unknown as FeatureContext);
     const call = async <T>(name: string, input: object) => { const a = feature.actions![name]; return await a.run(a.input.parse(input) as never) as T; };
     const post = async (key: string, path: string, body: object) => (await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(body)})).json();
-    return {host,sessions,report,events,call,unreadable() { readable = false; },
+    return {host,sessions,starts,report,events,call,unreadable() { readable = false; },
         list:async () => (await call<{tasks: Row[]}>("taskList",{project})).tasks,
         async agent(provider: "claude" | "codex" = "claude", parent?: string) {
             const {id,key} = host.open(provider);
@@ -171,4 +179,45 @@ it("adds a repeated request once, and refuses to fill the list", async () => {
     await expect(a.use("task_add",{title:"너무 많음"})).rejects.toThrow("open tasks");
     await s.call("taskAdd",{project,title:"사용자의 일",requestId:randomUUID()});
     expect(await s.list()).toHaveLength(limits.ofSession + 1);
+});
+
+const png = Buffer.concat([Buffer.from([0x89]),Buffer.from("PNG\r\n\x1a\n","latin1"),Buffer.from("rest")]);
+it("shows what an agent puts on the page of its task, with pictures copied from its own folder only", async () => {
+    const folder = join(home,"work"), s = await server(folder), a = await s.agent(), other = await s.agent();
+    mkdirSync(join(folder,"app"),{recursive:true});
+    writeFileSync(join(folder,"app","after.png"),png);
+    writeFileSync(join(home,"secret.png"),png);
+    writeFileSync(join(folder,"app","notes.png"),"no picture");
+    symlinkSync(join(home,"secret.png"),join(folder,"app","link.png"));
+    s.sessions[0].refs = {cwdRef:"c1",folder:"app"};
+    const {id,revision} = await a.use("task_add",{title:"버튼 고치기"});
+    const show = (file: string) => a.use("task_show",{id,revision,pieces:[{type:"images",images:[{file,caption:"고친 후"}]}]});
+    for (const file of ["../../secret.png","link.png",join(home,"secret.png"),"notes.png","missing.png","."]) await expect(show(file)).rejects.toThrow();
+    await expect(other.use("task_show",{id,revision,pieces:[]})).rejects.toThrow(/Another session/);
+    const shown = await show("after.png");
+    expect(shown.revision).toBe(revision + 1);
+    const read = async () => (await s.call<{task: {pieces: {images: {image: string}[]}[]}}>("taskRead",{project,id})).task.pieces;
+    const [{images:[{image}]}] = await read();
+    rmSync(folder,{recursive:true});
+    expect(await s.call("taskImage",{project,image})).toEqual({type:"image/png",data:png.toString("base64")});
+    expect((await s.list())[0]).not.toHaveProperty("pieces");
+    await a.use("task_show",{id,revision:shown.revision,pieces:[{type:"checks",items:[{text:"실제 기기에서는 확인하지 못함",ok:false}]}]});
+    await expect(s.call("taskImage",{project,image})).rejects.toMatchObject({code:"not-found"});
+    await expect(s.call("taskImage",{project,image:"../../secret.png"})).rejects.toMatchObject({code:"not-found"});
+});
+
+it("gives a task to one session, however often it is pressed, and to another one after that has ended", async () => {
+    const s = await server();
+    const {task} = await s.call<{task: Row}>("taskAdd",{project,title:"사진 정리",steps:[{title:"이름 바꾸기"}],requestId:randomUUID()});
+    const give = (revision: number) => s.call<{task: Row}>("taskGive",{project,id:task.id,revision});
+    const [first,second] = await Promise.all([give(task.revision),give(task.revision)]);
+    expect(first.task.session).toBe(second.task.session);
+    expect(new Set(s.starts.map(r => r.requestId)).size).toBe(1);
+    expect(s.starts[0].prompt.text).toContain(task.id);
+    const now = (await s.list())[0];
+    expect(now).toMatchObject({state:"doing",shown:{state:"doing"},session:first.task.session});
+    await give(now.revision);
+    expect(new Set(s.starts.map(r => r.requestId)).size).toBe(1);
+    s.sessions.length = 0;
+    expect((await give(now.revision)).task.session).not.toBe(first.task.session);
 });

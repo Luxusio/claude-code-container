@@ -45,11 +45,16 @@ export interface IssueService {
     search(connection: string, query: string): Promise<{connection: string; complete: boolean; issues: TrackedIssue[]}>;
     /** Read from the service now. `data` is what an automation gets about it. */
     get(connection: string, key: string): Promise<TrackedIssue & {data: unknown}>;
+    /** Open merge requests that wait for the user, of every connection that can tell. One that gives no answer is listed with the failure. */
+    reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]>;
     /** The `item` of an issue. Asks nobody. */
     item(connection: string, key: string): Promise<string>;
 }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
+
+/** `mark`: how its service writes the number. `project`: a project with a folder of this repository. */
+export interface WaitingReview { item: string; repository: string; mark: string; title: string; author: string; url: string; files?: number; project?: string }
 
 /** src/board. What was started for the items of the lists. */
 export interface BoardService {

@@ -1,4 +1,4 @@
-import { admit, briefing, change, isOpen, mayChange, newTask, prune, shownState, TaskError, type Actor, type Change, type Look, type NewStep, type Shown, type Task } from "../domain/index.js";
+import { admit, briefing, change, isOpen, mayChange, give, imagesOf, newTask, prune, shownState, TaskError, type Actor, type Change, type Look, type NewPiece, type NewStep, type Piece, type Shown, type Task } from "../domain/index.js";
 
 export interface TaskStore { read(): Task[]; update<R>(change: (tasks: Task[]) => R): R }
 interface Ports {
@@ -9,11 +9,19 @@ interface Ports {
     now(): number;
     id(): string;
     changed(project: string, task: Task): void;
+    images: {
+        /** Copies a file of the session and gives it a name. Throws if it is no picture of its folders. */
+        copy(project: string, session: string, file: string): Promise<string>;
+        /** Forgets every other one. */
+        keep(project: string, used: ReadonlySet<string>): void;
+    };
+    /** Opens a session with this work. The same request gives the same session. */
+    begin(project: string, task: Task, tool: "claude" | "codex", request: string): Promise<string>;
 }
 export interface Addition { title: string; steps?: NewStep[]; /** The session that adds it begins with it at once. */ start?: boolean; request?: string }
 export type ShownTask = Task & {shown: Shown};
 
-export function createTasks({store,look,now,id,changed}: Ports) {
+export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
     const find = (tasks: Task[], id: string) => {
         const task = tasks.find(t => t.id === id);
         if (!task) throw new TaskError("not-found","There is no such task. Read the list again.");
@@ -74,6 +82,44 @@ export function createTasks({store,look,now,id,changed}: Ports) {
             changed(project,done);
             return shown(done,seen);
         },
+        /** Replaces everything that the agent put on the page of its task. */
+        async show(project: string, session: string, task: string, revision: number, pieces: NewPiece[]) {
+            const seen = await look(project);
+            const own = (tasks: Task[]) => {
+                const found = find(tasks,task);
+                if (!mayChange(found,session,seen)) throw new TaskError("not-owner","Another session works on this task.");
+                if (found.revision !== revision) throw new TaskError("changed","The task was changed meanwhile and has revision " + found.revision + ". Read it again with task_list.");
+                return found;
+            };
+            own(store(project).read());
+            const ready: Piece[] = [];
+            for (const p of pieces) ready.push(p.type !== "images" ? p : {...p,images:await Promise.all(p.images.map(async ({file,...i}) => ({...i,image:await images.copy(project,session,file)})))});
+            const {done,used} = store(project).update(tasks => {
+                const found = own(tasks);
+                if (ready.length) found.pieces = ready; else delete found.pieces;
+                found.revision++;
+                found.changed = now();
+                return {done:structuredClone(found),used:new Set(tasks.flatMap(t => imagesOf(t.pieces)))};
+            });
+            images.keep(project,used);
+            changed(project,done);
+            return shown(done,seen);
+        },
+        /** Gives a task to a session of its own. Pressing twice finds the same one. */
+        async give(project: string, task: string, revision: number, tool: "claude" | "codex") {
+            const seen = await look(project), before = find(store(project).read(),task);
+            if (before.session && seen?.runs(seen.now(before.session)) !== false && before.state !== "todo") return shown(before,seen);
+            if (before.revision !== revision) throw new TaskError("changed","The task was changed meanwhile.");
+            const session = await begin(project,before,tool,task + "|" + revision);
+            const done = store(project).update(tasks => {
+                const found = find(tasks,task);
+                // Its agent may have reported already.
+                if (found.session !== session) give(found,session,{at:now(),by:{kind:"user"}});
+                return structuredClone(found);
+            });
+            changed(project,done);
+            return shown(done,await look(project));
+        },
         remove(project: string, task: string, revision: number) {
             const gone = store(project).update(tasks => {
                 const found = find(tasks,task);
@@ -81,6 +127,7 @@ export function createTasks({store,look,now,id,changed}: Ports) {
                 tasks.splice(tasks.indexOf(found),1);
                 return found;
             });
+            if (gone.pieces) images.keep(project,new Set(store(project).read().flatMap(t => imagesOf(t.pieces))));
             changed(project,gone);
         },
         briefing:(project: string, session: string, first: boolean) => briefing(store(project).read().filter(t => isOpen(t) && t.session === session),first),

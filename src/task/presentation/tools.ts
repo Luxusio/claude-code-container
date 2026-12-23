@@ -1,13 +1,23 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ShownTask, Tasks } from "../application/index.js";
-import { limits } from "../domain/index.js";
+import { limits, pieceLimits } from "../domain/index.js";
 
 const line = (max: number) => z.string().trim().min(1).max(max);
 const title = line(limits.title), listed = 50;
 /** What an agent needs to go on. The history is for the user. */
 const brief = ({id,revision,title,steps,session,parent,reason,result,shown:{state,why}}: ShownTask, self: string) => ({id,revision,title,state,...(why ? {why} : {}),steps,
     ...(session ? {session:session === self ? "this session" : session} : {}),...(parent ? {parent} : {}),...(reason ? {reason} : {}),...(result ? {result} : {})});
+
+const named = {title:line(limits.title).optional()}, cell = z.string().max(pieceLimits.cell);
+const piece = z.discriminatedUnion("type",[
+    z.object({type:z.literal("text"),...named,text:line(4000).describe("Markdown.")}),
+    z.object({type:z.literal("table"),...named,columns:z.array(cell).min(1).max(pieceLimits.columns),rows:z.array(z.array(cell).max(pieceLimits.columns)).max(pieceLimits.rows)}),
+    z.object({type:z.literal("images"),...named,images:z.array(z.object({file:line(1000).describe("PNG, JPEG, WebP or GIF, as a path relative to your working folder. It is copied."),
+        caption:line(pieceLimits.caption).optional()})).min(1).max(pieceLimits.images).describe("Several stand beside each other, for example before and after.")}),
+    z.object({type:z.literal("chart"),...named,unit:line(20).optional(),bars:z.array(z.object({label:line(60),value:z.number().nonnegative()})).min(1).max(pieceLimits.bars)}),
+    z.object({type:z.literal("checks"),...named,items:z.array(z.object({text:line(300),ok:z.boolean().describe("false: not checked, or it failed. Say which.")})).min(1).max(pieceLimits.items)}),
+]);
 
 /** The tools with which a session reports about its tasks. Everything is written as this session. */
 export function registerTaskTools(server: McpServer, tasks: Tasks, project: string, session: string) {
@@ -27,6 +37,11 @@ export function registerTaskTools(server: McpServer, tasks: Tasks, project: stri
             start:z.boolean().optional().describe("true (default): this session works on it now. false: it is only noted for later."),
             request_id:z.uuid().optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     },async ({title,steps,start,request_id}) => answer(brief(await tasks.add(project,by,{title,steps:steps?.map(title => ({title})),start,request:request_id}),session)));
+    server.registerTool("task_show",{
+        description:"Fill the page of a task, where the user looks at your work: what you found, pictures before and after, numbers, what you checked. Replaces what you put there before; an empty list clears it. "
+            + "CCC itself shows the steps, the result, the changed files and every button, so leave those out. Show what helps to judge the work, no secrets.",
+        inputSchema:{id:z.uuid(),revision:z.int(),pieces:z.array(piece).max(pieceLimits.pieces)},
+    },async ({id,revision,pieces}) => answer(brief(await tasks.show(project,session,id,revision,pieces),session)));
     server.registerTool("task_update",{
         description:"Report progress on a task. `revision` is the one you read last; every answer has the new one. Finishing a step also takes over the task.",
         inputSchema:{id:z.uuid(),revision:z.int(),finished_steps:z.array(z.string()).max(limits.steps).optional().describe("IDs of the steps that are finished now, such as s2."),

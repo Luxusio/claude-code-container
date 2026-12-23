@@ -33,6 +33,7 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
             return {connection:c.id,complete,issues:issues.map(i => tracked(c,i))};
         }),
         item:(name,key) => translated(() => { const c = integration.choose(name,integration.tracks); return issueId(c,issueKey(c.kind,key)); }),
+        reviews:() => translated(() => integration.reviews()),
         get:(name,key) => translated(async () => {
             const c = integration.choose(name,integration.tracks), issue = await integration.open(c).get(issueKey(c.kind,key),integration.wanted(c.id));
             return {...tracked(c,issue),data:{issue,connection:c.id}};
