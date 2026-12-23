@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { nodeProgram } from "./installation.js";
+import { lessMemory, nodeProgram } from "./installation.js";
 
 /** Exit code of a server that wants its successor started. */
 export const replaceCode = 75;
@@ -24,7 +24,7 @@ export async function superviseServers(script: string, loader: string[] = []): P
     process.on("SIGINT",wait).on("SIGHUP",wait).on("SIGTERM",pass);
     for (;;) {
         const code = await new Promise<number>(done => {
-            child = spawn(nodeProgram(),[...loader,script,"serve",String(process.pid)],{cwd:homedir(),stdio:"inherit",windowsHide:true});
+            child = spawn(nodeProgram(),[lessMemory,...loader,script,"serve",String(process.pid)],{cwd:homedir(),stdio:"inherit",windowsHide:true});
             child.once("error",error => { console.error("The CCC server could not be started: " + error.message); done(1); });
             child.once("exit",code => done(code ?? 1));
         });

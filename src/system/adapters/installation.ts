@@ -5,6 +5,8 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Installation, Readiness } from "../domain/update.js";
 
+/** The server mostly waits. This takes a fifth less memory, for a slower first run of code that is seldom repeated. */
+export const lessMemory = "--optimize-for-size";
 /** Starts or asks the server of an installation. Every version keeps this path and its two modes. */
 export const serverProcess = (entry: string) => join(dirname(entry),"system","composition","server-process.js");
 
