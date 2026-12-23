@@ -18,6 +18,7 @@ export interface Services {
     plugins?: PluginService;
     tasks?: TaskService;
     issues?: IssueService;
+    assistant?: AssistantService;
 }
 
 /** src/task. The tasks that sessions report and the user follows. */
@@ -28,6 +29,15 @@ export interface TaskService {
     briefing(project: string, session: string, first: boolean): string;
     /** What these sessions do now and the tasks that they reported, in the same order. A session that was opened again is given with its new ID. */
     work(project: string, sessions: string[]): Promise<SessionWork[]>;
+}
+/** src/assistant. The main agent of the user, as the coordinator of its session meets it. */
+export interface AssistantService {
+    is(session: string): Promise<boolean>;
+    /** Instead of those that other sessions get. */
+    tools(server: McpServer): void;
+    /** For its next prompt: the conversation so far, if its CLI does not have it. */
+    context(): string;
+    link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {

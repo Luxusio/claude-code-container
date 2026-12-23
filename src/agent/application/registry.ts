@@ -1,6 +1,6 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
-import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
+import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
@@ -115,8 +115,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         sessions.push(session);
         return session;
     }
-    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false) {
-        const from = caller ?? operator;
+    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false, from = caller ?? operator) {
         // A repetition is answered with what became of the first one, even if the way is closed by now.
         const repeated = messages.known(messageId,from,id,text);
         if (repeated && repeated.state !== "undeliverable" && !(insist && repeated.state === "unconfirmed")) return repeated;
@@ -495,6 +494,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             s.subagents = list.filter(helper => !surplus.has(helper));
             host.fact?.({kind:"session",id:s.id});
         },
+        /** The user's main agent gives a session more work. */
+        instruct: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,mainAgent).state,
         send: (caller: string | undefined, id: string, text: string, messageId?: string) => {
             if (messageId && isReserved(messageId))
                 throw new AgentError("invalid","Message IDs that start with ended: or answer: belong to CCC. Use another one.");

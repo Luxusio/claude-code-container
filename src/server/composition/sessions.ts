@@ -52,6 +52,9 @@ export interface StartSession {
     requestId: string;
     /** First input of an agent, as one argument of its process. Set by features of this server, never by the page. Neither stored nor logged. */
     prompt?: Prompt;
+    /** What the main agent is told. `linked`: CCC can wake the CLI for a message. Both set by features of this server, never by the page. */
+    main?: string;
+    linked?: boolean;
     /** What the session is about, shown before the name of its runtime. Set by features of this server, never by the page. May be text of an outside service. */
     title?: string;
 }
@@ -174,9 +177,9 @@ export function createSessions(ports: SessionPorts) {
     }
     async function openAgent(start: Start, runtime: Provider) {
         const {request,project,checkout,cwd,startFolder,folder,others,profile,refs,hold} = start;
-        const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn} = request;
+        const {environment,parent,origin,account,prompt,resumeOf,forkOf,signIn,main,linked} = request;
         const prepared = await prepareAgent(ports,{project:project.id,provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,
-            parent,origin,forkOf,account,prompt});
+            parent,origin,forkOf,account,prompt,main,linked});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const earlier = forkOf ?? resumeOf;

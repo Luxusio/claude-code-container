@@ -174,6 +174,8 @@ it("gives a plugin only the documented variables", async () => {
 
 /** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */
 const writers: Record<string,string[]> = {
+    "assistant/adapters/engine.ts":["assistant/folder/"],
+    "assistant/adapters/store.ts":["assistant/conversation.jsonl"],
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],

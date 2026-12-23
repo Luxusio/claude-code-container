@@ -3,7 +3,7 @@
 export interface RunState { status: string; ended: boolean; asks: boolean; text?: string; sessions: {project: string; session: string}[] }
 /** Of a session. `runs` undefined: nobody can tell. `asks`: it waits for the user. */
 export interface SessionWork { session: string; project: string; runs?: boolean; asks: boolean;
-    tasks: {id: string; title: string; steps: {done: boolean}[]; result?: string; shown: {state: "todo" | "doing" | "attention" | "done"; why?: string}}[] }
+    tasks: {id: string; title: string; steps: {done: boolean}[]; result?: string; reason?: string; evidence?: string[]; shown: {state: "todo" | "doing" | "attention" | "done"; why?: string}}[] }
 
 /** The last time that the user started work on an item from a list. One for each item, whichever list it was pressed in. */
 export interface Start {

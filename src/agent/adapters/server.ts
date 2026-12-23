@@ -85,17 +85,31 @@ export interface Surroundings {
         /** For the next prompt of a session. `first`: its conversation has heard nothing yet. */
         briefing(session: string, first: boolean): string;
     };
+    /** The main agent of the user is a session like any other, but it hears and does something else. */
+    main?: {
+        is(session: string): Promise<boolean>;
+        tools(server: McpServer, session: string): void;
+        /** For its next prompt: the conversation, if its CLI does not have it. */
+        context(): string;
+        /** What its CLI asks through the link: `next` waits for an order, the others report. */
+        link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+    };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
     commits?(): boolean;
 }
 
 const saveRetryMs = 2000;
+/** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
+const linkMs = 20000;
+const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugins,tasks,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,plugins,tasks,main,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
+    /** Linked CLIs that wait for a message. */
+    const links = new Map<string, () => void>();
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +170,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const registry = createRegistry({
         id: randomUUID,
         now: Date.now,
-        notify: id => signals.get(id)?.(),
+        notify(id) { signals.get(id)?.(); links.get(id)?.(); },
         changed: () => save(),
         keep,
         ...around,
@@ -188,6 +202,20 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         // Messages go first. The rule comes with the next prompt that has room for it.
         if (first) told.forget(id);
         return "";
+    }
+    /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
+    async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
+        for (;;) {
+            if (!busy && !signal.aborted && registry.list(id).some(s => s.id === id && s.queued)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            if (signal.aborted) return {op: "none"};
+            await new Promise<void>(done => {
+                links.set(id, done);
+                signal.addEventListener("abort", () => done(), {once: true});
+            });
+            links.delete(id);
+            // It asks again when its turn is over.
+            if (busy) return {op: "none"};
+        }
     }
     /** The key of a new session. Refused if the next server would not know the session. */
     function admit(id: string) {
@@ -226,10 +254,22 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return;
             }
             if (caller && req.url === "/mcp") {
-                await agentTools(registry, caller, req, res, data, save, server => tasks?.tools(server, caller));
+                const isMain = await main?.is(caller) === true;
+                await agentTools(registry, caller, req, res, data, save, server => (isMain ? main! : tasks)?.tools(server, caller), isMain);
                 return save();
             }
+            if (caller && req.url?.startsWith("/link/")) {
+                const gone = new AbortController();
+                res.on("close", () => gone.abort());
+                const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
+                if (await main?.is(caller)) return reply(await main!.link(path, caller, data, signal) ?? {});
+                if (path === "next") return reply(await nextOf(caller, data?.busy === true, signal));
+                reply({});
+                // What waits comes with its next question.
+                return links.get(caller)?.();
+            }
             if (caller && req.url === "/inbox") {
+                if (await main?.is(caller)) return reply({context: main!.context(), ids: []});
                 const {messages, left, provider} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99) + " ".repeat(longestCommitRule)));
                 // The hook of an agent that an earlier version started expects only the messages.
                 if (data?.confirm !== true) return reply(messages);
