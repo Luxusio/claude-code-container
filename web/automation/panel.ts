@@ -15,7 +15,9 @@ import type { Catalog, Problem, RuleDetail, RuleSummary } from "./model";
 import { namesFrom } from "./names";
 import { previewView } from "./preview";
 import { madeByAgent } from "./made";
+import { newerOf, prepare, preparedList, type PreparedAutomation } from "./prepared";
 import { setupView } from "./setup";
+import { share } from "./share";
 import { setTask } from "./simple";
 import type { Skill } from "./skills";
 import { startView } from "./start";
@@ -39,6 +41,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let project = scope.project;
     /** Grows with everything the user does in `main`. An answer opens another view only if nothing was done since its question. */
     let used = 0;
+    let prepared: PreparedAutomation[] = [];
     const offers = choicesFrom(app), question = questions();
     /** A form that is open writes the names into its own fields. */
     const names = namesFrom(app,() => { if (!disposed && view === "blocks") editor?.renew?.(); });
@@ -47,7 +50,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const body = h("div",{class:"auto-body"});
     const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : show("list"),moved,turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
-        remove:(w,rule) => { void actions.remove(w,rule); }});
+        share:w => catalog && share(app,{name:w.name,definition:w.draft,catalog,choices}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
     for (const type of ["pointerdown","keydown","input"]) main.addEventListener(type,() => { used++; },true);
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
@@ -64,7 +67,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function drawOrigin() {
         const w = work, rule = w?.rule;
         origin.replaceChildren(w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule),remove:() => actions.remove(w,rule),
-            undo:() => leave(() => { void actions.undo(w,rule); })}) || "");
+            undo:() => leave(() => { void actions.undo(w,rule); })}) || "",rule && newerOf(rule,prepared,use) || "");
+    }
+    /** Makes a copy of an automation that a plugin carries. */
+    function use(item: PreparedAutomation) {
+        void prepare(item,{app,projects,project,names,choices:offers.of,made:rule => leave(() => { close(); void open(rule); })}).catch(failed);
     }
     function now() {
         return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
@@ -128,7 +135,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             connect:need => app.open(need === "slack" ? "plugins" : "integrations"),
             said:text => { openSetup(text.trim()); },example:wish => { void make(wish); },
             empty:() => openWork({name:"새 자동화",project,draft:blank()})});
-        alone(view);
+        const ready = h("div"), all = () => ready.replaceChildren(preparedList(prepared,use) || "");
+        all();
+        view.root.append(ready);
+        alone({...view,draw() { view.draw(); all(); }});
         view.focus();
     }
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
@@ -345,12 +355,15 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         void loadAccounts();
         void loadGround();
         try {
-            const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList"),
-                app.request<Catalog>("automationCatalog"),list()]);
+            const [given,known,carried] = await Promise.all([app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList"),
+                app.request<Catalog>("automationCatalog"),
+                app.request<{automations: PreparedAutomation[]}>("pluginAutomations").catch(() => ({automations:[]})),list()]);
             if (disposed) return;
             const first = !catalog;
             projects = given.projects.filter(p => !p.loose);
             catalog = {...known,names};
+            prepared = carried.automations;
+            drawOrigin();
             await loadChoices();
             unread = undefined;
             drawList();
@@ -374,7 +387,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         }
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = app.onEvents(["automation.run","automation.rules"],() => {
+    const stop = app.onEvents(["automation.run","automation.rules","plugin.changed"],() => {
         stale = true;
         clearTimeout(timer);
         // Many steps may finish at once. Read their state together, and only while somebody looks.

@@ -3,7 +3,7 @@ import type { Added, Permission, Provided } from "../../src/plugin/domain/index.
 /** Everything a version does, as its `plugin.json` says it. */
 export interface Content {
     permissions: Permission[]; provides: Provided[]; main?: string; domains: string[]; skills: string[];
-    servers: {name: string; runs: string}[]; views: {title: string; place: ("panel" | "widget")[]}[];
+    servers: {name: string; runs: string}[]; automations: string[]; needs: {plugin: string; from?: string}[]; views: {title: string; place: ("panel" | "widget")[]}[];
 }
 export interface Version extends Content {
     revision: string; version: string; at: number; approved: boolean; ran: boolean; added: Added; commit?: string;

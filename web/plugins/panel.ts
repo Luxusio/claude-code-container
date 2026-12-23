@@ -258,6 +258,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             e.omitted.length > 0 && h("p",{class:"ui-quiet"},"개인 파일이라 사본에서 제외: " + e.omitted.join(", ") + ". 비밀 값은 비밀 설정으로 저장하세요."),
             !waiting && e.doubtful.length > 0 && h("p",{class:"ui-quiet"},"비밀 값이 없는지 확인할 파일: " + e.doubtful.join(", ")),
             offers && h("p",{class:"ui-quiet"},offers),
+            state === "running" && !!current?.automations.length && button("준비된 자동화 보기",() => app.open("automation",{create:true}),{kind:"quiet"}),
             current && isPerProject(current) && !isNew && usedIn(e,off),
             e.settings.length > 0 && settings(id,e.settings),
             actions(e,off,reading),
