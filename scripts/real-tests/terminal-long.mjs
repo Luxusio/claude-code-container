@@ -65,7 +65,11 @@ await sandbox(async t => {
     if (only !== "picture") {
         // A project has room for eight shells, and those of the pictures still run.
         const [{id:project}] = (await server.api("projectList")).projects, running = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.state === "running");
-        for (const {id} of await running()) await server.api("sessionStop",{project,id,client:randomUUID()});
+        for (const {id} of await running()) {
+            const client = randomUUID();
+            await server.api("sessionClaim",{project,id,client});
+            await server.api("sessionStop",{project,id,client});
+        }
         await t.until(async () => !(await running()).length,"room for the shells");
         const page = await t.page(context,server.url), owner = () => t.ownerPid();
         const pid = Number(execFileSync("/usr/bin/pgrep",["-P",String(process.pid),"-f","agent serve"],{encoding:"utf8"}).trim());
