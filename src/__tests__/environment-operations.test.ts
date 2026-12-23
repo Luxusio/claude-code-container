@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { untilEnded } from "../environment/application/keeper.js";
@@ -44,13 +44,14 @@ const jobs = () => { try { return readFileSync(join(home,"jobs"),"utf8").trim().
 function server(services: object = {}) {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), published = vi.fn();
     events.subscribe(published);
-    const sessions = {list:async () => ({sessions:pageSessions}),checkUnused:async () => undefined};
+    const start = vi.fn(async (_request: Record<string,unknown>) => ({id:"opened"}));
+    const sessions = {list:async () => ({sessions:pageSessions}),checkUnused:async () => undefined,start};
     const context = {projects,sessions,events,operations:nativeOperations(),services,origin:() => "",report:vi.fn()} as unknown as FeatureContext;
     const feature = environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})(context);
     features.push(feature);
     void feature.start?.();
     const api = sessionApi({projects,sessions,events,features:[feature],changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
-    return {published,async ask(action: string, params: object = {}) {
+    return {published,start,async ask(action: string, params: object = {}) {
         const {status,body} = await api({action,...params});
         return status === 200 ? body as Record<string,any> : {refused:(body as {code: string}).code,...(body as object)} as Record<string,any>;
     }};
@@ -179,6 +180,25 @@ it("shows the container and an existing mise.toml without touching either", asyn
     expect(jobs()).toEqual([]);
     expect((await ask("environmentState",{project:randomUUID()})).refused).toBe("unknown-project");
     expect((await ask("environmentState",{project,path:"/"})).refused).toBe("bad-request");
+});
+
+it("lets an agent on this computer repair Docker, and only that", async () => {
+    const {ask,start} = server(), bin = join(home,"bin"), repair = () => ask("environmentRepair",{project,requestId:randomUUID()});
+    mkdirSync(bin);
+    vi.stubEnv("PATH",bin);
+    expect((await repair()).refused).toBe("changed");
+    container({state:"unavailable",reason:"engine-unsupported",claims:[]});
+    expect((await repair()).refused).toBe("changed");
+    container({state:"unavailable",reason:"engine-missing",claims:[]});
+    expect((await repair()).refused).toBe("no-agent");
+    writeFileSync(join(bin,"codex"),"#!/bin/sh\n");
+    chmodSync(join(bin,"codex"),0o755);
+    expect(start).not.toHaveBeenCalled();
+    expect(await repair()).toEqual({session:"opened"});
+    expect(start.mock.lastCall![0]).toMatchObject({project,environment:"local",runtime:"codex",origin:"user",prompt:{mode:"terminal",text:expect.stringContaining("찾지 못했습니다")}});
+    container({state:"unavailable",reason:"engine-unavailable",claims:[]});
+    await repair();
+    expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("응답하지 않습니다");
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {

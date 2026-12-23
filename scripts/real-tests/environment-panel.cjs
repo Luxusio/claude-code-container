@@ -64,19 +64,24 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await page.evaluate(()=>window.log.length),0,"a hidden panel asks nothing");
   await page.evaluate(()=>window.view.setVisible(true));
   await root.getByText("컨테이너 없음").waitFor();
-  assert.match(await root.innerText(),/내 계정 권한으로 그대로 실행/);
+  assert.match(await root.innerText(),/프로젝트마다 컨테이너를 따로 만들고/);
+  assert.equal((await root.innerText()).includes("신뢰하거나"),false,"what few users need is folded");
+  await root.getByText("자세히",{exact:true}).click();
   assert.match(await root.innerText(),/이 파일을 신뢰하거나 실행하지 않습니다/);
   assert.equal(await page.evaluate(()=>window.bad),undefined);
   console.log("PASS empty state, Local limits, mise note, project names as text");
 
-  await root.getByLabel("이 프로젝트 (앱)").selectOption("local");
+  await root.getByLabel("이 프로젝트의 새 세션").selectOption("local");
   await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
   assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local"},"no profile that nobody picked");
   await root.locator('[data-key="own-profile"]').waitFor({state:"hidden"});
+  assert.match(await root.innerText(),/내 계정 권한으로 그대로 실행/);
+  await button("준비").waitFor({state:"hidden"});
   await page.evaluate(()=>{window.fail=["environmentChoose","busy","state"];});
-  await root.getByLabel("이 프로젝트 (앱)").selectOption("docker");
+  await root.getByLabel("이 프로젝트의 새 세션").selectOption("docker");
   await page.waitForFunction(()=>window.failures.length===1);
-  assert.equal(await root.getByLabel("이 프로젝트 (앱)").inputValue(),"local","a choice that was not saved is not shown as saved");
+  assert.equal(await root.getByLabel("이 프로젝트의 새 세션").inputValue(),"local","a choice that was not saved is not shown as saved");
+  await root.getByLabel("이 프로젝트의 새 세션").selectOption("docker");
   console.log("PASS project choice overrides the global default");
 
   await button("준비").click();
@@ -280,7 +285,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await root.locator("i:not([class])").count(),0);
   await picture("outdated");
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
-  await root.getByText("Docker 사용 불가").waitFor();
+  await root.getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
+  await button("AI에게 맡기기").waitFor();
   assert.equal(await button("중지").count()+await button("준비").count()+await button("교체").count(),0);
   await page.setViewportSize({width:360,height:800});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");
@@ -394,7 +400,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await root.locator('[data-key="own-environment"]').selectOption("local");
   await checkedLater();
   await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
-  await button("준비").waitFor();
+  await root.locator('[data-key="own-environment"]').waitFor();
   await page.evaluate(()=>window.offered.check());
   await page.waitForFunction(id=>document.querySelector('[data-key="project"]').value===id,page1.id);
   console.log("PASS a check after a lost answer keeps apart what the user chose and what was shown");

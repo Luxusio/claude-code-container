@@ -13,6 +13,8 @@ export interface StartPorts {
     said(text: string): void;
     example(wish: NonNullable<Example["wish"]>): void;
     empty(): void;
+    /** Automations that come with plugins. They stand right below the sentence. The element stays the same, and whoever gives it fills it. */
+    prepared?: HTMLElement;
 }
 /** Starts a new rule with one sentence. */
 export function startView(ports: StartPorts) {
@@ -41,7 +43,7 @@ export function startView(ports: StartPorts) {
     draw();
     return {
         root:h("div",{class:"auto-start"},ports.back && button("← 자동화 목록",ports.back,{kind:"quiet"}),h("h2",{},"무엇을 자동으로 할까요?"),
-            h("div",{class:"auto-ask"},text,button("만들기",make,{kind:"main"})),
+            h("div",{class:"auto-ask"},text,button("만들기",make,{kind:"main"})),ports.prepared,
             h("h3",{class:"ui-quiet"},"바로 쓸 수 있는 예시"),list,button("빈 자동화로 직접 만들기",ports.empty,{kind:"quiet"})),
         draw,
         focus() { text.focus(); },

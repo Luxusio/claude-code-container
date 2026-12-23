@@ -36,11 +36,16 @@ sandbox(async t => {
     async function opened(hash) {
         const page = await t.page(context,server.url + hash);
         let away = false;
+        // Opening a panel saves the arrangement. A save without an answer is told to the user, and rightly so, but it is not what is checked here.
+        const saves = new Set(), saving = r => r.method() === "POST" && (r.postData() ?? "").includes('"dashboardSave"');
+        page.on("request",r => { if (saving(r)) saves.add(r); });
+        for (const end of ["requestfinished","requestfailed"]) page.on(end,r => saves.delete(r));
         await page.route(url => !url.pathname.startsWith("/assets/"),route => away && route.request().method() === "POST" ? route.abort("connectionrefused") : route.fallback());
         const line = page.locator("footer .line");
         return Object.assign(page,{
             /** The page looks again when its tab comes to the front, so every panel asks in vain. */
             async cut() {
+                await t.until(() => !saves.size,"the arrangement is saved");
                 away = true;
                 await t.hidden(page,true);
                 await t.hidden(page,false);

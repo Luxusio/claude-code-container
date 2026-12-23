@@ -6,6 +6,7 @@ import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
 import { containerActions, containerStates, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
+import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
@@ -49,11 +50,27 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
         ...about,h("p",{class:"ui-quiet"},"CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.")];
 }
 
+function placeMeaning() {
+    const text = h("p",{class:"ui-quiet"}), limits = details("CCC가 제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
+        "이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
+        "CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."].map(line => h("li",{},line))),
+    h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더와 SSH 키, 지원하는 도구의 로그인 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]);
+    const root = h("div",{class:"env-body",hidden:true},text,limits);
+    return {root,show(place?: string) {
+        const said = place === "docker" ? "프로젝트마다 컨테이너를 따로 만들고, 세션은 그 안에서 실행됩니다."
+            : place === "local" ? "컨테이너 없이 내 계정 권한으로 그대로 실행됩니다. CCC는 파일, 로그인 정보, 네트워크 접근을 제한하지 못합니다." : "";
+        root.hidden = !said;
+        limits.hidden = place !== "local";
+        if (text.textContent !== said) text.textContent = said;
+    }};
+}
+
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     /** The pickers keep what they offer while something else is read. */
     let projects: Project[] = [], offered: List | undefined;
     /** `profile` is only what the user chose, or the one of a container whose notice led the user here. */
     let {project,checkout,profile} = first, looks = 0;
+    const repair = repairs(app);
     const reading = createReading(app), load = async () => { await reading.refresh(); };
     /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
     const usual = ({effective}: List) => effective.profile;
@@ -102,28 +119,25 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const pickCheckout = select([],{onchange:id => move(() => { checkout = id; })});
     const pickProfile = profilePicker([],{onchange:name => move(() => { profile = name; })});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
-    const facts = h("ul",{class:"env-facts"}), notes = h("div",{});
+    const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
     const prepare = button("준비",() => start(),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => start(),{data:{key:"keep"}});
     const replace = button("교체",() => ask("replace"),{data:{key:"replace"}}), stop = button("중지",() => ask("stop"),{data:{key:"stop"}});
     const apart = h("span",{class:"env-actions env-apart"},replace,stop), actions = h("div",{class:"env-actions"},prepare,keep,apart);
     const remains = h("div",{}), choices = {all:choiceRow(false),own:choiceRow(true)};
-    const folderField = field("폴더",pickCheckout).root;
-    const pickers = h("div",{class:"env-row"},field("프로젝트",pickProject).root,folderField,field("프로필",pickProfile).root);
+    const folderField = field("폴더",pickCheckout).root, profileField = h("div",{class:"env-row"},field("컨테이너의 프로필",pickProfile).root);
+    const pickers = h("div",{class:"env-row"},field("프로젝트",pickProject).root,folderField);
     pickProject.dataset.key = "project";
     pickCheckout.dataset.key = "checkout";
     pickProfile.dataset.key = "profile";
-    const local = section("이 컴퓨터에서 직접 실행할 때",[h("div",{class:"env-body"},
-        h("p",{},"컨테이너 없이 이 컴퓨터에서 내 계정 권한으로 그대로 실행됩니다. CCC는 파일, 로그인 정보, 네트워크 접근을 제한하지 못합니다."),
-        details("제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
-            "이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
-            "CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."].map(text => h("li",{},text))),
-        h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더와 SSH 키, 지원하는 도구의 로그인 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]))]);
+    /** What the chosen place means, in one sentence. The rest is for whoever asks. */
+    const meaning = placeMeaning(), ownMeaning = placeMeaning();
+    const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
+    const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,actions,more);
     const view = h("div",{class:"environments"},
-        section("Docker 컨테이너",[h("div",{class:"env-body"},pickers,status.root,wrong,problem,facts,actions,notes)],
+        section("새 세션을 실행할 곳",[h("div",{class:"env-body"},choices.all.root,meaning.root,engine)]),
+        section("프로젝트별 설정",[h("div",{class:"env-body"},pickers,choices.own.root,ownMeaning.root,wrong,nothing,box)],
             {actions:[iconButton("refresh","새로 고침",load,{data:{key:"refresh"}})]}),
-        remains,
-        section("새 세션의 실행 위치",[h("div",{class:"env-body"},choices.all.root,choices.own.root)],{hint:"이미 실행 중인 세션은 시작한 곳에서 계속 실행됩니다."}),
-        local);
+        remains);
     root.append(view);
 
     /** Where new sessions start, for all projects or for the chosen one. */
@@ -133,7 +147,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name || null})});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
-        const placeField = field("모든 프로젝트",place).root, profileField = field("프로필",picker).root, title = placeField.querySelector("label")!;
+        const placeField = field(own ? "이 프로젝트의 새 세션" : "모든 프로젝트",place).root, profileField = field("프로필",picker).root;
         const row = h("div",{class:"env-row"},placeField,profileField);
         /** A profile only if the user picked it here, and `null` to follow all projects again. CCC finds the one that applies otherwise. */
         async function save(choice: {environment: string; profile?: string | null} | null) {
@@ -158,16 +172,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             row.hidden = !list || own && !(project && lists.value());
             if (!list || row.hidden) return;
             const choice = now(), options: Option[] = list.environments.map(e => ({value:e.id,label:places[e.id] ?? e.title}));
-            title.textContent = own ? "이 프로젝트 (" + (chosen()?.name ?? "") + ")" : "모든 프로젝트";
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
-            profileField.hidden = !choice || choice.environment === "local";
+            // With one profile there is nothing to choose.
+            profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
             const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
             // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
             const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
             update(picker,[profiles,choice,open],() => setProfiles(picker,profiles,choice?.profile ?? (own ? "" : all),open));
         }};
     }
+    const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
     const renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
     function update(element: HTMLElement, about: unknown, fill: () => void) {
@@ -196,11 +211,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:c.path})),checkout ?? folders[0]?.id));
         const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
+        profileField.hidden = !offered || only(offered,shown);
         drawStatus();
+        const all = offered?.standard.environment, here = offered?.effective.environment, trouble = now?.state === "unavailable";
+        meaning.show(all);
+        ownMeaning.show(here === all ? undefined : here);
+        // Docker is missing for every project, and only whoever wants to use it has to know.
+        const engineCode = trouble && (all === "docker" || here === "docker" || profile !== undefined) ? now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable" : undefined;
+        update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
+            {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
         const {id,state:step} = state?.operation ?? {};
         update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
+        update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
+        box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
         const lines = state ? told(state) : [];
-        update(facts,lines,() => facts.replaceChildren(...lines.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
+        for (const [list,own] of [[facts,lines.filter(l => !l[2])],[calm,lines.filter(l => l[2])]] as const)
+            update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
+        more.hidden = !state || trouble;
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
         prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated);
         keep.hidden = !(now?.state === "running" && !now.kept);
@@ -218,7 +245,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
-        if (lists.value() && !projects.length) found.push(h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요."));
         if (operation && (operation.state === "failed" || operation.state === "unconfirmed")) {
             const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
@@ -227,13 +253,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
             found.push(said);
         }
-        if (now?.state === "unavailable") found.push(notice(explainCode(now.reason?.startsWith("engine-") ? now.reason : "engine-unavailable"),{again:load}));
         if (now?.state === "unverified") found.push(notice({kind:"state",title:"컨테이너를 확인하지 못했습니다",
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
         return found;
     }
-    function told({container:now,sessions,newSocket}: State): [text: string, tone: Tone][] {
-        const found: [string,Tone][] = [];
+    function told({container:now,sessions,newSocket}: State): [text: string, tone: Tone, calm?: true][] {
+        const found: [string,Tone,true?][] = [];
         const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
             : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
@@ -241,7 +266,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
         if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
             + (newSocket ? "" : " 새 세션을 시작하려면 교체하세요."),"wait"]);
-        else if (now.id) found.push(["Docker 소켓은 연결돼 있지 않습니다.","off"]);
+        else if (now.id) found.push(["Docker 소켓은 연결돼 있지 않습니다.","off",true]);
         if (newSocket) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","wait"]);
         return found;
     }

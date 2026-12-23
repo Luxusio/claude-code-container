@@ -53,6 +53,15 @@ it.each([
     expect(form.failed.mock.lastCall).toMatchObject([{code:"engine-unavailable"},{about:"컨테이너 준비 (프로젝트 project a):"}]);
 });
 
+it.each([["engine-missing",true],["engine-unavailable",true],["engine-unsupported",false]])("offers an agent where one can get Docker to work: %s",async (code,offered) => {
+    const container = createContainer({request:async () => ({ready:false,reason:"unavailable",code}),change:vi.fn(),open:vi.fn()} as unknown as App,
+        () => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn(),local:vi.fn()});
+    container.show(true);
+    await settle();
+    expect(inPage(container.root).textContent.includes("AI에게 맡기기")).toBe(offered);
+    container.end();
+});
+
 it("repeats the request of a container whose answer was lost, also when an earlier container was refused meanwhile", async () => {
     const form = await preparing();
     await form.choose("b");

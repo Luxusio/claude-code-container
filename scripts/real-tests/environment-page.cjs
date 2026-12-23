@@ -176,6 +176,7 @@ sandbox(async t => {
         await page.evaluate(to => { location.hash = to; },"#v/" + name); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section(page,"environments");
+    await save("own-environment","docker");
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
@@ -283,5 +284,14 @@ sandbox(async t => {
     await page.setViewportSize({width:400,height:900});
     await look("narrow");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"fits a narrow page");
+    // Here the server answers itself: this sandbox really has no Docker, and the agent is a stand-in.
+    await page.setViewportSize({width:1280,height:1000});
+    t.program("claude",'process.stdout.write("asked: "+(process.argv.at(-1).includes("docker 명령을 찾지 못했습니다")?"no docker":"other")+"\\r\\n");setInterval(()=>{},1000);');
+    await refresh({container:{state:"unavailable",reason:"engine-missing"}});
+    await look("no-docker");
+    await button("AI에게 맡기기").click();
+    await page.getByText("asked: no docker").first().waitFor();
+    if (pictures) await page.screenshot({path:join(pictures,"repair.png")});
+    console.log("PASS an agent is asked to get Docker to work, in a session that the user sees");
     console.log("PASS the panel is readable in the merged page, after every other panel was opened, also when hovering and in a narrow window");
 });

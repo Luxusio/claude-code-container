@@ -73,3 +73,7 @@ A container of a subfolder would be a separate one that the page does not list. 
 - A stopped container that no longer matches the image or settings gives `replace-needed` when it is prepared.
 - Only Docker is supported in the page. Podman stays available in the CLI.
 - Ending a session, stopping a container and disconnecting a folder are separate.
+
+## Docker that does not work
+
+Where Docker is missing or does not answer, the panel and the dialog for a new session offer `AI에게 맡기기` (`environmentRepair`, text in `src/environment/domain/repair.ts`). It opens an ordinary session of the user on this computer with Claude or Codex, whichever is the default and installed. CCC installs nothing itself and asks the server for the state again before it starts. The agent is told to look for the cause first, to let the user choose what is installed, to leave passwords and terms to them, and to delete no containers, images or volumes. The permissions are those of the CLI. A choice of Podman (`engine-unsupported`) is a setting of the server, so nothing is offered there. No real agent has installed Docker this way yet.

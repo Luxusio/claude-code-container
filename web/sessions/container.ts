@@ -1,5 +1,6 @@
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
+import { repairable, repairLabel, repairs } from "../environments/repair";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
 import { button, h, leaveDialog } from "../ui";
@@ -42,9 +43,11 @@ export function createContainer(app: App, target: () => {project: string; checko
         }
         tell.changed(next);
     }
-    /** Without Docker itself there is nothing to do in the execution environments. */
-    function refuse(next: Container, engine = false) {
-        const environments = engine ? [] : [offer("실행 환경 열기","environments",settings)];
+    const repair = repairs(app);
+    /** Without Docker itself there is nothing to do in the execution environments, but an agent may get it to work. */
+    function refuse(next: Container, engine?: string) {
+        const environments = engine === undefined ? [offer("실행 환경 열기","environments",settings)] : !repairable(engine) ? []
+            : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(target().project); })];
         show(next,offer("다시 확인","check",look),...environments,instead());
     }
     /** Forgets answers that are on their way, and the start that waits for them. */
@@ -79,7 +82,7 @@ export function createContainer(app: App, target: () => {project: string; checko
         void ask(app.request<Ready>("environmentReady",{...target(),environment:"docker"}),answer => {
             const next = containerOf(answer);
             if (next.state === "working") return follow();
-            if (next.state === "blocked") return refuse(next,answer.reason === "unavailable");
+            if (next.state === "blocked") return refuse(next,answer.reason === "unavailable" ? answer.code ?? "engine-unavailable" : undefined);
             show(next);
         });
     }

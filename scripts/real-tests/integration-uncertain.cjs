@@ -34,7 +34,8 @@ sandbox(async t => {
         const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"uncertain-" + name + ".png")}) : undefined;
         const open = async name => {
             await page.locator(".auto-rule",{hasText:name}).click();
-            await page.getByRole("tab",{name:"실행 기록",exact:true}).click();
+            // A rule opens in blocks. Its history is behind the button below them.
+            await main.getByRole("button",{name:"실행 기록",exact:true}).click();
             await page.locator(".auto-runs button").first().click();
         };
         const recheck = () => main.getByRole("button",{name:"다시 확인",exact:true}).click();

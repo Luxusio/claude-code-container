@@ -181,7 +181,7 @@ A value that CCC worked out is never stored where a choice of the user is stored
 | Place | The user's choice | Only shown |
 | --- | --- | --- |
 | environments: profile | `profile` | `shownProfile()`, the usual one of new sessions |
-| environments: 새 세션의 실행 위치 | the place; a profile only after it was picked there, kept while 이 컴퓨터 is chosen | the profile of all projects, or `default`. For one project it is an entry of its own, "모든 프로젝트와 같게 (work)", so that `work` can still be picked |
+| environments: 새 세션을 실행할 곳 | the place; a profile only after it was picked there, kept while 이 컴퓨터 is chosen | the profile of all projects, or `default`. For one project it is an entry of its own, "모든 프로젝트와 같게 (work)", so that `work` can still be picked |
 | environments: 상태 확인 after a lost answer | the project of an own setting; the container that a preparation or question was about | everything else on screen: the check turns nothing |
 | new session: place, profile | `wanted` | this computer when Docker cannot be used (`replaced`); `usual`, whose profile is the one for Docker, also when the usual place is this computer. If the usual place cannot be read, the dialog says so and does not take a default |
 | new session: way to the environments | a profile other than the usual one | `usual.profile` is left out. The panel then shows the usual one, also if the user had looked at another there |

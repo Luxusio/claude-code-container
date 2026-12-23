@@ -119,6 +119,8 @@ export function activate() { writeFileSync("version",JSON.parse(readFileSync(new
     const {id:connection} = await need("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
     await need("integrationTokenSet",{id:connection,token,baseUrl:tracker.url});
     const [{id}] = (await need("projectList")).projects, {repositories:[{id:repository}]} = await need("integrationRepositories",{project:id});
+    // Work starts by itself only in a project that the user trusts.
+    await need("projectTrust",{project:id,trusted:true});
     await need("integrationMappingSave",{revision:0,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"{{issue.key}}",
         solutions:[{id:randomUUID(),name:"P",match:["P"],project:id,repositories:[{repository,mode:"shared",bases:[{branch:"main"}]}]}]}});
     const records = async () => (await need("integrationState")).records.map(r => [r.key,r.state,r.reason]).sort();
