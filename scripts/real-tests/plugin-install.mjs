@@ -26,6 +26,7 @@ await sandbox(async t => {
     const shot = async name => { if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,name + ".png"),fullPage:true}); };
     const connect = async folder => {
         await page.getByRole("button",{name:"플러그인 추가"}).click();
+        await dialog.getByRole("tab",{name:"폴더"}).click();
         await dialog.locator("[name=path]").fill(folder);
         await dialog.getByRole("button",{name:"추가",exact:true}).click();
         await dialog.waitFor({state:"detached"});

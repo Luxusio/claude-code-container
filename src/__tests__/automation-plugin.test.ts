@@ -13,6 +13,7 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { pluginLauncher, until, writePlugin } from "./helpers/plugins.js";
+import { slackPlugin, slackService } from "./helpers/slack.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real plugin, inbox, repository, automation and integration features, a real plugin process and real Git. Stand-in: sessions. */
@@ -146,3 +147,24 @@ it("goes on with a working copy once the folder is back", async () => {
     ahead += 61000;
     await until(async () => await status() === "done","end of the run");
 });
+
+it("runs from a message in Slack to an answer in its thread", async () => {
+    const slack = slackService(), channel = "C00000001";
+    await new Promise<void>(done => { slack.http.listen(0,"127.0.0.1",done); });
+    try {
+        const {plugins:[{waiting}]} = await call("pluginConnect",{path:slackPlugin});
+        await call("pluginApprove",{plugin:"slack",revision:waiting.revision,permissions:waiting.permissions});
+        await call("pluginSettings",{plugin:"slack",values:{url:slack.url()},secrets:{}});
+        await call("pluginSettings",{plugin:"slack",values:{},secrets:{token:"xoxb-test"}});
+        const made = await create({channel,from:"A00000001"},"slack/message",[{id:"answer",type:"slack/reply",
+            input:{channel:"{{event.data.channel}}",thread:"{{event.data.ts}}",text:"{{event.data.fields.service}} 확인했습니다: {{event.data.text}}"}}]);
+        // What it reads and where it writes are filters and names, so nothing has to be confirmed.
+        await activate(made);
+        await until(() => slack.asked.some(a => a.method === "conversations.history"),"the first reading");
+        const ts = (Date.now() / 1000).toFixed(6);
+        slack.messages.push({ts,app_id:"A00000001",text:"<!channel> 5xx",attachments:[{fields:[{title:"service",value:"shop-api"}]}]});
+        const [answer] = await until(() => slack.posted().length ? slack.posted() : undefined,"the answer",40000);
+        expect(answer).toMatchObject({thread_ts:ts,text:"shop-api 확인했습니다: &lt;!channel&gt; 5xx\nservice: shop-api"});
+        expect(await trouble(made.id)).toBeUndefined();
+    } finally { slack.http.closeAllConnections(); slack.http.close(); }
+},60000);

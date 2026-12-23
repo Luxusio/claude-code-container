@@ -69,6 +69,7 @@ await sandbox(async t => {
     const server = await t.serve(t.folder("project")), {browser} = await t.browser();
     const page = await t.page(await browser.newContext(),server.url + "#v/plugins");
     await page.getByRole("button",{name:"플러그인 추가"}).click();
+    await page.getByRole("tab",{name:"폴더"}).click();
     await page.getByText("직접 만들려면").click();
     await page.getByText(kit).waitFor();
     await page.locator("[name=path]").fill(plugin);
