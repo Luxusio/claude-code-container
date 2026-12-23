@@ -66,6 +66,8 @@ export const job = "session.delegate";
 export const blockNames: Record<string,string> = {[job]:"AI에게 맡기기",approve:"나에게 물어보기",ask:"나에게 답 받기",code:"TypeScript 코드"};
 /** The words of the user name a job better than its kind does. */
 function firstLine({type,input}: StepDefinition) {
+    const skill = input.skill as {plugin?: string; skill: string} | undefined;
+    if (type === job && skill) return "/" + (skill.plugin ? skill.plugin + ":" : "") + skill.skill;
     if (type !== job || typeof input.prompt !== "string") return "";
     const line = input.prompt.split("\n")[0].replace(/\{\{[^{}]*\}\}/g,"…").replace(/[\s…:]+$/,"").trim();
     return line.length > 60 ? line.slice(0,59).trimEnd() + "…" : line;

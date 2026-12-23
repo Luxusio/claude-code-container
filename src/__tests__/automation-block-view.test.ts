@@ -121,7 +121,7 @@ describe("values",() => {
         expect(d.steps.map(s => [s.type,s.input])).toEqual([["session.delegate",{runtime:"claude",environment:"local",prompt:"원인을 찾아 줘"}],["session.delegate",crew]]);
     });
     it("names a job by the first line of its task, not by the material below it",() => {
-        expect([job("a","원인 찾기\n자세히"),job("a","\n\n받은 글:\n{{text}}"),{...job("a"),title:"내 이름"},{id:"x",type:"approve",input:{}}].map(s => titleOf(catalog,s))).toEqual(["원인 찾기","AI에게 맡기기","내 이름","나에게 물어보기"]);
+        expect([job("a","원인 찾기\n자세히"),job("a","\n\n받은 글:\n{{text}}"),{...job("a"),title:"내 이름"},{...job("a"),input:{skill:{plugin:"kit",skill:"review"},prompt:"받은 글"}},{id:"x",type:"approve",input:{}}].map(s => titleOf(catalog,s))).toEqual(["원인 찾기","AI에게 맡기기","내 이름","/kit:review","나에게 물어보기"]);
     });
     it("one agent and place for all jobs",() => {
         const d = {...rule(job("a"),job("b")),failed:[job("c")]};

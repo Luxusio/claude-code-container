@@ -116,7 +116,7 @@ sandbox(async t => {
     await shot("skill");
     await done();
     await saved(d => { const s = d.steps.at(-1); return JSON.stringify(s.input.skill) === '{"plugin":"kit","skill":"review"}' && s.input.fresh === true && s.input.prompt && !s.group; },"the skill");
-    await main.getByText("/kit:review 스킬",{exact:false}).waitFor();
+    await block("/kit:review").getByText("바뀐 코드를 검토하고",{exact:false}).waitFor();
 
     // After a failure.
     const after = main.locator("[data-key=add-failed]");

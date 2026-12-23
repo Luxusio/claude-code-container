@@ -4,7 +4,7 @@ import { h, icon, type MenuItem } from "../ui";
 import { addIcons } from "../ui/atoms/icon";
 import { sentence, wording, type Group, type Wording } from "./blocks";
 import { blockNames, job, without, type Catalog, type OperationInfo, type Source, type StepDefinition } from "./model";
-import { skillName, type Skill } from "./skills";
+import type { Skill } from "./skills";
 import { written } from "./values";
 
 addIcons({ai:["M12 4v16M4 12h16M6.300 6.300l11.400 11.400M17.700 6.300 6.300 17.700"],either:["m12 4 8 8-8 8-8-8z"],clock:["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0","M12 7v5l3 2"],
@@ -61,7 +61,7 @@ const short = (text: string) => { const line = text.replace(/\s+/g," ").trim(); 
 export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: Look): string {
     if (type === job) {
         const skill = input.skill as {plugin?: string; skill: string} | undefined;
-        return [runtimes[String(input.runtime)] ?? String(input.runtime),skill && skillName(skill,skills) + " 스킬"].filter(Boolean).join(" · ");
+        return [runtimes[String(input.runtime)] ?? String(input.runtime),skill && (short(skills.find(s => s.plugin === skill.plugin && s.skill === skill.skill)?.description ?? "") || "스킬")].filter(Boolean).join(" · ");
     }
     if (type === "approve" || type === "ask") return short(words.told(written(input.question)));
     if (type === "delay") return written(input.minutes) + "분";

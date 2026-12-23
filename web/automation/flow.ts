@@ -124,7 +124,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         });
         return h("div",{class:"auto-adder"},made);
     }
-    const chooseSkill = () => askSkill(() => ports.skills(w.project),{plugins:() => ports.open("plugins"),failed:ports.failed}).then(s => gone ? undefined : s);
+    const chooseSkill = () => askSkill(() => ports.skills(w.project).then(found => skills = found),{plugins:() => ports.open("plugins"),failed:ports.failed}).then(s => gone ? undefined : s);
 
     /** Asks for a condition. What an agent decides is asked at the nearest one before. */
     async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
@@ -250,7 +250,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).map(n => s.type === job && s.input.skill && n === "맡길 작업" ? "스킬에 함께 줄 내용" : n);
         const ends = s.type === "condition", name = ends ? blocks.sentence(s.when ?? [],seen.from,seen.words) || "조건이 없습니다" : title;
         const detail = ends ? "아니면 여기서 끝냅니다" : detailOf(s,seen), skill = s.type === job && !!s.input.skill;
-        const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title && title === "AI에게 맡기기" ? "스킬 실행하기" : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
+        const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title ? skillName(s.input.skill as unknown as ChosenSkill,skills) : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
             () => ends ? [h("p",{class:"ui-quiet"},"이 조건에 맞지 않으면 나머지를 하지 않고 끝냅니다."),button("조건 고치기",async () => {
                 const i = d().steps.indexOf(s), next = await condition("언제 이어서 할까요?",d().steps.slice(0,i),s,s.when);
                 if (next) { s.when = next.when; draw(); }

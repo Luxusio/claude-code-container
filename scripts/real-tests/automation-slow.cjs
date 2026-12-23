@@ -373,7 +373,6 @@ sandbox(async t => {
             await t.delay(200);
             await tab("실행 기록");
             await t.until(async () => (await read(second)).active === active + 1,"the new version");
-            await advanced();
             await main.getByText("적용한 버전 " + (active + 1),{exact:true}).waitFor();
             await t.delay(500);
             assert.equal(await chosen(),"실행 기록");
