@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync, execFileSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { delimiter, join } from 'path'
 import { deviceLabContainerName } from '@ccc/device-lab/device-lab-owner.js'
 import { normalizeProfile } from '../home-layout.js'
+import { dockerFront } from '../../scripts/real-tests/docker-front.mjs'
 import { deviceLabTestHomeEnvironment } from './helpers/device-lab-test-environment.js'
 
 // Check Docker availability
@@ -58,6 +59,7 @@ function runCcc(args: string[], options: { cwd?: string, timeout?: number, env?:
     }
     childEnv.NODE_ENV = 'test'
     childEnv.CCC_RUNTIME = 'docker'
+    if (dockerFrontDir) childEnv.PATH = dockerFrontDir + delimiter + childEnv.PATH
     Object.assign(childEnv, options.env ?? {})
     const fixtureHome = options.env?.HOME ?? options.env?.USERPROFILE ?? cccHomeDir
     if (fixtureHome) {
@@ -92,6 +94,9 @@ function cccDiagnostic(result: { stdout: string, stderr: string, status: number 
 let testProjectDir: string
 let cccHomeDir: string
 let gitHomeDir: string
+// The image of this checkout has a name of its own. `ccc` is what the user's own sessions start from.
+const TEST_IMAGE = 'ccc-e2e-test'
+let dockerFrontDir: string | undefined
 
 function stopIsolatedTestBroker(): void {
     const runtimeFiles = [
@@ -116,10 +121,14 @@ function stopIsolatedTestBroker(): void {
     }
 }
 
-describe.skipIf(!isDockerAvailable() || isInsideContainer())('E2E: Docker Integration', () => {
+// Windows cannot start the front that keeps the image of the user out of this.
+describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInsideContainer())('E2E: Docker Integration', () => {
 
     beforeAll(() => {
         ensureBuilt()
+        dockerFrontDir = mkdtempSync(join(tmpdir(), 'ccc-docker-'))
+        writeFileSync(join(dockerFrontDir, 'image'), TEST_IMAGE)
+        dockerFront(dockerFrontDir, { docker: spawnSync('which', ['docker'], { encoding: 'utf-8' }).stdout.trim(), image: join(dockerFrontDir, 'image'), builds: true })
         // Create a unique temp directory for test project
         testProjectDir = mkdtempSync(join(tmpdir(), 'ccc-test-'))
         cccHomeDir = mkdtempSync(join(tmpdir(), 'ccc-home-'))
@@ -145,13 +154,15 @@ describe.skipIf(!isDockerAvailable() || isInsideContainer())('E2E: Docker Integr
             rmSync(testProjectDir, { recursive: true, force: true })
             rmSync(cccHomeDir, { recursive: true, force: true })
             rmSync(gitHomeDir, { recursive: true, force: true })
+            spawnSync('docker', ['rmi', TEST_IMAGE], { stdio: 'ignore' })
+            if (dockerFrontDir) rmSync(dockerFrontDir, { recursive: true, force: true })
         }
     })
 
     describe('Docker Image', () => {
         it('builds image successfully', { timeout: 300000 }, async () => {
             // Build should succeed (or image already exists)
-            const result = spawnSync('docker', ['build', '-t', 'ccc', '-f', join(__dirname, '../..', 'Dockerfile'), join(__dirname, '../..')], {
+            const result = spawnSync('docker', ['build', '-t', TEST_IMAGE, '-f', join(__dirname, '../..', 'Dockerfile'), join(__dirname, '../..')], {
                 encoding: 'utf-8',
                 timeout: 300000
             })
@@ -159,7 +170,7 @@ describe.skipIf(!isDockerAvailable() || isInsideContainer())('E2E: Docker Integr
         })
 
         it('image exists after build', () => {
-            const result = spawnSync('docker', ['images', '-q', 'ccc'], { encoding: 'utf-8' })
+            const result = spawnSync('docker', ['images', '-q', TEST_IMAGE], { encoding: 'utf-8' })
             expect(result.stdout?.trim()).not.toBe('')
         })
     })
