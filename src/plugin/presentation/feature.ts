@@ -10,6 +10,7 @@ import {
 } from "../domain/index.js";
 import { choiceList } from "../adapters/protocol.js";
 import type { Registration } from "../ports/index.js";
+import { automationActions } from "./automations.js";
 import { viewActions } from "./views.js";
 
 const id = z.string().min(1).max(64), revision = z.string().regex(/^[a-f0-9]{64}$/), requestId = z.uuid();
@@ -30,7 +31,8 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
     const uploads = new Map<string,{parts: string[]; size: number; at: number}>();
 
     /** What the user confirms: everything of the manifest that says what this version does. */
-    const content = ({permissions,provides,main,domains,skills,servers,views,settings}: Plugin) => ({permissions,provides,main,domains,skills,
+    const content = ({permissions,provides,main,domains,skills,servers,views,settings,automations,needs}: Plugin) => ({permissions,provides,main,domains,skills,needs,
+        automations:automations.map(({title}) => title),
         servers:Object.entries(servers).map(([name,server]) => ({name,runs:server.type === "stdio" ? [server.command,...server.args].join(" ") : server.url})),
         views:views.map(({title,place}) => ({title,place})),settings:settings.map(({title,type}) => ({title,type}))});
     function version(plugin: Installed, item: Version) {
@@ -80,6 +82,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
     return {
         actions:{
             ...viewActions(context,installed),
+            ...automationActions(installed),
             pluginList:reading(z.strictObject({}),list),
             /** What a user or an automation can call in this project. Without a project: only what is on everywhere. */
             pluginSkills:reading(z.strictObject({project:z.uuid().optional()}),async ({project}) => ({skills:await installed.skillList(project)})),
