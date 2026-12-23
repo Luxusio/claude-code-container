@@ -278,5 +278,6 @@ sandbox(async t => {
     // Last, so that a page that grew does not hide the other results.
     assert(first < 32653,"the first screen is smaller than the inline page before (32653 bytes), now " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
-    assert(homeSize < 41000,"the home page grew to " + homeSize);
+    // The conversation with the main agent stands there first, so it comes with the page.
+    assert(homeSize < 50000,"the home page grew to " + homeSize);
 });

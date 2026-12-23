@@ -22,12 +22,9 @@ const paths: Record<string,string[]> = {
     plugin:["M9 4h6v5h5v6h-5v5H9v-5H4V9h5z"],
     up:["M12 19V5m-6 6 6-6 6 6"],
     down:["M12 5v14m6-6-6 6-6-6"],
-    check:["m5 12.500 4.500 4.500L19 7.500"],
     more:["M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
     open:["m6 9 6 6 6-6"],
-    closed:["m9 6 6 6-6 6"],
-    tree:["M4 4v13h6M4 9h6","M13 6h8v5h-8zM13 14h8v5h-8z"],
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };

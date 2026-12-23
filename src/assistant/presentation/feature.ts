@@ -61,7 +61,7 @@ export const createAssistantFeature: FeatureFactory = context => {
             /** The newest page, or the one before an entry. */
             assistantRead:reading(z.strictObject({before:entry.optional(),size}),async ({before,size}) => {
                 const {entries,more} = assistant.page(before,size);
-                return {agreed:assistant.agreed(),status:await assistant.status(),missed:assistant.missed(),seen:assistant.lastSeen(),more,...await shown(entries)};
+                return {agreed:assistant.agreed(),status:await assistant.status(),working:await assistant.working(),missed:assistant.missed(),seen:assistant.lastSeen(),more,...await shown(entries)};
             }),
             assistantSearch:reading(z.strictObject({words:z.string().max(200),size}),({words,size}) => shown(assistant.search(words,size))),
             /** The user knows that it starts sessions, which use up their quota. */

@@ -1,0 +1,69 @@
+import { RequestError } from "../app/contract";
+import { explain } from "../app/errors";
+import { button } from "../ui/atoms/button";
+import { textarea } from "../ui/atoms/input";
+import { time } from "../ui/atoms/time";
+import { h, type Child } from "../ui/element";
+import { details, row } from "../ui/molecules/layout";
+import { markdown } from "./markdown";
+import { goings, reasons, said, type Entry, type Going } from "./model";
+
+/** What one entry needs besides itself. All of it is part of what is compared before it is drawn anew. */
+export interface Around {
+    /** Of the session that the entry is about, and of its project. */
+    name?: string; project?: string; going?: Going;
+    /** Written here, and the server has not confirmed it yet. */
+    sending?: "now" | {failed: string};
+    /** Only the newest one can still be acted on. */
+    isLast: boolean;
+    busy: boolean;
+}
+export interface Acts {
+    open(place: {project: string; session: string}): void;
+    again(entry: Entry & {kind: "user"}): unknown;
+    answer(question: string, text: string): unknown;
+    resume(): unknown;
+    terminal?(): void;
+}
+const quiet = (...content: Child[]) => h("p",{class:"ui-quiet"},...content);
+const reports = {done:"작업을 마쳤습니다",ended:"완료 보고 없이 끝났습니다"};
+
+function own(entry: Entry & {kind: "user"}, {sending}: Around, acts: Acts) {
+    const again = button("다시 보내기",() => acts.again(entry),{kind:"quiet"});
+    const note = typeof sending === "object" ? [quiet(sending.failed),again] : sending ? [quiet("보내는 중")]
+        : entry.reach === "unsure" ? [quiet("전달됐는지 확인하지 못했습니다."),again] : entry.reach === "waiting" ? [quiet("차례를 기다립니다")] : [];
+    return h("div",{class:"talk-own"},h("div",{class:"talk-bubble"},entry.text),note.length > 0 && h("div",{class:"talk-note"},...note));
+}
+function work(entry: Entry & {kind: "work" | "report"}, {name = "세션",project,going}: Around, acts: Acts) {
+    const open = () => acts.open(entry);
+    if (entry.kind === "work") return row({title:name,tip:entry.text,open,data:{work:entry.session},...(going ? goings[going.state] && {tone:goings[going.state].tone,state:goings[going.state].label} : {}),
+        detail:[entry.what === "started" ? "새로 맡김" : "이어서 맡김",project,going && said(going)].filter(Boolean).join(" · ")});
+    const {label,tone} = goings[entry.state], text = entry.state === "attention" ? entry.why ? reasons[entry.why as keyof typeof reasons] ?? label : label : reports[entry.state];
+    return h("div",{},row({title:name,tone,state:label,open,data:{report:entry.session},detail:[text,entry.text].filter(Boolean).join(" · "),...(entry.text ? {tip:entry.text} : {})}),
+        !!entry.evidence?.length && details(`확인한 방법 ${entry.evidence.length}개`,[h("ul",{},...entry.evidence.map(e => h("li",{},e)))]));
+}
+function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts) {
+    if (entry.answer !== undefined) return h("div",{class:"talk-ask"},h("p",{},entry.text),quiet("내 결정: " + entry.answer));
+    const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:entry.choices.length ? "다른 답 (선택)" : "답",oninput(value) { send.hidden = !value.trim(); }});
+    const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy});
+    send.hidden = true;
+    return h("div",{class:"talk-ask",data:{question:entry.id}},h("p",{},entry.text),
+        entry.choices.length > 0 && h("div",{class:"ui-actions"},...entry.choices.map(c => button(c,() => acts.answer(entry.id,c),{busy}))),
+        h("div",{class:"talk-other"},field,send));
+}
+function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Acts) {
+    const terminal = acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});
+    const [text,...actions]: [string,...Child[]] = entry.what === "stopped" ? ["멈췄습니다. 이미 맡긴 세션은 계속 일합니다."]
+        : entry.what === "fresh" ? ["새로 연 Claude가 이 대화를 이어받았습니다."]
+        : entry.what === "turns" ? ["혼자서 할 수 있는 만큼 진행했습니다. 계속할까요?",button("계속하기",acts.resume,{busy})]
+        : [entry.code ? "시작하지 못했습니다. " + (explain(new RequestError(entry.code,"",undefined,{action:"assistantSay"}))?.text ?? "")
+            : "Claude가 답하지 못했습니다. 로그인이 풀렸거나 사용량 한도에 도달했을 수 있습니다.",button("다시 시도",acts.resume,{busy}),!entry.code && terminal];
+    return h("div",{class:"talk-system"},quiet(text),...(isLast ? actions : []));
+}
+export function draw(entry: Entry, around: Around, acts: Acts): HTMLElement {
+    const content = entry.kind === "user" ? own(entry,around,acts) : entry.kind === "answer" ? h("div",{class:"talk-answer"},...markdown(entry.text))
+        : entry.kind === "question" ? question(entry,around,acts) : entry.kind === "system" ? system(entry,around,acts) : work(entry,around,acts);
+    return h("article",{class:"talk-entry",data:{entry:entry.id,kind:entry.kind}},content);
+}
+/** Found by words: with the time, because what stands around it is missing. */
+export const result = (entry: Entry, around: Around, acts: Acts) => h("div",{class:"talk-result"},time(entry.at),draw(entry,{...around,isLast:false},acts));

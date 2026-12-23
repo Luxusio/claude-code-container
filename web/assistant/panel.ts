@@ -1,0 +1,216 @@
+import "./panel.css";
+import type { App, Panel, Send } from "../app/contract";
+import { keepPut, setText } from "../app/dom";
+import { explain } from "../app/errors";
+import { createReading } from "../app/reading";
+import { button, iconButton, setButton } from "../ui/atoms/button";
+import { input, textarea } from "../ui/atoms/input";
+import { h } from "../ui/element";
+import { draw as drawEntry, result, type Acts, type Around } from "./entry";
+import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
+
+const examples = ["지금 어떤 일이 진행 중이야?","어제 하던 일을 이어서 해 줘","테스트가 왜 실패하는지 찾아 줘"];
+const day = (at: number) => new Date(at).toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"long"});
+
+/** The one conversation with the main agent. It has no end and no list of earlier ones: what was said before stands above. */
+export function mountAssistant(root: HTMLElement, app: App): Panel {
+    let known: Entry[] = [], more = false, work: Record<string,Going> = {}, names = new Map<string,string>();
+    let visible = false, busy = false, loading = false, calm = true, told = "";
+    /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
+    let came: {seen?: string; text: string} | undefined;
+    let found: Page | undefined;
+    const sending = new Map<string,{text: string; at: number; failed?: string}>(), cards = new Map<string,{key: string; element: HTMLElement}>();
+    const status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
+    const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
+    const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
+    older.classList.add("talk-older");
+    const terminal = iconButton("terminal","터미널에서 보기",() => acts.terminal?.()), finder = iconButton("search","대화에서 찾기",() => find(search.hidden !== false));
+    const stop = button("멈추기",() => act("멈추기",send => send("assistantStop")),{kind:"quiet"}), unlock = button("터미널 열기",() => acts.terminal?.(),{kind:"quiet"});
+    let typed: ReturnType<typeof setTimeout> | undefined;
+    const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
+    const search = h("div",{class:"talk-search",hidden:true},words);
+    const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트에서 세션을 열어 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
+        h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { field.value = text; changed(); field.focus(); }))));
+    const field = textarea({rows:1,max:8192,label:"메인 에이전트에게 부탁하기",placeholder:"무엇을 도와드릴까요?",oninput:changed});
+    const submit = button("보내기",() => write(),{kind:"main"});
+    const reading = createReading(app);
+    root.classList.add("talk");
+    root.replaceChildren(h("header",{},h("h2",{},"메인 에이전트"),status,unlock,stop,finder,terminal),missed,search,problem,begin,log,h("div",{class:"talk-write"},field,submit));
+    unlock.hidden = stop.hidden = terminal.hidden = true;
+
+    const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
+        events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*"],
+        async read(_all,signal) {
+            const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
+                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+            came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
+            // Which of them the user saw last changes nothing that is drawn.
+            const {seen:_seen,missed:_missed,...shown} = now;
+            return {...shown,came,projects:projects.map(p => [p.id,p.name] as const)};
+        },
+        draw(now) {
+            if (!now) return;
+            calm = now.status.state === "idle" || now.status.state === "off";
+            const next = joined(known,now.entries);
+            if (!next.kept) more = now.more;
+            known = next.entries;
+            work = {...work,...now.work};
+            names = new Map(now.projects);
+            for (const e of known) sending.delete(e.id);
+            draw();
+        }});
+
+    const acts: Acts = {
+        open:({project,session}) => app.select({project,session}),
+        again:entry => say(entry.id,entry.text),
+        answer:(question,answer) => act("답 보내기",send => send("assistantAnswer",{question,answer})),
+        resume:() => act("계속하기",send => send("assistantResume")),
+        terminal() { const session = reader.value()?.status.session; if (session) app.select(session); },
+    };
+    async function act(about: string, run: (send: Send) => Promise<unknown>) {
+        if (busy) return;
+        busy = true;
+        draw();
+        try { await app.change({about:"메인 에이전트 " + about,done:() => undefined,run:send => reader.during(() => run(send))}); }
+        catch (error) { app.failed(error,{check:reader.refresh}); }
+        finally { busy = false; draw(); }
+    }
+    function changed() { setButton(submit,{blocked:field.value.trim() ? "" : "부탁할 일을 입력하세요."}); }
+    async function write() {
+        const text = field.value.trim();
+        if (!text || !reader.value()) return;
+        if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",
+            text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
+                + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
+        // What was typed meanwhile stays.
+        if (field.value.trim() === text) field.value = "";
+        changed();
+        find(false);
+        if (came) came = {text:""};
+        await say(crypto.randomUUID(),text);
+    }
+    /** The same ID is the same message, so sending it again never makes two of it. */
+    async function say(id: string, text: string) {
+        sending.set(id,{text,at:Date.now()});
+        draw(true);
+        try {
+            await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
+                if (!reader.value()?.agreed) await send("assistantAgree");
+                await send("assistantSay",{id,text});
+            })});
+        } catch (error) {
+            // It is said at the message itself.
+            if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + (explain(error)?.text ?? "")});
+            draw();
+        }
+    }
+    async function loadOlder() {
+        if (loading || !more || !known.length || !visible) return;
+        loading = true;
+        setButton(older,{busy:true});
+        try {
+            const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first});
+            if (known[0]?.id !== first) return;
+            known = [...page.entries,...known];
+            work = {...page.work,...work};
+            more = page.more;
+            draw();
+        } catch (error) { app.failed(error); }
+        finally { loading = false; setButton(older,{busy:false}); }
+    }
+    function find(open: boolean) {
+        if (search.hidden !== open) return;
+        search.hidden = !open;
+        found = undefined;
+        words.value = "";
+        finder.setAttribute("aria-expanded",String(open));
+        draw(!open);
+        if (open) words.focus();
+    }
+    async function look() {
+        const wanted = words.value.trim();
+        try {
+            const page = wanted ? await app.request<Page>("assistantSearch",{words:wanted}) : undefined;
+            if (words.value.trim() !== wanted || search.hidden) return;
+            found = page;
+            draw();
+        } catch (error) { app.failed(error); }
+    }
+    const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    function around(entry: Entry, isLast: boolean, going = work): Around {
+        const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
+        const name = place && (app.sessionName?.(place.project,place.session) ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
+        return {isLast,busy:busy && entry.kind !== "user",...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+    }
+    /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
+    function draw(toEnd = false) {
+        const now = reader.value();
+        if (!now) return;
+        const state = now.status.state, line = statusText({...now,entries:known});
+        setText(status,line);
+        unlock.hidden = state !== "setup";
+        stop.hidden = state !== "thinking";
+        setButton(stop,{busy});
+        terminal.hidden = !now.status.session || state === "off";
+        const all: Entry[] = [...known,...[...sending].filter(([id]) => !known.some(e => e.id === id)).map(([id,{text,at}]): Entry => ({id,at,kind:"user",text,reach:"waiting"}))];
+        begin.hidden = !!all.length;
+        finder.hidden = !all.length;
+        setText(missed,came?.text ?? "");
+        missed.hidden = !came?.text;
+        // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
+        const stick = toEnd || !log.childElementCount || isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = !!all.length && !!told && all[0].id !== told;
+        told = all[0]?.id ?? "";
+        const wanted: HTMLElement[] = [], used = new Set<string>();
+        const put = (id: string, key: string, make: () => HTMLElement) => {
+            if (cards.get(id)?.key !== key) cards.set(id,{key,element:make()});
+            used.add(id);
+            wanted.push(cards.get(id)!.element);
+        };
+        const mark = (id: string, text: string) => put(id,text,() => h("div",{class:"talk-mark"},text));
+        if (found) {
+            if (!found.entries.length) put("none","",() => h("p",{class:"ui-quiet"},"찾는 말이 없습니다."));
+            for (const e of [...found.entries].reverse()) { const a = around(e,false,found.work); put("found:" + e.id,JSON.stringify([e,a]),() => result(e,a,acts)); }
+        } else {
+            if (more) wanted.push(older);
+            let last = "";
+            for (const [i,e] of all.entries()) {
+                const date = day(e.at);
+                if (date !== last) mark("day:" + e.id,date);
+                last = date;
+                const a = around(e,i === all.length - 1);
+                put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts));
+                if (came?.seen === e.id && i < all.length - 1) mark("new","여기부터 새 소식");
+            }
+        }
+        for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
+        for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
+        for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
+        if (found) log.scrollTop = 0;
+        else if (stick) log.scrollTop = log.scrollHeight;
+        else if (grew) log.scrollTop = log.scrollHeight - below;
+        saw();
+    }
+    let reported = "";
+    /** CCC keeps how far the user has read, for this page and every other one. Nobody has to know if that fails. */
+    function saw() {
+        const last = known.at(-1)?.id;
+        if (!last || last === reported || found || !visible || document.hidden || !isAtEnd()) return;
+        reported = last;
+        app.change({about:"메인 에이전트",done:() => undefined,run:send => send("assistantSeen",{entry:last})}).catch(() => { reported = ""; });
+    }
+    log.addEventListener("scroll",() => { if (log.scrollTop < 60 && !found && !isAtEnd()) void loadOlder(); saw(); },{passive:true});
+    // While Korean is composed, Enter ends the composition and sends nothing.
+    field.addEventListener("keydown",event => {
+        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        void write();
+    });
+    words.addEventListener("keydown",event => { if (event.key === "Escape" && !event.isComposing) { event.stopPropagation(); find(false); finder.focus(); } });
+    document.addEventListener("visibilitychange",saw);
+    changed();
+    return reading.panel({
+        setVisible(next) { visible = next; if (!next) came = undefined; },
+        dirty:() => !!field.value.trim() || [...sending.values()].some(s => s.failed !== undefined),
+        dispose() { clearTimeout(typed); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+    });
+}

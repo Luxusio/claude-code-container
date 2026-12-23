@@ -4,6 +4,7 @@ import type { App, PanelEntry, PanelModule } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { createHost } from "../app/host";
 import { load } from "../app/page";
+import { mountAssistant } from "../assistant/panel";
 import { button, setButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { mount as mountBoard } from "./board";
@@ -20,6 +21,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     const count = h("span",{class:"home-count",attrs:{role:"status"}});
     let board: ReturnType<typeof mountBoard> | undefined, editing = false;
     const parts: {id: string; title: string; heading?: HTMLElement; load: PanelEntry["load"]}[] = [
+        {id:"assistant",title:"메인 에이전트",load:async () => ({mount:mountAssistant})},
         {id:"notices",title:"확인 필요",heading:h("header",{},h("h2",{},"확인 필요"),count,button("지난 알림",() => app.open("inbox"),{kind:"quiet"})),
             async load() {
                 const {mountNotices} = await import("../inbox/panel");

@@ -108,3 +108,5 @@ export function helpersText(helpers: Pick<Subagent,"state">[]) {
     if (!helpers.length) return "";
     return "보조 " + (count || helpers.length) + "개 " + (count ? running : closed({state:"exited"})).label;
 }
+/** An agent that no other session started is the main agent of the user. 홈 shows it, and nothing lists or reports it as a session. */
+export const isMainAgent = ({origin,parent}: {origin?: string; parent?: string}) => origin === "agent" && parent === undefined;

@@ -145,6 +145,16 @@ export function createAssistant(ports: Ports) {
         },
     };
 
+    /** The CLI ended in the middle of a turn, so its answer never comes. */
+    async function broke() {
+        const own = state.read().engine;
+        if (!link?.busy || opening || own?.session !== link.session || await engine.runs(own) !== false || !link?.busy) return;
+        link = undefined;
+        opened = 0;
+        settle();
+        state.update(s => { s.stopped = true; });
+        add({kind:"system",what:"failed"});
+    }
     /** Compares what the sessions do now with what the conversation said last. */
     async function look() {
         const works = state.read().works;
@@ -166,7 +176,7 @@ export function createAssistant(ports: Ports) {
     /** One look at a time. What changes meanwhile leads to another one. */
     function follow() {
         if (following) { again = true; return; }
-        following = look().catch(report).finally(() => {
+        following = broke().then(look).catch(report).finally(() => {
             following = undefined;
             if (again) { again = false; follow(); }
         });
@@ -230,7 +240,15 @@ export function createAssistant(ports: Ports) {
             return true;
         },
         /** The user lets it go on by itself after it stopped. */
-        resume() { saidByUser(); changed(); wake(); if (log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure(); },
+        resume() {
+            // After a failure this asks for the answer that never came. The user knows that, so it is no secret repetition.
+            const all = log.entries(), unanswered = all.slice(all.map(e => e.kind).lastIndexOf("answer") + 1);
+            if (all.at(-1)?.kind === "system") for (const e of unanswered) if (isOfUser(e) || e.kind === "report" && !(e.state === "attention" && forUserOnly.has(e.why))) mark(e,"waiting");
+            saidByUser();
+            changed();
+            wake();
+            if (log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure();
+        },
         stop() {
             state.update(s => { s.stopped = true; });
             if (link?.busy) { wantsStop = true; wake(); }
@@ -262,6 +280,11 @@ export function createAssistant(ports: Ports) {
         async progress(places: Place[]) {
             const works = new Map(state.read().works.map(w => [w.session,w]));
             return (await ports.work(places)).map((w,i) => progressNow(works.get(places[i].session) ?? places[i],w,now()));
+        },
+        /** How many of its sessions work now. */
+        async working() {
+            const works = state.read().works;
+            return (await ports.work(works)).filter((w,i) => w.runs === true && progressNow(works[i],w,now()).state === "doing").length;
         },
         /** Continues after a restart of CCC what was left open. */
         start() { follow(); ports.later(startup + 1000,follow); if (state.read().agreed !== undefined && !state.read().stopped && log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure(); },

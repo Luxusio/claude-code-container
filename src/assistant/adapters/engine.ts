@@ -17,9 +17,7 @@ export function claudeEngine({projects,sessions,report}: Context, instructions: 
     function home() {
         const folder = join(featureDirectory("assistant"),"folder");
         mkdirSync(folder,{recursive:true,mode:0o700});
-        const {project} = projects.open(folder);
-        if (project.name !== title) projects.rename(project.id,title);
-        return project.id;
+        return projects.own(folder,title);
     }
     async function start(project: string, resumeOf?: string): Promise<Place> {
         // An agent's own session: it is not in the list of the user, and is not opened again unasked.

@@ -185,3 +185,14 @@ it("runs the main agent without files, shell and foreign servers, and other sess
     const usual = nativeArguments("claude","http://127.0.0.1:1");
     expect(usual).not.toContain("--tools="); expect(usual).not.toContain("--strict-mcp-config");
 });
+
+it("says when the CLI ends in the middle of a turn, and asks again only when the user wants that", async () => {
+    const a = await begin(), order = await handed(a);
+    a.cli.entered(order.ids); alive.clear(); a.follow();
+    await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    a.follow();
+    expect(talk(a).filter(e => e.kind === "system")).toHaveLength(1); expect(talk(a)[0]).toMatchObject({reach:"read"});
+    a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(await turn(a,"다시 답합니다")).toMatchObject({ids:order.ids,asUser:true});
+    a.resume(); expect(await ask(a)).toEqual({op:"none"});
+});
