@@ -95,8 +95,9 @@ async function madeBy(repo: Repository, answer = "") {
     const short = /^\[.*? ([0-9a-f]{4,64})\] /.exec(answer)?.[1];
     return short && await commitOf(repo,short);
 }
+export const noAuthor = blocked("no-author","Git이 변경을 저장할 때 적을 이름과 이메일이 아직 없습니다.");
 /** Undefined if Git has no name or address of the user. */
-async function authorOf(repo: Repository) {
+export async function authorOf(repo: Repository) {
     const {code,out} = await read(repo,["var","GIT_AUTHOR_IDENT"],{codes:[0,128]});
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
@@ -126,7 +127,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? "",hooks:hooks.state};
     const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.names.length ? {hooks:hooks.names} : {})};
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
-        : !identity ? blocked("no-author","Git에 이름과 이메일이 없습니다. user.name과 user.email을 설정하세요.")
+        : !identity ? noAuthor
         : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
         : !amend && !staged.length && active?.kind !== "merge" ? blocked("nothing-staged","커밋할 변경을 먼저 스테이징하세요.") : {};
     return plan(ids,facts,async (): Promise<Outcome> => {

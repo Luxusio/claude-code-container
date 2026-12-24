@@ -2,7 +2,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Queue } from "../application/queue.js";
 import type { Outcome, Request } from "../domain/model.js";
 import { createBranch, createTag, deleteBranch, landed, merge, pick, proceed, rebase, renameBranch, switchBranch, uncommit } from "./branches.js";
-import { commit, committed, lines, resolve, stage, stash, stashApply, unstage } from "./changes.js";
+import { authorOf, commit, committed, lines, noAuthor, resolve, stage, stash, stashApply, unstage } from "./changes.js";
 import { stashList } from "./history.js";
 import { withRepositoryLock } from "./lock.js";
 import type { Context, Plan, Surroundings } from "./plan.js";
@@ -10,7 +10,14 @@ import { fetch, push, pushed } from "./remotes.js";
 import { snapshot, type Repository } from "./repository.js";
 import { addedWorktree, addWorktree, changeWorktree } from "./worktrees.js";
 
+/** They make commits, and Git asks for a name only when it is about to write one. */
+const signs = new Set<Request["kind"]>(["merge","rebase","cherry-pick","revert","stash","continue"]);
 export async function planFor(context: Context, request: Request): Promise<Plan> {
+    const plan = await planOf(context,request);
+    if (plan.preview.blocked || !signs.has(request.kind) || plan.preview.facts.fastForward || await authorOf(context.repo)) return plan;
+    return {preview:{...plan.preview,...noAuthor}};
+}
+async function planOf(context: Context, request: Request): Promise<Plan> {
     switch (request.kind) {
         case "stage": return stage(context,request as Extract<Request,{kind: "stage" | "unstage"}>);
         case "unstage": return unstage(context,request as Extract<Request,{kind: "stage" | "unstage"}>);

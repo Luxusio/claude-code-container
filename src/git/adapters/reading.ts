@@ -1,5 +1,5 @@
 import { lstat, readdir } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { parseWorktrees } from "../domain/porcelain.js";
 import type { Args } from "./process.js";
 
@@ -74,4 +74,6 @@ export async function aliases(read: Read) {
     const rows = (await read(["for-each-ref","--format=%(refname) %(symref)","refs/heads"])).split("\n");
     return new Map(rows.map(row => row.split(" ") as [string,string]).filter(([,target]) => target));
 }
-export const worktreeList = async (read: Read) => parseWorktrees(await read(["worktree","list","--porcelain","-z"]));
+/** Git writes C:/a/b on Windows, everything else C:\a\b. A copy that a container made keeps the path that it has there. */
+const native = (path: string) => /^([a-z]:\/|\/\/)/i.test(path) ? resolve(path) : path;
+export const worktreeList = async (read: Read) => parseWorktrees(await read(["worktree","list","--porcelain","-z"])).map(w => ({...w,path:process.platform === "win32" ? native(w.path) : w.path}));

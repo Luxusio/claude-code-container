@@ -23,6 +23,8 @@ export interface MultiRemovalPorts<WorkspaceIdentity, EntryIdentity, Registratio
         identity: EntryIdentity, receipt: Registration, force: boolean,
     ) => void;
     readonly scanWorkspace: (request: MultiRemovalRequest) => WorkspaceEntry[];
+    /** Whether a copied file or folder is no longer what its source is. */
+    readonly copiedEntryDiffers: (source: string, destination: string) => boolean;
     readonly captureCopiedIdentity: (destination: string) => EntryIdentity;
     readonly quarantineCopiedEntry: (
         request: MultiRemovalRequest, destination: string, identity: EntryIdentity,

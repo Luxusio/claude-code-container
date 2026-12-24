@@ -3,7 +3,7 @@ import { createMultiWorkspaceRemoval } from "../../workspace/application/multi-r
 import type { MultiRemovalPorts, MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
 import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
 
-const names = ["scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity", "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity", "captureRegistration", "removeRegisteredEntry", "scanWorkspace", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames", "quarantineWorkspace", "relayEntryError"] as const;
+const names = ["scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity", "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity", "captureRegistration", "removeRegisteredEntry", "scanWorkspace", "copiedEntryDiffers", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames", "quarantineWorkspace", "relayEntryError"] as const;
 const request: MultiRemovalRequest = { repositoryPath: "source", destinationPath: "workspace", branch: "topic", options: undefined };
 const repo: WorkspaceEntry = { name: "repo", path: "source/repo", isGitRepo: true };
 const copy: WorkspaceEntry = { name: "copy", path: "source/copy", isGitRepo: false };
@@ -22,6 +22,7 @@ function fixture(entries: WorkspaceEntry[] = [repo, copy]) {
         captureRegistration: (r, source, destination, identity) => { expect(r).toBe(request); expect(source).toBe(repo.path); expect(destination).toBe("workspace/repo"); expect(identity).toBe(entry); trace.push("registration"); return registration; },
         removeRegisteredEntry: (r, source, destination, identity, receipt, force) => { expect(r).toBe(request); expect(source).toBe(repo.path); expect(identity).toBe(entry); expect(receipt).toBe(registration); expect(force).toBe(false); trace.push("remove-repo"); existing.delete(destination); },
         scanWorkspace: r => { expect(r).toBe(request); trace.push("scan-workspace"); return []; },
+        copiedEntryDiffers: (source, destination) => { expect(source).toBe(copy.path); expect(destination).toBe("workspace/copy"); trace.push("compare"); return false; },
         captureCopiedIdentity: destination => { expect(destination).toBe("workspace/copy"); trace.push("copy-identity"); return entry; },
         quarantineCopiedEntry: (r, destination, identity) => { expect(r).toBe(request); expect(identity).toBe(entry); trace.push("remove-copy"); existing.delete(destination); },
         remainingNames: r => { expect(r).toBe(request); trace.push("remaining"); return []; },
@@ -41,8 +42,16 @@ describe("multi removal application boundaries", () => {
     it("relays opaque identities and original request in source order, publishing mutable results", () => {
         const f = fixture(); const result = createMultiWorkspaceRemoval(f.ports)(request, f.workspace);
         expect(result).toEqual({ removed: ["repo", "copy"], errors: [] });
-        expect(f.trace).toEqual(["source", "destination:repo", "exists:workspace/repo", "assert", "match", "repo-identity", "registration", "remove-repo", "destination:copy", "exists:workspace/copy", "assert", "scan-workspace", "copy-identity", "remove-copy", "exists:workspace/copy", "exists:workspace", "assert", "remaining", "remove-workspace"]);
+        expect(f.trace).toEqual(["source", "destination:copy", "exists:workspace/copy", "compare", "destination:repo", "exists:workspace/repo", "assert", "match", "repo-identity", "registration", "remove-repo", "destination:copy", "exists:workspace/copy", "assert", "scan-workspace", "copy-identity", "remove-copy", "exists:workspace/copy", "exists:workspace", "assert", "remaining", "remove-workspace"]);
         result.removed.push("mutable"); result.errors = ["mutable"];
+    });
+    it("deletes nothing while a copied file differs, unless forced", () => {
+        const f = fixture(); f.ports = { ...f.ports, copiedEntryDiffers: () => true, removeRegisteredEntry: (_r, _s, destination) => { f.existing.delete(destination); } };
+        const refused = createMultiWorkspaceRemoval(f.ports)(request, f.workspace);
+        expect([refused.removed, refused.errors.length, f.existing.size]).toEqual([[], 1, 3]);
+        expect(refused.errors[0]).toMatch(/^copy: differs from source\/copy/);
+        const forced = { ...request, options: { force: true } }, remove = { ...f.ports, scanSource: () => [copy], destinationPath: () => "workspace/copy", assertWorkspaceIdentity: () => {}, scanWorkspace: () => [], quarantineCopiedEntry: () => { f.existing.delete("workspace/copy"); }, remainingNames: () => [], quarantineWorkspace: () => {} };
+        expect(createMultiWorkspaceRemoval(remove)(forced, f.workspace)).toEqual({ removed: ["copy"], errors: [] });
     });
     it("skips missing entries before identity or authority observations", () => {
         const f = fixture([repo]); f.existing.clear();
@@ -85,7 +94,7 @@ describe("multi removal application boundaries", () => {
     it("relays a copied post-quarantine exists failure before publishing removal", () => {
         const f = fixture([copy]); const fault = Symbol("exists"); let count = 0;
         const exists = f.ports.pathExists;
-        f.ports = { ...f.ports, pathExists: path => { if (path === "workspace/copy" && count++ === 1) throw fault; return exists(path); }, relayEntryError: (_n, _d, error) => { expect(error).toBe(fault); return "postexists failure"; } };
+        f.ports = { ...f.ports, pathExists: path => { if (path === "workspace/copy" && count++ === 2) throw fault; return exists(path); }, relayEntryError: (_n, _d, error) => { expect(error).toBe(fault); return "postexists failure"; } };
         expect(createMultiWorkspaceRemoval(f.ports)(request, f.workspace)).toEqual({ removed: [], errors: ["postexists failure"] });
         expect(f.trace).not.toContain("remaining");
     });

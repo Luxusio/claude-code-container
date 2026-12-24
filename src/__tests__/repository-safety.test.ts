@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
@@ -755,7 +755,7 @@ it("does not call a removal failed whose time ran out, and goes on with it later
     const native = nativeGit.removeWorktree, slow = vi.spyOn(nativeGit,"removeWorktree").mockImplementation((common,path) =>
         view({directory:common,common},undefined,async ({lasting}) => { await lasting(["worktree","remove",path],1500); }));
     try {
-        process.env.PATH = bin + ":" + PATH;
+        process.env.PATH = bin + delimiter + PATH;
         expect((await refusal(remove(repositories,p,copy))).code).toBe("unconfirmed");
     } finally { process.env.PATH = PATH; slow.mockImplementation(native); }
     expect([existsSync(job.path),existsSync(join(job.path,"a.txt"))]).toEqual([true,false]);

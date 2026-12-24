@@ -17,7 +17,7 @@ it("tells the server which requests only read, so that their failure is never re
     try {
         const {actions} = box.feature();
         const changing = Object.entries(actions).filter(([,action]) => !action.reads).map(([name]) => name).sort();
-        expect(changing).toEqual(["gitCancel","gitPointAdd","gitPointRemove","gitRun","gitTrust"]);
+        expect(changing).toEqual(["gitAuthor","gitCancel","gitPointAdd","gitPointRemove","gitRun","gitTrust"]);
     } finally { box.close(); }
 });
 

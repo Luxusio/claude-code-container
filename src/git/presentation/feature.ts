@@ -16,7 +16,7 @@ import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read } from "../adapters/run.js";
+import { changing, read, writeWithout } from "../adapters/run.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
@@ -261,6 +261,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             }),
             gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
             gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
+            /** For every repository of the user, like Git asks for it. What one of them says about itself still comes first. */
+            gitAuthor:action(schemas.gitAuthor,async ({project,checkout,name,email}) => {
+                const repo = await at({project,checkout});
+                for (const [key,value] of [["user.name",name],["user.email",email]]) {
+                    const {code,output} = await writeWithout(repo,["config","--global",key,value]);
+                    if (code !== 0) throw new ServerError("git-refused","Git 설정에 저장하지 못했습니다.",{output});
+                }
+                events.publish({type:"git.changed",project});
+            }),
             gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),

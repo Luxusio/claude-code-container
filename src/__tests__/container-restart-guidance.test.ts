@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectError } from "../project/domain/registry.js";
 import { ServerError } from "../server/adapters/errors.js";
@@ -35,7 +35,7 @@ fs.appendFileSync(process.env.CCC_RESTART_TEST_CALLS, JSON.stringify({
     const run = (command: string, profile: string | undefined) => {
         const result = spawnSync("/bin/sh", ["-s"], {
             cwd: wrongCwd, encoding: "utf8", timeout: 120000,
-            env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, CCC_PROFILE: profile,
+            env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, CCC_PROFILE: profile,
                 CCC_RESTART_TEST_NODE: process.execPath, CCC_RESTART_TEST_RECORDER: recorder, CCC_RESTART_TEST_CALLS: calls },
             input: `${command}\nccc_restart_status=$?\n"$CCC_RESTART_TEST_NODE" "$CCC_RESTART_TEST_RECORDER" caller\nexit "$ccc_restart_status"\n`,
         });

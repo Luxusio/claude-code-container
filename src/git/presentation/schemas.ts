@@ -44,6 +44,8 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("stash-drop"),stash:sha}),
 ]);
 const whitespace = flag;
+/** Git leaves out these characters, and a dash at the beginning would make it an option. */
+const person = z.string().trim().min(1).max(200).refine(value => !/[<>\0-\x1f\x7f]/.test(value) && !value.startsWith("-"));
 export const schemas = {
     gitRepositories:z.strictObject({project:z.uuid()}),
     gitStatus:z.strictObject({...checkout,known:row.optional()}),
@@ -56,6 +58,8 @@ export const schemas = {
     gitReferences:z.strictObject(checkout),
     gitReflog:z.strictObject({...checkout,ref:ref.optional()}),
     gitLost:z.strictObject(checkout),
+    gitAuthor:z.strictObject({...checkout,name:typed(person,"이름을 적으세요. < > 기호와 줄바꿈은 쓸 수 없습니다."),
+        email:typed(person.refine(value => /^[^\s@]+@[^\s@]+$/.test(value)),"이메일 주소를 확인하세요. 예: name@example.com")}),
     gitTrust:z.strictObject({...checkout,id:row}),
     gitCancel:z.strictObject({...checkout,requestId:z.uuid()}),
     gitConflict:z.strictObject({...checkout,id:row}),

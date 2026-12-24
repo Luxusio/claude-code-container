@@ -251,6 +251,7 @@ class GitPanel implements Panel, Git {
                 return ended.value;
             },
             agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
+            author:(name,email) => app.request("gitAuthor",{project,checkout,name,email}),
             after:() => folder.poll(),
             failed:error => this.failed(error),
             async diff({id}) {

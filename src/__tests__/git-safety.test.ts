@@ -1,8 +1,9 @@
+import { realProgram } from "./helpers/programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
@@ -19,9 +20,9 @@ const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,
 const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
 /** Another program that acts directly before CCC's own Git command, once. */
 function before(command: string, script: string) {
-    const bin = join(box.home,"bin"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+    const bin = join(box.home,"bin"), real = realProgram("git");
     mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir ${box.home}/once 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH=$(dirname ${real}):$PATH; ${script}) >/dev/null 2>&1; fi;; esac\nexec ${real} "$@"\n`);
-    chmodSync(join(bin,"git"),0o755); process.env.PATH = bin + ":" + path;
+    chmodSync(join(bin,"git"),0o755); process.env.PATH = bin + delimiter + path;
 }
 const blockedBy = async (request: Request) => (await f.preview(request)).blocked?.code;
 const names = (files?: {path: string}[]) => files?.map(x => x.path);
@@ -326,7 +327,7 @@ it("waits for Git that a killed server left behind", async () => {
 
 /** Git carries out `command`, and fails the first `question` after it. */
 function deaf(command: string, question: string, answer = 3) {
-    const bin = join(box.home,"bin"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+    const bin = join(box.home,"bin"), real = realProgram("git");
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),`#!/bin/sh
 case " $* " in
@@ -336,7 +337,7 @@ esac
 exec ${real} "$@"
 `);
     chmodSync(join(bin,"git"),0o755);
-    process.env.PATH = bin + ":" + path;
+    process.env.PATH = bin + delimiter + path;
 }
 it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");

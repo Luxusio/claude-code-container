@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
@@ -28,6 +28,8 @@ function remoteFailure(err: string) {
 /** Undefined only if Git says with exit code 1 that there is no such thing. With any other code it could not look, which proves nothing. */
 const found = (result: Result) => result.code === 1 ? undefined : output(result).trim();
 
+/** The name of what is in a folder, as Git writes it. */
+const nameIn = (folder: string, path: string) => relative(folder,path).split(sep).join("/");
 const within = <T>(path: string, work: (view: View) => Promise<T>) => view(linked(path),path,work);
 
 const operations: [file: string, name: string][] = [["rebase-merge","rebase"],["rebase-apply","rebase"],["MERGE_HEAD","merge"],["CHERRY_PICK_HEAD","cherry-pick"],["REVERT_HEAD","revert"],["BISECT_LOG","bisect"]];
@@ -139,7 +141,7 @@ function include(all: Holdings, more: Holdings) {
 }
 /** The way from a folder to one inside of it, whose name may begin with two dots as well. */
 function below(folder: string, path: string) {
-    const name = relative(folder,path), isOutside = name === ".." || name.startsWith(".." + sep) || isAbsolute(name);
+    const name = nameIn(folder,path), isOutside = name === ".." || name.startsWith("../") || isAbsolute(name);
     return isOutside ? undefined : name;
 }
 /** The Git directory of a submodule below `directory` lies at the same place below those that stay. */
@@ -197,7 +199,7 @@ async function submoduleWork(path: string, directory: string, rows: Entry[], sta
         // Those inside a submodule that is present were checked with it.
         if ([...seen].some(s => place === s || place.startsWith(join(s,"modules")))) continue;
         seen.add(place);
-        const name = prefix + relative(root,place);
+        const name = prefix + nameIn(root,place);
         include(found,await view({directory:place,common:place},undefined,git => heldBy(git,name,counterparts(stays,directory,place)))
             .catch(() => ({...nothing(),unreadable:[name]})));
     }
@@ -341,7 +343,7 @@ export const nativeGit: Git = {
             const ignored = [...await ignoredIn(git),...held.ignored];
             const nested: string[] = [], using = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
-                const found = await workIn(folder,relative(path,folder),[],true);
+                const found = await workIn(folder,nameIn(path,folder),[],true);
                 nested.push(...found.work);
                 using.push(...found.users);
                 lost.push(...found.lost);
@@ -475,6 +477,20 @@ export const nativeGit: Git = {
         });
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
-        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path));
+        const windows = process.platform === "win32";
+        // A program that works in there keeps its folder. Git would find out only after it has deleted the rest.
+        if (windows && existsSync(path)) {
+            const aside = join(dirname(path),".ccc-removing-" + randomUUID().slice(0,8));
+            try { renameSync(path,aside); } catch { throw new RepositoryError("files-open","Another program uses this folder or a file in it."); }
+            renameSync(aside,path);
+        }
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);
+        // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
+        if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
+            try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
+            catch (error) { throw new RepositoryError("git-failed","Git removed the copy, but its folder could not be deleted: " + (error as Error).message,{left:[path]}); }
+            return;
+        }
+        output(answer);
     }),
 };

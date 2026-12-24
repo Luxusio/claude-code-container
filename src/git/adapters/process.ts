@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
@@ -77,7 +77,7 @@ export const commands = {
     "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
-    "config --replace-all":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
+    "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
 
     // Without the option Git follows a name that stands for another branch, and changes or deletes that one.
     "update-ref":{kind:"change",options:["--no-deref"]},
@@ -110,10 +110,20 @@ function given(args: Args): string[] {
 }
 
 const own = process.platform !== "win32";
-/** Kills the whole group: hooks and helpers of Git must not outlive it. */
-function kill(pid: number | undefined, signal: NodeJS.Signals) {
-    if (!pid) return;
-    try { process.kill(own ? -pid : pid,signal); } catch { /* already gone */ }
+/** Kills the whole group: hooks and helpers of Git must not outlive it. Resolves once that is done.
+ *  The git.exe in PATH of Windows only starts the real one, so there the children are looked up while it still lives. */
+function kill(pid: number | undefined, signal: NodeJS.Signals): Promise<void> {
+    if (!pid) return Promise.resolve();
+    if (own) {
+        try { process.kill(-pid,signal); } catch { /* already gone */ }
+        return Promise.resolve();
+    }
+    return new Promise(done => {
+        execFile(join(process.env.SystemRoot ?? "C:\\Windows","System32","taskkill.exe"),["/PID",String(pid),"/T","/F"],{windowsHide:true,timeout:10000},() => {
+            try { process.kill(pid,signal); } catch { /* already gone */ }
+            done();
+        });
+    });
 }
 /** Addresses may carry a login. */
 export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
@@ -150,7 +160,12 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
-        const stop = (reason: Answer["stopped"]) => { stopped ??= reason; kill(child.pid,"SIGKILL"); };
+        const stop = (reason: Answer["stopped"]) => {
+            if (stopped) return;
+            stopped = reason;
+            // A program that got away from that may keep the output open. Nobody waits for it.
+            void kill(child.pid,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
+        };
         const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
@@ -216,8 +231,13 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
         if (child.pid) record?.begin(cwd,child.pid,options.removes);
-        let timedOut = false, cancelled = false, size = 0, last = performance.now();
-        const stop = () => { kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
+        let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
+        // Windows knows only one way to end a program.
+        const stop = () => {
+            if (stopping) return;
+            stopping = kill(child.pid,"SIGTERM");
+            if (own) setTimeout(() => void kill(child.pid,"SIGKILL"),3000).unref();
+        };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
         const timer = setTimeout(end,timeout), watch = setInterval(() => {
             const now = output.size() + (answer?.size() ?? 0);
@@ -230,7 +250,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // As above.
         child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
         child.stdin?.end(input);
-        child.once("exit",code => {
+        child.once("exit",async code => {
+            clearTimeout(timer);
+            // Until everything of it has ended, nobody else may change the repository.
+            await stopping;
             done();
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();

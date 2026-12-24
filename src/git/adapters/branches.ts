@@ -24,12 +24,18 @@ async function loose(repo: Repository, now: Snapshot, next: string): Promise<{fa
 }
 /** The branch itself, if this is only another name of it. */
 export const realBranch = async (repo: Repository, ref: string) => await maybe(repo,["rev-parse","--verify","--quiet","--symbolic-full-name",ref]) || ref;
+/** Files that a switch did not write, because a program opened them at the last moment. Git says so and answers with success. */
+async function unwritten(repo: Repository, before: Snapshot, head: string) {
+    const known = new Set(before.all.map(row => row.path)), fresh = new Set((await snapshot(repo)).all.map(row => row.path).filter(path => !known.has(path)));
+    return fresh.size && before.head !== head ? (await files(repo,before.head,head)).map(target => target.path).filter(path => fresh.has(path)) : [];
+}
 async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
     if (now !== ref && now !== await realBranch(repo,ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
-    return {state:"done",head:await headOf(repo),branch:short(ref)};
+    const head = await headOf(repo), left = process.platform === "win32" ? await unwritten(repo,before,head) : [];
+    return {state:"done",head,branch:short(ref),...(left.length ? {note:"다른 프로그램이 열고 있어 이전 브랜치의 내용으로 남은 파일이 있습니다. 그 프로그램에서 닫고 변경 목록에서 이 파일의 변경을 버리세요: " + names(left)} : {})};
 }
 export async function switchBranch({repo,now,around}: Context, {branch}: Of<"switch">): Promise<Plan> {
     const [target,sessions,list,outside,real] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.copies.outside(repo.cwd),
@@ -99,7 +105,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
     const run = async (): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
-        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]));
+        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]),undefined,now);
     };
     if (!sha || !now.head) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     const [base,incoming] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[sha,"--not",now.head])]);
@@ -123,7 +129,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,onto),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone"};
-    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",sha!]));
+    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",sha!]),undefined,now);
     if (!sha || !now.head) return plan(ids,{target:short(onto)},run,blocked("missing","rebase할 커밋이 없습니다."));
     const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",sha]),text(repo,["rev-list","--count","--merges",now.head,"--not",sha,"--"])]);
     // The oldest commit that moves is on a remote as soon as any of them is.
@@ -140,7 +146,7 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
 export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry-pick" | "revert">): Promise<Plan> {
     const back = kind === "revert", [sha,parent,second,sessions] = await Promise.all([commitOf(repo,commit),commitOf(repo,commit + "^"),commitOf(repo,commit + "^2"),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"}, facts = {branch:now.branch,head:now.head,targetSha:sha};
-    const run = async () => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart));
+    const run = async () => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now);
     if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
     if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
     if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));

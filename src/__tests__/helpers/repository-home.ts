@@ -1,7 +1,8 @@
+import { realProgram } from "./programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, vi } from "vitest";
 import { commandLimit, startsManyProcesses, waitLimit } from "./limits.js";
@@ -10,7 +11,7 @@ import { temporaryHome } from "./terminal-owner.js";
 startsManyProcesses();
 
 export let home: string;
-export const real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+export const real = realProgram("git");
 export const git = (cwd: string, ...args: string[]) => execFileSync(real,["-c","protocol.file.allow=always",...args],{cwd,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
 export const at = (...parts: string[]) => join(home,...parts);
 export const id = () => randomUUID();
@@ -28,7 +29,7 @@ export function useRepositoryHome() {
         mkdirSync(at("bin"));
         writeFileSync(at("bin/git"),`#!/bin/sh\necho " $* " >> "${home}/calls"\nfor a in "$@"; do if [ -f "${home}/slow-$a" ]; then echo $$ > "${home}/reached"; sleep 1.5; fi; done\nexec "${real}" "$@"\n`);
         chmodSync(at("bin/git"),0o755);
-        vi.stubEnv("PATH",at("bin") + ":" + process.env.PATH);
+        vi.stubEnv("PATH",at("bin") + delimiter + process.env.PATH);
     });
     afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 }

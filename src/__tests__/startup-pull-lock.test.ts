@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 it.skipIf(process.platform === "win32")("releases the startup lock after a real child-process image pull failure and allows immediate retry", () => {
@@ -40,7 +40,7 @@ else process.exit(93);
         for (let attempt = 0; attempt < 2; attempt++) {
             const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
                 cwd: fileURLToPath(new URL("../../", import.meta.url)),
-                env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CCC_RUNTIME: "docker", CCC_TEST_CALLS: join(home, "calls"), container: "" },
+                env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH}`, CCC_RUNTIME: "docker", CCC_TEST_CALLS: join(home, "calls"), container: "" },
                 encoding: "utf8", timeout: 120000,
             });
             expect(child.error).toBeUndefined();

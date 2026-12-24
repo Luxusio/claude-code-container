@@ -153,7 +153,7 @@ function withGitMetadataMutation<T>(
         ready: process.env.CCC_TEST_GIT_MUTATION_READY,
         marker: process.env.CCC_TEST_GIT_MUTATION_MARKER,
     };
-    process.env.PATH = `${wrapperDirectory}:${previous.path ?? ""}`;
+    process.env.PATH = `${wrapperDirectory}${delimiter}${previous.path ?? ""}`;
     process.env.CCC_TEST_REAL_GIT = realGit;
     process.env.CCC_TEST_GIT_MUTATION_TARGET = target;
     process.env.CCC_TEST_GIT_MUTATION_READY = readyPath ?? "";
@@ -226,7 +226,7 @@ function withGitIndexSwap<T>(
         CCC_TEST_GIT_STDERR: process.env.CCC_TEST_GIT_STDERR,
         CCC_TEST_GIT_MUTATION_MARKER: process.env.CCC_TEST_GIT_MUTATION_MARKER,
     };
-    process.env.PATH = `${wrapperDirectory}:${environment.PATH ?? ""}`;
+    process.env.PATH = `${wrapperDirectory}${delimiter}${environment.PATH ?? ""}`;
     process.env.CCC_TEST_REAL_GIT = realGit;
     process.env.CCC_TEST_GIT_INDEX_TARGET = targetIndex;
     process.env.CCC_TEST_GIT_INDEX_REPLACEMENT = replacementIndex;
@@ -3755,7 +3755,7 @@ describe("createWorkspace (unified mode)", () => {
             ].join("\n"));
             chmodSync(join(wrapperDirectory, "git"), 0o755);
             const previousPath = process.env.PATH;
-            process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+            process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
             const assertPreserved = (links: typeof preserved) => {
                 for (const link of links) {
                     expect(readFileSync(link.gitFile, "utf-8")).toBe(link.forward);
@@ -3899,7 +3899,7 @@ describe("createWorkspace (unified mode)", () => {
         ].join("\n"));
         chmodSync(join(wrapperDirectory, "git"), 0o755);
         const previousPath = process.env.PATH;
-        process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+        process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
         try {
             const result = removeWorkspace(first.workspacePath, "rollback-second");
             expect(existsSync(trace),
@@ -6328,7 +6328,7 @@ describe("isValidWorktree", () => {
         ].join("\n"));
         chmodSync(wrapper, 0o755);
         const previousPath = process.env.PATH;
-        process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+        process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
         process.env.CCC_TEST_REAL_GIT = realGit;
         process.env.CCC_TEST_HEAD = managementHead;
         process.env.CCC_TEST_REPLACEMENT = replacement;
@@ -6385,7 +6385,7 @@ describe("isValidWorktree", () => {
         ].join("\n"));
         chmodSync(wrapper, 0o755);
         const previousPath = process.env.PATH;
-        process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+        process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
         process.env.CCC_TEST_REAL_GIT = realGit;
         process.env.CCC_TEST_HEAD = managementHead;
         process.env.CCC_TEST_MARKER = marker;
@@ -6649,7 +6649,7 @@ describe("isValidWorktree", () => {
             ].join("\n"));
             chmodSync(wrapper, 0o755);
             const previousPath = process.env.PATH;
-            process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+            process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
             process.env.CCC_TEST_REAL_GIT = realGit;
             let recoveryFailure: string | undefined;
             try {
@@ -6745,7 +6745,7 @@ describe("isValidWorktree", () => {
             ].join("\n"));
             chmodSync(wrapper, 0o755);
             const previousPath = process.env.PATH;
-            process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+            process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
             process.env.CCC_TEST_REAL_GIT = realGit;
             process.env.CCC_TEST_GIT_FILE = gitFile;
             try {
@@ -6819,7 +6819,7 @@ describe("isValidWorktree", () => {
         ].join("\n"));
         chmodSync(wrapper, 0o755);
         const previousPath = process.env.PATH;
-        process.env.PATH = `${wrapperDirectory}:${previousPath ?? ""}`;
+        process.env.PATH = `${wrapperDirectory}${delimiter}${previousPath ?? ""}`;
         process.env.CCC_TEST_REAL_GIT = realGit;
         process.env.CCC_TEST_WORKSPACE = result.workspacePath;
         process.env.CCC_TEST_MANAGEMENT_ROOT = managementRoot;

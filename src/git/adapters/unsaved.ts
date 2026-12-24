@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { blocked, names } from "./plan.js";
 import { entries, hiddenEdits, type Read } from "./reading.js";
@@ -9,21 +9,24 @@ import { maybe, text } from "./run.js";
  * A path that Git is about to write. `link`: only the entry of a submodule, for which Git never empties a folder.
  * `fresh`: Git stops at anything that is there. `reset`: written even if a tracked file is there, whatever took its place.
  */
-export interface Target { path: string; link?: boolean; rule?: "fresh" | "reset" }
+export interface Target { path: string; link?: boolean; rule?: "fresh" | "reset" | /** Git deletes it. */ "gone" }
 const large = {limit:1024 * 1024 * 1024,timeout:60000}, gitlink = "160000";
 const split = (raw: string) => raw.split("\0").filter(Boolean);
 /** Raw format: a line with the modes before and after, then the path. */
 function targets(raw: string, side: "before" | "after"): Target[] {
     const parts = split(raw), list: Target[] = [];
-    for (let i = 0; i + 1 < parts.length; i += 2) list.push({path:parts[i + 1],link:parts[i].slice(parts[i].indexOf(":") + 1).split(" ")[side === "before" ? 0 : 1] === gitlink});
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+        const [before,after,,,sign] = parts[i].slice(parts[i].indexOf(":") + 1).split(" "), gone = side === "after" && sign === "D";
+        list.push({path:parts[i + 1],link:(side === "before" || gone ? before : after) === gitlink,...(gone ? {rule:"gone"} : {})});
+    }
     return list;
 }
 const format = ["--raw","-z","--no-renames","--no-ext-diff"];
 
-/** Files that Git writes when it goes from one commit to another. */
+/** Files that Git writes or deletes when it goes from one commit to another. */
 export async function written(repo: Repository, from: string, to: string, env?: NodeJS.ProcessEnv) {
     const base = from || (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
-    return targets(await text(repo,["diff-tree","-r",...format,"--diff-filter=d","--end-of-options",base,to],{...large,env}),"after");
+    return targets(await text(repo,["diff-tree","-r",...format,"--end-of-options",base,to],{...large,env}),"after");
 }
 /** Files that single commits write, although a later one may delete them again. Also a changed file counts: where it is gone, Git writes it for the conflict. */
 export const applied = async (repo: Repository, range: string[]) =>
@@ -57,6 +60,7 @@ async function replaced(repo: Repository, all: Target[]) {
         return known;
     };
     for (const {path,link,rule} of all) {
+        if (rule === "gone") continue;
         const own = tracked.get(key(path)); // true for a submodule
         if (own === false && !rule) continue;
         const parents: string[] = [];
@@ -82,10 +86,27 @@ async function replaced(repo: Repository, all: Target[]) {
     for (const folder of folders) for (const path of split(await text(repo,["ls-files","--others","-z","--",folder],large))) found.add(path);
     return [...found].sort();
 }
+const program = /\.(exe|dll|node|com|scr|ocx)$/i;
+/** Whether Windows keeps this file from being replaced, because another program has it open or runs it. Git would go on without
+ *  it, some commands even without an error, and what stays would look like an edit of the user. */
+async function isHeld(path: string) {
+    const refused = (error: NodeJS.ErrnoException) => error.code === "EBUSY";
+    // To its own name: this asks for the same right as deleting and changes nothing, not even a date.
+    if (await rename(path,path).then(() => false,refused)) return true;
+    return program.test(path) && await open(path,"r+").then(async file => { await file.close(); return false; },refused);
+}
+export async function held(repo: Repository, all: Target[]) {
+    if (process.platform !== "win32") return [];
+    const open = [...new Set(all.filter(target => !target.link).map(target => target.path))], found: string[] = [];
+    await Promise.all(Array.from({length:16},async () => { for (let path; (path = open.pop()) !== undefined;) if (await isHeld(join(repo.cwd,path))) found.push(path); }));
+    return found.sort();
+}
 /** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. */
 export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean) {
     const files = (await replaced(repo,all)).filter(path => !kept?.(path));
-    return files.length ? blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files)) : undefined;
+    if (files.length) return blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files));
+    const busy = await held(repo,all);
+    return busy.length ? blocked("files-open","다른 프로그램이 열고 있어 바꿀 수 없는 파일이 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(busy)) : undefined;
 }
 
 export async function hidden(repo: Repository, by?: "all" | "reset") {

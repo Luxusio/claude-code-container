@@ -1,7 +1,7 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, draftOf, h, loading, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, field, h, input, loading, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { maybeDone } from "./folder";
 import { outputOf } from "./message";
@@ -29,6 +29,8 @@ export interface SheetOptions {
 export interface SheetHost {
     preview(request: Request): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
+    /** Gives Git the name and the address of the user. */
+    author(name: string, email: string): Promise<unknown>;
     /** Present lines of a changed file. */
     diff(file: FileChange): Promise<string[]>;
     /** The user has read this and wants it. */
@@ -101,6 +103,28 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         reading = false;
         allow();
     }
+    /** Without a name Git makes no commit. A user who never used Git has none. */
+    function askAuthor() {
+        const name = input({max:200}), email = input({type:"email",max:200,placeholder:"name@example.com"});
+        const save = button("이름 저장하고 계속",() => void keep(),{kind:"main"});
+        async function keep() {
+            setButton(save,{busy:true});
+            try { await host.author(name.value,email.value); await look(); }
+            catch (error) {
+                setButton(save,{busy:false});
+                const shown = explain(error);
+                if (shown) message.replaceChildren(notice(shown));
+            }
+        }
+        const root = h("div",{class:"git-author",onkeydown(event: KeyboardEvent) {
+            if (event.key !== "Enter" || event.isComposing || event.target === save) return;
+            event.preventDefault();
+            void keep();
+        }},h("p",{},"Git은 변경을 저장할 때마다 누가 했는지 이름과 이메일을 함께 적습니다. 이 컴퓨터에서 한 번만 입력하면 됩니다."),
+        field("이름",name).root,field("이메일",email,{hint:"저장소를 올리면 다른 사람에게도 보입니다. 가입이나 로그인에는 쓰지 않습니다."}).root,h("div",{class:"ui-actions"},save));
+        setTimeout(() => name.focus());
+        return root;
+    }
     function draw(changed?: ReturnType<typeof newsOf>) {
         if (!preview) return;
         const request = options.request(), contents = h("div"), {blocked,confirm} = preview;
@@ -109,7 +133,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         body.replaceChildren(...(changed ? [changed.note,contents] : []));
         for (const fact of request ? factsOf(request,preview) : []) if (fact) body.append(fact);
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
-        if (blocked) body.append(notice({kind:"state",text:blocked.message}));
+        if (blocked?.code === "no-author") body.append(askAuthor());
+        else if (blocked) body.append(notice({kind:"state",text:blocked.message}));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {
             sure = checked;
             allow();

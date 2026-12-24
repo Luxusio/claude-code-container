@@ -15,7 +15,7 @@ const common = ({value = "",placeholder = "",label,max,code,oninput}: Common) =>
     ...(max ? {maxLength:max} : {}),
     ...(code ? {spellcheck:false,autocapitalize:"off"} : {})});
 
-export const input = (options: Common & {type?: "text" | "password" | "search" | "number" | "url" | "time";
+export const input = (options: Common & {type?: "text" | "password" | "search" | "number" | "url" | "time" | "email";
     /** Lowest and highest number. */
     range?: [number,number]} = {}) =>
     h("input",{type:options.type ?? "text",autocomplete:"off",...common(options),

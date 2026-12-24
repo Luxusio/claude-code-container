@@ -1,7 +1,8 @@
+import { realProgram } from "./helpers/programs.js";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Surroundings } from "../git/adapters/plan.js";
 import { openRepository } from "../git/adapters/repository.js";
@@ -130,7 +131,7 @@ async function copyWithSubmodule() {
     box.git("commit","-qm","sub");
     const path = await copy("job",box.git("rev-parse","HEAD"));
     at(path)("submodule","--quiet","update","--init");
-    return {path,sub:at(join(path,"lib")),modules:join(box.root,".git/worktrees",path.split("/").at(-1)!,"modules/lib")};
+    return {path,sub:at(join(path,"lib")),modules:join(box.root,".git/worktrees",basename(path),"modules/lib")};
 }
 /** Leaves a commit that only a tag holds. */
 function tagged(git: ReturnType<typeof at>, tag: string) {
@@ -386,7 +387,7 @@ it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts
 },180000);
 
 it("runs the hook of the user in a new copy like Git does, also with a Git that cannot run hooks by itself", async () => {
-    const log = join(box.home,"log"), head = save("a","1\n"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+    const log = join(box.home,"log"), head = save("a","1\n"), real = realProgram("git");
     box.put(".git/hooks/post-checkout",`#!/bin/sh\necho "$1 $2 $3 $(cat a)" >> "${log}"\n`);
     chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
     await copy("one",head);
@@ -396,7 +397,7 @@ it("runs the hook of the user in a new copy like Git does, also with a Git that 
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),"#!/bin/sh\n" + `for a in "$@"; do\n[ "$a" = hook ] && { echo "git: 'hook' is not a git command." >&2; exit 1; }; done\nexec "${real}" "$@"\n`);
     chmodSync(join(bin,"git"),0o755);
-    process.env.PATH = bin + ":" + saved;
+    process.env.PATH = bin + delimiter + saved;
     try {
         const done = await f.go({kind:"worktree-add",from:head,branch:"two"});
         expect(done.note).toBeUndefined();

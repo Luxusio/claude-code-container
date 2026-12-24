@@ -78,8 +78,8 @@ export async function contained(repo: Repository, {kind,other}: Operation, head:
     return await merged(repo,kind === "revert" ? ["--merge-base=" + other,head,parent] : ["--merge-base=" + parent,head,other],async (after,conflicts) => !conflicts.length && after === tree) ?? false;
 }
 /** Merge, rebase and the like: the state of the repository decides, not the exit code. `before`: HEAD until then, if the
- *  only thing left to do was a commit. */
-export async function settle(repo: Repository, written: Written, before?: string): Promise<Outcome> {
+ *  only thing left to do was a commit. `was`: how everything looked, to tell which files a refused change has touched. */
+export async function settle(repo: Repository, written: Written, before?: string, was?: Snapshot): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
     // An older series may still be open after another operation has ended.
@@ -91,7 +91,7 @@ export async function settle(repo: Repository, written: Written, before?: string
     }
     // Git makes the last commit of a cherry-pick and may then complain about the index, for example after `git add -N`.
     if (written.code !== 0 && before !== undefined && !active && head !== before) return {state:"done",head,note:"마지막 커밋까지 만들었습니다. 그 뒤 Git이 마무리하다 오류를 알렸습니다. 변경 목록을 확인하세요."};
-    if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
+    if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다." + (was ? " " + await aftermath(repo,was,"일부 파일이 이미 바뀌었습니다.") : ""),written);
     return {state:"done",head};
 }
 export function rowsOf(now: Snapshot, files: string[], layers: string[]): (Item | undefined)[] {

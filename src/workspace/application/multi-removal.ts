@@ -11,7 +11,7 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
         "scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity",
         "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity",
         "captureRegistration", "removeRegisteredEntry", "scanWorkspace",
-        "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames",
+        "copiedEntryDiffers", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames",
         "quarantineWorkspace", "relayEntryError",
     ] as const) {
         if (typeof ports?.[name] !== "function") {
@@ -24,6 +24,19 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
         const errors: string[] = [];
 
         const sourceEntries = ports.scanSource(request);
+
+        // Before anything is deleted: nothing else has the edits that somebody made in these files.
+        const copiedEntries = sourceEntries.filter((entry) => !entry.isGitRepo);
+        if (copiedEntries.length > 0 && request.options?.force !== true) {
+            for (const entry of copiedEntries) {
+                const copied = ports.destinationPath(request, entry.name);
+                if (!ports.pathExists(copied)) continue;
+                if (ports.copiedEntryDiffers(entry.path, copied)) {
+                    errors.push(`${entry.name}: differs from ${entry.path}. Copy what you want to keep, or use -f to delete it.`);
+                }
+            }
+            if (errors.length > 0) return { removed, errors };
+        }
 
         for (const entry of sourceEntries) {
             const wsEntryPath = ports.destinationPath(request, entry.name);

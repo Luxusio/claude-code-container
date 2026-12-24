@@ -19,7 +19,7 @@ export const codes = {
         "environment-not-ready","environment-running","exists","exited","plugin-missing","plugin-replaced","plugin-stopped",
         "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-way",
         "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
-        "integrity","last-folder","limit","links-broken","locked","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
+        "integrity","last-folder","limit","files-open","links-broken","locked","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
             "no-author",
         "no-agent","no-branch","no-channel","no-commit","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
             "not-found","not-linked","not-ours",

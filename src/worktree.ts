@@ -35,6 +35,7 @@ import {
     rmSync,
     rmdirSync,
     lstatSync,
+    readlinkSync,
     linkSync,
     openSync,
     renameSync,
@@ -674,7 +675,9 @@ function removeRegisteredWorktree(
 ): void {
     mutationGuard?.();
     const sourceIdentity = captureNestedRepositoryIdentity(sourceRepository);
-    const environment = sourceEnvironment ?? pinnedNestedRepositoryEnvironment(sourceIdentity);
+    const environment = { ...(sourceEnvironment ?? pinnedNestedRepositoryEnvironment(sourceIdentity)) };
+    // Git passes it on when it looks for changes in the copy, and would compare the copy with the index of the source.
+    delete environment.GIT_INDEX_FILE;
     const registration = requireWorktreeRegistrationFence(registrationFence ?? null, worktreePath);
     const expectedBranch = registration.expectedRef.replace(/^refs\/heads\//, "");
     let currentPath = worktreePath;
@@ -7194,6 +7197,24 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     ),
 });
 
+/** Whether two files, links or folders hold the same. What cannot be read counts as different, because nobody knows. */
+function isSameContent(first: string, second: string): boolean {
+    try {
+        const [a, b] = [lstatSync(first), lstatSync(second)];
+        if (a.isSymbolicLink() || b.isSymbolicLink()) {
+            return a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(first) === readlinkSync(second);
+        }
+        if (a.isDirectory() && b.isDirectory()) {
+            const [names, others] = [readdirSync(first).sort(), readdirSync(second).sort()];
+            return names.length === others.length
+                && names.every((name, index) => name === others[index] && isSameContent(join(first, name), join(second, name)));
+        }
+        return a.isFile() && b.isFile() && a.size === b.size && readFileSync(first).equals(readFileSync(second));
+    } catch {
+        return false;
+    }
+}
+
 const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
     DirectoryIdentity, DirectoryIdentity, WorktreeRegistrationFence
 >({
@@ -7219,6 +7240,7 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
         receipt,
     ),
     scanWorkspace: (request) => scanDirectory(request.destinationPath, { strict: true }),
+    copiedEntryDiffers: (source, destination) => !isSameContent(source, destination),
     captureCopiedIdentity: capturePathIdentity,
     quarantineCopiedEntry: (request, destination, identity) => removePathByQuarantine(
         destination,

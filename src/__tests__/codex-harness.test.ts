@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, copyFileSync } from "fs";
 import { tmpdir } from "os";
 import { createHash, randomUUID } from "crypto";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { spawnSync } from "child_process";
 import { CODEX_HARNESS_BOOTSTRAP, ensureCodexHarness } from "../codex-harness.js";
 import { prepareCodexConfigForContainer, restoreCodexConfigHostOwnership } from "../docker.js";
@@ -78,7 +78,7 @@ function fixture(hookPrefix = "", managedVersion?: string) {
     const run = (env: Record<string, string> = {}, script = CODEX_HARNESS_BOOTSTRAP) => realSpawn(hostPython, ["-"], {
         // Only the host fixture substitutes the image's fixed installer interpreter.
         input: script.replaceAll('"/usr/bin/python3"', JSON.stringify(hostPython)), encoding: "utf-8", timeout: 10000,
-        env: { ...process.env, HOME: home, TMPDIR: workspace, PATH: `${join(home, "bin")}:${process.env.PATH}`, ...env },
+        env: { ...process.env, HOME: home, TMPDIR: workspace, PATH: `${join(home, "bin")}${delimiter}${process.env.PATH}`, ...env },
     });
     return { home, config, cache, run, interpreter, workspace };
 }

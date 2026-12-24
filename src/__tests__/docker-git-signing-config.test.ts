@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { spawnSync } from "child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "../docker.js";
@@ -258,7 +258,7 @@ describe.skipIf(!canRunCredentialCopy)("container SSH credential copy", () => {
         for (const path of [source, copied, bin]) mkdirSync(path);
         writeFileSync(join(copied, "id_ed25519"), "stale-fixture");
         writeFileSync(join(bin, "sudo"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
-        expect(runCopy(source, copied, { ...process.env, PATH: `${bin}:${process.env.PATH}` }, true).status).toBe(13);
+        expect(runCopy(source, copied, { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }, true).status).toBe(13);
         expect(readdirSync(root)).toEqual(expect.not.arrayContaining(["ssh-copy"]));
         expect(readdirSync(root).some(name => name.startsWith(".ccc-ssh-archive.") || name.includes(".next."))).toBe(false);
     });
@@ -301,7 +301,7 @@ sys.exit(42)
 
         const result = runCopy(source, copied, {
             ...process.env,
-            PATH: `${bin}:${process.env.PATH}`,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
             CCC_SSH_FIXTURE_ROOT: root,
             CCC_SSH_FIXTURE_METADATA: metadata,
             CCC_SSH_FIXTURE_DIAGNOSTIC: diagnostic,
@@ -330,7 +330,7 @@ sys.exit(42)
         writeFileSync(join(source, "id_ed25519"), "source-key-sentinel");
         writeFileSync(join(bin, "sudo"), '#!/bin/sh\nprintf "%s\\n" "sudo: a password is required" >&2\nshift\nexec "$@"\n', { mode: 0o755 });
 
-        const result = runCopy(source, copied, { ...process.env, PATH: `${bin}:${process.env.PATH}` }, true);
+        const result = runCopy(source, copied, { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }, true);
 
         expect(result.status).toBe(0);
         expect(result.stdout).toBe("");
@@ -373,7 +373,7 @@ sys.exit(42)
         writeFileSync(join(bin, command), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
         // This fixture tests extraction failure without requiring privilege.
         writeFileSync(join(bin, "sudo"), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
-        expect(runCopy(source, copied, { ...process.env, PATH: `${bin}:${process.env.PATH}` }, true).status).toBe(status);
+        expect(runCopy(source, copied, { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }, true).status).toBe(status);
         expect(readdirSync(root)).not.toContain("ssh-copy");
         expect(readdirSync(root).filter(name => name.startsWith("."))).toEqual([]);
     });
@@ -582,7 +582,7 @@ sys.exit(42)
 
         const result = runCopy(sourceRoot, copiedRoot, {
             ...process.env,
-            PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+            PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`,
         });
 
         expect(result.status).toBe(14);
