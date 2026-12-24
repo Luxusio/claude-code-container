@@ -6,7 +6,7 @@ import { panels } from "./panels";
 import { rename as askName } from "./questions";
 import type { Project, Session, Store } from "./store";
 import { relations, waits as waiting, workShown, type Row } from "./tree";
-import { orphansRow, sessionRow as drawRow } from "../sessions/parts/session";
+import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
 
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
@@ -153,6 +153,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     }
     store.on(draw);
     draw();
+    setInterval(() => { if (!document.hidden) tellTimes(tree); },30_000);
+    document.addEventListener("visibilitychange",() => tellTimes(tree));
     function attention(count: number) {
         badge.textContent = String(count);
         badge.hidden = !count;

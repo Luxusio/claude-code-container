@@ -44,15 +44,14 @@ sandbox(async t => {
     await check("a session that waits changes only its own mark",async () => {
         const lists = {sessions:[session("a","idle")]}, page = await open(place,lists);
         const look = () => page.evaluate(() => {
-            const dot = document.querySelector(".tree .session .dot").getBoundingClientRect(), side = document.querySelector(".session .names>.clip");
-            return {dot:[dot.width,dot.height],page:getComputedStyle(document.body).color,row:side.closest(".session-row").getBoundingClientRect().height};
+            const side = document.querySelector(".session .name"), at = side.getBoundingClientRect();
+            return {name:[at.left,at.top,at.height],page:getComputedStyle(document.body).color,row:side.closest(".session-row").getBoundingClientRect().height};
         });
         const before = await look();
-        assert.deepEqual(before.dot,[7,7]);
         lists.sessions = [session("a","waiting")];
         page.tell("agent.activity");
         await page.locator("body.waiting .tree .dot.waiting").waitFor();
-        await page.locator(".tree").getByText("답변 필요").waitFor();
+        await page.locator(".tree").getByTitle("답변 필요",{exact:true}).waitFor();
         assert.deepEqual(await look(),before);
         await page.close();
     });

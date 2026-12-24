@@ -4,10 +4,13 @@
 @keyframes working{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.dot.working{animation:none;border-top-color:var(--green)}}
 .session-row{position:relative;display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
-.tree .session small{font-size:12px;flex:none}.tree .session small.waiting{color:var(--yellow)}.tree .session small.ready{color:var(--blue)}.tree .session small.working{color:var(--green)}
-/* The name takes the room it needs. A second part that does not fit goes to a second line, which is not shown. */
-.names{flex:1;min-width:0;display:flex;flex-wrap:wrap;column-gap:7px;height:18px;line-height:18px;overflow:hidden}.names>.clip{max-width:100%}
-.names:has(>:is(.waiting,.ready,.working)){flex-wrap:nowrap}
+.tree .session small{font-size:12px;flex:none;font-variant-numeric:tabular-nums}.tree .session small.failed{color:var(--red)}.tree .session small.unknown{color:var(--yellow)}
+.tree .session .name{flex:1;min-width:0}.tree .session .count{margin-left:0}
+/* The end of the row: marks have the same middle, one below the other. */
+.tree .session>.dot{display:none}.tree .session>.dot.ready{display:block;margin:0 4px}.tree .session>.dot.working{display:block;width:11px;height:11px;margin:0 2px}
+.tree .session>.dot.waiting{display:grid;place-items:center;width:15px;height:15px;box-shadow:none}.dot.waiting:is(.tree .session>*):after{content:"?";color:var(--on-main);font:700 11px/1 system-ui}
+/* Bold until the user has looked at it. */
+.tree .unseen .name{font-weight:600;color:var(--text-strong)}
 /* Lies in the row and is seen with the pointer or the focus there. */
 .session-row>.icon{position:absolute;right:0;opacity:0}.session-row:hover>.icon,.session-row>.icon:focus-visible{opacity:1}
 .session-row:is(:hover,:has(>.icon:focus-visible))>.session{padding-right:30px}

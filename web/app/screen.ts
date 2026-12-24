@@ -8,3 +8,4 @@ export { followMarked } from "./follow";
 export { createToolbar, type Toolbar } from "./toolbar";
 export { sessionMenu } from "../sessions/menu";
 export { createUsage, type Usage } from "./usage";
+export { createTaskPlace } from "../tasks/place";

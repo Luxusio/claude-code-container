@@ -35,6 +35,11 @@ export function nameOf(s: Pick<ShownSession,"title" | "label">): {name: string; 
     if (s.title === tool) return {name:tool};
     return {name:s.title.endsWith(ending) ? s.title.slice(0,-ending.length) : s.title,tool};
 }
+/** How long ago, as short as the end of a row allows. */
+export function shortAgo(since: number, now = Date.now()): string {
+    const minutes = Math.max(0,Math.floor((now - since) / 60_000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+    return days ? days + "일" : hours ? hours + "시간" : minutes ? minutes + "분" : "방금";
+}
 /** A plugin names its own runtimes. */
 export const toolName = (runtime: string) => Object.hasOwn(runtimes,runtime) ? runtimes[runtime] : runtime;
 /** `query` in small letters. A session is known by its name, by what the tree shows beside it, and by its id. */

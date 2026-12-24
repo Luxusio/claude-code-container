@@ -1,1 +1,5 @@
-.task-line{border-bottom:1px solid var(--border)}
+.task-line{flex:0 1 auto;min-width:0}.task-line[hidden]{display:none}.task-line .ui-row-main{gap:8px}
+/* The session keeps its name, and the task takes what is left. */
+main>header:has(.task-line:not([hidden]))>strong{flex:0 1 auto;max-width:30%}
+@media(max-width:1180px){main>header:has(.task-line:not([hidden]))>small{display:none}}
+@media(max-width:830px){.task-line .ui-row-text>.ui-quiet{display:none}}

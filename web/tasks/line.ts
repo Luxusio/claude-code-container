@@ -4,7 +4,7 @@ import { createReading } from "../app/reading";
 import { h, row } from "../ui";
 import { progress, states, whyText, type TaskRow } from "./words";
 
-/** The tasks of one session in one line above its terminal. `show` names the session. */
+/** What a session works on, beside its name. `show` names the session. */
 export function createTaskLine(app: App) {
     const root = h("div",{class:"task-line",hidden:true}), problem = h("div",{hidden:true}), reading = createReading(app);
     let at: {project: string; session: string} | undefined;

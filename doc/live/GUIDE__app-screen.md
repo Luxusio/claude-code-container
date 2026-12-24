@@ -9,7 +9,7 @@ The panel "앱 화면" beside a session shows the app that the agent runs and pa
 - A hidden panel closes its screen. A page that asks for nothing for 15 seconds is taken for gone. In both cases every held key and button is let go.
 - The page of a work item says that an app is on and leads here (`web/tasks/item.ts`). It asks when the page opens, every 30 seconds and when a session starts or ends.
 - Nothing is stored or logged: no picture, no input.
-- "짚어서 말하기" takes a press instead of the app and sends the agent a message with the element, the place and the address. Text from the app is quoted and marked as no instruction.
+- The field below the screen sends the agent a message with the address of the app. The button in it (화면에서 고칠 곳 고르기) takes one press instead of the app and adds the element and the place. Text from the app is quoted and marked as no instruction.
 - The size "휴대폰" also applies to the agent's page as long as the panel shows it.
 
 ## Limits

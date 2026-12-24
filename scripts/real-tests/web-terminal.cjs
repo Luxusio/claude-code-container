@@ -99,7 +99,7 @@ sandbox(async t => {
     await t.sees(page,"80");
     const other = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url);
     await other.locator(".tree .session").first().click();
-    await other.locator(center + " .note").getByText("읽기 전용입니다.").waitFor();
+    await other.locator(center + " .note").getByText("여기서는 보기만 합니다").waitFor();
     await t.sees(other,"80");
     await t.delay(300);
     await picture(other,"watching");
