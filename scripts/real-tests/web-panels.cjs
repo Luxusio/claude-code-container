@@ -278,7 +278,8 @@ sandbox(async t => {
     // Last, so that a page that grew does not hide the other results.
     // The limits stand a little above what was measured on 2026-12-23, when several homes came. They only catch growth that nobody wanted.
     // 2026-12-24: 34739, because of the words and the state of the conversation view.
-    assert(first < 35000,"the first screen grew to " + first);
+    // The same day: 35506, because the colors of the widgets on 홈 stand with all others.
+    assert(first < 36000,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     assert(homeSize < 70000,"the home page grew to " + homeSize);
