@@ -302,6 +302,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         heard(caller: string, event: ActivityEvent, notification?: string, byUser = false) {
             const s = lookup(caller,caller), before = s.activity?.state;
             if (s.job || !working(s)) return;
+            delete s.starting;
             if (event === "UserPromptSubmit") {
                 s.prompted = host.now();
                 s.turn = byUser && s.turn !== "given" ? "user" : "other";
@@ -315,6 +316,15 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const state = follow(before,event,notification);
             if (state && state !== before) s.activity = {state,since:host.now()};
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
+            tell(s);
+        },
+        /** Whether it has its first prompt and still said nothing about it. */
+        isStarting(id: string) { const s = find(id); return !!s?.starting && !s.activity && working(s); },
+        /** A CLI that asks something before it begins, such as whether the folder is trusted, runs no hook until it has the answer. */
+        held(id: string) {
+            const s = find(id);
+            if (!s?.starting || s.activity || !working(s)) return;
+            s.activity = {state:"waiting",since:host.now()};
             tell(s);
         },
         /** The user sent something in its terminal. The CLI takes it only once nothing waits there any more. */

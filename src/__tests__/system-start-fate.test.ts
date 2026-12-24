@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { sessionEnd } from "../server/adapters/jobs.js";
+import { firstQuestion, sessionEnd } from "../server/adapters/jobs.js";
 import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
@@ -120,4 +120,24 @@ local("prints only the reason of a refused agent command", () => {
         {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + ":/usr/bin:/bin",DOCKER_HOST:"unix:///nonexistent"}});
     expect(status).toBe(1);
     expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
+});
+
+local("tells a CLI that asks before it begins from one that begins, ends or only prepares", async () => {
+    const client = connect(), keys = "printf '\\033[?2004h'; ";
+    const follow = async (script: string, isStarting = () => true) => {
+        const {id} = await open(client,{...request(),command:{...localShell(home),file:"/bin/sh",args:["-c",script]}});
+        return firstQuestion(client,{project,id,client:me},isStarting,1500);
+    };
+    let reported = false;
+    const [asks,moves,ends,prepares,begins] = await Promise.all([
+        follow(keys + "printf 'Trust this folder?'; sleep 30"),
+        follow(keys + "for i in 1 2 3 4 5 6 7 8; do printf .; sleep .5; done"),
+        follow(keys + "printf bye"),
+        // Installing tools can be silent for long, and no question of a CLI is on the screen.
+        Promise.race([follow("printf installing; sleep 30",() => !reported),new Promise(done => setTimeout(done,4000,"still followed"))]),
+        follow(keys + "sleep 30",() => !reported),
+        new Promise(done => setTimeout(done,700)).then(() => { reported = true; }),
+    ]);
+    expect({asks,moves,ends,begins}).toEqual({asks:true,moves:false,ends:false,begins:false});
+    expect(prepares).not.toBe(true);
 });

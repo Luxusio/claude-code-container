@@ -36,6 +36,36 @@ export async function sessionEnd(owner: OwnerClient, project: string, id: string
     }
 }
 
+/** How long a program that reads keys is silent before it waits for them. Both CLIs draw their first questions at once and move while they work. */
+const silence = 10000;
+/** A program turns this on when it reads keys itself. What runs before a CLI, such as the installation of tools, does not. */
+const readsKeys = /\x1b\[\?(?:\d+;)*2004(?:;\d+)*([hl])/g;
+/** Follows a CLI that has its first prompt until it begins. True: it reads keys, is silent and has not begun, so it asks the user something. */
+export async function firstQuestion(owner: OwnerClient, session: {project: string; id: string; client: string}, isStarting: () => boolean, quiet = silence): Promise<boolean> {
+    let after = 0, reads = false, rest = "", since = Date.now();
+    while (isStarting()) {
+        try {
+            const {data,cursor,exited} = await owner.call("read",{...session,after,wait:Math.max(0,Math.min(1000,quiet - (Date.now() - since)))});
+            if (exited) return false;
+            if (cursor !== after) {
+                const text = rest + data, last = [...text.matchAll(readsKeys)].at(-1);
+                if (last) reads = last[1] === "h";
+                // A sequence can come in two parts.
+                rest = text.slice(-32);
+                after = cursor;
+                since = Date.now();
+            } else if (Date.now() - since >= quiet) {
+                if (reads) return isStarting();
+                await pause(1000);
+            }
+        } catch (error) {
+            if (code(error) === "closing" || code(error) === "owner-absent" || code(error) === "not-found") return false;
+            await pause(1000);
+        }
+    }
+    return false;
+}
+
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
 export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void) {
     async function output(id: string) {

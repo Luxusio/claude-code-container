@@ -6,7 +6,7 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { fateOfStart, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { ServerError } from "../adapters/errors.js";
-import { delegatedJobs, sessionEnd } from "../adapters/jobs.js";
+import { delegatedJobs, firstQuestion, sessionEnd } from "../adapters/jobs.js";
 import { agentsDirectory, coordinatorIsPublished, coordinatorIsSaved, folderIsServed, publishCoordinator, readCoordinator,
     withdrawCoordinator } from "../adapters/state.js";
 import type { InboxService } from "../presentation/services.js";
@@ -92,9 +92,13 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         // The earlier server may have ended before it knew whether they opened. The owner tells it below.
         for (const s of agents.registry.saved()) if (s.phase === "open" && s.request) agents.registry.doubt(s.id);
         port = await listen(agents,root,known);
-        const watch = (session: string) => void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
-            if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
-        });
+        const watch = (session: string) => {
+            void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
+                if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
+            });
+            void firstQuestion(owner,{project,id:session,client},() => !closing && agents.registry.isStarting(session))
+                .then(asks => { if (asks) agents.registry.held(session); });
+        };
         hosts.set(project,{coordinator:agents,port,root,watch,project});
         agents.save();
         await catchUp(project,agents,watch);
