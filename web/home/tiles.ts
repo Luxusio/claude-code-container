@@ -1,0 +1,255 @@
+import "../app/work-tokens.css";
+import "./tiles.css";
+import "./icons";
+import { addWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import type { App, Panel, PanelEntry, PanelModule } from "../app/contract";
+import { keepPut } from "../app/dom";
+import { createHost, type Host } from "../app/host";
+import { load } from "../app/page";
+import { createReading } from "../app/reading";
+import { mountAssistant } from "../assistant/panel";
+import type { Catalog } from "../dashboard/widgets";
+import { button, iconButton } from "../ui/atoms/button";
+import { icon } from "../ui/atoms/icon";
+import { h } from "../ui/element";
+import type { MenuItem } from "../ui/molecules/menu";
+import { glide } from "../ui/motion";
+import { homes as shared } from "./homes";
+import { fitting, partKinds, standard, widgetKind, type Kind } from "./kinds";
+import { hiddenTiles, settingsOf, tilesOf, widgetOf, widgetTile, withTiles, type Figure, type Size, type Tell } from "./order";
+import { mount as mountPlan } from "./plan";
+import { ring } from "./ring";
+import { mount as mountReviews } from "./reviews";
+import { mount as mountTodo } from "./todo";
+import { mountWork } from "./work";
+
+type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
+/** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
+export interface Shown { id: string; key: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size }
+const drawing = () => import("../dashboard/live");
+const placed = {small:[1,1],medium:[2,1],large:[2,2]} as const;
+
+/** 홈: the place to write to the main agent, and below it the tiles that the user chose. A tile is used where it stands, and a small one
+ *  opens in place. Each reads for itself, so one that fails leaves the others. */
+export const mount: PanelModule["mount"] = (root, app, scope) => {
+    const homes = shared(), reading = createReading(app), problem = h("div");
+    /** Sessions that a tile already shows with what they work on. */
+    const covered = new Map<string,Set<string>>(), all = () => new Set([...covered.values()].flatMap(s => [...s]));
+    const tiles = new Map<string,Shown>();
+    let catalog: Catalog | undefined, talking = false, visible = false, opened = "", draft: DashboardDocument | undefined, looked = "";
+    let assistant: ReturnType<typeof mountAssistant> | undefined;
+    const talk = h("section",{class:"tiles-talk",data:{part:"assistant"}}), board = h("div",{class:"tiles-board"});
+    const page = h("div",{class:"tiles"},problem,talk,board);
+    root.replaceChildren(page);
+    const talkHost = createHost({id:"home-assistant",load:async () => ({mount(root,app) {
+        assistant = mountAssistant(root,app,{open() { turn(true); root.querySelector("textarea")?.focus(); },back() { turn(false); }});
+        assistant.setAside(!talking,true);
+        return assistant;
+    }})},talk,app,scope);
+    function turn(on: boolean) {
+        talking = on;
+        assistant?.setAside(!on,true);
+        draw();
+    }
+
+    const own = () => { const home = homes.current(); return home?.builtin ? undefined : home?.doc; };
+    const current = () => draft ?? own();
+    function cover(by: string, sessions: string[]) {
+        const before = covered.get(by) ?? new Set();
+        if (sessions.length === before.size && sessions.every(s => before.has(s))) return;
+        covered.set(by,new Set(sessions));
+        for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
+    }
+    const invite = () => h("div",{class:"tile-invite"},h("p",{},"Jira, GitHub, GitLab의 할 일을 버튼 하나로 시작합니다."),
+        button("목록 만들기",async () => (await import("../boards/form")).editBoard(app)));
+    const parts: Record<string,() => Promise<Mount>> = {
+        async notices() {
+            const {mountNotices} = await import("../inbox/panel");
+            return (root,app,_scope,tell) => mountNotices(root,app,{
+                count:number => tell({value:String(number),caption:"확인할 일"}),
+                // The conversation asks this itself, and a list its own issues.
+                shows:n => homes.shows(n.project) && !(n.feature === "assistant" && talking) && !(n.session && covers("widget:").has(n.session)),
+                names:n => n.feature === "assistant" ? {title:"메인 에이전트",detail:""} : undefined,
+                key:() => JSON.stringify([homes.key(),talking,[...covers("widget:")]]),
+            });
+        },
+        work:async () => (root,app,_scope,tell) => mountWork(root,app,all,tell),
+        plan:async () => (root,app,_scope,tell) => mountPlan(root,app,tell),
+        todo:async () => (root,app,_scope,tell) => mountTodo(root,app,tell),
+        reviews:async () => (root,app,_scope,tell) => mountReviews(root,app,sessions => cover("reviews",sessions),tell),
+        issues:async () => root => { root.replaceChildren(invite()); return {setVisible() {},dispose() { root.replaceChildren(); }}; },
+    };
+    const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
+    const widget = (entry: WidgetEntry, known: Catalog) => async (): Promise<Mount> => {
+        if (entry.type === "ccc.issues") {
+            const {mountStage} = await import("../boards/stage"), id = widgetTile(entry.id);
+            return (root,app,_scope,tell) => mountStage(root,app,entry,known,{covers:sessions => cover(id,sessions),
+                open:count => tell(count === undefined ? undefined : {value:String(count),caption:"시작할 이슈"})});
+        }
+        const {mountWidget} = await drawing();
+        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,tell);
+    };
+
+    function make(id: string, key: string, kind: Kind, get: () => Promise<Mount>, entry?: WidgetEntry): Shown {
+        const place = h("div",{class:"tile-body"}), figure = h("div",{class:"tile-figure"});
+        const own = partKinds[id] && id !== "issues" || entry?.type === "ccc.issues";
+        const element = h("section",{class:"tile",data:{part:id},attrs:{"aria-label":kind.title}},h("span",{class:"tile-icon",data:{tint:kind.tint}},icon(kind.icon)),
+            // These have a heading of their own, with what can be done there.
+            !own && h("header",{},h("h2",{},kind.title)),id === "notices" && h("header",{},h("h2",{},kind.title)),place,figure,
+            h("button",{type:"button",class:"tile-open",ariaLabel:kind.title + " 펼치기",onclick:() => open(id)}));
+        const close = iconButton("close","접기",() => open(""));
+        close.classList.add("tile-close");
+        element.append(close);
+        let told = "";
+        const tell = (now: Figure | undefined) => {
+            const next = JSON.stringify(now);
+            if (next === told) return;
+            told = next;
+            element.toggleAttribute("data-said",!!now);
+            figure.replaceChildren(...(!now ? [] : now.part === undefined ? [h("b",{},now.value),h("span",{},now.caption)] : [ring(now.part,{value:now.value}),h("span",{},now.caption)]));
+        };
+        const load: PanelEntry["load"] = async () => { const mount = await get(); return {mount:(root,app,scope) => mount(root,app,scope,tell)}; };
+        return {id,key,title:kind.title,kind,element,size:kind.size,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
+    }
+    function open(id: string) {
+        const before = opened;
+        glide([...tiles.values()].map(t => t.element),() => { opened = id; draw(); });
+        const tile = tiles.get(id || before)?.element;
+        tile?.querySelector<HTMLElement>(id ? ".tile-close" : ".tile-open")?.focus();
+        if (id) tile?.scrollIntoView({block:"nearest",behavior:"smooth"});
+    }
+    /** The way to the first list of issues ends where there is one. */
+    const partsOf = (doc: DashboardDocument | undefined) => standard.filter(t => t.id !== "issues" || !doc?.widgets.some(w => w.type === "ccc.issues"));
+    /** What stands on the board now. A widget waits for the list of what there is. */
+    function wanted() {
+        const doc = current();
+        return tilesOf(doc,partsOf(doc),type => widgetKind(type).size).filter(t => partKinds[t.id] || catalog);
+    }
+    function kindOf(entry: WidgetEntry): Kind {
+        const title = typeof entry.title === "string" && entry.title || catalog?.widgets.find(w => w.id === entry.type)?.title || "위젯";
+        return {...widgetKind(entry.type),title};
+    }
+    /** What the user types or scrolls in a tile survives, because the tile only moves. */
+    function draw() {
+        const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id));
+        if (!ids.has(opened) || draft) opened = "";
+        for (const [i,{id,size}] of list.entries()) {
+            const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
+            const key = entry ? JSON.stringify([homes.current()?.id,{...entry,rect:0},catalog!.widgets.find(w => w.id === entry.type),
+                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),catalog!.projects]) : "";
+            let tile = tiles.get(id);
+            if (tile && tile.key !== key) { remove(tile); tile = undefined; }
+            if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!) : parts[id],entry));
+            tile.size = fitting(size,kind);
+            tile.element.dataset.size = opened === id ? "large" : tile.size;
+            tile.element.toggleAttribute("data-open",opened === id);
+            if (board.children[i] !== tile.element) keepPut(board,tile.element,board.children[i] ?? null);
+        }
+        for (const tile of [...tiles.values()]) if (!ids.has(tile.id)) remove(tile);
+        talk.hidden = settingsOf(doc).hidden.includes("assistant") && !talking;
+        board.hidden = talking;
+        page.toggleAttribute("data-talking",talking);
+        show();
+        const now = JSON.stringify([homes.key(),talking]);
+        if (now === looked) return;
+        looked = now;
+        for (const {host} of tiles.values()) host.setScope(scope,true);
+    }
+    function remove(tile: Shown) {
+        tiles.delete(tile.id);
+        tile.host.dispose();
+        tile.element.remove();
+        cover(tile.id,[]);
+    }
+    function show() {
+        talkHost.setVisible(visible && !talk.hidden);
+        for (const {host} of tiles.values()) host.setVisible(visible && !talking);
+    }
+    const reader = reading.reader({of:() => homes.key(),place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed"],
+        async read(_all,signal) {
+            const [catalog,{issuesConnected}] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),drawing(),homes.load(signal)]);
+            const issues = catalog.widgets.find(w => w.id === "ccc.issues");
+            if (issues?.available) issues.available = await issuesConnected(app,signal);
+            return {catalog,doc:own()};
+        },
+        draw(now) { if (now) { catalog = now.catalog; draw(); } }});
+
+    /** Another tile. While the user arranges the page it waits with everything else for 완료. */
+    async function put(change: (doc: DashboardDocument) => DashboardDocument, id: (doc: DashboardDocument) => string) {
+        turn(false);
+        let shown = "";
+        const made = (doc: DashboardDocument) => { const next = change(doc); shown = id(next); return next; };
+        if (draft) { draft = made(draft); draw(); }
+        else {
+            try { await app.change({about:"홈",done:() => "추가했습니다.",run:send => homes.save(send,made)}); }
+            catch (error) { return app.failed(error); }
+            draw();
+        }
+        const element = tiles.get(shown)?.element;
+        element?.scrollIntoView({block:"nearest",behavior:"smooth"});
+        element?.classList.add("tile-new");
+        element?.addEventListener("animationend",() => element.classList.remove("tile-new"),{once:true});
+    }
+    /** At the end, with everything else as it stands. */
+    const last = (doc: DashboardDocument, id: string, size: Size) =>
+        withTiles(doc,[...tilesOf(doc,partsOf(doc),type => widgetKind(type).size).filter(t => t.id !== id),{id,size}]);
+    function additions(): MenuItem[] {
+        const doc = current(), hidden = hiddenTiles(doc), hasList = doc?.widgets.some(w => w.type === "ccc.issues");
+        const back = hidden.flatMap((id): MenuItem[] => {
+            if (id === "assistant") return [{label:"메인 에이전트",icon:"messages",run:() => put(d => ({...d,home:{...d.home as object | undefined,hidden:settingsOf(d).hidden.filter(h => h !== id)}}),() => id)}];
+            const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : id === "issues" ? undefined : partKinds[id];
+            return kind ? [{label:kind.title,icon:kind.icon,run:() => put(d => last(d,id,kind.size),() => id)}] : [];
+        });
+        const offered = (catalog?.widgets ?? []).filter(w => w.available && !(w.id === "ccc.issues" && draft)), one = !hasList && !draft && !offered.some(w => w.id === "ccc.issues");
+        return [...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await import("../boards/form")).editBoard(app)}] : []),
+            ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
+                if (w.id === "ccc.issues") return (await import("../boards/form")).editBoard(app);
+                const newest = (doc: DashboardDocument) => widgetTile(doc.widgets.at(-1)!.id);
+                await put(doc => { const next = addWidget(doc,w.id,[...placed[widgetKind(w.id).size]].map(n => n * 3) as [number, number]); return last(next,newest(next),widgetKind(w.id).size); },newest);
+            }}))];
+    }
+    let shownHome = homes.current()?.id;
+    const stop = homes.on(() => {
+        if (homes.current()?.id !== shownHome) { talking = false; assistant?.setAside(true,true); opened = ""; }
+        shownHome = homes.current()?.id;
+        draw();
+    });
+    async function edit() {
+        if (draft || !catalog) return;
+        homes.lock(true);
+        turn(false);
+        talk.inert = true;
+        try {
+            const {editTiles} = await load(() => import("./arrange"));
+            const chosen = homes.current()!;
+            // The standard widgets repeat what the page shows anyway, so an own page begins without them.
+            draft = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
+            draw();
+            await editTiles({app,page,board,chosen,catalog,tiles:() => wanted().map(t => tiles.get(t.id)!),doc:() => draft!,change(next) { draft = next; draw(); }});
+        } catch (error) { app.failed(error); }
+        finally {
+            draft = undefined;
+            talk.inert = false;
+            homes.lock(false);
+            draw();
+        }
+    }
+    page.addEventListener("keydown",event => { if (event.key === "Escape" && opened && !event.defaultPrevented && !event.isComposing) open(""); });
+    homes.editor(() => void edit());
+    homes.offer(additions);
+    draw();
+    const panel = reading.panel({
+        setVisible(next) { visible = next; show(); },
+        dirty:() => page.dataset.changed === "true" || talkHost.dirty() || [...tiles.values()].some(({host}) => host.dirty()),
+        dispose() {
+            stop();
+            homes.editor(undefined);
+            homes.offer(undefined);
+            talkHost.dispose();
+            for (const tile of [...tiles.values()]) remove(tile);
+            root.replaceChildren();
+        },
+    });
+    return {...panel,ready:panel.ready!.then(() => Promise.all([talkHost.ready,...[...tiles.values()].map(t => t.host.ready)])),
+        setScope(next) { scope = next; panel.setScope(next); talkHost.setScope(next); for (const {host} of tiles.values()) host.setScope(next); }};
+};

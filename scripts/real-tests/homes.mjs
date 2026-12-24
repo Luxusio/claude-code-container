@@ -1,4 +1,4 @@
-// Several 홈: made, switched, each with its own middle and its own projects. The issue list in the middle, answers right there, reviews,
+// Several 홈: made, switched, each with its own tiles and its own projects. The issue list, answers right there, reviews,
 // things to do later, and the page of a task with what the agent put on it.
 // Real server, page, terminal owner and Git. Jira, GitLab and the Claude CLI are stand-ins.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/homes.mjs [screenshot folder]
@@ -38,13 +38,12 @@ await sandbox(async ({serve,home,root,env}) => {
         page.setDefaultTimeout(20000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = id => page.locator(`.home-part[data-part=${id}]`), box = page.locator("dialog[open]"), menu = page.locator(".ui-menu:popover-open");
+        const part = id => page.locator(id === "stage" ? '.tile[data-part^="widget:issues"]' : `[data-part="${id}"]`), box = page.locator("dialog[open]"), menu = page.locator(".ui-menu:popover-open");
         const name = page.locator(".home-switch > button").first(), row = key => part("stage").locator(`.ui-row:has([data-issue="${key}"])`), group = title => part("stage").locator(".board-group",{hasText:title});
-        const make = async (title, middle, projects) => {
+        const make = async (title, projects) => {
             await name.click();
             await menu.getByText("새 홈").click();
             await box.getByLabel("이름").fill(title);
-            await box.getByLabel("가운데 화면").selectOption({label:middle});
             await box.getByLabel("프로젝트",{exact:true}).selectOption("some");
             for (const p of projects) await box.getByLabel(p,{exact:true}).check();
             await shot("new-home-" + title);
@@ -52,22 +51,24 @@ await sandbox(async ({serve,home,root,env}) => {
         };
         await page.goto(server.url + "#v/home");
         await name.getByText("홈",{exact:true}).waitFor();
-        await part("assistant").getByText("무엇을 도와드릴까요?").waitFor();
+        await part("assistant").getByPlaceholder("할 일을 말해 주세요").waitFor();
         await shot("first");
-        await make("집","메인 에이전트와 대화",["blog"]);
+        await make("집",["blog"]);
         await name.getByText("집").waitFor();
         await page.locator(".tree").getByText("blog").waitFor();
-        console.log("PASS a home is made with its own middle and projects");
+        console.log("PASS a home is made with its own projects");
 
-        await make("회사","이슈 목록",["shop-api"]);
+        await make("회사",["shop-api"]);
+        await name.getByText("회사").waitFor();
+        await part("issues").getByRole("button",{name:"목록 만들기"}).click();
         await box.getByLabel("보여 줄 이슈").waitFor();
         await shot("list-form");
         await box.getByRole("button",{name:"만들기"}).click();
         await group("할 일").getByText("4").waitFor();
         assert.equal(await page.locator(".tree").getByText("blog").count(),0,"a project of the other home is not in the list");
-        await part("assistant").getByPlaceholder("메인 에이전트에게 부탁하기").waitFor();
+        await part("assistant").getByPlaceholder("할 일을 말해 주세요").waitFor();
         await shot("work-todo");
-        console.log("PASS another home has the issue list in the middle and hides what belongs elsewhere");
+        console.log("PASS another home has the issue list first and hides what belongs elsewhere");
 
         await row("SHOP-138").getByRole("button",{name:"개발 시작"}).click();
         await row("SHOP-142").getByRole("button",{name:"개발 시작"}).click();
@@ -84,11 +85,13 @@ await sandbox(async ({serve,home,root,env}) => {
         await ask.getByText("수량을 0으로 바꾸면").waitFor();
         await ask.getByText("장바구니 수량이 두 번").waitFor();
         await group("확인 필요").getByText("1").waitFor();
-        await part("work").waitFor({state:"hidden"});
+        await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
         await api("taskAdd",{project:ids.shop,title:"배포 문서 정리",requestId:crypto.randomUUID()});
         await part("todo").getByText("배포 문서 정리").waitFor();
-        await part("reviews").getByText("shop-api !318 · 변경 파일 9개").waitFor();
+        await part("reviews").locator(".tile-figure").getByText("1",{exact:true}).waitFor();
         await shot("work");
+        await part("reviews").getByRole("button",{name:"리뷰 요청 펼치기"}).click();
+        await part("reviews").getByText("shop-api !318 · 변경 파일 9개").waitFor();
         await ask.getByRole("button",{name:"다르게"}).click();
         await shot("work-other");
         await ask.getByRole("button",{name:"장바구니에서 빼기"}).click();
@@ -127,7 +130,7 @@ await sandbox(async ({serve,home,root,env}) => {
         await page.waitForTimeout(600);
         await shot("switcher");
         await menu.locator("[data-home]",{hasText:/^집/}).click();
-        await part("assistant").getByText("무엇을 도와드릴까요?").waitFor();
+        await part("assistant").getByPlaceholder("할 일을 말해 주세요").waitFor();
         await page.locator(".tree").getByText("blog").waitFor();
         await shot("own");
         await page.reload();
@@ -136,22 +139,20 @@ await sandbox(async ({serve,home,root,env}) => {
 
         await name.click();
         await menu.getByText("이 홈 편집").click();
-        await page.locator(".home-bar").waitFor();
+        await page.locator(".tiles-bar").waitFor();
         await shot("edit");
-        await page.locator(".home-bar").getByRole("button",{name:"홈 설정"}).click();
+        await page.locator(".tiles-bar").getByRole("button",{name:"홈 설정"}).click();
         await box.getByLabel("이름").fill("우리 집");
-        await box.getByLabel("가운데 화면").selectOption("work");
         await box.getByRole("button",{name:"적용"}).click();
-        await page.locator(".home-bar").getByRole("button",{name:"완료"}).click();
+        await page.locator(".tiles-bar").getByRole("button",{name:"완료"}).click();
         await name.getByText("우리 집").waitFor();
-        await page.locator(".home-main > [data-part=work]").waitFor();
         await name.click();
         await menu.getByText("이 홈 편집").click();
-        await page.locator(".home-bar").getByRole("button",{name:"삭제"}).click();
+        await page.locator(".tiles-bar").getByRole("button",{name:"삭제"}).click();
         await box.getByRole("button",{name:"삭제"}).click();
-        await page.locator(".home-bar").waitFor({state:"detached"});
+        await page.locator(".tiles-bar").waitFor({state:"detached"});
         assert.equal((await api("dashboardList",{kind:"dashboard"})).items.filter(i => !i.builtin).length,2,"the first one and the one for work");
-        console.log("PASS a home gets another name and middle, and can be removed");
+        console.log("PASS a home gets another name, and can be removed");
         assert.deepEqual(errors,[]);
     } catch (error) {
         if (process.argv[2]) await page?.screenshot({path:join(process.argv[2],"failed.png")});

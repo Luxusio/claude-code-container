@@ -65,10 +65,11 @@ await sandbox(async ({serve,home,root,env}) => {
         page.setDefaultTimeout(20000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = id => page.locator(`.home-part[data-part=${id}]`), box = page.locator("dialog[open]"), log = part("assistant").getByRole("log");
+        const part = id => page.locator(`[data-part=${id}]`), box = page.locator("dialog[open]"), log = part("assistant").getByRole("log");
         await page.goto(server.url + "#v/home");
-        await part("board").getByRole("button",{name:"이슈 목록 만들기"}).click();
-        await box.getByLabel("홈 가운데에 표시").uncheck();
+        await page.waitForTimeout(500);
+        await shot("home-empty");
+        await part("issues").getByRole("button",{name:"목록 만들기"}).click();
         await box.getByRole("button",{name:"만들기"}).click();
         // Its button starts an automation, so the project is asked about once.
         await page.getByRole("button",{name:"허용하고 계속"}).click();
@@ -78,10 +79,13 @@ await sandbox(async ({serve,home,root,env}) => {
         await part("assistant").getByRole("button",{name:"보내기"}).click();
         await box.getByRole("button",{name:"시작"}).click();
         await log.getByText("두 가지로 나눠서").waitFor();
-        await page.locator('[data-key="SHOP-142:start"]').click();
         await log.locator("[data-question]").waitFor();
+        await shot("home-talk");
+        await part("assistant").getByRole("button",{name:"돌아가기"}).click();
+        await page.locator('[data-key="SHOP-142:start"]').click();
         const jobs = part("work").locator(".home-job");
-        await jobs.filter({hasText:"장바구니 수량이"}).getByText("1/4 단계").waitFor();
+        await page.locator('[data-issue="SHOP-142"]').getByText("1/4 단계").waitFor();
+        assert.equal(await jobs.filter({hasText:"장바구니 수량이"}).count(),0,"the list of issues shows it");
         await page.waitForTimeout(500);
         await page.mouse.move(700,5);
         await shot("home-all");
@@ -90,14 +94,13 @@ await sandbox(async ({serve,home,root,env}) => {
         assert.equal(await jobs.filter({hasText:"결제 실패 시 재시도 추가"}).count(),1);
         assert.equal(await part("work").getByText("app 이슈 개발").count(),0,"a session, its task and its automation are one piece of work");
         assert.equal(await part("plan").getByText("이슈 개발").count(),0,"what only a list of issues can start is not offered here");
-        const edge = await page.evaluate(() => {
-            const main = document.querySelector("[data-part=assistant]").getBoundingClientRect(), write = document.querySelector(".talk-write").getBoundingClientRect();
-            const texts = [...document.querySelectorAll(".home-part:not([data-part=assistant]) :is(h2,.ui-row .ui-dot,.home-jobs)")].filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().left));
-            return {below:innerHeight - write.bottom,left:Math.round(write.left - main.left),lines:[...new Set(texts)],wide:document.documentElement.scrollWidth > innerWidth};
+        const board = await page.evaluate(() => {
+            const write = document.querySelector(".talk-write").getBoundingClientRect(), all = [...document.querySelectorAll(".tile")].map(t => t.getBoundingClientRect());
+            return {left:Math.round(write.left - Math.min(...all.map(r => r.left))),right:Math.round(write.right - Math.max(...all.map(r => r.right))),
+                over:all.some((a,i) => all.some((b,k) => k > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)),
+                heights:[...new Set(all.map(r => Math.round(r.height)))].sort((a,b) => a - b),wide:document.documentElement.scrollWidth > innerWidth};
         });
-        assert.ok(edge.below >= 0 && edge.below < 60,"the field stays at the lower end: " + JSON.stringify(edge));
-        assert.equal(edge.left,0); assert.equal(edge.wide,false);
-        assert.equal(edge.lines.length,1,"one line on the left: " + edge.lines);
+        assert.deepEqual(board,{left:0,right:0,over:false,heights:[196,412],wide:false});
         await page.emulateMedia({colorScheme:"dark"});
         await page.waitForTimeout(600);
         await shot("home-dark");

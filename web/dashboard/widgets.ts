@@ -88,6 +88,16 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         "실행한 기록이 없습니다."),
     issues:({rows = []}) => rows.map(r => issueRow({key:text(r.key),title:text(r.title),status:text(r.status),url:""},{label:"개발 시작"})),
 };
+/** What a small widget says, for those that can be said with one number. */
+const figures: Record<string,(answer: Answer) => {value: string; caption: string; part?: number} | undefined> = {
+    recentSessions:({rows = []}) => ({value:String(rows.length),caption:"최근 세션"}),
+    attention:({notices = []}) => ({value:String(notices.filter(n => n.attention).length),caption:"확인할 알림"}),
+    changedRepositories:({rows = []}) => ({value:String(rows.length),caption:"변경이 있는 저장소"}),
+    usage({rows = []}) {
+        const least = (rows as unknown as Quota[]).flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
+        return least && {value:least.remaining + "%",caption:joined(runtimes[least.provider === "agy" ? "antigravity" : least.provider] ?? least.provider,least.label),part:least.remaining / 100};
+    },
+};
 /** Shown while editing and in previews. No request is sent for them. */
 const samples: Record<string,Answer> = {
     recentSessions:{rows:[{title:"로그인 개발",projectName:"예시 프로젝트",state:"running"},{title:"변경 검토",projectName:"예시 프로젝트",state:"exited"}]},
@@ -161,7 +171,7 @@ function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: 
 }
 
 /** Fills one widget. `sample` shows example data and sends nothing. */
-export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean): Content {
+export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, hear?: (figure: ReturnType<typeof figures[string]>) => void): Content {
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
@@ -188,6 +198,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
             return project ? {project} : {};
         },
         draw(answer) {
+            hear?.(answer && !answer.setup ? figures[query]?.(answer) : undefined);
             if (!answer) return content.replaceChildren();
             const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
             content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]

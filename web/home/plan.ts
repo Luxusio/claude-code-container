@@ -1,5 +1,6 @@
-import { RequestError, type PanelModule } from "../app/contract";
+import { RequestError, type App, type Panel } from "../app/contract";
 import { createReading } from "../app/reading";
+import type { Tell } from "./order";
 import { homes as shared } from "./homes";
 import type { RuleSummary } from "../automation/model";
 import { button } from "../ui/atoms/button";
@@ -16,7 +17,7 @@ export const activeRules = (rules: RuleSummary[]) => rules.filter(r => (r.enable
 export const startable = (r: RuleSummary) => r.enabled && (r.trigger === "manual" || r.trigger === "schedule");
 export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.next) : r.trigger === "manual" ? "직접 시작" : r.trigger === "schedule" ? "" : "이벤트로 시작";
 
-export const mount: PanelModule["mount"] = (root, app) => {
+export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
     /** Requests without a certain answer. Pressing again then asks for the same run, not for a second one. */
     const requests = new Map<string,string>();
@@ -54,6 +55,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {
+            tell?.(now && {value:String(now.rules.filter(r => r.enabled).length),caption:"켜진 자동화"});
             if (!now) return list.replaceChildren();
             const names = new Map(now.names), more = now.rules.length - shown;
             const rows = now.rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.enabled ? "good" : "off",
@@ -64,4 +66,4 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});
-};
+}

@@ -1,15 +1,14 @@
 import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import { keepPut } from "../app/dom";
-import { hasAutomation } from "../app/offered";
-import { createGrid, issuesConnected } from "../dashboard/live";
+import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import type { Catalog } from "../dashboard/widgets";
 import { button, h, iconButton, menu, setButton, type MenuItem } from "../ui";
 import { glide } from "../ui/motion";
 import "./edit.css";
 import { homes as shared } from "./homes";
-import { mainList, movedTo, ordered, settingsOf, type Settings } from "./order";
+import { movedTo, ordered, settingsOf, type Settings } from "./order";
 import type { HomePart } from "./panel";
 import { changeHome } from "./setup";
 import "./icons";
@@ -21,8 +20,6 @@ interface Place { app: App; page: HTMLElement; foot: HTMLElement; parts: HomePar
  *  Resolves when the user has finished. Nothing is saved before that. */
 export async function editHome({app,page,foot,parts,saved}: Place): Promise<void> {
     const homes = shared(), [catalog] = await Promise.all([app.request<Catalog>("dashboardCatalog"),homes.load()]);
-    const issues = catalog.widgets.find(w => w.id === "ccc.issues");
-    if (issues?.available) issues.available = await issuesConnected(app,new AbortController().signal);
     const chosen = homes.current()!, home = page.parentElement!;
     // The standard widgets repeat what the page shows anyway, so an own page begins without them.
     let doc: DashboardDocument = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
@@ -54,8 +51,8 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         } catch (error) { app.failed(error); }
     }
     /** What the home settings place, and not the user's hand: the middle, and the place to write below it. */
-    const center = () => hasAutomation() && mainList(doc) !== undefined ? "board" : now().main === "work" ? "work" : "assistant";
-    const fixed = (id: string) => id === "assistant" || id === center() && id !== "board";
+    const center = () => now().main === "work" ? "work" : "assistant";
+    const fixed = (id: string) => id === "assistant" || id === center();
     async function settings(id: string) {
         const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog);
         if (next) change(updateWidget(doc,id,next));
@@ -136,7 +133,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         }
         const placed = "가운데 화면은 홈 설정에서 바꿉니다.";
         for (const [id,{up,down,hide}] of tools) {
-            setButton(hide,{blocked:id === middle && id !== "board" ? placed : ""});
+            setButton(hide,{blocked:id === middle ? placed : ""});
             setButton(up,{blocked:fixed(id) ? placed : list[0] === id ? "맨 위입니다." : ""});
             setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }

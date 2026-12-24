@@ -1,6 +1,7 @@
 import { freeId, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { page } from "../app/page";
+import type { MenuItem } from "../ui/molecules/menu";
 import { elsewhere, settingsOf, type Settings } from "./order";
 
 export interface Home { id: string; revision: number; builtin: boolean; doc: DashboardDocument }
@@ -10,7 +11,7 @@ interface Listing { items: Home[]; selected: string }
 function createHomes(app: App) {
     const listeners = new Set<() => void>(), {store} = page();
     let all: Home[] = [], wanted = store.home().id, told = "", standard: Home | undefined, latest = 0;
-    let editing: (() => void) | undefined, asked = false;
+    let editing: (() => void) | undefined, asked = false, additions: (() => MenuItem[]) | undefined;
 
     const current = () => all.find(h => h.id === wanted) ?? all[0] ?? standard;
     const own = () => all.map(h => h.doc);
@@ -84,6 +85,9 @@ function createHomes(app: App) {
         },
         /** 홈 says how it is arranged. If it is not on screen yet, it begins when it comes. */
         editor(run: (() => void) | undefined) { editing = run; if (run && asked) { asked = false; run(); } },
+        /** 홈 says what can be put on it, as long as it is on screen. */
+        offer(items: (() => MenuItem[]) | undefined) { if (additions === items) return; additions = items; for (const listener of [...listeners]) listener(); },
+        additions:() => additions,
         /** While the user arranges one, the page stays with it. */
         lock(on: boolean) { locked = on; },
         locked:() => locked,

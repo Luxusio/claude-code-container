@@ -1,3 +1,4 @@
 .home-switch{display:flex;align-items:center;gap:4px;min-width:0}.home-switch[hidden]{display:none}
 .home-switch>.ui-button.quiet{flex-direction:row-reverse;min-width:0;margin-left:-6px;padding:0 6px;font-weight:600;color:var(--text)}.home-switch>.ui-button .ui-label{overflow:hidden;text-overflow:ellipsis}
 .home-switch>.home-others{margin:0;font-weight:400;color:var(--yellow)}
+.home-switch:has(>.home-plus:not([hidden])){flex:1}.home-switch>.home-plus{margin-left:auto;border-radius:50%;background:var(--active)}
