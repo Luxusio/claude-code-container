@@ -41,6 +41,7 @@ export function createStateFilePublication(ports) {
             ports.check(fence);
             rename(stage.path,file,ports.variant === 'provider' ? () => ports.check(fence) : undefined);
             if (ports.variant === 'typescript') { ports.check(fence); try { ports.chmodTarget(file); } catch { /* best effort */ } }
+            ports.settleDirectory(file);
         } finally {
             if (ports.variant === 'provider') ports.check(fence);
             ports.removeStage(stage);
@@ -83,6 +84,7 @@ export function createStateFilePublication(ports) {
             rename(stage.path,destination,ports.variant === 'provider' ? () => ports.check(fence) : undefined);
             if (ports.variant === 'typescript') ports.check(fence);
             try { ports.chmodTarget(destination); } catch { /* best effort */ }
+            ports.settleDirectory(destination);
             return copied;
         } finally {
             ports.closeOutput(stage);

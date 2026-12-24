@@ -17,8 +17,11 @@ export interface StateFilePublicationPorts<Fence extends readonly PublicationDir
     temporaryFacts(file:string,entry:string,fence:Fence):{ordinary:boolean;linked:boolean;mtimeMs:number}|null;
     removeTemporary(file:string,entry:string,fence:Fence):undefined;
     alive(pid:number):boolean;
+    /** Returns once the bytes are on the disk, so that a rename never publishes a file whose content a power cut can still take. */
     writeStage(stage:Stage,value:string|ArrayBufferView):undefined;
     renameAttempt(source:string,destination:string):undefined;
+    /** Brings the new name of a published file to the disk. */
+    settleDirectory(file:string):undefined;
     removeStage(stage:Stage):undefined;
     chmodTarget(file:string):undefined;
     withSource(source:string,prefix:string,limitBytes:number,operation:(resources:CopyResources)=>number,stage:Stage,fence:Fence):number|null;

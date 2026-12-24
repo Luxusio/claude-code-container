@@ -48,5 +48,5 @@ export function dropHomeMcpServers(profile: string) {
     if (!state.mcpServers || !names.some(name => name in state.mcpServers!)) return;
     state.mcpServers = Object.fromEntries(Object.entries(state.mcpServers).filter(([name]) => !names.includes(name)));
     // In place: containers mount this very file.
-    writeFileSync(file,JSON.stringify(state,null,2),{mode:0o600});
+    writeFileSync(file,JSON.stringify(state,null,2),{mode:0o600,flush:true});
 }

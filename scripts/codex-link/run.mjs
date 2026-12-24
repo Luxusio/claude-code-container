@@ -10,7 +10,10 @@ import { dirname, join, resolve } from "node:path";
 // With its own app server, Codex needs no other one in the background and refuses a word about it.
 const [program,...given] = process.argv.slice(2), args = given.filter(arg => arg !== "--no-daemon"), {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
 const pause = ms => new Promise(done => setTimeout(done,ms)), text = (value,length = 6000) => (typeof value === "string" ? value : JSON.stringify(value)).slice(0,length);
-const settings = args.flatMap((arg,i) => arg === "-c" ? [arg,args[i + 1]] : []);
+/** CCC gives this to Codex in a container, which is the sandbox itself. A screen that goes on with a conversation of an app server may
+ *  not say it (Codex 0.180), so the app server gets the same as settings. */
+const free = "--dangerously-bypass-approvals-and-sandbox", goesOn = args.some((arg,i) => ["resume","fork"].includes(arg) && args[i - 1] !== "-c") && args.includes(free);
+const settings = [...args.flatMap((arg,i) => arg === "-c" ? [arg,args[i + 1]] : []),...(goesOn ? ["-c",'approval_policy="never"',"-c",'sandbox_mode="danger-full-access"'] : [])];
 const token = randomBytes(32).toString("base64url"), tokenName = "CCC_CODEX_LINK";
 let screen, server;
 
@@ -29,7 +32,7 @@ function begin() {
     });
 }
 function show(more) {
-    screen = spawn(program,[...more,...(more.length ? args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
+    screen = spawn(program,[...more,...(more.length ? goesOn ? args.filter(arg => arg !== free) : args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
     screen.once("error",() => { finish(127); });
     const own = screen;
     screen.once("exit",(code,signal) => { if (own === screen) finish(code ?? (signal ? 130 : 1)); });

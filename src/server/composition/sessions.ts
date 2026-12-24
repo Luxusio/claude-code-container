@@ -132,6 +132,7 @@ export function createSessions(ports: SessionPorts) {
             if (agent.unconfirmed) ports.hosted(request.project)?.coordinator.close(agent.id,"unknown");
         }
         registry?.remove(request.id);
+        ports.hosted(request.project)?.coordinator.said.forget(request.id);
     }
     /** Keeps other ccc commands from stopping the container under a web shell. An agent is a ccc command: it claims the
      *  container itself and replaces none. A second claim would look like another session to it when it ends. */
@@ -198,6 +199,7 @@ export function createSessions(ports: SessionPorts) {
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
+        if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }

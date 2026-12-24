@@ -82,6 +82,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             else if (!external.has(s.id)) watch(s.id);
             else if (terminal && survivor(terminal) === "gone") agents.close(s.id);
         }
+        if (present) agents.said.prune(id => present.has(id));
     }
     async function host(project: string, root: string) {
         if (await folderIsServed(root)) return;

@@ -17,7 +17,7 @@ function place(from: string, folder: string, names: string[]) {
         mkdirSync(dirname(path),{recursive:true,mode:0o700});
         // A session that starts at the same moment never reads half a file.
         const fresh = path + ".new-" + randomUUID();
-        writeFileSync(fresh,text,{mode:0o600});
+        writeFileSync(fresh,text,{mode:0o600,flush:true});
         renameSync(fresh,path);
     }
 }

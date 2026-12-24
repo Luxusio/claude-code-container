@@ -173,6 +173,51 @@ describe("what was said, over a restart of the server", () => {
     });
 });
 
+describe("what the user said to a session whose CLI is gone", () => {
+    const store = () => { let kept: SavedSaid = {}; return {read:() => structuredClone(kept),keep(next: SavedSaid) { kept = structuredClone(next); }}; };
+    const cut = (kept = store()) => {
+        const said = createSaid(() => 100_000,() => {},kept);
+        said.asked("s",false);
+        for (const id of ["1","2","3"]) said.say("s",id,"text " + id);
+        said.asked("s",false); said.entered("s",["1"]); said.asked("s",false);
+        return {said,kept};
+    };
+    const there = [{id:"2",reach:"unsure"},{id:"3",reach:"kept"}];
+    it("stays there, and only the user can send or drop it", () => {
+        const {said} = cut();
+        said.end("s");
+        expect(said.read("s")).toMatchObject({listens:false,busy:false,said:there});
+        expect(() => said.say("s","4","text 4")).toThrow();
+        // The same words can stand in the conversation from before.
+        said.settle("s",text => text === "text 3");
+        expect(said.read("s").said).toHaveLength(2);
+        expect(said.unsay("s","3")).toBe(true);
+    });
+    it("goes on with the conversation and is never sent by itself", () => {
+        const {said,kept} = cut();
+        said.end("s"); said.asked("next",false); said.carry("s","next");
+        expect(kept.read()).toMatchObject({next:{said:there,done:["1"]}});
+        expect(kept.read().s).toBeUndefined();
+        expect(said.asked("next",false)).toBeUndefined();
+        expect(said.read("next")).toMatchObject({listens:true,said:there});
+        said.unsay("next","3"); said.say("next","5","text 3");
+        expect(said.asked("next",false)).toMatchObject({ids:["5"]});
+    });
+    it("is kept by the next server, until no list has the session", () => {
+        const {kept} = cut(), after = createSaid(() => 101_000,() => {},kept,() => false);
+        expect(after.read("s")).toMatchObject({listens:false,said:there});
+        after.prune(id => id === "s");
+        expect(after.read("s").said).toHaveLength(2);
+        after.prune(() => false);
+        expect(kept.read()).toEqual({});
+    });
+    it("leaves nothing behind if all of it arrived", () => {
+        const kept = store(), said = createSaid(() => 100_000,() => {},kept);
+        said.asked("s",false); said.end("s");
+        expect(kept.read()).toEqual({});
+    });
+});
+
 describe("what a CLI asks", () => {
     const ask = {id:"a",tool:"Bash",about:{command:"rm x"}}, choice = {id:"b",tool:"AskUserQuestion",about:{},choices:[{question:"어디?",options:[{label:"여기"}]}]};
     it("waits for one answer", async () => {

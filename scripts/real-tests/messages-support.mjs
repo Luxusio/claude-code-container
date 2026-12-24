@@ -102,7 +102,7 @@ export async function sandbox(run) {
         for (const child of servers) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
         const pid = owner();
         if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner exit").catch(() => process.kill(pid,"SIGKILL")); }
-        rmSync(home,{recursive:true,force:true});
+        rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:200});
     }
 }
 

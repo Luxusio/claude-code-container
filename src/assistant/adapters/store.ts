@@ -52,7 +52,7 @@ export function conversationLog(report: (error: unknown) => void) {
         /** Stored before anybody hears about it. */
         put(entry: Entry) {
             const all = read(), path = file(), isNew = !existsSync(path);
-            appendFileSync(path,(torn ? "\n" : "") + JSON.stringify(entry) + "\n",{mode:0o600});
+            appendFileSync(path,(torn ? "\n" : "") + JSON.stringify(entry) + "\n",{mode:0o600,flush:true});
             torn = false;
             if (isNew && process.platform !== "win32") chmodSync(path,0o600);
             all.set(entry.id,entry);

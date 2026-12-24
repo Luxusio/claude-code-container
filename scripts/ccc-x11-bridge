@@ -301,6 +301,36 @@ bridge_exit() {
     if [ -n "${bridge_ready_stage:-}" ]; then rm -f -- "$bridge_ready_stage"; fi
 }
 
+# Succeeds unless it is certain that nobody serves this display. A container that was killed keeps the socket file of its X server,
+# and that file alone would keep the next one from starting.
+bridge_display_served() {
+    local socket="/tmp/.X11-unix/X${DISPLAY_N#:}"
+    [ -S "$socket" ] || return 1
+    timeout -k 1 2 /usr/bin/python3 - "$socket" 2>/dev/null <<'PY'
+import socket
+import sys
+
+try:
+    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).connect(sys.argv[1])
+except (ConnectionRefusedError, FileNotFoundError):
+    sys.exit(3)
+except Exception:
+    pass
+PY
+    [ $? != 3 ]
+}
+
+# Xvfb gives up on the lock of an earlier one if its PID belongs to any process now, which is likely in a restarted container.
+bridge_clear_display() {
+    local lock="/tmp/.X${DISPLAY_N#:}-lock" pid=""
+    if [ -f "$lock" ]; then
+        read -r pid < "$lock"
+        # This X server has not opened its socket yet.
+        if [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == X* ]]; then return; fi
+    fi
+    rm -f -- "$lock" "/tmp/.X11-unix/X${DISPLAY_N#:}"
+}
+
 # This mode observes an already-started bridge; it never claims or signals one.
 bridge_wait_ready() {
     local generation connection observed i
@@ -370,7 +400,8 @@ bridge_main() {
     trap 'exit 0' TERM INT
 
     # Reuse an existing X server, including one started by the previous bridge.
-    if [ ! -S "/tmp/.X11-unix/X${DISPLAY_N#:}" ]; then
+    if ! bridge_display_served; then
+        bridge_clear_display
         # The abstract socket belongs to the network, which containers can share. The file socket does not.
         Xvfb "$DISPLAY_N" -screen 0 1024x768x24 -nolisten tcp -nolisten local 9>&- >/dev/null 2>&1 &
         for ((i=0; i<20; i++)); do

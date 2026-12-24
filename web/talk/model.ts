@@ -43,6 +43,6 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
         out.push({...o,state:o.failed !== undefined ? "failed" : said ? said.reach : o.sent ? "unsure" : "sending"});
     }
     // Written in another window.
-    for (const s of now.said) if (!known.has(s.id) && !(s.reach !== "waiting" && has(s.text,s.at))) out.push({id:s.id,text:s.text,at:s.at,sent:true,state:s.reach});
+    for (const s of now.said) if (!known.has(s.id) && !(s.reach !== "waiting" && s.reach !== "kept" && has(s.text,s.at))) out.push({id:s.id,text:s.text,at:s.at,sent:true,state:s.reach});
     return out.sort((a,b) => a.at - b.at);
 }

@@ -7,7 +7,7 @@ import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { SavedSaid } from "../application/said.js";
 
 const content = z.object({version:z.literal(1),sessions:z.record(z.string(),z.object({
-    said:z.array(z.object({id:z.string(),text:z.string(),at:z.number(),reach:z.enum(["waiting","handed","unsure","entered"])})),done:z.array(z.string())}))});
+    said:z.array(z.object({id:z.string(),text:z.string(),at:z.number(),reach:z.enum(["waiting","handed","unsure","entered","kept"])})),done:z.array(z.string())}))});
 
 /** What the user wrote to sessions and their CLIs do not have yet. Private, and a text stays in it only until its CLI has it. */
 export function saidFile(project: string, report: (error: unknown) => void) {
