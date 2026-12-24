@@ -13,10 +13,12 @@ const inherited = new Set(["TMUX","TMUX_PANE","STY","WINDOW","WINDOWID","TERMCAP
 const inheritedFamily = /^(ITERM|KITTY|WEZTERM|ALACRITTY|GHOSTTY|KONSOLE|VSCODE)_/;
 
 /** The user's environment, minus the terminal and agent identity of the server. */
-export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = process.env) {
+export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = process.env, windows = process.platform === "win32") {
     const env: Record<string,string> = {};
     for (const [key,value] of Object.entries(source)) {
-        if (value !== undefined && !inherited.has(key) && !inheritedFamily.test(key)) env[key] = value;
+        if (value !== undefined && !inherited.has(key) && !inheritedFamily.test(key))
+            // Windows names it `Path`, and a copy of the environment tells the two apart.
+            env[windows && key.toUpperCase() === "PATH" ? "PATH" : key] = value;
     }
     env.PWD = cwd;
     // Without any locale a shell drops Korean input. This happens when the server

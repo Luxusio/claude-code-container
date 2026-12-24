@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
+import { sep } from "node:path";
 import { askTool, inputTool, reportServer, reportTool } from "../domain/assignment.js";
 import type { Delivered } from "../domain/message.js";
 import { waitingNotifications } from "../domain/activity.js";
 import { delegatedLine } from "../domain/name.js";
 import type { Provider } from "../domain/session.js";
-import { packagedHooks, type HookCommand } from "./hook-command.js";
+import { packagedHooks, type HookCommands, type HookName } from "./hook-command.js";
 
 /** Claude Code shows the model at most 10,000 characters of one context, Codex 2,500 tokens, counted as four bytes each.
  *  Of anything longer only a preview is shown, so it must not count as received. */
@@ -22,66 +23,61 @@ export function promptContext(messages: Delivered[], left: number) {
 /** While the user thinks about a question. The longest time that nobody has to look after. */
 const stoppingLimit = 7 * 24 * 3600;
 
-interface Hook { command: string; timeout?: number; async?: boolean }
+interface Hook { name: HookName; timeout?: number; async?: boolean }
 interface HookGroup { matcher?: string; hook: Hook }
-/** What each CLI runs at which event. Everything in here is constant for a session. */
-function hooksOf(command: HookCommand) {
-    /** In the background, so that no CLI waits for CCC. */
-    const background: Hook = {command:command("activity"), timeout: 5, async: true};
-    /** Both CLIs run this event only in the foreground, and Codex allows it three seconds. */
-    const interrupt: Hook = {command:command("activity"), timeout: 2};
-    const inbox: Hook = {command:command("inbox")}, helper: Hook = {command:command("subagent"), timeout: 5};
-    const activityOnly = [{hook: background}];
-    const claude: Record<string, HookGroup[]> = {
-        UserPromptSubmit: [{hook: inbox}, {hook: {command:command("conversation"), timeout: 5}}, {hook: background}],
-        PostToolUse: activityOnly,
-        PostToolUseFailure: activityOnly,
-        PermissionRequest: activityOnly,
-        Notification: [{matcher: waitingNotifications.join("|"), hook: background}],
-        Stop: activityOnly,
-        StopFailure: activityOnly,
-        Interrupt: [{hook: interrupt}],
-        SubagentStart: [{hook: helper}],
-        SubagentStop: [{hook: helper}],
-    };
-    const codex: Record<string, HookGroup[]> = {
-        UserPromptSubmit: [{hook: inbox}, {hook: {command:command("conversation")}}, {hook: background}],
-        PostToolUse: activityOnly,
-        PermissionRequest: activityOnly,
-        Stop: [{hook: background}, {hook: {command:command("limits"), timeout: 30, async: true}}],
-        Interrupt: [{hook: interrupt}],
-    };
-    const stopping: HookGroup = {hook: {command:command("stopping"), timeout: stoppingLimit}};
-    /** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
-    const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
-    /** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */
-    const asking: HookGroup = {hook: {command:command("asking"), timeout: stoppingLimit}};
-    return {
-        claude:(reports: boolean, asks: boolean) => withTask(asks ? {...claude,PermissionRequest:[...claude.PermissionRequest,asking]} : claude,reports),
-        codex:(reports: boolean) => withTask(codex,reports),
-    };
-}
+/** In the background, so that no CLI waits for CCC. */
+const background: Hook = {name:"activity", timeout: 5, async: true};
+/** Both CLIs run this event only in the foreground, and Codex allows it three seconds. */
+const interrupt: Hook = {name:"activity", timeout: 2};
+const inbox: Hook = {name:"inbox"}, helper: Hook = {name:"subagent", timeout: 5};
+const activityOnly = [{hook: background}];
+const forClaude: Record<string, HookGroup[]> = {
+    UserPromptSubmit: [{hook: inbox}, {hook: {name:"conversation", timeout: 5}}, {hook: background}],
+    PostToolUse: activityOnly,
+    PostToolUseFailure: activityOnly,
+    PermissionRequest: activityOnly,
+    Notification: [{matcher: waitingNotifications.join("|"), hook: background}],
+    Stop: activityOnly,
+    StopFailure: activityOnly,
+    Interrupt: [{hook: interrupt}],
+    SubagentStart: [{hook: helper}],
+    SubagentStop: [{hook: helper}],
+};
+const forCodex: Record<string, HookGroup[]> = {
+    UserPromptSubmit: [{hook: inbox}, {hook: {name:"conversation"}}, {hook: background}],
+    PostToolUse: activityOnly,
+    PermissionRequest: activityOnly,
+    Stop: [{hook: background}, {hook: {name:"limits", timeout: 30, async: true}}],
+    Interrupt: [{hook: interrupt}],
+};
+const stopping: HookGroup = {hook: {name:"stopping", timeout: stoppingLimit}};
+const asking: HookGroup = {hook: {name:"asking", timeout: stoppingLimit}};
+/** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
+const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
 const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save"];
-const claudeSettings = (command: HookCommand, reports: boolean, asks = false, readable?: string) => ({statusLine: {type: "command", command: command("status")},
-    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + readable + "/**)"] : [])},
-    hooks: Object.fromEntries(Object.entries(hooksOf(command).claude(reports,asks)).map(([event,groups]) =>
-        [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))});
+/** Claude writes a path of Windows in its rules as `//c/folder`. */
+const rulePath = (path: string) => path.replace(/^([A-Za-z]):(?=\\)/,(_,drive: string) => "/" + drive.toLowerCase()).replaceAll(sep,"/");
+/** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */
+const claudeSettings = (commands: HookCommands, reports: boolean, asks = false, readable?: string) => ({statusLine: {type: "command", command: commands.status},
+    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + rulePath(readable) + "/**)"] : [])},
+    hooks: Object.fromEntries(Object.entries(withTask(asks ? {...forClaude,PermissionRequest:[...forClaude.PermissionRequest,asking]} : forClaude,reports)).map(([event,groups]) =>
+        [event,groups.map(({matcher,hook:{name,...rest}}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...commands.claude(name), ...rest}]}))]))});
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
 /** Codex runs a hook only if its hash is trusted: SHA-256 of the settings it applies, as JSON with sorted keys, a missing timeout as 600.
  *  The documents do not describe it. This follows codex-rs/hooks/src/engine/discovery.rs; no real CLI was used to check it.
  *  Only CCC's own commands in the session-flags layer. Never trust a command from a workspace, operator input or a dynamically discovered hook. */
-const trust = (event: string, {command,timeout = 600,async = false}: Hook) => "sha256:" + createHash("sha256").update(JSON.stringify({
+const trust = (event: string, command: string, {timeout = 600,async = false}: Hook) => "sha256:" + createHash("sha256").update(JSON.stringify({
     event_name: codexLabel(event),
     hooks: [{async, command, timeout, type: "command"}],
 })).digest("hex");
-const codexHook = ({command,timeout,async}: Hook) => '{hooks=[{type="command",command=' + JSON.stringify(command)
+const codexHook = (command: string, {timeout,async}: Hook) => '{hooks=[{type="command",command=' + JSON.stringify(command)
     + (timeout ? ",timeout=" + timeout : "") + (async ? ",async=true" : "") + "}]}";
-const codexSettings = (hooks: Record<string, HookGroup[]>) => [
-    ...Object.entries(hooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(g.hook)).join(",") + "]"),
+const codexSettings = ({line}: HookCommands, hooks: Record<string, HookGroup[]>) => [
+    ...Object.entries(hooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(line(g.hook.name),g.hook)).join(",") + "]"),
     "hooks.state={" + Object.entries(hooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
-        `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,hook)}"}`)).join(",") + "}",
+        `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,line(hook.name),hook)}"}`)).join(",") + "}",
     ...unasked.map(name => `mcp_servers.ccc_agent.tools.${name}.approval_mode="approve"`),
 ].flatMap(setting => ["-c",setting]);
 
@@ -92,7 +88,7 @@ export interface Prompt { text: string; mode: "terminal" | "job"; /** The sessio
 export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string;
     /** Claude reads what the user put there without asking. As a further folder of the session it would ask for trust each time. */ readable?: string;
     /** Arguments that open an earlier conversation. The first message has to follow them. */ conversation?: readonly string[];
-    /** How the CLI runs a hook of CCC, where it runs. */ hooks?: HookCommand }
+    /** How the CLI runs a hook of CCC, where it runs. */ hooks?: HookCommands }
 /** `folders`: further folders the CLI may use besides the one it starts in. `plugins`: names of the plugin servers it can reach.
  *  `skills`: of plugins, a folder each for Claude and `<plugin>@<marketplace>` for Codex. */
 export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, readable, conversation = [], hooks = packagedHooks}: AgentPlugins = {}) {
@@ -119,7 +115,7 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
             ...plugins.flatMap(name => ["-c", `mcp_servers.${name}.url="${url}/plugin/${name}"`, "-c", `mcp_servers.${name}.bearer_token_env_var="CCC_AGENT_KEY"`]),
             // A dotted key would break at a dot in the name of a plugin. Several of these tables add up.
             ...skills.flatMap(name => ["-c", `plugins={${JSON.stringify(name)}={enabled=true}}`]),
-            ...codexSettings(hooksOf(hooks).codex(reports)),
+            ...codexSettings(hooks,withTask(forCodex,reports)),
             ...conversation, ...(prompt ? [prompt] : [])];
     }
     return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : []), ...conversation];

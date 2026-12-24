@@ -1,6 +1,6 @@
-import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 import { nativeArguments } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { getRuntimeInvocation } from "../../container-runtime.js";
@@ -19,6 +19,7 @@ import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { getProjectId } from "../../utils.js";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { ServerError } from "./errors.js";
+import { program } from "./program.js";
 
 const reasons: Record<EngineProblem,string> = {"engine-missing":"Docker is not installed.","engine-unavailable":"Docker is not running. Start it, then try again.","engine-unsupported":"Web terminals support Docker containers only."};
 const refusal = (code: EngineProblem) => new ServerError(code,reasons[code]);
@@ -74,24 +75,12 @@ export async function protectShell(root: string, profile: string | undefined, pi
     if (claim) worker().shell(root,profile ?? "default",pid,claim.started,error => noted("A container may keep running after its shell",error));
 }
 
-/** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */
-export function executable(name: string, env: Record<string,string>) {
-    for (const directory of (env.PATH ?? "").split(delimiter)) {
-        if (!isAbsolute(directory)) continue;
-        const path = join(directory,name);
-        try {
-            accessSync(path,constants.X_OK);
-            if (statSync(path).isFile()) return path;
-        } catch { /* next */ }
-    }
-    throw new ServerError("runtime-missing",name + " is not installed on this computer.");
-}
 const agents: Provider[] = ["claude","codex","antigravity"];
 /** Agents whose program a start on this computer would not find now. */
 export function missingAgents() {
     const env = terminalEnvironment(homedir());
     return agents.filter(provider => {
-        const [program] = nativeArguments(provider,"");
-        try { executable(program,env); return false; } catch { return true; }
+        const [name] = nativeArguments(provider,"");
+        try { program(name,env); return false; } catch { return true; }
     });
 }
