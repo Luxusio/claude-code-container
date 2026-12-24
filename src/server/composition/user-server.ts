@@ -67,8 +67,8 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, automations = () => services.automations;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,automations,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, automations = () => services.automations, applets = () => services.applets;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,automations,applets,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;

@@ -1,5 +1,6 @@
 import { createAccountFeature } from "../../account/presentation/feature.js";
 import { createMessageFeature } from "../../agent/presentation/feature.js";
+import { createAppletFeature } from "../../applet/presentation/feature.js";
 import { createAssistantFeature } from "../../assistant/presentation/feature.js";
 import { createAutomationFeature } from "../../automation/presentation/feature.js";
 import { createBoardFeature } from "../../board/presentation/feature.js";
@@ -17,9 +18,9 @@ import type { FeatureFactory } from "../presentation/feature.js";
 
 /** Created in this order, so a feature may look up the services of an earlier one at once. */
 export const features: FeatureFactory[] = [createPluginFeature,createInboxFeature,createTaskFeature,createAccountFeature,createRepositoryFeature,
-    createGitFeature,createAutomationFeature,createIntegrationFeature,createBoardFeature,createAssistantFeature,createDashboardFeature,
+    createGitFeature,createAutomationFeature,createIntegrationFeature,createBoardFeature,createAppletFeature,createAssistantFeature,createDashboardFeature,
     createEnvironmentFeature,createLiveFeature,createMessageFeature,createSystemFeature];
 /** Automations and the connected services with their issues are still being made. Without `CCC_AUTOMATION=1` the server does not create them:
  *  nothing starts by itself, no tool or page offers them, and what they saved stays as it is. */
 export const withAutomation = () => process.env.CCC_AUTOMATION === "1";
-export const offered = () => features.filter(f => withAutomation() || f !== createAutomationFeature && f !== createIntegrationFeature);
+export const offered = () => features.filter(f => withAutomation() || f !== createAutomationFeature && f !== createIntegrationFeature && f !== createAppletFeature);

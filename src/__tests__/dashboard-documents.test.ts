@@ -292,7 +292,7 @@ it("the button and the run list work with the real automation feature", async ()
     } finally { await automation.stop!(); }
     // An automation feature without these answers offers nothing that cannot work.
     const {widgets} = await feature({automations:{receive:vi.fn(),start:vi.fn()} as never}).call("dashboardCatalog");
-    expect(widgets.filter((w: any) => !w.available).map((w: any) => w.id)).toEqual(["ccc.automationRuns","ccc.issues","ccc.action"]);
+    expect(widgets.filter((w: any) => !w.available).map((w: any) => w.id)).toEqual(["ccc.automationRuns","ccc.issues","ccc.action","ccc.app"]);
 });
 
 it("a connected folder without Git is neither a failure nor a repository without changes", async () => {

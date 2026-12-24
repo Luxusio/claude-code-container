@@ -114,6 +114,7 @@ const others: Record<string,string> = {
     "web/integrations/model.ts":"whether an issue still takes a place",
     "web/tasks/words.ts":"states of tasks",
     "web/boards/words.ts":"states of started work",
+    "web/applet/widget.ts":"states of an app that runs",
 };
 const root = join(import.meta.dirname,"../..");
 function files(folder: string): string[] {

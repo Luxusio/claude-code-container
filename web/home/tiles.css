@@ -79,3 +79,17 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 @keyframes tile-new{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 0 0 12px transparent}}
 @container (max-width:920px){.tiles-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (max-width:560px){.tiles{padding-inline:12px}.tiles-board{gap:12px;grid-auto-rows:184px}.tile{padding:16px}.tile-icon{left:16px;top:16px}.tiles-said,.tiles-bar strong{display:none}}
+/* An app fills its tile. A large one keeps the inputs above the result; opened, what it did before stands on the left and the chosen result on the right. */
+.tile-body:has(.applet){display:flex;flex-direction:column}.tile-body>.panel-body:has(.applet){flex:1;display:flex;flex-direction:column;min-height:0}
+.tile[data-size=large] .applet[data-view=now]{grid-template:auto minmax(0,1fr)/minmax(0,1fr);gap:14px}
+.tile[data-size=large] .applet[data-view=now]>.applet-form{display:flex;max-height:180px;padding-bottom:14px;border-bottom:1px solid var(--tile-line)}
+.tile[data-size=large] .applet[data-view=now] :is(.applet-last,[data-again]){display:none}
+.tile[data-open]:has(.applet){grid-area:span 3/1/auto/-1}
+.tile[data-open] .applet[data-view]{grid-template:auto minmax(0,1fr)/300px minmax(0,1fr);gap:18px 28px}
+.tile[data-open] .applet[data-view]>.applet-form{display:flex;grid-area:1/1;max-height:none;padding:0;border:0}
+.tile[data-open] .applet[data-view]>.applet-now{display:flex;grid-area:1/2/span 2;padding-left:28px;border-left:1px solid var(--tile-line)}
+.tile[data-open] .applet>.applet-past{display:block;grid-area:2/1;overflow:auto;scrollbar-width:none}
+.tile[data-open] .applet[data-view] :is(.applet-last,[data-again]){display:none}
+.tile[data-open] .applet-field{grid-column:1/-1}
+.tile-body:has(>.panel-body>.applet-making)>.panel-body{height:100%;display:flex;flex-direction:column}
+@container (max-width:720px){.tile[data-open] .applet[data-view]{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}.tile[data-open] .applet[data-view]>.applet-now{grid-area:2/1;padding:0;border:0}.tile[data-open] .applet>.applet-past{grid-area:3/1;max-height:150px}}

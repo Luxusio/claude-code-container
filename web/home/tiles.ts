@@ -1,8 +1,10 @@
 import "../app/work-tokens.css";
 import "./tiles.css";
 import "./icons";
-import { addWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
-import type { App, Panel, PanelEntry, PanelModule } from "../app/contract";
+import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import type { App, Panel, PanelEntry, PanelModule, Send } from "../app/contract";
+import { appletKind, appletOf, applets as readApplets, shownApplets, widgetType, type Applet } from "../applet/model";
+import type { Making } from "../applet/make";
 import { keepPut } from "../app/dom";
 import { createHost, type Host } from "../app/host";
 import { load } from "../app/page";
@@ -16,7 +18,7 @@ import type { MenuItem } from "../ui/molecules/menu";
 import { glide } from "../ui/motion";
 import { homes as shared } from "./homes";
 import { fitting, partKinds, standard, widgetKind, type Kind } from "./kinds";
-import { hiddenTiles, settingsOf, tilesOf, widgetOf, widgetTile, withTiles, type Figure, type Size, type Tell } from "./order";
+import { hiddenTiles, settingsOf, tilesOf, widgetOf, widgetTile, withoutTile, withTiles, type Figure, type Size, type Tell } from "./order";
 import { mount as mountPlan } from "./plan";
 import { ring } from "./ring";
 import { mount as mountReviews } from "./reviews";
@@ -36,6 +38,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     /** Sessions that a tile already shows with what they work on. */
     const covered = new Map<string,Set<string>>(), all = () => new Set([...covered.values()].flatMap(s => [...s]));
     const tiles = new Map<string,Shown>();
+    let applets: Applet[] = [];
     let catalog: Catalog | undefined, talking = false, visible = false, opened = "", draft: DashboardDocument | undefined, looked = "";
     let assistant: ReturnType<typeof mountAssistant> | undefined;
     const talk = h("section",{class:"tiles-talk",data:{part:"assistant"}}), board = h("div",{class:"tiles-board"});
@@ -86,13 +89,40 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             return (root,app,_scope,tell) => mountStage(root,app,entry,known,{covers:sessions => cover(id,sessions),
                 open:count => tell(count === undefined ? undefined : {value:String(count),caption:"시작할 이슈"})});
         }
+        if (entry.type === widgetType) return appletIn(entry);
         const {mountWidget} = await drawing();
         return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,tell);
     };
 
+    /** An app, one that is still being designed, or the place of one that is gone. */
+    async function appletIn(entry: WidgetEntry): Promise<Mount> {
+        const id = widgetTile(entry.id), applet = applets.find(a => a.id === appletOf(entry)), {making} = (entry.settings ?? {}) as {making?: Making};
+        const without = (doc: DashboardDocument) => withoutTile(doc,tilesOf(doc,partsOf(doc),sizeOf),id);
+        async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without)}); } catch (error) { app.failed(error); } draw(); }
+        const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}));
+        if (!applet && making) {
+            const {mountMaking} = await import("../applet/make");
+            return (root,app) => mountMaking(root,app,making,{replace,remove:() => void take()});
+        }
+        if (!applet) return root => { root.replaceChildren(h("div",{class:"tile-invite"},h("p",{},"삭제된 앱입니다."),button("위젯 빼기",take))); return {setVisible() {},dispose() { root.replaceChildren(); }}; };
+        const {mountApplet} = await import("../applet/widget");
+        async function remove() {
+            if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true})) return;
+            try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { await send("appletRemove",{id:applet!.id}); await homes.save(send,without); }}); }
+            catch (error) { app.failed(error); }
+            draw();
+        }
+        async function edit() {
+            const {editApplet,keep} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
+            await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",action:"저장",open:true,
+                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => keep(app,send,"appletSave",{id,revision,draft})})});
+        }
+        return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
+    }
+
     function make(id: string, key: string, kind: Kind, get: () => Promise<Mount>, entry?: WidgetEntry): Shown {
         const place = h("div",{class:"tile-body"}), figure = h("div",{class:"tile-figure"});
-        const own = partKinds[id] && id !== "issues" || entry?.type === "ccc.issues";
+        const own = partKinds[id] && id !== "issues" || entry?.type === "ccc.issues" || entry?.type === widgetType;
         const element = h("section",{class:"tile",data:{part:id},attrs:{"aria-label":kind.title}},h("span",{class:"tile-icon",data:{tint:kind.tint}},icon(kind.icon)),
             // These have a heading of their own, with what can be done there.
             !own && h("header",{},h("h2",{},kind.title)),id === "notices" && h("header",{},h("h2",{},kind.title)),place,figure,
@@ -113,22 +143,32 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     }
     function open(id: string) {
         const before = opened;
-        glide([...tiles.values()].map(t => t.element),() => { opened = id; draw(); });
+        glide([...tiles.values()].map(t => t.element),() => {
+            opened = id;
+            draw();
+            // Before it begins to move, because then it is still seen in its old place.
+            if (id) tiles.get(id)?.element.scrollIntoView({block:"nearest",behavior:"smooth"});
+        });
         const tile = tiles.get(id || before)?.element;
-        tile?.querySelector<HTMLElement>(id ? ".tile-close" : ".tile-open")?.focus();
-        if (id) tile?.scrollIntoView({block:"nearest",behavior:"smooth"});
+        tile?.querySelector<HTMLElement>(id ? ".tile-close" : ".tile-open")?.focus({preventScroll:true});
     }
     /** The way to the first list of issues ends where there is one. */
     const partsOf = (doc: DashboardDocument | undefined) => standard.filter(t => t.id !== "issues" || !doc?.widgets.some(w => w.type === "ccc.issues"));
+    /** How large a widget is if the user did not say. */
+    const sizeOf = (type: string) => widgetKind(type).size;
     /** What stands on the board now. A widget waits for the list of what there is. */
     function wanted() {
         const doc = current();
-        return tilesOf(doc,partsOf(doc),type => widgetKind(type).size).filter(t => partKinds[t.id] || catalog);
+        return tilesOf(doc,partsOf(doc),sizeOf).filter(t => partKinds[t.id] || catalog);
     }
     function kindOf(entry: WidgetEntry): Kind {
+        const applet = entry.type === widgetType && applets.find(a => a.id === appletOf(entry));
+        if (applet) return appletKind(applet);
         const title = typeof entry.title === "string" && entry.title || catalog?.widgets.find(w => w.id === entry.type)?.title || "위젯";
         return {...widgetKind(entry.type),title};
     }
+    /** What was given last changes with every run, and the tile knows it already. */
+    const plain = (applet: Applet | undefined) => applet && {...applet,values:undefined};
     /** What the user types or scrolls in a tile survives, because the tile only moves. */
     function draw() {
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id));
@@ -136,7 +176,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         for (const [i,{id,size}] of list.entries()) {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
             const key = entry ? JSON.stringify([homes.current()?.id,{...entry,rect:0},catalog!.widgets.find(w => w.id === entry.type),
-                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),catalog!.projects]) : "";
+                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
             if (tile && tile.key !== key) { remove(tile); tile = undefined; }
             if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!) : parts[id],entry));
@@ -165,14 +205,14 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         talkHost.setVisible(visible && !talk.hidden);
         for (const {host} of tiles.values()) host.setVisible(visible && !talking);
     }
-    const reader = reading.reader({of:() => homes.key(),place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed"],
+    const reader = reading.reader({of:() => homes.key(),place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed","applet.changed"],
         async read(_all,signal) {
-            const [catalog,{issuesConnected}] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),drawing(),homes.load(signal)]);
+            const [catalog,{issuesConnected},applets] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),drawing(),readApplets(app,signal),homes.load(signal)]);
             const issues = catalog.widgets.find(w => w.id === "ccc.issues");
             if (issues?.available) issues.available = await issuesConnected(app,signal);
-            return {catalog,doc:own()};
+            return {catalog,applets,doc:own()};
         },
-        draw(now) { if (now) { catalog = now.catalog; draw(); } }});
+        draw(now) { if (now) { ({catalog,applets} = now); draw(); } }});
 
     /** Another tile. While the user arranges the page it waits with everything else for 완료. */
     async function put(change: (doc: DashboardDocument) => DashboardDocument, id: (doc: DashboardDocument) => string) {
@@ -201,7 +241,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             return kind ? [{label:kind.title,icon:kind.icon,run:() => put(d => last(d,id,kind.size),() => id)}] : [];
         });
         const offered = (catalog?.widgets ?? []).filter(w => w.available && !(w.id === "ccc.issues" && draft)), one = !hasList && !draft && !offered.some(w => w.id === "ccc.issues");
-        return [...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await import("../boards/form")).editBoard(app)}] : []),
+        const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project)), make = async () => { turn(false); await (await import("../applet/make")).makeApplet(app); draw(); };
+        const again = (a: Applet) => put(d => { const next = addWidget(d,widgetType,[6,3]), id = next.widgets.at(-1)!.id; return last(updateWidget(next,id,{settings:{applet:a.id}}),widgetTile(id),"medium"); },d => widgetTile(d.widgets.at(-1)!.id));
+        return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await import("../boards/form")).editBoard(app)}] : []),
             ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
                 if (w.id === "ccc.issues") return (await import("../boards/form")).editBoard(app);
                 const newest = (doc: DashboardDocument) => widgetTile(doc.widgets.at(-1)!.id);

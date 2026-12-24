@@ -175,6 +175,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
+    if ("applet" in widget.source) return tell(body,"앱은 홈에서 쓸 수 있습니다.");
     const {source,plugin,title} = widget;
     if ("view" in source) return sample || !plugin ? tell(body,"플러그인의 화면입니다. 저장한 뒤 표시됩니다.")
         : pluginView(body,app,{plugin,view:source.view,title},{project:typeof entry.project === "string" ? entry.project : undefined,projects:catalog.projects},scope);

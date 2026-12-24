@@ -21,6 +21,8 @@ const widgetKinds: Record<string,Omit<Kind,"title">> = {
     "ccc.usage":{icon:"gauge",tint:"green",size:"small",sizes:all},
     "ccc.changedRepositories":{icon:"git",tint:"teal",size:"medium",sizes:all},
     "ccc.automationRuns":{icon:"automation",tint:"purple",size:"medium",sizes:wide},
+    // One that is still being designed. Later the app itself says how it looks.
+    "ccc.app":{icon:"spark",tint:"purple",size:"medium",sizes:wide},
     "ccc.action":{icon:"automation",tint:"pink",size:"small",sizes:["small","medium"]},
 };
 /** Every other widget is a view of a plugin. */

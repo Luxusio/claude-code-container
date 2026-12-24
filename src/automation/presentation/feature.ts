@@ -4,7 +4,7 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { pastEvents } from "../adapters/past-events.js";
 import { definition, name, origin } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
-import { AutomationError, type Json } from "../domain/json.js";
+import { AutomationError, canonical, type Json } from "../domain/json.js";
 import { activeVersion, allSteps, type Rule } from "../domain/rule.js";
 import { registerAutomationTools } from "./tools.js";
 import { lookOf, status, subject, type Run } from "../domain/run.js";
@@ -61,6 +61,14 @@ export const createAutomationFeature: FeatureFactory = context => {
         look:id => { const found = runs.read(id); return found && lookOf(found); },
         madeBy:(session,since) => rules.list().filter(r => r.by?.session === session && r.by.at >= since).map(r => ({rule:r.id,name:r.name})),
         allowed:project => guarded(() => rules.allowed(project))(undefined),
+        put:(requestId,{name,project,draft},id) => guarded(() => {
+            const content = {name,project,draft:definition.parse(draft)}, same = (r: Rule) => r.name === name && r.project === project && canonical((rules.definitionOf(r) ?? null) as unknown as Json) === canonical(content.draft as unknown as Json);
+            const found = rules.list().find(r => r.id === id) ?? rules.create(requestId,content);
+            if (found.active !== undefined && !found.draft && same(found)) return found.id;
+            const saved = same(found) ? found : rules.save(found.id,found.revision,content);
+            return changed(rules.activate(saved.id,saved.revision,found.active === undefined || found.enabled)).id;
+        })(undefined),
+        drop:id => guarded(() => { if (rules.list().some(r => r.id === id)) automations.remove(id); })(undefined),
         enabled:id => rules.list().find(r => r.id === id)?.enabled,
         rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
         runs:(limit,project) => recent(r => !project || r.project === project,limit)
@@ -73,7 +81,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,origin:r.origin,
-                        trouble:r.stopped ?? automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue, so only a list of issues can start it. */ needsIssue:JSON.stringify(d?.when ?? []).includes("{{issue."),event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        trouble:r.stopped ?? automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue or at the inputs of an app, so only those can start it. */ needsIssue:/\{\{(?:issue|app)\./.test(JSON.stringify(d?.when ?? [])),event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),

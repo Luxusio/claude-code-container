@@ -84,7 +84,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
             event.preventDefault();
             moveTo(tile,Math.max(0,tiles().findIndex(t => t.id === id) + by));
             cover.focus();
-        }},away,tile.entry && tile.entry.type !== "ccc.issues" && iconButton("edit",title + " 설정",() => settings(tile)),sizes);
+        }},away,tile.entry && tile.entry.type !== "ccc.issues" && tile.entry.type !== "ccc.app" && iconButton("edit",title + " 설정",() => settings(tile)),sizes);
         cover.addEventListener("pointerdown",event => follow(event,tile,cover));
         element.append(cover);
         return cover;
