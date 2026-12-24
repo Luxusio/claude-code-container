@@ -28,10 +28,16 @@ sandbox(async t => {
         if (action === "environmentReview") await review;
         if (action === "environmentReview" && broken) return route.fulfill({status:502,json:{code:"engine-unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
+        if (action === "environmentReplace") {
+            replaced.push(route.request().postDataJSON());
+            state = {...state,operation:{id:"r",action:"replace",state:"running",phase:"removing",at:Date.now()}};
+            return answer({operation:"r"});
+        }
         if (action === "environmentLeft") return answer({containers:left});
         if (action === "environmentReady" && ready) return answer(ready);
         return route.continue();
     });
+    const replaced = [];
     const entry = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
     const button = name => panel.getByRole("button",{name,exact:true});
     const refresh = async (next, more = []) => { state = {...state,sessions:[],operation:null,...next}; left = more; await button("새로 고침").click(); await page.waitForTimeout(150); };
@@ -148,8 +154,29 @@ sandbox(async t => {
     await choose(page,{environment:"local"});
     await choose(page,{environment:"docker"});
     assert.deepEqual(await chosen(),["docker","work"]);
+    // It is replaced without leaving the new session. The question is the one of the execution environments.
+    const box = dialog.locator(".container-state"), above = page.getByRole("dialog",{name:"컨테이너를 교체할까요?"});
+    await box.getByRole("button",{name:"컨테이너 교체"}).waitFor();
+    assert.deepEqual(await box.getByRole("button").allInnerTexts(),["컨테이너 교체","다시 확인","이 컴퓨터에서 실행"]);
+    await box.getByRole("button",{name:"컨테이너 교체"}).click();
+    await above.getByText("app · 프로필 work").waitFor();
+    if (pictures) await page.screenshot({path:join(pictures,"replace-here.png")});
+    await above.getByRole("button",{name:"취소"}).click();
+    await above.waitFor({state:"detached"});
+    assert.deepEqual(await chosen(),["docker","work"],"the choices stay behind the question");
+    assert.equal(replaced.length,0);
+    await box.getByRole("button",{name:"컨테이너 교체"}).click();
+    await above.getByRole("button",{name:/교체/}).click();
+    await box.getByText(/컨테이너를 교체하는 중입니다/).waitFor();
+    assert.deepEqual(replaced.map(({project:p,profile}) => [p,profile]),[[project,"work"]]);
+    state = {...state,operation:{...state.operation,state:"done"}};
+    ready = {ready:true};
+    await box.getByText(/컨테이너를 교체하는 중입니다/).waitFor({state:"detached"});
+    assert.equal(await dialog.getByRole("button",{name:"시작",exact:true}).getAttribute("aria-disabled"),null);
+    state = {...state,operation:null};
+    if (!await dialog.locator(".further").evaluate(d => d.open)) await dialog.locator(".further summary").click();
     const led = page.waitForRequest(r => r.postDataJSON()?.action === "environmentState");
-    await dialog.locator(".container-state").getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.locator('.further [data-action="environments"]').click();
     await dialog.waitFor({state:"detached"});
     assert.equal((await led).postDataJSON().profile,"work");
     assert.equal(await saved("profile").inputValue(),"work");
