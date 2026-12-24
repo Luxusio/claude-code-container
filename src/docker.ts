@@ -1069,10 +1069,14 @@ export function isContainerExists(containerName: string): boolean {
     return (result.stdout ?? "").trim().length > 0;
 }
 
+// Docker Desktop answers `docker info` while Resource Saver has its VM stopped, so
+// this listing can be the call that wakes the engine and must outlast that startup.
+const SESSION_CONTAINER_LIST_TIMEOUT_MS = 30_000;
+
 function getListedContainerId(containerName: string): SessionContainerInspection {
     const literalName = containerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const result = runtimeSpawnSync(["ps", "-aq", "--no-trunc", "-f", `name=^${literalName}$`],
-        { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" },
+        { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: SESSION_CONTAINER_LIST_TIMEOUT_MS, killSignal: "SIGKILL" },
     );
     if (result.error || result.signal || result.status !== 0) {
         return {

@@ -373,6 +373,14 @@ describe("session.ts", () => {
             expect(mockSpawnSync.mock.calls[0][1][0]).toBe("ps");
         });
 
+        it("allows the first container listing to outlast a Docker Desktop Resource Saver wake-up", async () => {
+            const docker = await inspectActual();
+            mockGetProjectId.mockReturnValue("project");
+            mockSpawnSync.mockReturnValue({ status: 0, stdout: "\n" });
+            docker.inspectSessionContainerOwnership(resolve("/fixture/project"));
+            expect(mockSpawnSync.mock.calls[0][2]).toMatchObject({ timeout: 30_000, killSignal: "SIGKILL" });
+        });
+
         it.each([
             [{ status: 1, stdout: "", stderr: "private engine diagnostic" }, "container-list-failed"],
             [{ status: null, stdout: "" }, "container-list-failed"],
