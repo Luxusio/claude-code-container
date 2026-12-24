@@ -10,6 +10,7 @@ vi.mock("crypto", async original => {
     const actual = await original<typeof import("crypto")>();
     return { ...actual, randomUUID: () => vmBirthEntropy.uuid ?? actual.randomUUID() };
 });
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as fixtureFs from "fs";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
 import { deviceLabTestHomeEnvironment, isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
@@ -8548,6 +8549,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             };
             const root = writeBrokerDevices(ownerId, "android-device", [{ id: deviceId, status: "attached", backend: "android-device", physical: true, serial, leaseClaimId: lease.claimId, leaseClaimNonce: lease.claimNonce, recording }]);
             let signalled = false, replacedWhileAlive = false;
+            const outside = AsyncLocalStorage.snapshot();
             const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
                 if (Math.abs(pid) === ownedRecorder.pid && signal === "SIGINT") {
                     signalled = true;
@@ -8557,11 +8559,12 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                     return true;
                 }
                 if (Math.abs(pid) === ownedRecorder.pid && stage === "during-exit" && signalled && signal === 0 && !replacement) {
-                    replacement = withSharedMutationLockAsync(mutationLock, () => {
+                    // For another program. The look during which this runs may itself hold the lock.
+                    replacement = outside(withSharedMutationLockAsync, mutationLock, () => {
                         replacedWhileAlive = readDeviceRuntimeProcessIdentity(ownedRecorder.pid) !== null;
                         writeFileSync(leaseFile, JSON.stringify(successorLease));
                         writeFileSync(stopFile, "stop");
-                    }, { waitMs: 1000, staleMs: 60_000 });
+                    }, { waitMs: 15_000, staleMs: 60_000 });
                 }
                 return originalKill(pid, signal);
             });

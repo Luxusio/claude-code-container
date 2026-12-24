@@ -53,9 +53,12 @@ it("shows refusals of both sides and an unreachable remote as failures that chan
     expect(await f.go(push).catch(e => e)).toMatchObject({code:"push-refused",details:{output:expect.stringContaining("테스트 실패")}});
     // The same refusal, but the remote moved or is gone when it is asked.
     const words = "echo 테스트 실패; exit 1\n", hook = join(box.root,".git/hooks/pre-push");
-    script(hook,`mv "${bare}" "${bare}-away"; ${words}`);
-    expect(await f.go(push).catch(e => e)).toMatchObject({code:"unconfirmed",details:{remote:null,output:expect.stringContaining("테스트 실패")}});
-    renameSync(bare + "-away",bare);
+    // Windows does not move the folder, because the other side of this push runs in it.
+    if (!(process.platform === "win32")) {
+        script(hook,`mv "${bare}" "${bare}-away"; ${words}`);
+        expect(await f.go(push).catch(e => e)).toMatchObject({code:"unconfirmed",details:{remote:null,output:expect.stringContaining("테스트 실패")}});
+        renameSync(bare + "-away",bare);
+    }
     const theirs = box.git("commit-tree","-m","동료","HEAD^{tree}");
     script(hook,`mv "$0" "$0.off"; rm -f "${bare}/hooks/pre-receive"; git push -q "${bare}" ${theirs}:refs/heads/main; ${words}`);
     expect(await f.go(push).catch(e => e)).toMatchObject({code:"push-refused",message:expect.not.stringContaining("그대로")});
@@ -107,7 +110,7 @@ class Line {
 /** Git processes that this process started and that still run. */
 const helpers = () => execFileSync("ps",["-axo","ppid=,comm="],{encoding:"utf8"}).split("\n").map(l => l.trim().split(/\s+/))
     .filter(([parent,name]) => Number(parent) === process.pid && basename(name ?? "").startsWith("git"));
-it("serves a remote without a process that could outlive an interrupted test",async () => {
+it.skipIf(process.platform === "win32")("serves a remote without a process that could outlive an interrupted test",async () => {
     const line = new Line();
     try {
         await line.start(box.home);

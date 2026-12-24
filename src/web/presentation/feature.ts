@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { factsOf } from "../../agent/domain/index.js";
-import { applySettings, portableSettings, previewSettings, settingsProblem } from "../../home/presentation/settings.js";
+import { applySettings, portableSettings, previewSettings, SettingsChanged, settingsProblem } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
 import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -23,7 +23,10 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
         pageSettingsApply:action(z.strictObject({candidate:z.unknown(),expected:z.unknown()}),({candidate,expected}) => {
             try { previewSettings(candidate); previewSettings(expected); } catch { throw invalid(); }
             try { return applySettings(candidate,expected); }
-            catch { throw new ServerError("changed","The settings changed since the preview. Review them again."); }
+            catch (error) {
+                if (error instanceof SettingsChanged) throw new ServerError("changed","The settings changed since the preview. Review them again.");
+                throw error;
+            }
         }),
         pageUsage:reading(z.strictObject({project:z.uuid(),session:z.uuid()}),async ({project,session}) => {
             const found = (await sessions.list(project)).sessions.find(s => s.id === session);

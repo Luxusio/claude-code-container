@@ -61,7 +61,7 @@ it("asks no signature program about a commit that carries a signature", async ()
     box.git("config","gpg.program",trap("gpg"));
     const rebase = {kind:"rebase" as const,onto:"refs/heads/main"};
     expect(await blocked(rebase)).toBe("untrusted");
-    expect(await trust()).toEqual(["gpg.program = " + join(box.home,"trap-gpg")]);
+    expect(await trust()).toEqual(["gpg.program = " + trap("gpg")]);
     expect((await f.preview(rebase)).facts.commitCount).toBe(1);
     await f.api("gitGraph",{from:0,count:10});
     expect(ran()).toEqual([]);
@@ -106,7 +106,7 @@ it("never uses the file watcher of a repository, and asks before its other comma
     expect(ran()).toEqual(["RAN-ssh"]);
     // An answer counts for one command, also while another working copy has a second one.
     box.git("config","core.askPass",trap("askpass"));
-    expect((await f.status()).untrusted?.commands).toEqual(["core.askpass = " + join(box.home,"trap-askpass")]);
+    expect((await f.status()).untrusted?.commands).toEqual(["core.askpass = " + trap("askpass")]);
     box.git("config","--unset","core.askPass");
     expect((await f.status()).untrusted).toBeUndefined();
 });
@@ -140,7 +140,7 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     writeFileSync(join(box.root,"sub/a"),"2\n");
     box.put("a","2\n");
     const now = await f.status();
-    expect(now.untrusted?.commands).toEqual(["sub: filter.evil.clean = " + join(box.home,"trap-outer")]);
+    expect(now.untrusted?.commands).toEqual(["sub: filter.evil.clean = " + trap("outer")]);
     expect(await code(f.stage(await f.rows("a")))).toBe("untrusted");
     // A link that does not lead back is one that Git follows all the same.
     const marker = join(box.root,"sub/.git"), linked = join(box.home,"linked");
@@ -150,7 +150,7 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     writeFileSync(join(linked,"gitdir"),"/nowhere/.git\n");
     rmSync(marker);
     writeFileSync(marker,"gitdir: " + linked + "\n");
-    expect((await f.status()).untrusted?.commands).toEqual(["sub: filter.evil.clean = " + join(box.home,"trap-outer")]);
+    expect((await f.status()).untrusted?.commands).toEqual(["sub: filter.evil.clean = " + trap("outer")]);
     expect(ran()).toEqual([]);
     await trust();
     expect((await f.status()).untrusted).toBeUndefined();

@@ -18,6 +18,7 @@ import {
     openSync,
     readFileSync,
     renameSync,
+    rmSync,
     statSync,
     unlinkSync,
     writeFileSync,
@@ -98,8 +99,18 @@ const cccConfig = createCccConfig({
             })(writeFileSync);
     },
     replaceFile: (tempPath, path) => {
-        renameSync(tempPath, path);
-        return undefined;
+        // Windows refuses this while another program, such as a virus scanner, has one of the two open.
+        for (let attempt = 1; ; attempt++) {
+            try { renameSync(tempPath, path); return undefined; }
+            catch (error) {
+                const {code} = error as NodeJS.ErrnoException;
+                if (process.platform !== "win32" || attempt === 20 || !["EACCES", "EBUSY", "EPERM"].includes(code ?? "")) {
+                    rmSync(tempPath, {force: true});
+                    throw error;
+                }
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+            }
+        }
     },
 });
 

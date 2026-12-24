@@ -86,13 +86,15 @@ function withChanges(saved: unknown, before: object, next: object) {
     const known = new Map(Object.entries(before)), changed = Object.entries(next).filter(([name, value]) => known.get(name) !== value);
     return changed.length ? {...saved as object | undefined, ...Object.fromEntries(changed)} : saved;
 }
+/** Somebody else saved other values after the user had seen these. */
+export class SettingsChanged extends Error {}
 export function applySettings(candidate: unknown, expected: unknown) {
     const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
     return withSharedMutationLock(configFile() + ".web.lock", () => {
         updateCccConfig(config => {
             if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
-                throw new Error("Settings changed since preview");
+                throw new SettingsChanged("Settings changed since preview");
             }
             if (defaultTool !== base.defaultTool) config.defaultTool = defaultTool;
             const parts = {

@@ -88,7 +88,9 @@ export function createSharedMutationLock(ports) {
         wait?.check();
         const key = JSON.stringify([lock.pid,lock.processIdentity]);
         const cached = cache.get(key);
-        if (cached && ports.monotonic()-cached.checkedAt < 1000) return cached.status;
+        // Looking takes seconds on Windows. A holder that was found keeps its number until it ends, and its end is seen without this look.
+        const lasts = ports.platform() === 'win32' && cached?.status === 'match' ? 30000 : 1000;
+        if (cached && ports.monotonic()-cached.checkedAt < lasts) return cached.status;
         const status = wait?.timed ? ports.observe(lock.processIdentity,lock.pid,wait.remaining) : ports.observe(lock.processIdentity,lock.pid);
         wait?.check();
         cacheStatus(key,status); return status;
