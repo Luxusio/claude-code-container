@@ -4,6 +4,8 @@
 //   node run.mjs codex <arguments as for codex>
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 // With its own app server, Codex needs no other one in the background and refuses a word about it.
 const [program,...given] = process.argv.slice(2), args = given.filter(arg => arg !== "--no-daemon"), {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
@@ -29,7 +31,45 @@ function begin() {
 function show(more) {
     screen = spawn(program,[...more,...(more.length ? args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
     screen.once("error",() => { finish(127); });
-    screen.once("exit",(code,signal) => { finish(code ?? (signal ? 130 : 1)); });
+    const own = screen;
+    screen.once("exit",(code,signal) => { if (own === screen) finish(code ?? (signal ? 130 : 1)); });
+}
+/** The Git repository around a folder. Its additional working copies belong to its main folder. */
+function repository(folder) {
+    for (let at = folder; ; at = dirname(at)) {
+        const git = join(at,".git");
+        if (existsSync(git)) {
+            const main = statSync(git).isFile() && /^gitdir: (.*)[/\\]\.git[/\\]worktrees[/\\]/.exec(readFileSync(git,"utf8"))?.[1];
+            return main && existsSync(resolve(at,main)) ? realpathSync(resolve(at,main)) : at;
+        }
+        if (at === dirname(at)) return undefined;
+    }
+}
+/** Beside options, CCC passes a conversation to go on with, or a prompt. */
+function hasPrompt() {
+    const words = args.filter((arg,i) => !arg.startsWith("-") && args[i - 1] !== "-c");
+    return words.length > (["resume","fork"].includes(words[0]) ? 2 : 0);
+}
+/** Codex does not ask whether the user trusts the folder when its app server holds the conversation, and would just begin.
+ *  So Codex as always starts first and asks. After the answer this one takes over, unless something was already said there. */
+async function enter(call, linked) {
+    // Codex keeps the answer for the folder or for its repository. It does not ask where there is neither a repository nor settings of the project.
+    const here = realpathSync(process.cwd()), root = repository(here);
+    async function isSettled() {
+        const {config,layers} = await call("config/read",{cwd:here,includeLayers:true});
+        return [here,root].some(f => f && config.projects?.[f]?.trust_level) || !root && !layers.some(l => l.name.type === "project");
+    }
+    if (await isSettled()) return linked();
+    const from = Math.floor(Date.now() / 1000);
+    show([]);
+    if (hasPrompt()) return;
+    while (!await isSettled()) await pause(300);
+    const {data:[last]} = await call("thread/list",{cwd:here,limit:1,sortKey:"created_at"});
+    if (last?.createdAt >= from) return;
+    const asked = screen;
+    screen = undefined;
+    await new Promise(done => { asked.once("exit",done); asked.kill(); });
+    linked();
 }
 function finish(code) { server?.kill(); process.exit(code); }
 // The screen is in the same terminal and gets the keys itself. Only the end of the terminal concerns both.
@@ -44,7 +84,7 @@ const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
 /** The conversation that the screen shows, and the turn that runs in it. */
 let thread, turn, busy = false, wake = () => undefined;
 
-async function connect(address) {
+async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
     let last = 0;
     const send = value => socket.send(JSON.stringify(value));
@@ -120,6 +160,7 @@ async function connect(address) {
     socket.onclose = () => { for (const {fail} of waiting.values()) fail(new Error("closed")); waiting.clear(); };
     await call("initialize",{clientInfo:{name:"ccc",title:"CCC",version:"1"},capabilities:{experimentalApi:true}});
     send({method:"initialized"});
+    await enter(call,linked);
     while (socket.readyState === WebSocket.OPEN) {
         try {
             if (!thread) for (const id of (await call("thread/loaded/list",{})).data) await follow(id);
@@ -144,10 +185,8 @@ async function connect(address) {
 try {
     if (!url || !key) throw new Error("no CCC");
     const address = await begin();
-    show(["--remote",address,"--remote-auth-token-env",tokenName]);
-    void connect(address).catch(() => undefined);
+    await connect(address,() => { show(["--remote",address,"--remote-auth-token-env",tokenName]); });
 } catch {
-    // Codex as always, only without the conversation in CCC.
-    server?.kill();
-    show([]);
+    // Codex as always, only without the conversation in CCC. A screen that is there already goes on.
+    if (!screen) { server?.kill(); show([]); }
 }

@@ -1,7 +1,8 @@
 // The conversation of a session with the real Codex CLI. Only the model is a stand-in, so nothing of an account is used.
 //   CODEX=<codex> PW=<playwright-core> BIN=<chromium> node scripts/real-tests/session-talk-codex.mjs [screenshot folder]
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { model, seen, settings } from "./fixtures/codex-model.mjs";
@@ -12,7 +13,8 @@ await sandbox(async ({serve,home,root,env}) => {
     rmSync(join(home,"bin/codex"),{force:true});
     symlinkSync(process.env.CODEX,join(home,"bin/codex"));
     mkdirSync(join(home,".codex"),{recursive:true});
-    writeFileSync(join(home,".codex/config.toml"),settings(stand.port,root));
+    writeFileSync(join(home,".codex/config.toml"),settings(stand.port,"/another"));
+    execFileSync("git",["init","-q",root]);
     // The installed `codex` is a program of Node.
     env.PATH += ":" + dirname(process.execPath);
     let server = await serve();
@@ -26,6 +28,22 @@ await sandbox(async ({serve,home,root,env}) => {
         const log = page.getByRole("log",{name:"대화"}), field = page.getByLabel("세션에 할 말");
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         const say = async text => { await field.fill(text); await field.press("Enter"); };
+        // Codex does not know the folder yet, and must not begin before the user trusts it.
+        const screen = page.locator(".term-screen:not([hidden])"), take = page.getByRole("button",{name:"여기서 입력하기"});
+        await screen.getByText("Trust this folder?").waitFor();
+        await shot("codex-trust");
+        // The window takes over the input in a moment. A key before that goes nowhere.
+        await until(async () => {
+            if (await take.isVisible()) await take.click();
+            if (!await screen.getByText("Trust this folder?").count()) return true;
+            await screen.click();
+            await page.keyboard.press("Enter");
+            await page.waitForTimeout(700);
+            return false;
+        },"answer");
+        await field.waitFor();
+        assert.match(readFileSync(join(home,".codex/config.toml"),"utf8"),/trust_level = "trusted"/);
+        console.log("PASS Codex asks whether the user trusts the folder, and the conversation begins after that");
         await field.waitFor();
         await say("안녕");
         await log.getByText("답: 안녕").waitFor();

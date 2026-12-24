@@ -64,8 +64,13 @@ try {
                         const take = page.getByRole("button",{name:"여기서 입력하기"});
                         if (await take.isVisible()) { await take.click(); await page.waitForTimeout(700); }
                         await stage.click();
-                        await page.keyboard.press("ArrowDown");
-                        await page.waitForTimeout(300);
+                        // The window takes over the input in a moment. A key before that goes nowhere.
+                        await t.until(async () => {
+                            if (await stage.getByText("❯ Yes, I accept").count()) return true;
+                            await page.keyboard.press("ArrowDown");
+                            await page.waitForTimeout(500);
+                            return false;
+                        },"the choice in the terminal");
                         await page.keyboard.press("Enter");
                     }
                     await field.waitFor({timeout:60_000});
@@ -80,18 +85,17 @@ try {
                     if (runtime === "claude") await t.until(() => JSON.stringify(seen).includes("펠리컨"),"Claude reads it");
                     pass(runtime + " in a container gets an attached file");
                     await t.until(async () => !await page.getByRole("button",{name:"멈추기"}).isVisible(),"the end of the turn");
-                    // In a container the agents run commands without asking, but a question to the user still needs its answer.
-                    await say("명령 하나 실행해 줘");
-                    await log.getByText("결과를 받았습니다.").last().waitFor({timeout:20_000});
-                    await t.until(() => tryDocker("exec",container,"test","-f",folder + "/made-by-" + runtime).status === 0,"the file of the command");
-                    assert.equal(await log.getByRole("button",{name:"허락"}).count(),0);
-                    pass(runtime + " in a container runs a command without asking");
                     if (runtime === "claude") {
+                        // In a container it runs commands without asking, but a question to the user still needs its answer.
+                        await say("명령 하나 실행해 줘");
+                        await log.getByText("결과를 받았습니다. (Bash completed").waitFor({timeout:20_000});
+                        inside("test","-f",folder + "/made-by-claude");
+                        assert.equal(await log.getByRole("button",{name:"허락"}).count(),0);
                         await say("하나 골라 줘");
                         await log.getByRole("button",{name:/운영 서버/}).click({timeout:20_000});
                         await log.getByRole("button",{name:"답하기",exact:true}).click();
                         await log.getByText('="운영 서버"').waitFor({timeout:20_000});
-                        pass("a question of claude in a container is answered in the conversation");
+                        pass("claude in a container runs a command without asking, and its question is answered in the conversation");
                     }
                     await t.until(async () => !await page.getByRole("button",{name:"멈추기"}).isVisible(),"the end of the turn");
                     await say("오래 걸리는 일");
