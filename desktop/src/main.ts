@@ -1,0 +1,201 @@
+import { app, BrowserWindow, dialog, nativeTheme, screen, session, shell } from "electron";
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { userEnvironment, type Environment } from "./environment.js";
+import { chrome, joinTitleBar } from "./chrome.js";
+import { tell as show, unseen } from "./dialogs.js";
+import { applicationMenu, contextMenu } from "./menu.js";
+import { bundled } from "./program.js";
+import { published, request, StartError, userServer, type Address, type Session, type State } from "./server.js";
+
+const name = "CCC";
+const {node,server} = bundled(process.resourcesPath);
+const data = (file: string) => join(app.getPath("userData"),file);
+const log = () => data("server.log");
+
+let own: ReturnType<typeof userServer>;
+let window: BrowserWindow | undefined;
+let address: Address | undefined;
+let environment: Promise<Environment> | undefined;
+let quitting = false, asking = false;
+
+const tell = (options: Electron.MessageBoxOptions) => show(window && !window.isDestroyed() ? window : undefined,options);
+const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ""; } };
+const isPage = (url: string) => address !== undefined && originOf(url) === originOf(address.url);
+
+/** Asked once for each start of a server, because the user may have changed the shell files. */
+async function shellEnvironment() {
+    const {env,failed} = await userEnvironment(node);
+    if (failed) void tell({type:"warning",message:"터미널 설정을 읽지 못했습니다",
+        detail:"claude, codex, docker를 찾지 못할 수 있습니다. 셸 설정을 확인한 뒤 CCC를 다시 여세요.\n\n" + failed,buttons:["확인"]});
+    return env;
+}
+
+let finding: Promise<void> | undefined;
+/** Finds or starts the server and shows its page. A page that is open finds a new server on the same port by itself, and
+ *  loading it again would lose what was typed. */
+const connect = () => finding ??= (async () => {
+    for (;;) try {
+        const found = await own.find(() => environment ??= shellEnvironment());
+        address = found;
+        if (window && !window.isDestroyed() && !isPage(window.webContents.getURL())) await window.loadURL(found.url);
+        return;
+    } catch (error) {
+        environment = undefined;
+        if (quitting) return;
+        const response = await tell({type:"error",message:error instanceof StartError ? error.message : "CCC 화면을 열지 못했습니다.",
+            detail:(error instanceof StartError ? error.log : (error as Error).message) || undefined,buttons:["다시 시도","종료"],defaultId:0,cancelId:1});
+        if (response === 1) { leave(); return; }
+    }
+})().finally(() => { finding = undefined; environment = undefined; });
+
+let watching = false;
+/** One look at a time. A look that waits longer than the next one takes would judge a server that is gone already. */
+async function watch() {
+    if (watching) return;
+    watching = true;
+    try { await look(); } finally { watching = false; }
+}
+/** Notices a server that ended, or one that took over at another address. */
+async function look() {
+    if (finding || quitting || asking || !address) return;
+    const {address:now,gone} = own.look();
+    if (now) {
+        if (now.id !== address.id) await connect();
+        return;
+    }
+    if (!gone) return;
+    // `ccc agent serve` or an update may be about to start the next one.
+    await new Promise(done => setTimeout(done,5000));
+    if (!own.look().gone || quitting || asking || finding) return;
+    asking = true;
+    try {
+        const response = await tell({type:"warning",message:"CCC 서버가 꺼졌습니다",detail:"열려 있던 터미널은 계속 실행됩니다. 서버를 시작하면 이어집니다.",buttons:["서버 시작","CCC 종료"],defaultId:0,cancelId:0});
+        if (response === 1) leave(); else await connect();
+    } finally { asking = false; }
+}
+
+interface Bounds { x?: number; y?: number; width: number; height: number }
+function savedBounds(): Bounds {
+    const usual = {width:1360,height:880};
+    try {
+        const saved = JSON.parse(readFileSync(data("window.json"),"utf8")) as Required<Bounds>;
+        if (![saved.x,saved.y,saved.width,saved.height].every(Number.isSafeInteger)) return usual;
+        // The display it was on may be gone.
+        const {workArea:area} = screen.getDisplayMatching(saved);
+        const visible = saved.x < area.x + area.width - 80 && saved.x + saved.width > area.x + 80 && saved.y >= area.y - 10 && saved.y < area.y + area.height - 80;
+        return visible ? saved : usual;
+    } catch { return usual; }
+}
+
+function openWindow() {
+    if (window && !window.isDestroyed()) {
+        if (unseen) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+        return;
+    }
+    const dark = nativeTheme.shouldUseDarkColors;
+    const shown = window = new BrowserWindow({...savedBounds(),minWidth:640,minHeight:420,title:name,...chrome(dark),
+        ...(unseen ? {show:false,opacity:0,focusable:false} : {}),backgroundColor:dark ? "#181819" : "#fdfdfe",webPreferences:{backgroundThrottling:!unseen,contextIsolation:true,sandbox:true,nodeIntegration:false}});
+    if (unseen) { shown.setIgnoreMouseEvents(true); shown.showInactive(); }
+    contextMenu(shown);
+    joinTitleBar(shown);
+    shown.on("close",() => { try { writeFileSync(data("window.json"),JSON.stringify(shown.getNormalBounds())); } catch { /* only a convenience */ } });
+    shown.on("closed",() => { if (window === shown) window = undefined; });
+    const {webContents:page} = shown;
+    // The page asks this if a file has unsaved changes. Electron would keep the window open without a word.
+    page.on("will-prevent-unload",event => {
+        const leave = dialog.showMessageBoxSync(shown,{type:"warning",message:"저장하지 않은 변경 사항이 있습니다",detail:"지금 닫으면 변경 사항이 사라집니다.",buttons:["계속 편집","저장하지 않고 닫기"],defaultId:0,cancelId:0}) === 1;
+        if (leave) event.preventDefault();
+        else stayed?.();
+    });
+    // The page may start programs of this user, so nothing else ever loads in its window.
+    page.on("will-navigate",event => { if (!isPage(event.url)) { event.preventDefault(); external(event.url); } });
+    page.setWindowOpenHandler(({url}) => { external(url); return {action:"deny"}; });
+    page.on("render-process-gone",(_event,{reason}) => { if (reason !== "clean-exit" && address) void page.loadURL(address.url).catch(() => undefined); });
+    void shown.loadFile(join(app.getAppPath(),"start.html")).then(connect);
+}
+function external(url: string) { if (/^https?:\/\//i.test(url) && !isPage(url)) void shell.openExternal(url); }
+
+let stayed: (() => void) | undefined;
+/** False if the user goes on editing. */
+function closeWindow() {
+    const closing = window;
+    if (!closing || closing.isDestroyed()) return Promise.resolve(true);
+    return new Promise<boolean>(done => {
+        const finish = (closed: boolean) => { stayed = undefined; done(closed); };
+        stayed = () => finish(false);
+        closing.once("closed",() => finish(true));
+        closing.close();
+    });
+}
+function leave() {
+    quitting = true;
+    app.exit(0);
+}
+
+async function endSessions(from: Address, sessions: Session[]) {
+    const client = randomUUID();
+    const results = await Promise.allSettled(sessions.map(async ({project,id}) => {
+        await request(from,"sessionClaim",{project,id,client});
+        await request(from,"sessionStop",{project,id,client});
+    }));
+    return sessions.filter((_,i) => results[i].status === "rejected");
+}
+const named = (sessions: Session[]) => sessions.slice(0,8).map(s => "• " + s.projectName + " · " + s.title).join("\n")
+    + (sessions.length > 8 ? "\n외 " + (sessions.length - 8) + "개" : "");
+
+/** Sessions belong to a process of their own and outlive this app. The user decides, and knows it. */
+async function quit() {
+    if (asking || quitting) return;
+    asking = true;
+    try {
+        const at = published();
+        let state: State | undefined;
+        if (at) state = await own.state(at).catch(() => undefined);
+        let end = false;
+        if (state?.sessions.length) {
+            const {sessions} = state;
+            const response = await tell({type:"question",message:"실행 중인 세션이 " + sessions.length + "개 있습니다",
+                detail:named(sessions) + "\n\n계속 실행해 두면 CCC를 다시 열었을 때 그대로 이어집니다.",
+                buttons:["계속 실행하고 종료","취소","세션도 끝내고 종료"],defaultId:0,cancelId:1});
+            if (response === 1) return;
+            end = response === 2;
+        }
+        if (!await closeWindow()) return;
+        if (at && state && (end || !state.sessions.length)) {
+            if (end) {
+                const left = await endSessions(at,state.sessions);
+                if (left.length) {
+                    await tell({type:"warning",message:"끝내지 못한 세션이 있습니다",detail:named(left) + "\n\n이 세션과 CCC 서버는 계속 실행됩니다.",buttons:["확인"]});
+                    return leave();
+                }
+            }
+            if (own.mayStop(at,state)) await own.stop(at).catch(() => undefined);
+        }
+        leave();
+    } finally { asking = false; }
+}
+
+app.setName(name);
+if (unseen) app.setActivationPolicy?.("accessory");
+if (!app.requestSingleInstanceLock()) app.exit(0);
+else {
+    app.on("second-instance",openWindow);
+    app.on("before-quit",event => { if (!quitting) { event.preventDefault(); void quit(); } });
+    // On macOS an app stays without a window. On Windows closing it is leaving, and only a cancelled one opens it again.
+    app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
+    app.on("activate",openWindow);
+    void app.whenReady().then(() => {
+        own = userServer({node,server,log:log(),note:data("server-id")});
+        const allowed = new Set(["notifications","clipboard-read","clipboard-sanitized-write"]);
+        session.defaultSession.setPermissionRequestHandler((_page,permission,answer,{requestingUrl}) => answer(allowed.has(permission) && isPage(requestingUrl)));
+        session.defaultSession.setPermissionCheckHandler((_page,permission,origin) => allowed.has(permission) && isPage(origin));
+        applicationMenu(name,{quit:() => app.quit(),open:openWindow,server:() => { openWindow(); void connect(); },log:() => shell.showItemInFolder(log())});
+        openWindow();
+        setInterval(() => void watch(),3000);
+    });
+}

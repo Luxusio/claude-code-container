@@ -1,0 +1,18 @@
+{
+  "name": "ccc-desktop",
+  "productName": "CCC",
+  "version": "1.1.90",
+  "private": true,
+  "description": "CCC as an app for macOS and Windows",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node build/build.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}
