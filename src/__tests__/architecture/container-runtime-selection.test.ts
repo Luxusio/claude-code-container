@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseRuntimeOverride, type RuntimeName } from "../../runtime/domain/container-runtime.js";
+import { ContainerEngineUnavailableError, parseRuntimeOverride, type RuntimeName } from "../../runtime/domain/container-runtime.js";
 import { createContainerRuntimeSelector } from "../../runtime/application/container-runtime-selection.js";
 import type { ContainerRuntimeSelectionPorts } from "../../runtime/ports/container-runtime-selection.js";
 
@@ -103,7 +103,7 @@ describe("explicit synchronous runtime selection", () => {
                 getEnvironmentOverride: () => { trace.push("environment"); return environment; },
                 isRuntimeAvailable: runtime => { trace.push(runtime); return runtime === "podman" ? podman : docker; },
             });
-            if (expected === null) expect(selector).toThrowError(new Error(unavailableMessage));
+            if (expected === null) expect(selector).toThrowError(new ContainerEngineUnavailableError(unavailableMessage));
             else expect(selector()).toBe(expected);
             expect(trace).toEqual(["explicit", "environment", ...probes]);
         });
@@ -149,7 +149,7 @@ describe("explicit synchronous runtime selection", () => {
     it("passes only typed runtime names into availability", () => {
         const available = vi.fn<(runtime: RuntimeName) => boolean>(() => false);
         const selector = createContainerRuntimeSelector({ ...ports(), isRuntimeAvailable: available });
-        expect(selector).toThrowError(new Error(unavailableMessage));
+        expect(selector).toThrowError(new ContainerEngineUnavailableError(unavailableMessage));
         expect(available.mock.calls).toEqual([["podman"], ["docker"]]);
     });
 });

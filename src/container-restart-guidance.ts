@@ -74,7 +74,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
  *  because this command does not load the server that defines them. */
-const expected = ["AgentError", "ProjectError", "ServerError", "TerminalError"];
+const expected = ["AgentError", "ContainerEngineUnavailableError", "ProjectError", "ServerError", "TerminalError"];
 
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
 export function formatContainerStartupError(error: unknown, debug = false, platform = process.platform): unknown {

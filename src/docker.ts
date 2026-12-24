@@ -878,7 +878,7 @@ export function ensureDockerRunning(): void {
 
     console.error(`Error: ${result.runtime} is not running.`);
     console.error(CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new Error(`${result.runtime} is not running.`);
+    throw new ContainerEngineUnavailableError(`${result.runtime} is not running.`);
 }
 
 export function isContainerRunning(
