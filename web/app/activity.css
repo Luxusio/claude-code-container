@@ -20,5 +20,5 @@ body.waiting main>header>.icon{position:relative}
 body.waiting:not(.menu) main>header>[title="사이드바"]:after,body.waiting.compact main>header>[title="사이드바 접기"]:after{
     content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:var(--yellow)
 }
-.account-nav{display:flex;align-items:center;gap:2px}.account-nav>#settings{flex:1}
+.account-nav{display:flex;flex-direction:row-reverse;align-items:center;gap:2px;margin:0 -5px 0 auto}
 .account-nav>.icon[aria-pressed=true]{color:var(--blue)}

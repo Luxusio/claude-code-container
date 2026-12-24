@@ -34,7 +34,7 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .tree .archive{color:var(--muted);padding-left:24px}
 .session small{margin-left:auto;font-size:var(--size-small);white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:var(--size-small);background:var(--yellow-soft);color:var(--yellow);padding:0 6px;border-radius:var(--radius-small)}
-.account-nav{padding:6px 0 0}#settings{height:38px;font-weight:500}
+body>aside #settings{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:50%;color:var(--text-side)}#settings>svg{width:19px;height:19px}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
 /* Only what there is to say has a mark. A session that rests or has ended keeps the room of it. */
 .dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}

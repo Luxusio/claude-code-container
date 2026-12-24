@@ -17,12 +17,11 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
-    const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
+    const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},title:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
     const account = h("div",{class:"account-nav"},settings);
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
-    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree,
-        account);
+    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
     const open = new Set<string>();
     let drawn = "";
 
@@ -160,5 +159,5 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         badge.hidden = !count;
         badge.title = "확인할 알림 " + count + "개";
     }
-    return {root,/** The line at the bottom. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    return {root,/** Stands beside the name of the app. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }
