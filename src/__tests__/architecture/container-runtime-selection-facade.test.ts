@@ -1,3 +1,4 @@
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -162,7 +163,7 @@ describe("container runtime selection compatibility facade", () => {
 
     it("no available runtime fails after exactly the two ordered availability effects", () => {
         probe.mockReturnValue(response(1));
-        expect(() => runtime.getRuntimeInfo()).toThrow(new Error(noRuntimeError));
+        expect(() => runtime.getRuntimeInfo()).toThrow(new ContainerEngineUnavailableError(noRuntimeError));
         expect(calls()).toEqual([["podman", versionArgs], ["docker", versionArgs]]);
     });
 

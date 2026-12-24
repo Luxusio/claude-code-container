@@ -84,8 +84,8 @@ await sandbox(async ({serve,home,root}) => {
         await rows.first().click();
         await panel.locator(".git-work .git-row",{hasText:"안내문.md"}).click();
         await code.getByText("5만 원 이상은 무료입니다.").waitFor();
-        // The files need the room. The form for saving is back as soon as the lines are closed.
-        assert.equal(await panel.locator(".git-commit").isVisible(),false);
+        // The message can be written with the lines in view, see git-simple.cjs for a low window.
+        assert.equal(await panel.locator(".git-commit").isVisible(),true);
         await shot("working");
         assert.equal(await review.locator("li").count(),2);
         assert.equal(await code.locator(".said").count(),0);
