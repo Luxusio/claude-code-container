@@ -20,12 +20,16 @@ if (process.platform === "darwin") {
 // Kept short: a Unix socket path below it is limited to about 100 bytes.
 const commonHomes = [require("node:os").userInfo().homedir, process.env.CCC_TEST_SHARED_HOME];
 if (commonHomes.includes(require("node:os").homedir())) {
-    const { mkdtempSync, realpathSync, rmSync } = require("node:fs");
+    const { mkdirSync, mkdtempSync, realpathSync, rmSync } = require("node:fs");
     const windows = process.platform === "win32";
     // A real path, like a real home folder has. CCC refuses private folders behind a link, and /tmp is one on macOS.
     const home = realpathSync.native(mkdtempSync(windows ? require("node:path").join(require("node:os").tmpdir(), "ccc-home-") : "/tmp/ccc-home-"));
     process.env.HOME = home;
-    if (windows) process.env.USERPROFILE = home;
+    if (windows) {
+        process.env.USERPROFILE = home;
+        // Every home folder of Windows has it. Background jobs of PowerShell fail without it.
+        mkdirSync(require("node:path").join(home, "AppData", "Local"), { recursive: true });
+    }
     process.once("exit", () => { try { rmSync(home, { recursive: true, force: true }); } catch { /* A child still ends. */ } });
 }
 

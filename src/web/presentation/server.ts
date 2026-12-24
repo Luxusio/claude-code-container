@@ -24,11 +24,23 @@ export interface PageRoutes {
 /** Fast rather than small: it is built anew for every request. */
 const packed = (text: string, encoding?: Encoding) => encoding === "gzip" ? gzipSync(text)
     : encoding ? brotliCompressSync(text,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}) : text;
+/** Takes the rest without keeping it, for a moment. Windows would drop the answer, which says why, together with a connection that is closed
+ *  while more arrives. Whoever goes on sending for longer than that is cut off. */
+function ignoreRest(req: IncomingMessage) {
+    const timer = setTimeout(() => { req.destroy(); },3000);
+    timer.unref();
+    req.once("close",() => { clearTimeout(timer); });
+    req.resume();
+}
 export async function received(req: IncomingMessage, limit: number) {
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of req as AsyncIterable<Buffer>) {
-        if ((size += chunk.length) > limit) throw new CccError("request-large","요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있습니다.");
+    for await (const chunk of req.iterator({destroyOnReturn:false}) as AsyncIterable<Buffer>) {
+        if ((size += chunk.length) > limit) {
+            // Not before the loop has let go of the request.
+            setImmediate(ignoreRest,req);
+            throw new CccError("request-large","요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있습니다.");
+        }
         chunks.push(chunk);
     }
     return Buffer.concat(chunks);

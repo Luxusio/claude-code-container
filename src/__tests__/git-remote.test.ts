@@ -127,6 +127,8 @@ it.skipIf(process.platform === "win32")("serves a remote without a process that 
 });
 it("reads the remote after a lost answer and never sends twice", async () => {
     const line = new Line();
+    // With it, Git for Windows waits for ever in a push to git://, before it has sent the commits.
+    if (process.platform === "win32") box.git("config","sendpack.sideband","false");
     try {
         await line.start(box.home);
         box.git("remote","set-url","origin",`git://127.0.0.1:${line.port}/원격.git`);

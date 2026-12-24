@@ -1389,7 +1389,7 @@ describe("device-lab MCP", () => {
                 attempts: [
                     expect.objectContaining({
                         status: null,
-                        error: expect.stringMatching(/aborted|socket hang up/),
+                        error: expect.stringMatching(/aborted|socket hang up|ECONNRESET/),
                     }),
                 ],
             }));
@@ -1585,7 +1585,7 @@ describe("device-lab MCP", () => {
                 attempts: [expect.objectContaining({
                     host: "127.0.0.1",
                     status: null,
-                    error: expect.stringMatching(/aborted|socket hang up/),
+                    error: expect.stringMatching(/aborted|socket hang up|ECONNRESET/),
                     transportCode: "connection-reset",
                     transportRetryable: true,
                 })],
