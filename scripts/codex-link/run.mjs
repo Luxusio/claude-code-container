@@ -1,0 +1,153 @@
+// Runs Codex in this terminal so that CCC can add messages to the same conversation, stop a turn and answer what Codex asks.
+// Codex offers this itself: its app server holds the conversation, and its usual screen and this program are two clients of it.
+// To the CCC server this speaks like scripts/claude-link. One file without other modules, because it also runs in containers.
+//   node run.mjs codex <arguments as for codex>
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+
+// With its own app server, Codex needs no other one in the background and refuses a word about it.
+const [program,...given] = process.argv.slice(2), args = given.filter(arg => arg !== "--no-daemon"), {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
+const pause = ms => new Promise(done => setTimeout(done,ms)), text = (value,length = 6000) => (typeof value === "string" ? value : JSON.stringify(value)).slice(0,length);
+const settings = args.flatMap((arg,i) => arg === "-c" ? [arg,args[i + 1]] : []);
+const token = randomBytes(32).toString("base64url"), tokenName = "CCC_CODEX_LINK";
+let screen, server;
+
+/** The app server says where it listens. It takes only clients that know the token, which no other program sees. */
+function begin() {
+    return new Promise((done,fail) => {
+        server = spawn(program,["app-server",...settings,"--listen","ws://127.0.0.1:0","--ws-auth","capability-token","--ws-token-sha256",createHash("sha256").update(token).digest("hex")],
+            {stdio:["ignore","pipe","pipe"]});
+        let said = "";
+        const timer = setTimeout(() => { fail(new Error("silent")); },15_000);
+        const look = data => { if (said.length < 10_000) said += data; const found = /ws:\/\/127\.0\.0\.1:\d+/.exec(said)?.[0]; if (found) { clearTimeout(timer); done(found); } };
+        server.stdout.on("data",look);
+        server.stderr.on("data",look);
+        server.once("error",fail);
+        server.once("exit",() => { clearTimeout(timer); fail(new Error("ended")); });
+    });
+}
+function show(more) {
+    screen = spawn(program,[...more,...(more.length ? args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
+    screen.once("error",() => { finish(127); });
+    screen.once("exit",(code,signal) => { finish(code ?? (signal ? 130 : 1)); });
+}
+function finish(code) { server?.kill(); process.exit(code); }
+// The screen is in the same terminal and gets the keys itself. Only the end of the terminal concerns both.
+process.on("SIGINT",() => undefined);
+for (const signal of ["SIGTERM","SIGHUP"]) process.on(signal,() => { screen?.kill(signal); server?.kill(); setTimeout(() => process.exit(1),2000).unref(); });
+
+const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
+    const response = await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(data),signal});
+    if (!response.ok) throw Object.assign(new Error("refused"),{refused:true});
+    return response.json();
+};
+/** The conversation that the screen shows, and the turn that runs in it. */
+let thread, turn, busy = false, wake = () => undefined;
+
+async function connect(address) {
+    const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
+    let last = 0;
+    const send = value => socket.send(JSON.stringify(value));
+    const call = (method,params) => new Promise((done,fail) => { const id = ++last; waiting.set(id,{done,fail}); send({id,method,params}); });
+    /** Subscribes to a conversation of the user. Those of helpers of the agent have a parent. Before its first prompt there is nothing to subscribe to. */
+    async function follow(id) {
+        if (thread === id) return;
+        const {thread:found} = await call("thread/read",{threadId:id,includeTurns:false});
+        if (found.parentThreadId || found.ephemeral) return;
+        thread = id;
+        busy = found.status?.type === "active";
+        turn = undefined;
+    }
+    let subscribed;
+    async function subscribe() {
+        if (!thread || subscribed === thread) return;
+        const id = thread, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
+        if (!answer) return;
+        subscribed = id;
+        turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
+        busy = answer.thread.status?.type === "active";
+    }
+    const told = {
+        "thread/started":({thread:t}) => { void follow(t.id).catch(() => undefined); },
+        "thread/status/changed":({threadId,status}) => {
+            if (threadId !== thread) return void (status.type === "active" && follow(threadId).catch(() => undefined));
+            busy = status.type === "active";
+            if (!busy) turn = undefined;
+            wake();
+        },
+        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { busy = true; turn = t.id; } },
+        "turn/completed":({threadId}) => { if (threadId === thread) { busy = false; turn = undefined; wake(); } },
+        "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
+    };
+    /** What the screen asks too. Whoever answers first decides, and Codex tells the other one. */
+    async function decide({id,method,params}) {
+        const isInput = method === "item/tool/requestUserInput", data = {id:randomUUID(),about:{}};
+        if (isInput) {
+            // CCC shows what is typed, so a secret belongs into the terminal.
+            if (params.questions.some(q => q.isSecret)) return;
+            data.tool = "AskUserQuestion";
+            data.choices = params.questions.map(q => ({question:q.question,header:q.header,options:(q.options ?? []).map(o => ({label:o.label,description:o.description}))}));
+        } else {
+            data.tool = method === "item/fileChange/requestApproval" ? "apply_patch" : "exec_command";
+            for (const [name,value] of [["description",params.reason],["command",params.command],["cwd",params.cwd !== process.cwd() && params.cwd],["folder",params.grantRoot]]) if (value) data.about[name] = text(value);
+        }
+        const gone = new AbortController();
+        open.set(id,gone);
+        while (!gone.signal.aborted) {
+            let answer;
+            try { answer = await ask("/asking",data,AbortSignal.any([gone.signal,AbortSignal.timeout(30_000)])); }
+            catch (error) { if (error.refused || gone.signal.aborted) break; await pause(1000); continue; }
+            if (answer.over) break;
+            if (!answer.decision) continue;
+            const {allow,answers = {}} = answer.decision;
+            // Codex knows no refusal of a question, so an empty answer goes back.
+            send({id,result:isInput ? {answers:Object.fromEntries(params.questions.map(q => [q.id,{answers:allow ? [answers[q.question]] : []}]))} : {decision:allow ? "accept" : "decline"}});
+            break;
+        }
+        open.delete(id);
+    }
+    const asks = ["item/commandExecution/requestApproval","item/fileChange/requestApproval","item/tool/requestUserInput"];
+    socket.onmessage = ({data}) => {
+        const message = JSON.parse(data);
+        if (process.env.CCC_CODEX_LINK_LOG) import("node:fs").then(fs => fs.appendFileSync(process.env.CCC_CODEX_LINK_LOG,text(message,400) + "\n"));
+        if (message.method && message.id !== undefined) { if (asks.includes(message.method)) void decide(message); return; }
+        if (message.method) return told[message.method]?.(message.params);
+        const one = waiting.get(message.id);
+        waiting.delete(message.id);
+        if (message.error) one?.fail(new Error(message.error.message)); else one?.done(message.result);
+    };
+    await new Promise((done,fail) => { socket.onopen = done; socket.onerror = () => { fail(new Error("closed")); }; });
+    socket.onclose = () => { for (const {fail} of waiting.values()) fail(new Error("closed")); waiting.clear(); };
+    await call("initialize",{clientInfo:{name:"ccc",title:"CCC",version:"1"},capabilities:{experimentalApi:true}});
+    send({method:"initialized"});
+    while (socket.readyState === WebSocket.OPEN) {
+        try {
+            if (!thread) for (const id of (await call("thread/loaded/list",{})).data) await follow(id);
+            await subscribe();
+            // CCC may only send once there is a conversation. Until then the screen asks the user something.
+            if (!thread) { await pause(500); continue; }
+            const again = new AbortController(), was = busy;
+            wake = () => { if (busy !== was) again.abort(); };
+            const order = await ask("/link/next",{busy},AbortSignal.any([again.signal,AbortSignal.timeout(30_000)])).catch(async error => {
+                if (!again.signal.aborted) await pause(error.refused ? 5000 : 500);
+                return {op:"none"};
+            });
+            if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
+            if (order.op !== "prompt") continue;
+            busy = true;
+            const {ids} = order, entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },() => false);
+            if (!entered) busy = false;
+            await ask(entered ? "/link/entered" : "/link/refused",{ids}).catch(() => undefined);
+        } catch { await pause(500); }
+    }
+}
+try {
+    if (!url || !key) throw new Error("no CCC");
+    const address = await begin();
+    show(["--remote",address,"--remote-auth-token-env",tokenName]);
+    void connect(address).catch(() => undefined);
+} catch {
+    // Codex as always, only without the conversation in CCC.
+    server?.kill();
+    show([]);
+}

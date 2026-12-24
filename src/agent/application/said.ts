@@ -1,0 +1,94 @@
+import { AgentError } from "../domain/session.js";
+
+/** `waiting`: its CLI has not taken it. `handed`: it took it. `unsure`: the CLI went away in between, so nobody can tell whether it read it.
+ *  `entered`: it is a prompt now, and the CLI writes it into its conversation in a moment. */
+export type Reach = "waiting" | "handed" | "unsure" | "entered";
+export interface Said { id: string; text: string; at: number; reach: Reach }
+interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
+/** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
+export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
+export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void }
+/** How long a CLI may be silent although it asks again and again. */
+const silence = 45_000, longest = 50;
+
+/** What the user writes to a session outside of its terminal. Its CLI asks for it through its link and enters it as a prompt of the user.
+ *  Kept only until the CLI has entered it: from then on it stands in the conversation of the CLI. Whatever drives a CLI calls `asked`, `entered` and `refused`. */
+export function createSaid(now: () => number, wake: (session: string) => void, store?: SaidStore) {
+    const sessions = new Map<string,Listener>();
+    const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
+    const listens = (one: Listener | undefined) => !!one && now() - one.heard < silence;
+    // A CLI that listened before the restart asks again in a moment.
+    for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:now(),busy:false,stop:false,said,before:new Map(said.map(s => [s.id,s.text])),entered:done});
+    /** Before anything is answered, so that nothing the user sent is known only to this process. */
+    const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
+    return {
+        /** The same request says nothing twice. */
+        say(session: string, id: string, text: string) {
+            const one = of(session), earlier = one.before.get(id);
+            if (one.entered.includes(id)) return;
+            if (earlier !== undefined) {
+                if (earlier !== text) throw new AgentError("conflict","This request was used for another text.");
+                return;
+            }
+            if (!listens(one)) throw new AgentError("no-channel","The CLI of this session takes no messages.");
+            if (one.said.length >= longest) throw new AgentError("inbox-full","Too many messages wait.");
+            one.said.push({id,text,at:now(),reach:"waiting"});
+            try { keep(); } catch (error) { one.said.pop(); throw error; }
+            one.before.set(id,text);
+            for (const old of [...one.before.keys()].slice(0,-200)) one.before.delete(old);
+            wake(session);
+        },
+        /** Takes back what its CLI does not have yet. False: too late. */
+        unsay(session: string, id: string) {
+            const one = of(session), at = one.said.findIndex(s => s.id === id && s.reach !== "handed" && s.reach !== "entered");
+            if (at < 0) return false;
+            one.said.splice(at,1);
+            keep();
+            return true;
+        },
+        /** Ends the turn that runs now. */
+        stop(session: string) {
+            const one = of(session);
+            if (!listens(one)) throw new AgentError("no-channel","The CLI of this session takes no messages.");
+            one.stop = one.busy;
+            wake(session);
+        },
+        /** `listens`: what is said here reaches the CLI. `entered`: what its conversation has now. */
+        read(session: string) {
+            const one = sessions.get(session);
+            return {listens:listens(one),busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
+        },
+        /** The CLI asks. An idle one has nothing of what it took and never entered. */
+        asked(session: string, busy: boolean) {
+            const isNew = !sessions.has(session), one = of(session);
+            one.heard = now();
+            one.busy = busy;
+            if (!busy) { one.stop = false; one.said = one.said.filter(s => s.reach !== "entered"); for (const s of one.said) if (s.reach === "handed") s.reach = "unsure"; }
+            if (isNew) keep();
+            if (one.stop) { one.stop = false; return {op:"stop" as const}; }
+            const next = busy ? undefined : one.said.find(s => s.reach === "waiting");
+            if (!next) return undefined;
+            next.reach = "handed";
+            // Handed over twice would be worse than a question to the user.
+            try { keep(); } catch (error) { next.reach = "waiting"; throw error; }
+            one.busy = true;
+            return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
+        },
+        entered(session: string, ids: string[]) { const one = of(session); for (const s of one.said) if (ids.includes(s.id)) s.reach = "entered"; one.entered = [...one.entered,...ids].slice(-longest); keep(); },
+        /** Its conversation has messages of which the CLI never said that it entered them, for example because the server was away then. */
+        settle(session: string, has: (text: string, at: number) => boolean) {
+            const one = sessions.get(session), there = one?.said.filter(s => s.reach !== "waiting" && has(s.text,s.at)).map(s => s.id) ?? [];
+            if (!one || !there.length) return;
+            one.said = one.said.filter(s => !there.includes(s.id));
+            one.entered = [...new Set([...one.entered,...there])].slice(-longest);
+            keep();
+        },
+        refused(session: string, ids: string[]) {
+            const one = of(session);
+            for (const s of one.said) if (ids.includes(s.id)) s.reach = "unsure";
+            keep();
+        },
+        forget(session: string) { if (sessions.delete(session)) keep(); },
+    };
+}
+export type SaidHere = ReturnType<typeof createSaid>;

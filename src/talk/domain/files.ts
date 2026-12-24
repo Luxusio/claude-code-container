@@ -1,0 +1,16 @@
+/** Files go to an agent as paths below the words of the user, so every CLI can read them and the conversation keeps them. */
+const heading = "Attached files:";
+export const withFiles = (text: string, paths: readonly string[]) => paths.length ? [text,...(text ? [""] : []),heading,...paths.map(p => "- " + p)].join("\n") : text;
+export function filesIn(said: string): {text: string; paths: string[]} {
+    const lines = said.split("\n"), at = lines.lastIndexOf(heading), paths = at < 0 ? [] : lines.slice(at + 1).map(l => l.slice(2));
+    if (!paths.length || !lines.slice(at + 1).every(l => l.startsWith("- /") || /^- [A-Za-z]:\\/.test(l))) return {text:said,paths:[]};
+    return {text:lines.slice(0,at).join("\n").trimEnd(),paths};
+}
+/** What a file may be called in the folder of CCC. Its own name stays readable. */
+export function plainName(name: string) {
+    const clean = name.normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,"_").replace(/^[.\s-]+/,"").trim();
+    const dot = clean.lastIndexOf("."), end = dot > 0 && clean.length - dot <= 12 ? clean.slice(dot) : "";
+    return (clean.slice(0,clean.length - end.length).slice(0,60) || "file") + end;
+}
+export const nameOf = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
+export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);

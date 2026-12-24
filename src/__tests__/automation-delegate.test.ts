@@ -32,7 +32,7 @@ beforeEach(() => {
     clock = Date.parse("2026-12-21T00:00:00Z");
     jobs = []; notices = new Map(); refusal = undefined; cancelled = [];
     lookup = vi.fn<DelegationService["outcome"]>(async (_p,id) => jobs.find(j => j.id === id)?.outcome ?? Promise.reject(refused("not-found")));
-    const delegation: DelegationService = {registry:() => undefined,
+    const delegation: DelegationService = {registry:() => undefined,said:() => undefined,asks:() => undefined,
         async start(work) {
             const known = jobs.find(j => j.work.requestId === work.requestId);
             if (known) return {session:known.id};

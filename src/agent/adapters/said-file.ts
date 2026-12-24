@@ -1,0 +1,27 @@
+import { join } from "node:path";
+import { z } from "zod";
+import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { CccError } from "../../failure/domain/index.js";
+import { readPrivateJson } from "../../private-json.js";
+import { featureDirectory } from "../../server/adapters/json-store.js";
+import type { SavedSaid } from "../application/said.js";
+
+const content = z.object({version:z.literal(1),sessions:z.record(z.string(),z.object({
+    said:z.array(z.object({id:z.string(),text:z.string(),at:z.number(),reach:z.enum(["waiting","handed","unsure","entered"])})),done:z.array(z.string())}))});
+
+/** What the user wrote to sessions and their CLIs do not have yet. Private, and a text stays in it only until its CLI has it. */
+export function saidFile(project: string, report: (error: unknown) => void) {
+    const path = () => join(featureDirectory("said"),z.uuid().parse(project) + ".json");
+    return {
+        read(): SavedSaid {
+            try {
+                const found = readPrivateJson(path(),16 * 1024 * 1024);
+                if (found.kind === "missing") return {};
+                if (found.kind === "value") return content.parse(found.value).sessions;
+            } catch { /* Told below, without a text of the user. */ }
+            report(new CccError("messages-unreadable","Waiting messages of one project could not be read."));
+            return {};
+        },
+        keep(sessions: SavedSaid) { writeJsonFileAtomically(path(),{version:1,sessions}); },
+    };
+}

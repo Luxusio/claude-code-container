@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { coordinator } from "../agent/adapters/server.js";
+import { createAsks } from "../agent/application/asks.js";
+import { createSaid, type SavedSaid } from "../agent/application/said.js";
+import { transcript } from "../talk/adapters/transcript.js";
+import { claudeLine } from "../talk/domain/claude.js";
+import { codexLine } from "../talk/domain/codex.js";
+import { matching, mention } from "../talk/domain/find.js";
+import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
+import { parts, pending, summary } from "../../web/talk/model.js";
+
+const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
+afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
+const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
+
+describe("a line of a conversation file", () => {
+    it("of Claude is a message, an answer or a step", () => {
+        expect(claude("user","고쳐 줘")).toMatchObject([{kind:"user",text:"고쳐 줘"}]);
+        expect(claude("assistant",[{type:"thinking",thinking:"x"},{type:"text",text:"네"},{type:"tool_use",id:"t1",name:"Read",input:{file_path:"a.ts"}}]))
+            .toMatchObject([{kind:"answer",text:"네"},{kind:"step",id:"t1",tool:"Read",about:"a.ts",state:"running"}]);
+        expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
+        expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
+        expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+    });
+    it("of Claude that the user did not write is no message", () => {
+        for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);
+        expect(claude("user","<command-name>/clear</command-name>")).toEqual([]);
+        expect(claudeLine({type:"user"})).toEqual([{unknown:true}]);
+        expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
+        for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);
+    });
+    it("of Codex has the same meanings", () => {
+        const line = (payload: object, type = "response_item") => codexLine({timestamp:at,type,payload},7);
+        expect(line({type:"message",role:"user",content:[{type:"input_text",text:"<environment_context>x"}]})).toEqual([]);
+        expect(line({type:"message",role:"user",content:[{type:"input_text",text:"고쳐 줘"},{type:"input_image"}]})).toMatchObject([{kind:"user",id:"line:7",text:"고쳐 줘",files:1}]);
+        expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
+        expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
+        expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
+        expect(line({type:"function_call_output",call_id:"c",output:"ok"})).toEqual([{ends:"c",failed:false}]);
+    });
+});
+
+describe("a conversation file", () => {
+    it("is followed while it grows, also within a line and within a letter", async () => {
+        const folder = mkdtempSync(join(tmpdir(),"talk-")), path = join(folder,"a.jsonl"); folders.push(folder);
+        const line = (id: string, text: string) => JSON.stringify({type:"user",uuid:id,timestamp:at,message:{content:text}}) + "\n";
+        writeFileSync(path,line("a","하나"));
+        const file = transcript(path,claudeLine), first = await file.read();
+        expect(first.entries).toHaveLength(1);
+        expect((await file.read()).version).toBe(first.version);
+        const bytes = Buffer.from(line("b","둘")), cut = bytes.indexOf(Buffer.from("둘")) + 1;
+        appendFileSync(path,bytes.subarray(0,cut));
+        expect((await file.read()).entries).toHaveLength(1);
+        appendFileSync(path,bytes.subarray(cut));
+        expect((await file.read()).entries.at(-1)).toMatchObject({text:"둘"});
+        writeFileSync(path,line("c","새"));
+        expect((await file.read()).entries).toMatchObject([{id:"c"}]);
+    });
+});
+
+describe("what the user says to a session", () => {
+    const made = () => { let now = 1_000_000; const wake = vi.fn(); return {said:createSaid(() => now,wake),wake,later:(ms: number) => { now += ms; }}; };
+    it("is refused unless its CLI listens", () => {
+        const {said,later} = made();
+        expect(() => said.say("s","1","a")).toThrow();
+        said.asked("s",false);
+        said.say("s","1","a");
+        later(60_000);
+        expect(said.read("s").listens).toBe(false);
+        expect(() => said.say("s","2","b")).toThrow();
+    });
+    it("is handed over once, in order, when the CLI is idle", () => {
+        const {said,wake} = made();
+        said.asked("s",true);
+        said.say("s","1","a"); said.say("s","1","a"); said.say("s","2","b");
+        expect(wake).toHaveBeenCalledTimes(2);
+        expect(() => said.say("s","1","other")).toThrow();
+        expect(said.asked("s",true)).toBeUndefined();
+        expect(said.asked("s",false)).toEqual({op:"prompt",ids:["1"],text:"a",asUser:true});
+        said.entered("s",["1"]);
+        expect(said.read("s")).toMatchObject({busy:true,entered:["1"],said:[{id:"1",reach:"entered"},{id:"2",reach:"waiting"}]});
+        said.settle("s",text => text === "a");
+        expect(said.read("s").said).toHaveLength(1);
+        expect(said.asked("s",true)).toBeUndefined();
+        expect(said.unsay("s","2")).toBe(true);
+        expect(said.asked("s",false)).toBeUndefined();
+    });
+    it("is never handed over again by itself if nobody knows whether it arrived", () => {
+        const {said} = made();
+        said.asked("s",false);
+        said.say("s","1","a");
+        said.asked("s",false);
+        expect(said.asked("s",false)).toBeUndefined();
+        expect(said.read("s").said).toMatchObject([{id:"1",reach:"unsure"}]);
+    });
+    it("can stop only a turn that runs", () => {
+        const {said} = made();
+        said.asked("s",false); said.stop("s");
+        expect(said.asked("s",false)).toBeUndefined();
+        said.asked("s",true); said.stop("s");
+        expect(said.asked("s",true)).toEqual({op:"stop"});
+        expect(said.asked("s",true)).toBeUndefined();
+    });
+});
+
+describe("attached files", () => {
+    it("stand below the words and are found there again", () => {
+        const said = withFiles("봐 줘",["/a/b/결제 화면.png","/a/c.pdf"]);
+        expect(filesIn(said)).toEqual({text:"봐 줘",paths:["/a/b/결제 화면.png","/a/c.pdf"]});
+        expect(filesIn(withFiles("",["/a"]))).toEqual({text:"",paths:["/a"]});
+        expect(filesIn("Attached files:\nnothing")).toEqual({text:"Attached files:\nnothing",paths:[]});
+    });
+    it("get a name that stays in its folder", () => {
+        expect(plainName("../../etc/passwd")).not.toMatch(/^\.|\//);
+        expect(plainName("a\nb$(x).png")).toBe("a_b$(x).png");
+        expect(plainName("...")).toBe("file");
+        expect(plainName(plainName("가".repeat(300) + ".png"))).toBe(plainName("가".repeat(300) + ".png"));
+    });
+});
+
+it("shows steps in a row as one line, and what was sent until the conversation has it", () => {
+    const step = (id: string, tool: string) => ({id,at:1,kind:"step" as const,tool,about:"",state:"done" as const});
+    const all = parts([step("1","Read"),step("2","Read"),step("3","Bash"),{id:"4",at:2,kind:"answer",text:"x"},step("5","Edit")]);
+    expect(all.map(p => p.kind)).toEqual(["steps","answer","steps"]);
+    expect(all[0].kind === "steps" && summary(all[0].steps)).toBe("파일 읽기 2 · 명령 실행");
+    const own = [{id:"a",text:"a",at:1,sent:true},{id:"b",text:"b",at:2,sent:true},{id:"c",text:"c",at:3,sent:false}];
+    expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
+});
+
+it("does not show a message twice when the conversation has it before its CLI says so", () => {
+    const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
+    expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
+});
+
+describe("files of the project after an @", () => {
+    it("begin a word and end at the caret", () => {
+        expect(mention("여기 @car",7)).toEqual({query:"car",from:3});
+        expect(mention("@",1)).toEqual({query:"",from:0});
+        expect(mention("a@b.com",7)).toBeUndefined();
+        expect(mention("@a b",4)).toBeUndefined();
+    });
+    it("come by their own name first", () => {
+        expect(matching(["cart/index.ts","src/my-cart.ts","src/deep/cart.ts","src/cart.ts","x.ts"],"cart")).toEqual(["src/cart.ts","src/deep/cart.ts","src/my-cart.ts","cart/index.ts"]);
+    });
+});
+
+describe("what was said, over a restart of the server", () => {
+    const store = () => { let kept: SavedSaid = {}; return {read:() => structuredClone(kept),keep(next: SavedSaid) { kept = structuredClone(next); }}; };
+    it("still waits, is known as unsure if it was on its way, and is never entered twice", () => {
+        const kept = store(), before = createSaid(() => 100_000,() => {},kept);
+        before.asked("s",false);
+        for (const id of ["1","2","3"]) before.say("s",id,"text " + id);
+        before.asked("s",false); before.entered("s",["1"]); before.asked("s",false);
+        const after = createSaid(() => 101_000,() => {},kept);
+        expect(after.read("s")).toMatchObject({listens:true,entered:["1"],said:[{id:"2",reach:"handed"},{id:"3",reach:"waiting"}]});
+        after.say("s","1","text 1");
+        expect(after.asked("s",false)).toMatchObject({ids:["3"]});
+        expect(after.read("s").said).toMatchObject([{id:"2",reach:"unsure"},{id:"3",reach:"handed"}]);
+        after.settle("s",text => text === "text 2");
+        expect(after.read("s")).toMatchObject({entered:["1","2"],said:[{id:"3"}]});
+    });
+    it("is refused if it cannot be stored", () => {
+        const said = createSaid(() => 100_000,() => {},{read:() => ({}),keep(next) { if (next.s?.said.length) throw new Error("disk"); }});
+        said.asked("s",false);
+        expect(() => said.say("s","1","a")).toThrow("disk");
+        expect(said.read("s").said).toEqual([]);
+    });
+});
+
+describe("what a CLI asks", () => {
+    const ask = {id:"a",tool:"Bash",about:{command:"rm x"}}, choice = {id:"b",tool:"AskUserQuestion",about:{},choices:[{question:"어디?",options:[{label:"여기"}]}]};
+    it("waits for one answer", async () => {
+        const asks = createAsks(() => 1000), waiting = asks.wait("s",ask,new AbortController().signal);
+        expect(asks.read("s")).toMatchObject([{id:"a"}]);
+        asks.answer("s","a",{allow:true});
+        expect(await waiting).toEqual({decision:{allow:true}});
+        expect(() => { asks.answer("s","a",{allow:false}); }).toThrow();
+        expect(asks.read("s")).toEqual([]);
+    });
+    it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {
+        let now = 1000; const asks = createAsks(() => now), stop = new AbortController(), waiting = asks.wait("s",choice,stop.signal);
+        stop.abort(); await waiting;
+        expect(asks.read("s")).toHaveLength(1);
+        now += 5000;
+        expect(asks.read("s")).toHaveLength(0);
+    });
+    it("closes when its step has a result", async () => {
+        const asks = createAsks(() => 1000), waiting = asks.wait("s",{...ask,use:"t1"},new AbortController().signal);
+        asks.settle("s",a => a.use === "other");
+        expect(asks.read("s")).toHaveLength(1);
+        asks.settle("s",a => a.use === "t1");
+        expect(asks.read("s")).toEqual([]);
+        expect(await waiting).toEqual({over:true});
+        expect(() => { asks.answer("s","a",{allow:true}); }).toThrow();
+    });
+    it("takes no empty answer to a question", () => {
+        const asks = createAsks(() => 1000); void asks.wait("s",choice,new AbortController().signal);
+        expect(() => { asks.answer("s","b",{allow:true}); }).toThrow();
+        asks.answer("s","b",{allow:true,answers:{"어디?":"여기"}});
+    });
+});
+
+it("wakes a CLI that asked again while its question before was given up",async () => {
+    const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("codex");
+    try {
+        host.server.listen(0,"127.0.0.1");
+        await once(host.server,"listening");
+        const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port + "/link/next";
+        const next = (busy: boolean, signal?: AbortSignal) => fetch(url,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({busy}),signal}).then(r => r.json());
+        // The turn ends, so the CLI gives up its question and asks a new one at once. Both reach the server in any order.
+        const old = new AbortController(), before = next(true,old.signal).catch(() => "given up");
+        await vi.waitFor(() => { expect(host.said.read(id).busy).toBe(true); });
+        const now = next(false);
+        await vi.waitFor(() => { expect(host.said.read(id).busy).toBe(false); });
+        old.abort();
+        expect(await before).toBe("given up");
+        await new Promise(done => setTimeout(done,100));
+        const own = randomUUID();
+        host.said.say(id,own,"그다음 일");
+        expect(await Promise.race([now,new Promise(done => setTimeout(done,2000,"asleep"))])).toMatchObject({op:"prompt",ids:[own],text:"그다음 일"});
+    } finally { host.shutdown(); }
+});

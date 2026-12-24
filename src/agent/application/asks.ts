@@ -1,0 +1,53 @@
+import { AgentError } from "../domain/session.js";
+
+export interface Choice { question: string; header?: string; many?: boolean; options: {label: string; description?: string}[] }
+/** What a CLI wants to know before it goes on. `use`: the step of the conversation that waits for it. `about`: the arguments of the tool, by name. `choices`: questions of the agent to the user. */
+export interface Ask { id: string; use?: string; tool: string; about: Record<string,string>; choices?: Choice[] }
+/** `answers`: by the text of the question. */
+export interface Decision { allow: boolean; answers?: Record<string,string> }
+interface Open { ask: Ask; at: number; heard: number; holding: number; decision?: Decision; /** Answered in the terminal. */ over?: true; wake?: () => void }
+/** Between two looks of the hook of a CLI. When it is silent for longer, it has ended. */
+const silence = 4000;
+
+/** Questions that a CLI shows in its terminal and at the same time asks CCC. Whoever answers first decides, and the CLI takes back the other one. */
+export function createAsks(now: () => number) {
+    const sessions = new Map<string,Map<string,Open>>();
+    function openOf(session: string) {
+        const all = sessions.get(session);
+        for (const [id,one] of all ?? []) if (!one.holding && now() - one.heard > silence) all!.delete(id);
+        return all;
+    }
+    return {
+        /** The hook of the CLI holds this until the user has decided. Undefined: not yet, it asks again. */
+        async wait(session: string, ask: Ask, signal: AbortSignal): Promise<{decision?: Decision; over?: true}> {
+            const all = sessions.get(session) ?? new Map<string,Open>(), one: Open = all.get(ask.id) ?? {ask,at:now(),heard:now(),holding:0};
+            sessions.set(session,all);
+            all.set(ask.id,one);
+            one.holding++;
+            if (!one.decision && !one.over && !signal.aborted) await new Promise<void>(done => {
+                one.wake = done;
+                signal.addEventListener("abort",() => { done(); },{once:true});
+            });
+            one.holding--;
+            one.heard = now();
+            if (one.over) all.delete(ask.id);
+            return one.over ? {over:true} : one.decision ? {decision:one.decision} : {};
+        },
+        /** Closes what was answered in the terminal. Claude does not end the hook then, so the conversation has to tell: the step has its result. */
+        settle(session: string, isOver: (ask: Ask) => boolean) {
+            for (const one of sessions.get(session)?.values() ?? []) if (!one.decision && !one.over && isOver(one.ask)) { one.over = true; one.wake?.(); }
+        },
+        /** The hook has gone. */
+        gone(session: string, id: string) { const one = sessions.get(session)?.get(id); if (one && !one.holding) sessions.get(session)!.delete(id); },
+        answer(session: string, id: string, decision: Decision) {
+            const one = openOf(session)?.get(id);
+            if (!one || one.decision || one.over) throw new AgentError("answered","This was answered already.");
+            const missing = decision.allow && one.ask.choices?.some(c => !decision.answers?.[c.question]?.trim());
+            if (missing) throw new AgentError("invalid","Every question needs an answer.");
+            one.decision = decision;
+            one.wake?.();
+        },
+        read:(session: string) => [...openOf(session)?.values() ?? []].filter(o => !o.decision && !o.over).map(o => ({...o.ask,at:o.at})),
+        forget:(session: string) => { sessions.delete(session); },
+    };
+}

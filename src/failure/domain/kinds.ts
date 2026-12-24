@@ -7,7 +7,7 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 /** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
 export const codes = {
     input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
-        "different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
+        "answered","attachment-large","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
             "folder-connected","folder-taken",
         "id-changed","image-large","image-type","incompatible","input","invalid","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large",
@@ -36,7 +36,7 @@ export const codes = {
         "engine-missing","engine-unavailable","engine-unsupported","environment-unknown",
             "events-dropped","plugin-error","failed","fetch-failed","flood","folder-not-shown","git-failed",
             "git-missing",
-        "git-refused","git-slow","hang","host-unknown","image-undelivered","job-failed","limited","links-not-saved","login","login-required","messages-unreadable","not-readable",
+        "git-refused","git-slow","hang","host-unknown","attachment-undelivered","image-undelivered","job-failed","limited","links-not-saved","login","login-required","messages-unreadable","not-readable",
             "not-recreated","not-saved",
         "not-responding","offline","owner-not-started","owner-unresponsive","permission-denied","prepare-failed","protocol","provider-failed","push-refused","redirected","refused",
         "remote-unreachable","resolve-failed","runtime-missing","stage-failed","stash-failed","stash-partial","state-unreadable","switch-refused","tag-failed",

@@ -2,6 +2,8 @@ import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
+import type { createAsks } from "../../agent/application/asks.js";
+import type { SaidHere } from "../../agent/application/said.js";
 import type { Field, FieldValue, SkillCall } from "../../agent/domain/assignment.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Contributions, Contributed } from "@ccc/plugin-sdk";
@@ -119,6 +121,10 @@ export interface WorkOutcome { state: "running" | "completed" | "failed" | "canc
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
     registry(project: string): Registry | undefined;
+    /** What the user writes to its sessions outside of their terminals. Undefined like `registry`. */
+    said(project: string): SaidHere | undefined;
+    /** What CLIs ask the user in their terminals and on the page. */
+    asks(project: string): ReturnType<typeof createAsks> | undefined;
     /** Starts work that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
      *  started and the same request may try again. A repetition of a started request returns the same session. */
     start(work: Work): Promise<{session: string}>;

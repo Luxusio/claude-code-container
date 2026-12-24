@@ -185,6 +185,7 @@ function loadDock() {
             return s ? screen.sessionMenu(app,s) : [];
         }});
         bar.plugins(external);
+        bar.root.prepend(screen.createTalkToggle());
         header.append((task ??= screen.createTaskPlace(app)).root,bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
         const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });

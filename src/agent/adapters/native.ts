@@ -138,6 +138,52 @@ try:
   print(json.dumps({"decision":"block","reason":r["reason"]}),flush=True)
   if r.get("ids"): ask("/received",{"ids":r["ids"]})
 except Exception: pass'`;
+/** Tells CCC what Claude asks the user before it uses a tool, while the terminal shows the same question. As documented, whoever decides first
+ *  counts. Without an answer it prints nothing, and the question stays in the terminal. Of long arguments CCC gets the beginning. */
+const askHook = `/usr/bin/python3 -I -c 'import os,sys,json,time,uuid,urllib.request as u,urllib.error as x
+def step(e):
+ with open(e["transcript_path"],"rb") as f:
+  f.seek(0,2)
+  f.seek(max(0,f.tell()-4000000))
+  lines=f.read().split(b"\\n")
+ for l in reversed(lines):
+  try: parts=json.loads(l)["message"]["content"]
+  except Exception: continue
+  for p in parts if isinstance(parts,list) else []:
+   if p.get("type")=="tool_use" and p.get("name")==e["tool_name"] and p.get("input")==e.get("tool_input"): return p["id"]
+def ask(data):
+ return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+"/asking",data=json.dumps(data,ensure_ascii=False).encode("utf-8","replace"),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=30))
+try:
+ e=json.load(sys.stdin)
+ given=e.get("tool_input") or {}
+ data={"id":str(uuid.uuid4()),"tool":e["tool_name"],"about":{}}
+ if e["tool_name"]=="AskUserQuestion":
+  data["choices"]=[{"question":q["question"],"header":q.get("header") or "","many":bool(q.get("multiSelect")),"options":[{"label":o["label"],"description":o.get("description") or ""} for o in q["options"]]} for q in given["questions"]]
+ else:
+  left=12000
+  for k,v in given.items():
+   if left<=0: break
+   v=(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))[:min(6000,left)]
+   data["about"][k[:100]]=v
+   left-=len(v)
+ try: data["use"]=step(e) or ""
+ except Exception: pass
+ while True:
+  if os.getppid()==1: sys.exit()
+  try: r=ask(data)
+  except x.HTTPError: sys.exit()
+  except OSError:
+   time.sleep(1)
+   continue
+  if r.get("over"): sys.exit()
+  d=r.get("decision")
+  if d: break
+ if d["allow"]:
+  result={"behavior":"allow"}
+  if e["tool_name"] in ("AskUserQuestion","ExitPlanMode"): result["updatedInput"]={**given,**({"answers":d["answers"]} if d.get("answers") else {})}
+ else: result={"behavior":"deny","message":"The user declined this in CCC."}
+ print(json.dumps({"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":result}}),flush=True)
+except Exception: pass'`;
 /** While the user thinks about a question. The longest time that nobody has to look after. */
 const stoppingLimit = 7 * 24 * 3600;
 
@@ -172,9 +218,10 @@ const stopping: HookGroup = {hook: {command: stoppingHook, timeout: stoppingLimi
 const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
 const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save"];
-const claudeSettings = (reports: boolean) => ({statusLine: {type: "command", command: statusLine},
-    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool)},
-    hooks: Object.fromEntries(Object.entries(withTask(claudeHooks,reports)).map(([event,groups]) =>
+/** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */
+const claudeSettings = (reports: boolean, asks = false, readable?: string) => ({statusLine: {type: "command", command: statusLine},
+    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + readable + "/**)"] : [])},
+    hooks: Object.fromEntries(Object.entries(withTask(asks ? {...claudeHooks,PermissionRequest:[...claudeHooks.PermissionRequest,{hook:{command:askHook,timeout:stoppingLimit}}]} : claudeHooks,reports)).map(([event,groups]) =>
         [event,groups.map(({matcher,hook}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...hook}]}))]))});
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
@@ -199,10 +246,11 @@ export interface Prompt { text: string; mode: "terminal" | "job"; /** The sessio
 
 /** `main`: what the main agent is told. It gets no tools but those of CCC, so it cannot touch a file. Claude only. */
 export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string;
+    /** Claude reads what the user put there without asking. As a further folder of the session it would ask for trust each time. */ readable?: string;
     /** Arguments that open an earlier conversation. The first message has to follow them. */ conversation?: readonly string[] }
 /** `folders`: further folders the CLI may use besides the one it starts in. `plugins`: names of the plugin servers it can reach.
  *  `skills`: of plugins, a folder each for Claude and `<plugin>@<marketplace>` for Codex. */
-export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, conversation = []}: AgentPlugins = {}) {
+export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, readable, conversation = []}: AgentPlugins = {}) {
     // `=` keeps the option of Claude from also taking the arguments that follow.
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
@@ -213,7 +261,7 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         const server = (path: string) => ({type: "http", url: url + path, headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}});
         const mcpServers = {ccc_agent: server("/mcp"), ...Object.fromEntries(plugins.map(name => [name, server("/plugin/" + name)]))};
         // The user agreed to what it does through CCC, and it can do nothing else.
-        const settings = main === undefined ? claudeSettings(reports) : {...claudeSettings(reports), permissions: {allow: ["mcp__ccc_agent"]}};
+        const settings = main === undefined ? claudeSettings(reports,!job,readable) : {...claudeSettings(reports), permissions: {allow: ["mcp__ccc_agent"]}};
         const limits = main === undefined ? [] : ["--tools=", "--strict-mcp-config", "--no-chrome", "--append-system-prompt=" + main];
         return ["claude", ...more, ...limits, ...skills.map(folder => "--plugin-dir=" + folder), "--mcp-config", JSON.stringify({mcpServers}),
             "--settings", JSON.stringify(settings), ...conversation, ...(job ? ["-p", "--output-format", "json", prompt] : opening)];

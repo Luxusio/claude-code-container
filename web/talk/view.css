@@ -1,0 +1,26 @@
+.session-talk{flex:1;min-height:0;display:flex;justify-content:center;background:var(--bg)}
+.talk-page{display:flex;flex-direction:column;width:min(100%,820px);min-height:0;padding:0 20px 16px}
+.session-talk .talk-log{flex:1;max-height:none;margin:0 -12px;padding:20px 12px 12px}
+.session-talk .talk-turn .ui-details{margin-left:0;color:var(--muted)}
+.talk-turn .talk-steps{display:grid;gap:4px;padding:4px 0 0 18px;list-style:none}
+.talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
+.talk-doing{flex:none}
+.session-talk .talk-write textarea{flex:1;max-height:220px;padding:5px 0;border:0;outline:0;background:none;field-sizing:content}
+.talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{padding:0 4px 8px}.talk-given{justify-content:flex-end;max-width:80%}
+.talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:12px;background:var(--chip);font-size:var(--size-small)}
+.talk-file img{width:36px;height:36px;border-radius:8px;object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
+.talk-picture{display:block;overflow:hidden;border-radius:14px;color:var(--muted);font-size:var(--size-small)}
+.talk-picture img{display:block;max-width:min(100%,320px);max-height:220px;border-radius:14px}
+.talk-compose{position:relative}
+.talk-names{position:absolute;inset:auto 0 calc(100% + 6px);z-index:5;display:grid;padding:6px;border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
+.talk-names button{display:flex;align-items:baseline;gap:10px;min-width:0;padding:6px 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left}
+.talk-names small{min-width:0;color:var(--muted)}.talk-names [aria-selected=true]{background:var(--active)}
+.talk-arg{display:grid;gap:2px;min-width:0}.talk-arg small,.talk-option small{color:var(--muted)}
+.talk-arg pre{margin:0;padding:8px 10px;max-height:240px;overflow:auto;border-radius:8px;background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.talk-choice{display:grid;gap:6px}.talk-option{display:grid;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:var(--chip);color:inherit;font:inherit;text-align:left}
+.talk-option[aria-pressed=true]{border-color:var(--focus)}
+.talk-closed{display:flex;align-items:center;gap:12px;min-height:46px}
+.session-talk[data-drop] .talk-write{box-shadow:0 0 0 2px var(--focus)}
+.session-talk [hidden]{display:none!important}
+@media(max-width:700px){.talk-page{padding:0 12px 10px}}
+

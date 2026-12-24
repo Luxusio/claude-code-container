@@ -1,4 +1,5 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
+import { saidFile } from "../../agent/adapters/said-file.js";
 import { coordinator, type Coordinator, type LimitWindow, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { reportFiles } from "../../agent/adapters/reports.js";
 import { delegatedLine } from "../../agent/domain/name.js";
@@ -178,6 +179,7 @@ export function delegation(ports: DelegationPorts) {
             report,
             resume:jobs.resume,
             texts:queueFile(project,report),
+            said:saidFile(project,report),
         };
         const agents: Coordinator = coordinator(launcher(project,jobs,port,() => agents),undefined,state,{
             terminal:request => openTerminal(project,request),
@@ -247,6 +249,8 @@ export function delegation(ports: DelegationPorts) {
         }
         return {
             registry:project => hosted(project)?.coordinator.registry,
+            said:project => hosted(project)?.coordinator.said,
+            asks:project => hosted(project)?.coordinator.asks,
             async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title,fields,skill,continues,said}) {
                 const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title,fields,...(skill ? {skill} : {}),...(continues ? {continues} : {}),...(said ? {said} : {})};
                 const session = await plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));

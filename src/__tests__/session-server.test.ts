@@ -244,15 +244,18 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     vi.stubEnv("PATH",join(home,"bin"));
     const base = {provider:"codex" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js"};
     const here = agentCommand({...base,environment:"local"});
-    expect(here).toMatchObject({file:join(home,"bin/codex"),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
+    // Codex starts through the program that also lets CCC add messages.
+    expect(here).toMatchObject({file:process.execPath,args:expect.arrayContaining([expect.stringMatching(/codex-link\/run\.mjs$/),join(home,"bin/codex")]),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
     expect(() => agentCommand({...base,environment:"local",profile:"work"})).toThrow(expect.objectContaining({code:"unsupported"}));
     expect(() => agentCommand({...base,environment:"local",provider:"claude"})).toThrow(expect.objectContaining({code:"runtime-missing"}));
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
+    expect(box.env).not.toHaveProperty("CCC_LINKED_CODEX");
+    expect(agentCommand({...base,environment:"docker",profile:"work"}).env).toMatchObject({CCC_LINKED_CODEX:"/home/ccc/.codex/ccc-link/run.mjs"});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
 
     const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:{text:"시작",mode:"terminal"}});
-    expect(several.args.slice(0,2)).toEqual(["--add-dir=/a b","--add-dir=/c"]);
+    expect(several.args.slice(2,4)).toEqual(["--add-dir=/a b","--add-dir=/c"]);
     expect(several.args.at(-1)).toBe("시작");
     expect(() => agentCommand({...base,environment:"docker",folders:["/c"]})).toThrow(expect.objectContaining({code:"unsupported"}));
 

@@ -20,6 +20,7 @@ const text = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
 const fromHex = (value: string) => Uint8Array.from(value.match(/../g) ?? [],pair => parseInt(pair,16));
 export const maxImageBytes = 20 * 1024 * 1024;
+export const maxFileBytes = 30 * 1024 * 1024;
 
 export interface Change { online: boolean; /** Another server process answers now. */ replaced: boolean; /** It serves a different build of this page. */ outdated: boolean;
     /** Nobody, or another program, answers here for some time. The server may have a new address. */ missing: boolean }
@@ -130,6 +131,13 @@ export function createConnection({key,build}: {key: string; build: string}) {
                 throw refused("image-large","input","image");
             }
             return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
+        },
+        async file(project: string, session: string, name: string, file: Blob, signal?: AbortSignal) {
+            if (file.size > maxFileBytes) {
+                await loadTexts();
+                throw refused("attachment-large","input","file");
+            }
+            return send<{path: string}>("file","/file/" + project + "/" + session + "/" + encodeURIComponent(name),"application/octet-stream",file,signal);
         },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
