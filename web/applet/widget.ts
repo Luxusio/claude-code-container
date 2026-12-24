@@ -34,7 +34,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     now.append(state,asks,answer,foot);
     const options = iconButton("more",applet.name + " 메뉴"), body = h("div",{class:"applet"},form,now,list);
     menu(options,() => [{label:"앱 설정",icon:"edit",run:edit},...(chosenRun()?.sessions.length ? [{label:"세션 열기",icon:"terminal",run:() => session()}] : []),{label:"앱 삭제",icon:"close",run:remove}]);
-    root.replaceChildren(h("header",{},h("h2",{},applet.name),iconButton("expand",applet.name + " 펼치기",open),options),problem,body);
+    root.replaceChildren(h("header",{},h("h2",{},applet.name),iconButton("expand",applet.name + " 펼치기",open,{data:{expand:""}}),options),problem,body);
 
     const newest = () => runs.reduce<Run | undefined>((a,b) => a && a.createdAt >= b.createdAt ? a : b,undefined);
     const chosenRun = () => runs.find(r => r.id === chosen) ?? newest();

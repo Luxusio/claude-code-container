@@ -8,7 +8,7 @@ export function inputsOf(inputs: AppletInput[], first: Record<string,string> = {
     const problem = h("small",{class:"ui-problem",attrs:{role:"status"}});
     const fields = inputs.map(({name,kind,choices = [],hint,optional}) => {
         const value = first[name] ?? "", set = (next: string) => { values[name] = next; problem.textContent = ""; };
-        const common = {value,label:name,placeholder:hint || name,oninput:set};
+        const common = {value,label:name,placeholder:hint || (inputs.length > 1 ? "" : name),oninput:set};
         const made = kind === "choice" ? select([...(optional ? [{value:"",label:name + " 고르지 않음"}] : []),...choices.map(c => ({value:c,label:c}))],{value,label:name,onchange:set})
             : kind === "long" ? textarea({...common,rows:2}) : input(common);
         values[name] = made.value;
