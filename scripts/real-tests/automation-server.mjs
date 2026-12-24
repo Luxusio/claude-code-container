@@ -338,14 +338,18 @@ const delegated = () => sandbox("a job delegated to an agent: once after kill -9
     // Stand-in for the CLI in its terminal. It reports with the tool of CCC, a held one as soon as its file exists, and tries again while no server runs.
     writeFileSync(join(bin,"codex"),"#!" + process.execPath + `
 if (process.argv[2] === "app-server") process.exit(1);
+// Not fetch: Node.js throws an error that nobody can catch if the server dies just when the connection opens.
+const ask = (url,{headers,body}) => new Promise((done,fail) => { require("node:http").request(url,{method:"POST",agent:false,headers},r => {
+    let text = ""; r.on("data",d => { text += d; }).on("error",fail).on("end",() => done({ok:r.statusCode < 300,text}));
+}).on("error",fail).end(body); });
 const fs = require("node:fs"), text = process.argv.at(-1).split("\\n\\n(This task")[0], [,name] = /hold (\\S+)/.exec(text) ?? [];
 fs.appendFileSync(process.env.HOME + "/jobs",JSON.stringify({text,pid:process.pid,name}) + "\\n");
 if (text.includes("fail")) process.exit(3);
 const end = async () => { for (;;) try {
-    const r = await fetch(process.env.CCC_AGENT_URL + "/mcp",{method:"POST",headers:{Authorization:"Bearer " + process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
+    const r = await ask(process.env.CCC_AGENT_URL + "/mcp",{headers:{Authorization:"Bearer " + process.env.CCC_AGENT_KEY,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},
         body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: " + text}}})});
     // Like a real agent it reads the answer. CCC may ask it to report again.
-    const said = await r.text();
+    const said = r.text;
     if (r.ok && !JSON.parse(said).result.isError) process.exit(0);
     fs.appendFileSync(process.env.HOME + "/refused",JSON.stringify({name,said}) + "\\n");
     throw new Error("refused");

@@ -64,7 +64,8 @@ await sandbox(async ({serve,home,root,env}) => {
         assert.equal(claude.seen.filter(s => s.text.includes("다음 일 busy")).length,1);
         pass("the question is still open, and what waited arrives once");
     } else {
-        for (const name of ["ask","busy"]) assert.deepEqual(await waits(now[name].id),["kept"]);
+        // The server first learns that their processes ended.
+        for (const name of ["ask","busy"]) await until(async () => (await waits(now[name].id)).join() === "kept","what waited for " + name + " is kept");
         if (mode !== "all") now.busy = await server.api("sessionStart",{project,environment:"local",runtime:"claude",client:uuid(),cols:100,rows:30,requestId:uuid(),resumeOf:before.busy.id});
         await until(async () => (await read(now.busy.id)).listens,"the continued session listens",60_000);
         assert.deepEqual(await waits(now.busy.id),["kept"]);

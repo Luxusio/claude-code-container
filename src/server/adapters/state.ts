@@ -8,6 +8,7 @@ import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
 import { cccHome, runDir } from "../../home-layout.js";
+import { askLocal } from "../../local-request.js";
 import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
@@ -30,8 +31,7 @@ const unsafe = (path: string) => new ServerError("state-unreadable",
     "This file of the server must be a regular file that only you can read: " + path,{file:path});
 
 async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object, patience = 15000) {
-    const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(patience),
-        headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json"},body:JSON.stringify({action,...params})});
+    const response = await askLocal(target.port,"/control",target.key,{action,...params},AbortSignal.timeout(patience));
     const value = await response.json() as {id?: string; message?: string; code?: string};
     if (!response.ok) throw new ServerError(value.code ?? "invalid",value.message ?? "The running server refused this folder.");
     return value;
@@ -133,8 +133,8 @@ async function inUse(owner: Published) {
     try { process.kill(owner.pid,0); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
     try {
-        const response = await fetch("http://127.0.0.1:" + owner.port + "/list",{method:"POST",redirect:"error",signal:AbortSignal.timeout(2500),
-            headers:{Authorization:"Bearer " + owner.admin,"Content-Type":"application/json"},body:"{}"});
+        const response = await askLocal(owner.port,"/list",owner.admin,{},AbortSignal.timeout(2500));
+        response.body.destroy();
         return response.ok;
     } catch (error) { return (error as Error).name === "TimeoutError"; }
 }

@@ -205,7 +205,10 @@ export function delegation(ports: DelegationPorts) {
             },
             automations:{tools:(server,session,main) => ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session)})},
             commits,
-            stop:session => void jobs.stop(session).catch(report),
+            stop:session => void jobs.stop(session).catch((error: unknown) => {
+                // The end of this server is no failure of its work.
+                if ((error as {code?: unknown}).code !== "closing") report(error);
+            }),
             reports:reportFiles,
         });
         coordinators.set(project,{agents,jobs});

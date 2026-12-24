@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { askLocal, type LocalAnswer } from "../../local-request.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { coordinatorFile } from "../../server/adapters/state.js";
 import { AgentError, isProvider, type Provider } from "../domain/session.js";
@@ -37,14 +38,11 @@ export async function agentCli(args: string[], entry: string) {
     try { process.kill(data.pid, 0); }
     catch { throw refused("Coordinator is no longer available. Start ccc agent serve again."); }
     async function post(path: string, params: object, key = data.admin, stream = false) {
-        const response = await fetch("http://127.0.0.1:" + data.port + "/" + path, {method: "POST", redirect: "error",
-            headers: {Authorization: "Bearer " + key, "Content-Type": "application/json"}, body: JSON.stringify(params),
-            signal: stream ? undefined : AbortSignal.timeout(5000)}).catch(error => {
-                const {cause} = error as {cause?: {code?: string}};
-                if (cause?.code === "ECONNREFUSED") throw refused("Coordinator is no longer available. Start ccc agent serve again.");
-                throw refused("The coordinator did not confirm this request. It may have been carried out all the same. "
-                    + "Check ccc agent list before you repeat it.");
-            });
+        const response = await askLocal(data.port, "/" + path, key, params, stream ? undefined : AbortSignal.timeout(5000)).catch((error: unknown) => {
+            if ((error as {code?: string}).code === "ECONNREFUSED") throw refused("Coordinator is no longer available. Start ccc agent serve again.");
+            throw refused("The coordinator did not confirm this request. It may have been carried out all the same. "
+                + "Check ccc agent list before you repeat it.");
+        });
         if (!response.ok) throw refused(await response.text() || "Agent request refused. Check the session, capacity and command.");
         return response;
     }
@@ -52,10 +50,10 @@ export async function agentCli(args: string[], entry: string) {
         const {id, key, plugins} = await (await post("open", {provider: target,
             process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string; plugins?: string[]};
         console.error("CCC session " + id + " (bell signals pending inbox)");
-        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let news: LocalAnswer["body"] | undefined;
         let ended = false;
         const listeners: (() => void)[] = [];
-        const subscribe = async () => { reader = (await post("notify", {}, key, true)).body!.getReader(); };
+        const subscribe = async () => { news = (await post("notify", {}, key, true)).body; };
         try {
             await subscribe();
             const child = start(entry, data.port, key, target, plugins);
@@ -75,10 +73,8 @@ export async function agentCli(args: string[], entry: string) {
             for (const stream of [process.stdout,process.stderr]) stream.on("error",() => {});
             const listen = async () => {
                 let buffer = "";
-                for (;;) {
-                    const {value, done} = await reader!.read();
-                    if (done) return;
-                    buffer += Buffer.from(value).toString();
+                for await (const part of news!) {
+                    buffer += String(part);
                     const frames = buffer.split("\n\n");
                     buffer = frames.pop() ?? "";
                     if (frames.includes("data: inbox")) process.stderr.write("\x07");
@@ -103,7 +99,7 @@ export async function agentCli(args: string[], entry: string) {
             child.unref();
         } finally {
             ended = true;
-            await reader?.cancel().catch(() => { /* A disconnected notification stream must not change the CLI exit code. */ });
+            news?.destroy();
             try { data = endpoint(file); } catch { /* The next server notices that this process ended. */ }
             await post("close", {key}).catch(() => undefined);
             for (const remove of listeners) remove();
