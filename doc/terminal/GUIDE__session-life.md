@@ -51,7 +51,9 @@ The page of a project lists under "지난 대화" what Claude and Codex kept for
 - Each session is tried once, and that is noted before (`restored.json`). A failure leaves it as "연결 유실", where the user can continue it.
 - An owner that dies while the server runs restores nothing. That is a fault, and repeating it by itself could repeat its cause. The server notes what it saw as lost (`seen` in `restored.json`), so the next server leaves it alone too, unless the computer was restarted since.
 - Not restored: what the user closed or completed, work that an agent or an automation started, sessions in containers, Antigravity, and what an earlier version of CCC left behind.
-- No prompt is sent. The output of before is not kept.
+- No prompt is sent, also none that still waited: it stays below the conversation, and the user sends or drops it. The output of before is not kept.
+- State files are flushed to the disk before they take their name, and their folder after that. A power cut leaves the old or the new file. Tested is only that all processes are killed at once, not a real power cut.
+- A container that was killed keeps the files of its X server. `ccc-x11-bridge` asks the socket whether somebody serves it, not whether it is there.
 - Setting: "다시 시작한 뒤 열려 있던 세션 복원", `sessions.restore`, on if missing.
 
 Checks: `past-talks.test.ts`, `scripts/real-tests/past-talks.cjs` (files written as the tools write them, stand-ins for the tools), `program-status.test.ts`, `session-lifecycle.test.ts` (real owner and shells), `terminal-attached.test.ts`, `scripts/real-tests/terminal-session.cjs` (a real terminal, page and owner; what `ccc` runs inside is a stand-in), `scripts/real-tests/session-close.mjs` (real page; the restart is a stopped server and owner, not a real one).

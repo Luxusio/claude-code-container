@@ -82,7 +82,7 @@ describe("tool-detect.ts", () => {
         function writtenConfig(): Record<string, unknown> {
             const [tempPath, content, options] = mockWriteFileSync.mock.calls[0];
             expect(tempPath).toMatch(/config\.json\.\d+\.tmp$/);
-            expect(options).toEqual({ mode: 0o600 });
+            expect(options).toEqual({ mode: 0o600, flush: true });
             expect(mockRenameSync).toHaveBeenCalledWith(tempPath, CONFIG_FILE);
             return JSON.parse(content as string);
         }
