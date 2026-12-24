@@ -167,6 +167,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
     if (prompt) checkPrompt(provider,prompt);
+    if (provider !== "antigravity") await requireHelper("link");
     if (docker) {
         checkAgentFolder(checkout.path,cwd);
         // Agents in Docker are started by the installed `ccc` command.

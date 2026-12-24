@@ -8,5 +8,7 @@ export const helperProtocols = {
     environment:1,
     /** `index.js` as the command of an agent in Docker: its arguments and the `CCC_` variables from the server. */
     session:1,
+    /** `scripts/claude-link` and `scripts/codex-link`: what they ask the server at `/link/` and `/asking`, and the answers. */
+    link:1,
 };
 export type Helper = keyof typeof helperProtocols;
