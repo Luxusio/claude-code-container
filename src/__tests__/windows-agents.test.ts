@@ -1,5 +1,9 @@
 // How agents start on Windows, as far as another system can check it: what CCC looks for and what it would start.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { windowsHooks } from "../agent/adapters/hook-command.js";
@@ -48,7 +52,11 @@ it("gives Claude its hooks without a shell, and Codex a line for cmd.exe", () =>
     const home = join(root,"First Last"), hooks = windowsHooks(join(home,".ccc/hooks/1"),"C:\\CCC app\\node.exe",home), script = join(home,".ccc/hooks/1/hook.mjs");
     const claude = nativeArguments("claude","http://x",undefined,undefined,[],{hooks}), settings = JSON.parse(claude[claude.indexOf("--settings") + 1]);
     expect(settings.hooks.Interrupt).toEqual([{hooks:[{type:"command",command:"C:\\CCC app\\node.exe",args:[script,"activity"],timeout:2}]}]);
-    expect(settings.statusLine).toEqual({type:"command",command:"~/.ccc/hooks/1/status.cmd"});
+    // The folder has a space, which Git Bash cannot start without quotes.
+    expect(settings.statusLine.command).toBe("powershell.exe -NoProfile -Command '& $env:CCC_HOOK_STATUS'");
+    expect(hooks.env.CCC_HOOK_STATUS).toBe(join(home,".ccc/hooks/1/status.cmd"));
+    const plain = join(root,"Luxus");
+    expect(windowsHooks(join(plain,".ccc/hooks/1"),"node.exe",plain).status).toBe("~/.ccc/hooks/1/status.cmd");
     const line = `"C:\\CCC app\\node.exe" "${script}" activity`;
     expect(nativeArguments("codex","http://x",undefined,undefined,[],{hooks})).toContain(`hooks.Interrupt=[{hooks=[{type="command",command=${JSON.stringify(line)},timeout=2}]}]`);
 });
@@ -58,3 +66,31 @@ it("names a folder in the rules of Claude as Claude does on Windows", () => {
     // The other separators follow the system that this runs on.
     expect(args[args.indexOf("--settings") + 1]).toContain(process.platform === "win32" ? "Read(//c/Users/a/**)" : "Read(//c\\\\Users");
 });
+
+const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe", powershell = ["powershell.exe","-NoProfile","-Command"];
+const shells: [string,string[],string][] = [["PowerShell",powershell,"Write-Output mine"],...(existsSync(gitBash) ? [["Git Bash",[gitBash,"-c"],"cat >/dev/null; echo mine"] as [string,string[],string]] : [])];
+it.runIf(process.platform === "win32").each(shells.flatMap(([name,shell,own]) => ["Luxus","First Last","김경재"].map(user => ({name,shell,own,user}))))(
+    "passes on what is left of the account and shows the status line of the user, from $name for $user", async ({shell,own,user}) => {
+        const home = join(root,user), folder = join(home,".ccc/hooks/1"), heard: string[] = [];
+        cpSync(join(import.meta.dirname,"../../scripts/agent-hooks"),folder,{recursive:true});
+        const server = createServer((req,res) => { let body = ""; req.on("data",c => { body += c; }).on("end",() => { heard.push(req.url + body); res.end("{}"); }); });
+        server.listen(0,"127.0.0.1");
+        await once(server,"listening");
+        try {
+            const hooks = windowsHooks(folder,process.execPath,home);
+            const show = async () => {
+                const child = spawn(shell[0],[...shell.slice(1),hooks.status],{cwd:home,windowsHide:true,stdio:["pipe","pipe","ignore"],
+                    env:{...process.env,/* Set by the Git Bash that these tests may run in. */ MSYSTEM:"",HOME:home,USERPROFILE:home,CLAUDE_CONFIG_DIR:"",CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k",...hooks.env}});
+                let out = "";
+                child.stdout.setEncoding("utf8").on("data",text => { out += text; });
+                child.stdin.on("error",() => undefined).end(JSON.stringify({rate_limits:{five_hour:{used_percentage:20}},workspace:{project_dir:home}}));
+                const [code] = await once(child,"close");
+                return [code,out.trim()];
+            };
+            expect(await show()).toEqual([0,""]);
+            mkdirSync(join(home,".claude"),{recursive:true});
+            writeFileSync(join(home,".claude/settings.json"),JSON.stringify({statusLine:{type:"command",command:own}}));
+            expect(await show()).toEqual([0,"mine"]);
+            expect(heard).toEqual(Array(2).fill('/limits{"five_hour":{"used_percentage":20}}'));
+        } finally { server.close(); server.closeAllConnections(); }
+    });

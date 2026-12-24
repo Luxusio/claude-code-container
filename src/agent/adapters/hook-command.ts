@@ -23,15 +23,17 @@ export function unixHooks(folder: string, node?: string): HookCommands {
     const line = (name: HookName) => "/usr/bin/env -u NODE_OPTIONS " + start(name);
     return {line,claude:name => ({command:line(name)}),status:start("status"),env:{}};
 }
-/** On Windows, Codex uses cmd.exe. Claude uses Git Bash or else PowerShell, which agree on hardly any quoting, but both know `~`. */
+/** On Windows, Codex uses cmd.exe. Claude uses Git Bash or else PowerShell, which agree on hardly any quoting, but both know `~`.
+ *  Git Bash cannot start a command file in a folder with a space, however it is written without quotes. Windows PowerShell can, and both start that. */
 export function windowsHooks(folder: string, node: string, home = homedir()): HookCommands {
     const script = join(folder,"hook.mjs"), status = join(folder,"status.cmd"), inHome = relative(home,status);
-    const isInHome = !inHome.startsWith("..") && !isAbsolute(inHome);
+    const isInHome = !inHome.startsWith("..") && !isAbsolute(inHome), isPlain = /^[\w:\\/.~-]+$/;
     return {
         line:name => `"${node}" "${script}" ${name}`,
         claude:name => ({command:node,args:[script,name]}),
-        status:(isInHome ? "~/" + inHome : status).split(sep).join("/"),
-        env:{CCC_HOOK_NODE:node},
+        status:isPlain.test(status) ? (isInHome ? "~/" + inHome : status).split(sep).join("/")
+            : "powershell.exe -NoProfile -Command '& $env:CCC_HOOK_STATUS'",
+        env:{CCC_HOOK_NODE:node,CCC_HOOK_STATUS:status},
     };
 }
 /** For a CLI on this computer, with the Node.js of CCC. */
