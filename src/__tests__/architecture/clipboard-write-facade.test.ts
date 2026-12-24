@@ -11,7 +11,7 @@ vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUser
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", () => ({ canonicalWindowsPowerShellPath: native.trusted,
     hiddenWindowsPowerShellArgs: (args: string[]) => ["-WindowStyle", "Hidden", ...args] }));
-vi.mock("http", () => ({ request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
+vi.mock("http", async actual => ({ ...await actual<typeof import("node:http")>(), request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
 vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: (path: string) => {
     if (path.endsWith(".js")) return "fixture-policy"; if (path === "/proc/version") return "fixture linux"; throw new Error("No native read");
 }, existsSync: () => false, mkdirSync: () => { throw new Error("No native mkdir"); }, copyFileSync: () => { throw new Error("No native copy"); } }));

@@ -154,7 +154,7 @@ function clean() {
 describe("container command asynchronous native boundary", () => {
     it.each([0, 7, 130])("inherits stdio and preserves ordinary close status %s", async status => {
         const pending = runContainerCommand("podman", args, true);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit" });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit", windowsHide: true });
         expect(native.spawn.mock.calls[0][1]).toEqual(args);
         expect(native.sync).not.toHaveBeenCalled();
         expect(child.listenerCount("close")).toBe(1);
@@ -226,7 +226,7 @@ describe("container command asynchronous native boundary", () => {
     it.each([0, 8, null, undefined])("retains noninteractive synchronous status %s", async status => {
         native.sync.mockReturnValue({ status });
         expect(await runContainerCommand("podman", args, false)).toBe(status ?? 1);
-        expect(native.sync).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit" });
+        expect(native.sync).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit", windowsHide: true });
         expect(native.spawn).not.toHaveBeenCalled();
         clean();
     });
@@ -330,7 +330,7 @@ describe("inherited interactive terminal lifetime", () => {
         native.sync.mockReturnValue({ status: 12 });
         expect(await runContainerCommand("podman", args, false)).toBe(12);
         expect(terminal.write).not.toHaveBeenCalled();
-        expect(native.sync).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit" });
+        expect(native.sync).toHaveBeenCalledExactlyOnceWith("podman", args, { stdio: "inherit", windowsHide: true });
         clean();
     });
 

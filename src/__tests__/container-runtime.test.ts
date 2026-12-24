@@ -17,6 +17,9 @@ vi.mock("child_process", async (importOriginal) => {
     } };
 });
 
+// The search asks Windows for its folders, which is no part of this.
+vi.mock("@ccc/device-lab/program-search.js", async (importOriginal) => ({ ...await importOriginal<object>(), hostProgram: (name: string) => name, refreshProgramFolders: () => undefined }));
+
 // Mock fs — some branches read /sys/fs/selinux/enforce
 const mockExistsSync = vi.fn().mockReturnValue(false);
 const mockReadFileSync = vi.fn().mockReturnValue("");
@@ -100,7 +103,7 @@ describe("container-runtime", () => {
         delete process.env.CONTAINER_HOST;
         delete process.env.CONTAINER_CONNECTION;
         delete process.env.CONTAINER_SSHKEY;
-        process.env.PATH = "/fixture/bin";
+        process.env.PATH = process.platform === "win32" ? "C:\\fixture\\bin" : "/fixture/bin";
         process.env.HOME = "/fixture/home";
         process.env.DOCKER_CONFIG = "/fixture/docker-config";
         delete process.env.WSL_DISTRO_NAME;

@@ -288,7 +288,7 @@ describe("cleanContainers", () => {
         });
 
         await expect(cleanContainers({ all: true, yes: true })).rejects.toThrow("Failed to remove container ccc-stopped-eeff33445566; cleanup aborted.");
-        expect(spawnSyncMock).toHaveBeenCalledWith(expect.any(String), ["rm", "222222222222"], { stdio: "inherit" });
+        expect(spawnSyncMock).toHaveBeenCalledWith(expect.any(String), ["rm", "222222222222"], { stdio: "inherit", windowsHide: true });
     });
 
     it("reports image removal failure", async () => {

@@ -255,7 +255,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         for (const id of names.keys()) runtime.dim(id,lacks(id) ? "이 컴퓨터에 설치되지 않음" : "");
         // An environment of a plugin takes no agent, so what was chosen instead of one stays.
         if (named || !environment.value.includes("/")) runtime.value = named || !lacks(tool) ? tool : [...agents,"shell"].find(id => !lacks(id))!;
-        setText(toolNote,lacks(runtime.value) ? absent() : runtime.value === tool ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + "를 골랐습니다.");
+        setText(toolNote,lacks(runtime.value) ? absent() : runtime.value === tool ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + (runtime.value === "shell" ? "을" : "를") + " 골랐습니다.");
         toolNote.hidden = !toolNote.textContent;
         install.hidden = environment.value !== "local" || !agents.every(lacks);
     }

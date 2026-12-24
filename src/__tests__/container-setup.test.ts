@@ -610,7 +610,7 @@ describe("container-setup.ts module", () => {
             expect(spawnSyncMock).toHaveBeenLastCalledWith(
                 "docker",
                 ["exec", container, "test", "-x", "/home/ccc/.local/bin/codex"],
-                { stdio: "ignore", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
+                { stdio: "ignore", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS, windowsHide: true },
             );
         });
     });

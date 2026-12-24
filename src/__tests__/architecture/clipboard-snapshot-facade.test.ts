@@ -11,7 +11,7 @@ vi.mock("./../../clipboard-startup-lock.js", () => ({ tryAcquireClipboardStartup
 vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUsers: () => true }));
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", () => ({ canonicalWindowsPowerShellPath: native.trusted, hiddenWindowsPowerShellArgs: () => [] }));
-vi.mock("http", () => ({ request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
+vi.mock("http", async actual => ({ ...await actual<typeof import("node:http")>(), request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
 vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, lstatSync: native.stat, fstatSync: () => native.stat("/text.png"), closeSync: () => {}, readSync: (_fd: number, out: Buffer) => native.read("/text.png").copy(out), existsSync: native.exists,
     mkdirSync: native.mkdir, copyFileSync: () => { throw new Error("No native copy"); },
     readdirSync: () => { throw new Error("No native directory scan"); }, openSync: () => 12, writeFileSync: () => { throw new Error("No native write"); } }));

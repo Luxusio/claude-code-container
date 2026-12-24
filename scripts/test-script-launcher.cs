@@ -17,7 +17,7 @@ static class Launcher {
         string first;
         using (var reader = new StreamReader(script)) first = (reader.ReadLine() ?? "").Substring(2).Trim();
         string sh = Environment.GetEnvironmentVariable("CCC_TEST_SH"), node = Environment.GetEnvironmentVariable("CCC_TEST_NODE");
-        string program = first.EndsWith("node") ? node : first.EndsWith("sh") ? sh : first;
+        string program = first.EndsWith("node") ? node ?? "node" : first.EndsWith("sh") ? sh ?? "sh" : first;
         // What ends this program ends the script too, as if they were one.
         var limits = new Limits { Flags = 0x2000 };
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
@@ -28,7 +28,7 @@ static class Launcher {
         start.EnvironmentVariables["MSYS_NO_PATHCONV"] = "1";
         start.EnvironmentVariables["MSYS2_ARG_CONV_EXCL"] = "*";
         // Its tools, such as mkdir and cat, are beside the shell. A test may give a PATH without them.
-        if (program == sh) start.EnvironmentVariables["PATH"] = start.EnvironmentVariables["PATH"] + ";" + Path.GetDirectoryName(sh);
+        if (sh != null && program == sh) start.EnvironmentVariables["PATH"] = start.EnvironmentVariables["PATH"] + ";" + Path.GetDirectoryName(sh);
         try { using (var child = Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } }
         catch (Exception error) { Console.Error.WriteLine(script + ": " + error.Message); return 127; }
     }

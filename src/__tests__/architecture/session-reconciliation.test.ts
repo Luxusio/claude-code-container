@@ -14,9 +14,9 @@ const invocation: NativeRuntimeInvocation = {
 };
 const prefix = ["--config", "/fixture/config", "--host", "unix:///fixture/captured.sock", "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey="];
 const enumeration = ["ps", "-aq", "--no-trunc", "-f", `id=${id}`];
-const enumerateOptions = { encoding: "utf8", stdio: "pipe", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096,
+const enumerateOptions = { windowsHide: true, encoding: "utf8", stdio: "pipe", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096,
     shell: false, env: expect.any(Object) };
-const stopOptions = { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
+const stopOptions = { windowsHide: true, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
 beforeEach(() => { vi.resetAllMocks(); });
 
 describe("native session target reconciliation", () => {

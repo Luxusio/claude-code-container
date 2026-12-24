@@ -89,7 +89,7 @@ const podmanInvocation: NativeRuntimeInvocation = {
 };
 const podmanStopArgs = (id: string) => ["--remote=false", "--root", join("/", "fixture", "graph-a"),
     "--runroot", join("/", "fixture", "run-a"), "--storage-driver", "overlay", "--transient-store=false", "stop", id];
-const stopOptions = { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
+const stopOptions = { windowsHide: true, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) };
 const emptyContext = { lockFile: null, projectPath: null, profile: undefined, toolName: null };
 let previousExitCode: typeof process.exitCode;
 
