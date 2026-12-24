@@ -13,6 +13,8 @@ import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
 
 const graceMs = 1000;
+/** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
+const cleaningMs = 4000;
 /** One loader, so that the helper is changed in the same library that opens the terminals. */
 const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
@@ -123,8 +125,16 @@ async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
 
 async function clean(command: Pick<Command,"cleanup">) {
     const {cleanup} = command;
-    if (!cleanup || await run(cleanup.file,cleanup.args) !== undefined) return true;
-    return cleanup.remains !== undefined && await run(cleanup.file,cleanup.remains) === "";
+    if (!cleanup) return true;
+    // The container may stop because this was its last session. That also ends the cleanup inside, a moment before Docker says that the container
+    // is down. The cleanup finds only what belongs to this session, so it can be repeated.
+    for (const end = Date.now() + cleaningMs;;) {
+        if (await run(cleanup.file,cleanup.args) !== undefined) return true;
+        if (cleanup.remains === undefined) return false;
+        if (await run(cleanup.file,cleanup.remains) === "") return true;
+        if (Date.now() > end) return false;
+        await new Promise(next => setTimeout(next,200));
+    }
 }
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {

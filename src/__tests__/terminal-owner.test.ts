@@ -116,7 +116,7 @@ local("ends or forgets a container session whose container is gone", async () =>
     const present = await start(client,"a",cleanup(["-c","echo id"]));
     const unreachable = await start(client,"a",cleanup(["-c","exit 1"]));
     await client.call("stop",{project:"a",id:removed.id,client:me});
-    for (const {id} of [present,unreachable]) await expect(client.call("stop",{project:"a",id,client:me})).rejects.toMatchObject({code:"unconfirmed"});
+    await Promise.all([present,unreachable].map(({id}) => expect(client.call("stop",{project:"a",id,client:me})).rejects.toMatchObject({code:"unconfirmed"})));
     expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[removed.id,"exited"],[present.id,"unknown"],[unreachable.id,"unknown"]]);
     const running = await start(client);
     await expect(client.call("forget",{project:"a",id:running.id})).rejects.toMatchObject({code:"invalid"});
@@ -126,6 +126,16 @@ local("ends or forgets a container session whose container is gone", async () =>
     process.kill(ownerPid(home)!,"SIGTERM");
     await gone(ownerPid(home)!);
     expect(client.leftovers("a").find(s => s.id === last.id)?.state).toBe("unknown");
+});
+
+local("ends a container session whose container just stops, although Docker still lists it", async () => {
+    const client = connect(), asked = join(home,"asked");
+    // Its last session ended, so the container stops. That ends the cleanup inside, and a moment later Docker lists the container no more.
+    const cleanup = {file:"/bin/sh",args:["-c","exit 137"],remains:["-c",`test -e '${asked}' || { touch '${asked}'; echo id; }`]};
+    const {id} = await start(client,"a",{command:{...localShell(home),cleanup}});
+    await client.call("stop",{project:"a",id,client:me});
+    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id,state:"exited"}]);
+    expect(existsSync(asked)).toBe(true);
 });
 
 local("leaves no start in doubt while an owner ends", async () => {

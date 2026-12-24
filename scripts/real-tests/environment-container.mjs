@@ -127,7 +127,9 @@ async function look(name, text) {
     assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[]);
     await page.close();
 }
-const jobs = () => spawnSync("ps",["-axo","pid=,rss=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes(dist) && !l.includes("agent serve") && !l.includes("owner-process"));
+/** Many programs with long arguments are more than a synchronous program may say by default. */
+const processes = columns => { const {error,stdout} = spawnSync("ps",["-axo",columns],{encoding:"utf8",maxBuffer:1 << 26}); if (error) throw error; return stdout; };
+const jobs = () => processes("pid=,rss=,command=").split("\n").filter(l => l.includes(dist) && !l.includes("agent serve") && !l.includes("owner-process"));
 
 try {
     await serve();
@@ -205,7 +207,7 @@ try {
 
     // The connection of the waiting client breaks and Docker does not answer for a while.
     writeFileSync(join(home,"silent"),"");
-    const waiters = spawnSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes("wait " + container));
+    const waiters = processes("pid=,command=").split("\n").filter(l => l.includes("wait " + container));
     assert(waiters.length,"no waiting client");
     for (const line of waiters) try { process.kill(Number(line.trim().split(/\s+/)[0]),"SIGKILL"); } catch { /* ended with the other one */ }
     await delay(5000);
