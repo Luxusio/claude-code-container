@@ -37,7 +37,7 @@
 | Codex | `sessions/<날짜>/rollout-*.jsonl` | `scripts/codex-link/run.mjs`가 `codex app-server`와 `codex --remote`를 함께 띄우고 둘째 클라이언트로 붙는다. 토큰을 아는 클라이언트만 받는다. 안 되면 평소처럼 `codex`만 띄운다 | app-server의 승인 요청. 비밀을 묻는 것은 터미널에서만 답한다 |
 | Antigravity | 없음 | 없음 | 터미널만 보인다 |
 
-컨테이너에는 새 폴더를 붙일 수 없으므로 통로의 파일을 프로필 폴더의 `claude/ccc-link`, `codex/ccc-link`에 둔다. Codex는 `ccc` 명령이 준비를 마친 뒤 마지막에 이 프로그램으로 바꿔 띄운다(`CCC_LINKED_CODEX`).
+컨테이너에는 새 폴더를 붙일 수 없으므로 통로의 파일을 프로필 폴더의 `claude/ccc-link`, `codex/ccc-link`에 둔다. Docker Desktop은 바꿔 쓴 파일을 컨테이너에 수십 초까지 늦게 보여 주지만 새 파일은 바로 보여 주므로(2026-12-24에 잼), 내용마다 새 폴더를 쓴다. Codex는 `ccc` 명령이 준비를 마친 뒤 마지막에 이 프로그램으로 바꿔 띄운다(`CCC_LINKED_CODEX`).
 
 플러그인이나 훅이 꺼져 있으면(`disableAllHooks`, 회사의 관리 설정) Claude에는 여기서 보낼 수 없다.
 

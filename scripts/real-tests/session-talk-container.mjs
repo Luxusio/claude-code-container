@@ -46,6 +46,8 @@ try {
         writeFileSync(join(profile,"claude.json"),JSON.stringify({...json(join(profile,"claude.json")),...claude.settled(folder)}));
         writeFileSync(join(profile,"claude/settings.json"),JSON.stringify({env:{...claude.environment(stands.claude.port),ANTHROPIC_BASE_URL:"http://" + host + ":" + stands.claude.port}}));
         writeFileSync(join(profile,"codex/config.toml"),codex.settings(stands.codex.port,folder).replace("127.0.0.1",host));
+        // Docker Desktop shows a change of the computer late, once after more than 30 seconds, and until then CCC refuses to start in the container.
+        await t.until(() => inside("cat","/home/ccc/.claude.json") === readFileSync(join(profile,"claude.json"),"utf8").trim(),"the files in the container",120_000);
         try {
             const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:900}});
             async function talk(runtime, {seen}) {

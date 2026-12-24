@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,17 +19,26 @@ function place(from: string, folder: string, names: string[]) {
         renameSync(fresh,path);
     }
 }
+/** Files that a container reads. Docker Desktop shows a replaced file up to half a minute later in there, but a new one at once.
+ *  So every content gets its own folder, and a session after an update of CCC never starts with the earlier files. */
+function placeForContainer(from: string, home: string, inside: string, names: string[]) {
+    const hash = createHash("sha256");
+    for (const file of names) hash.update(file + "\0").update(readFileSync(join(source(from),file))).update("\0");
+    const version = hash.digest("hex").slice(0,16);
+    place(from,join(home,"ccc-link",version),names);
+    return inside + "/ccc-link/" + version;
+}
 /** The extension of Claude Code that takes messages of CCC. A copy, because Claude writes its own files next to what it loads.
  *  `profile`: for a container, which sees nothing new but the folders of its profile. Returns the path that Claude sees. */
 export function claudeLink(profile?: string) {
-    const folder = profile === undefined ? join(featureDirectory("claude-link"),"ccc-link") : join(getClaudeDir(profile),"ccc-link");
+    if (profile !== undefined) return placeForContainer("claude-link",getClaudeDir(profile),"/home/ccc/.claude",files);
+    const folder = join(featureDirectory("claude-link"),"ccc-link");
     place("claude-link",folder,files);
-    return profile === undefined ? folder : "/home/ccc/.claude/ccc-link";
+    return folder;
 }
 /** Codex in a terminal, started so that CCC can also add messages to its conversation. */
 export const linkedCodex = (codex: string, args: readonly string[]) => ({file:process.execPath,args:[source("codex-link/run.mjs"),codex,...args]});
 /** The same program for a container. */
 export function codexLink(profile: string) {
-    place("codex-link",join(getCodexDir(profile),"ccc-link"),["run.mjs"]);
-    return "/home/ccc/.codex/ccc-link/run.mjs";
+    return placeForContainer("codex-link",getCodexDir(profile),"/home/ccc/.codex",["run.mjs"]) + "/run.mjs";
 }

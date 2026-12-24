@@ -251,7 +251,7 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
     expect(box.env).not.toHaveProperty("CCC_LINKED_CODEX");
-    expect(agentCommand({...base,environment:"docker",profile:"work"}).env).toMatchObject({CCC_LINKED_CODEX:"/home/ccc/.codex/ccc-link/run.mjs"});
+    expect(agentCommand({...base,environment:"docker",profile:"work"}).env).toMatchObject({CCC_LINKED_CODEX:expect.stringMatching(/^\/home\/ccc\/\.codex\/ccc-link\/[0-9a-f]{16}\/run\.mjs$/)});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
 
     const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:{text:"시작",mode:"terminal"}});
