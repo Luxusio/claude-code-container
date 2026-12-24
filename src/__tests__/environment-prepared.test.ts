@@ -13,7 +13,7 @@ import { preparedContainerPorts } from "../environment/composition/prepared-cont
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import { nativeProjects } from "../project/composition/native.js";
-import { preparedContainer, runningContainer } from "../server/adapters/environments.js";
+import { preparedContainer, runningContainer } from "../server/adapters/container-lookup.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { agentCommand } from "../server/composition/agent-start.js";
 import { createSessions } from "../server/composition/sessions.js";

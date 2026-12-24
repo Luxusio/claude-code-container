@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { runningContainer } from "../../server/adapters/environments.js";
+import { runningContainer } from "../../server/adapters/containers.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { connectScreen, listScreens } from "../adapters/container.js";

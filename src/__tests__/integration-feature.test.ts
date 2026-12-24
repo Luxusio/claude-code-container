@@ -87,7 +87,7 @@ it("does nothing without a configuration, and keeps tokens out of every answer a
     expect(JSON.stringify(await w.call("State"))).not.toContain(token);
     const dir = join(home,".ccc/server/integration");
     for (const file of readdirSync(dir).filter(f => f.endsWith(".json"))) {
-        expect(statSync(join(dir,file)).mode & 0o077).toBe(0);
+        if (process.platform !== "win32") expect(statSync(join(dir,file)).mode & 0o077).toBe(0);
         expect(readFileSync(join(dir,file),"utf8").includes(token),file).toBe(file === "secrets.json");
     }
     // Another address must not receive the token of the first one.

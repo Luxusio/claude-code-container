@@ -6,6 +6,8 @@ export const helperProtocols = {
     plugin:1,
     /** `environment/composition/environment-process.js`: its arguments, its answers and the saved operations. */
     environment:1,
+    /** `server/composition/container-thread.js`: the questions and answers of `server/adapters/containers.ts`. */
+    containers:1,
     /** `index.js` as the command of an agent in Docker: its arguments and the `CCC_` variables from the server. */
     session:1,
     /** `scripts/claude-link`, `scripts/codex-link` and `scripts/agent-hooks`: what they ask the server, and the answers. */

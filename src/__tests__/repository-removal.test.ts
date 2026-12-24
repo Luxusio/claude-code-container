@@ -173,7 +173,7 @@ it("goes on with a removal that deleted some files and then ended", async () => 
     expect(rest()).toEqual(nothing);
 });
 
-it.skipIf(process.getuid?.() === 0)("finishes a removal that Git could not finish because of a read-only folder", async () => {
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finishes a removal that Git could not finish because of a read-only folder", async () => {
     const {job,clean,codes,rest} = await made(client()), cache = join(job.path,"cache/module");
     mkdirSync(cache,{recursive:true});
     writeFileSync(join(cache,"x.go"),"x");
@@ -204,7 +204,7 @@ it("also drops the registration when only the link of the folder was deleted, an
     expect(rest()).toEqual(nothing);
 });
 
-it.skipIf(process.getuid?.() === 0)("finishes in the repositories panel what broke off in the Git panel, with the branch", async () => {
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finishes in the repositories panel what broke off in the Git panel, with the branch", async () => {
     const feature = client(), {job,clean,codes,rest} = await made(feature), cache = join(job.path,"cache/module");
     mkdirSync(cache,{recursive:true});
     writeFileSync(join(cache,"x.go"),"x");
@@ -480,7 +480,7 @@ it("keeps a copy in the list while Git goes on with its removal after the server
 });
 
 const locked: [name: string, path: string][] = [["repository",".git"],["settings",".git/config"]];
-it.each(locked)("ends a begun removal although nobody may read the %s",async (_name,path) => {
+it.skipIf(process.platform === "win32").each(locked)("ends a begun removal although nobody may read the %s",async (_name,path) => {
     const feature = client(), copy = await made(feature), place = join(copy.work,path), {mode} = statSync(place);
     breaking(`rm "$last/.git" "$last/a.txt"; exit 1`);
     expect((await refusal(copy.clean())).code).toBe("git-failed");
@@ -490,7 +490,7 @@ it.each(locked)("ends a begun removal although nobody may read the %s",async (_n
     try { await drops(feature,copy,"unknown"); }
     finally { chmodSync(place,mode); }
 });
-it.each(locked)("says that Git failed, and not CCC, if nobody may read the %s of a copy",async (_name,path) => {
+it.skipIf(process.platform === "win32").each(locked)("says that Git failed, and not CCC, if nobody may read the %s of a copy",async (_name,path) => {
     const {repositories} = client(), {work,project,copy} = await made(client()), place = join(work,path), {mode} = statSync(place);
     chmodSync(place,0);
     // An answer or a refusal of its own, never a raw error of the system.

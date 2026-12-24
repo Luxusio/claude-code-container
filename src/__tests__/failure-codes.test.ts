@@ -21,7 +21,7 @@ const passing = new Set(["src/account/composition/native.ts","src/agent/presenta
     "src/plugin/adapters/process.ts","src/plugin/application/lifecycle.ts","src/plugin/composition/installed.ts","src/git/adapters/plan.ts",
     "src/git/presentation/feature.ts","src/inbox/presentation/feature.ts","src/integration/adapters/errors.ts","src/integration/adapters/contributed.ts",
     "src/integration/application/starter.ts","src/repository/application/repositories.ts","src/repository/presentation/feature.ts",
-        "src/server/adapters/environments.ts","src/server/adapters/state.ts",
+        "src/server/adapters/container-lookup.ts","src/server/adapters/containers.ts","src/server/adapters/state.ts",
     "src/server/composition/delegation.ts","src/server/composition/operations.ts","src/terminal/adapters/owner-client.ts","web/app/connection.ts"]);
 
 /** Codes that an expression can stand for. Undefined among them: something else decides it. */

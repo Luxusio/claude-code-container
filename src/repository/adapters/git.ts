@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -320,6 +320,13 @@ async function handOver(path: string) {
     }
 }
 
+/** A link that starts at the real settings leads elsewhere from the private ones: Git for Windows shortens it before it follows the folders. */
+function absoluteLink(path: string) {
+    const back = join(linked(path).directory,"gitdir");
+    if (!existsSync(back) || isAbsolute(line(back))) return;
+    rmSync(back);
+    writeFileSync(back,join(path,".git").replaceAll("\\","/") + "\n",{flag:"wx"});
+}
 export const nativeGit: Git = {
     link:readLink,
     status,
@@ -455,7 +462,11 @@ export const nativeGit: Git = {
             await read(["worktree","add","--quiet","--no-checkout",path,branch]);
             // Git before 2.48 writes the place of the settings into the new folder.
             const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(target);
-            if (directory && directory !== target) writeFileSync(marker,"gitdir: " + directory + "\n");
+            if (!directory || directory === target) return;
+            // Git hides this file on Windows, and there a hidden file can be written but not created anew.
+            const text = Buffer.from("gitdir: " + directory + "\n");
+            writeFileSync(marker,text,{flag:"r+"});
+            truncateSync(marker,text.length);
         });
     },
     async complete(directory) {
@@ -486,6 +497,7 @@ export const nativeGit: Git = {
             const aside = join(dirname(path),".ccc-removing-" + randomUUID().slice(0,8));
             try { renameSync(path,aside); } catch { throw new RepositoryError("files-open","Another program uses this folder or a file in it."); }
             renameSync(aside,path);
+            absoluteLink(path);
         }
         const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.

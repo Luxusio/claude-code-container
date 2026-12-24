@@ -16,13 +16,13 @@ import type { Origin } from "../../terminal/domain/index.js";
 import type { SessionReferences } from "../../terminal/domain/session.js";
 import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
-import { preparedContainer } from "../adapters/environments.js";
+import { preparedContainer } from "../adapters/containers.js";
 import { ServerError } from "../adapters/errors.js";
 import { program } from "../adapters/program.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
-export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker;
+export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker | Promise<PreparedDocker>;
 
 export function profileId(value = process.env.CCC_PROFILE || "default") {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) throw new ServerError("invalid","Select an existing profile.");
@@ -59,8 +59,8 @@ function resumeArguments(provider: Provider, id: string, fork: boolean) {
 }
 
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
-export const agentContainer = (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
-    find(cwd,cwd,profile === "default" ? undefined : profile).containerId;
+export const agentContainer = async (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
+    (await find(cwd,cwd,profile === "default" ? undefined : profile)).containerId;
 function checkPrompt(provider: Provider, {text,mode,reports}: Prompt) {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
@@ -177,7 +177,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         await requireHelper("session");
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
-    const prepared = docker && joins ? agentContainer(cwd,profile,ports.container) : undefined;
+    const prepared = docker && joins ? await agentContainer(cwd,profile,ports.container) : undefined;
     // An agent works without its plugins, for example if nobody can read which ones are on. The plugin page tells why.
     let plugins: string[] = [];
     try { if (main === undefined && provider !== "antigravity") plugins = ports.plugins?.()?.names(work.project) ?? []; }

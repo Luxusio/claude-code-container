@@ -240,12 +240,13 @@ it("recognises the claim of a web shell from every locale and time zone", async 
 
 it("builds commands from existing adapters and refuses unclear accounts and containers", () => {
     mkdirSync(join(home,"bin"));
-    writeFileSync(join(home,"bin/codex"),"",{mode:0o755});
+    const codex = join(home,"bin",process.platform === "win32" ? "codex.exe" : "codex");
+    writeFileSync(codex,"",{mode:0o755});
     vi.stubEnv("PATH",join(home,"bin"));
     const base = {provider:"codex" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js"};
     const here = agentCommand({...base,environment:"local"});
     // Codex starts through the program that also lets CCC add messages.
-    expect(here).toMatchObject({file:process.execPath,args:expect.arrayContaining([expect.stringMatching(/codex-link\/run\.mjs$/),join(home,"bin/codex")]),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
+    expect(here).toMatchObject({file:process.execPath,args:expect.arrayContaining([expect.stringMatching(/codex-link[\\/]run\.mjs$/),codex]),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
     expect(() => agentCommand({...base,environment:"local",profile:"work"})).toThrow(expect.objectContaining({code:"unsupported"}));
     expect(() => agentCommand({...base,environment:"local",provider:"claude"})).toThrow(expect.objectContaining({code:"runtime-missing"}));
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
@@ -266,7 +267,7 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     const selectors = {} as PreparedDocker["invocation"]["selectors"];
     const invocation = {version:1,runtime:"podman",executable:"/x",transport:{},selectors} as unknown as PreparedDocker["invocation"];
     expect(() => dockerTerminal({invocation,containerId:"a".repeat(64),cwd:"/p"},randomUUID(),{})).toThrow(/Docker/);
-    expect(terminalEnvironment("/p",{CCC_AGENT_KEY:"x",TMUX:"y",A:"1"})).toMatchObject({A:"1",PWD:"/p",LC_CTYPE:expect.stringContaining("UTF-8")});
+    expect(terminalEnvironment("/p",{CCC_AGENT_KEY:"x",TMUX:"y",A:"1"})).toMatchObject({A:"1",PWD:"/p",...(process.platform === "win32" ? {} : {LC_CTYPE:expect.stringContaining("UTF-8")})});
     expect(terminalEnvironment("/p",{CCC_AGENT_KEY:"x",TMUX:"y"})).not.toHaveProperty("CCC_AGENT_KEY");
     expect(terminalEnvironment("/p",{LANG:"ko_KR.UTF-8"})).not.toHaveProperty("LC_CTYPE");
 });

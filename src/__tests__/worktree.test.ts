@@ -2606,7 +2606,9 @@ describe("assertWorkspaceBranch", () => {
             // strictly worse than the abort this change removed, because at least that one said
             // what was wrong. `required` is true exactly when detection succeeded.
             // A checkout's .git file cannot overlay the original repository's .git directory.
-            expect(() => getWorktreeGitMounts(workspace, true, repoPath))
+            // No path of Windows is one of the container.
+            if (process.platform === "win32") expect(() => getWorktreeGitMounts(workspace, true, repoPath)).not.toThrow();
+            else expect(() => getWorktreeGitMounts(workspace, true, repoPath))
                 .toThrow(/Conflicting Git mount sources/);
             expect(() => getWorktreeGitMounts(workspace, true, "/project/checkout"))
                 .not.toThrow();

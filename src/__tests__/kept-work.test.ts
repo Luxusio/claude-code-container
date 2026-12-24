@@ -7,6 +7,8 @@ import { reportKept, rescueWork } from "../credentials/adapters/kept-work.js";
 import { folderContainer } from "./helpers/login-container.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+// These scripts run in a Linux container. Windows has neither their shell nor their programs.
+const inContainer = it.skipIf(process.platform === "win32");
 let home: string, box: ReturnType<typeof folderContainer>, calls: string[], broken: string | undefined, many: string, mounts: object[], labels: object | null;
 let warn: MockInstance<typeof console.error>;
 beforeEach(() => {
@@ -53,7 +55,7 @@ it("does not start a container without work of sessions before its removal", () 
     expect(calls).toEqual(["diff"]);
 });
 
-it("moves work of sessions into the profile before a container is removed", () => {
+inContainer("moves work of sessions into the profile before a container is removed", () => {
     stoppedSession();
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     writeFileSync(inside(".ccc-mac-one/conversations/1"),"turn");
@@ -65,7 +67,7 @@ it("moves work of sessions into the profile before a container is removed", () =
     expect(readFileSync(inside(`.gemini/ccc-kept/${folder}/account-one/conversations/1`),"utf8")).toBe("turn");
 });
 
-it.each(["diff","start","exec","stop"])("refuses the removal if it cannot prove that no work is left: %s fails", command => {
+inContainer.each(["diff","start","exec","stop"])("refuses the removal if it cannot prove that no work is left: %s fails", command => {
     stoppedSession();
     broken = command;
     expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow("It was not removed. Copy what you need out of it, then remove it with `docker rm 0123456789abcdef`.");
@@ -76,7 +78,7 @@ it.each(["diff","start","exec","stop"])("refuses the removal if it cannot prove 
 
 const said = () => warn.mock.calls.flat().join("\n");
 
-it.each([false,true])("checks a container with very many changed files like any other, forced: %s", force => {
+inContainer.each([false,true])("checks a container with very many changed files like any other, forced: %s", force => {
     many = "A /home/ccc/.npm/_cacache/content-v2/sha512/00/11/of-some-package\n".repeat(30_000);
     rescueWork(docker,"0123456789abcdef","docker",force);
     expect([calls,said()]).toEqual([["diff"],""]);
@@ -86,7 +88,7 @@ it.each([false,true])("checks a container with very many changed files like any 
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
 });
 
-it("still moves the work if the container is removed in any case and the check fails", () => {
+inContainer("still moves the work if the container is removed in any case and the check fails", () => {
     stoppedSession();
     broken = "diff";
     rescueWork(docker,"0123456789abcdef","docker",true);
@@ -95,7 +97,7 @@ it("still moves the work if the container is removed in any case and the check f
     expect(said()).toContain("CCC could not check whether the container still has work of earlier sessions. If it has any, this work is removed");
 });
 
-it("moves what an Antigravity session left in its home out of the container, and says where", () => {
+inContainer("moves what an Antigravity session left in its home out of the container, and says where", () => {
     mkdirSync(inside(".ccc-mac-one/home"),{recursive:true});
     mkdirSync(inside(".ccc-mac-one/conversations"));
     writeFileSync(inside(".ccc-mac-one/conversations/1"),"turn");
@@ -109,7 +111,7 @@ it("moves what an Antigravity session left in its home out of the container, and
     ]);
 });
 
-it("leaves hidden files of an Antigravity home in the container, and names them", () => {
+inContainer("leaves hidden files of an Antigravity home in the container, and names them", () => {
     const at = inside(".ccc-mac-one/home");
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     for (const file of [".netrc",".config/gh/hosts.yml",".gemini/.env",".gemini/.credentials.json","app/.git/HEAD"]) {
@@ -127,7 +129,7 @@ it("leaves hidden files of an Antigravity home in the container, and names them"
         + `They are in /home/ccc/${hidden}/home of`);
 });
 
-it("changes nothing in an Antigravity home whose copy fails, and tries again at the next removal", () => {
+inContainer("changes nothing in an Antigravity home whose copy fails, and tries again at the next removal", () => {
     const at = inside(".ccc-mac-one/home"), files = [".config/gh/hosts.yml",".gemini/.env",".netrc","notes.md"];
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     for (const file of files) {
@@ -146,7 +148,7 @@ it("changes nothing in an Antigravity home whose copy fails, and tries again at 
     expect(existsSync(at)).toBe(false);
 });
 
-it("removes a container whose Antigravity home has hidden folders without write permission", () => {
+inContainer("removes a container whose Antigravity home has hidden folders without write permission", () => {
     const at = inside(".ccc-mac-one/home");
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     mkdirSync(join(at,".zro"),{recursive:true});
@@ -159,7 +161,7 @@ it("removes a container whose Antigravity home has hidden folders without write 
     expect(said()).toContain(".zro of an earlier session can hold logins");
 });
 
-it("copies nothing of an Antigravity home that has only hidden files", () => {
+inContainer("copies nothing of an Antigravity home that has only hidden files", () => {
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     mkdirSync(inside(".ccc-mac-one/home"));
     writeFileSync(inside(".ccc-mac-one/home/.netrc"),"login");
@@ -168,7 +170,7 @@ it("copies nothing of an Antigravity home that has only hidden files", () => {
     expect(said()).toContain(".netrc of an earlier session can hold logins");
 });
 
-it("leaves no folder behind that Docker created again for a project that is gone", () => {
+inContainer("leaves no folder behind that Docker created again for a project that is gone", () => {
     stoppedSession();
     const project = join(home,"gone/project"), there = join(home,"there");
     mkdirSync(there);
@@ -199,7 +201,7 @@ it("names the project folder and the profile of the container that stays, not th
     expect(refused).toThrow("then remove it with `podman rm 0123456789abcdef`.");
 });
 
-it("does not call a place in the container kept if the container goes away", () => {
+inContainer("does not call a place in the container kept if the container goes away", () => {
     mkdirSync(inside(".ccc-session-9"));
     writeFileSync(inside(".ccc-session-9/n.md"),"of an unknown kind");
     rescueWork(docker,"0123456789abcdef","docker",true);
@@ -207,7 +209,7 @@ it("does not call a place in the container kept if the container goes away", () 
         "[ccc] The container still has work of earlier sessions in /home/ccc/ccc-kept. This work is removed with the container."]]);
 });
 
-it("does not take a profile folder that only the container has for a safe place", () => {
+inContainer("does not take a profile folder that only the container has for a safe place", () => {
     mounts = [];
     mkdirSync(inside(".ccc-mac-one/projects"),{recursive:true});
     writeFileSync(inside(".ccc-mac-one/projects/1"),"turn");

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DiffResult, Request } from "../git/domain/model.js";
+import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -439,7 +440,8 @@ it("does not resolve a conflict over a file that took the place of the folder", 
     await f.go(merge("side")); rmSync(join(box.root,"d"),{recursive:true}); await pick("content"); expect(box.get("d/e/f")).toBe("new\n");
 });
 
-it("tells apart what is staged and what is not, by the exact name of the file", async () => {
+// Windows allows no such name.
+it.skipIf(process.platform === "win32")("tells apart what is staged and what is not, by the exact name of the file", async () => {
     const odd = "한 글[0]\nfile.txt", near = "한 글0\nfile.txt"; save(odd,"original\n"); box.put("--help","1\n"); box.git("add","."); save(near,"neighbor\n");
     box.put(odd,"staged\n"); box.git("add","."); box.put(odd,"working\n"); box.put(near,"unrelated\n"); box.put("--help","2\n");
     const rows = await f.rows(odd); expect(rows.map(r => r.layer)).toEqual(["staged","unstaged"]);
@@ -461,7 +463,7 @@ it("limits what it shows, starts no program for it and follows no link", async (
     expect(await code(diff("a".repeat(24)))).toBe("changed"); await expect(f.api("gitDiff",{id:"x",path:"../x"})).rejects.toThrow();
     // A remote that was added elsewhere has no refs yet, and the panel still has to offer it.
     const {refs} = await f.status(); box.git("remote","add","origin","/nowhere"); expect((await f.status()).refs).not.toBe(refs);
-    box.put("note","local"); const [row] = await f.rows("note"); writeFileSync(join(box.home,"private"),"SECRET\n"); rmSync(join(box.root,"note")); symlinkSync(join(box.home,"private"),join(box.root,"note"));
-    expect((await diff(row.id)).lines.join("\n")).not.toContain("SECRET");
+    box.put("note","local"); const [row] = await f.rows("note"); writeFileSync(join(box.home,"private"),"SECRET\n"); rmSync(join(box.root,"note"));
+    if (fileSymlinkIfAllowed(join(box.home,"private"),join(box.root,"note"))) expect((await diff(row.id)).lines.join("\n")).not.toContain("SECRET");
     mkdirSync(join(box.root,"nested")); expect(await code(import("../git/adapters/repository.js").then(m => m.openRepository(join(box.root,"nested"))))).toBe("not-a-repository");
 });

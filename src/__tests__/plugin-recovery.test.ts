@@ -270,7 +270,7 @@ it("a write that finished without an answer is a success", async () => {
     const act = (id: string, result: string) => `async () => { fs.appendFileSync(${JSON.stringify(log)},"${id}\\n"); return ${result}; }`;
     await s.connect(writePlugin(join(home,"one"),code(Object.entries(results).map(([id,result]) => step(id,"write",act(id,result))
         + `context.register("gitActions",{id:"${id}",title:"${id}",target:"checkout",effect:"write",run:${act(id,result)}});`).join("")),{provides:["steps","gitActions"]}));
-    execFileSync("/usr/bin/git",["init","-q",join(home,"repo")]);
+    execFileSync("git",["init","-q",join(home,"repo")]);
     const {project} = await s.projects.open(join(home,"repo"));
     for (const id of Object.keys(results)) {
         expect(await s.call("pluginGitAction",{project:project.id,checkout:project.checkouts[0].id,name:"test.one/" + id,commits:[],requestId:randomUUID()}),id).toMatchObject({status:200,text:id === "text" ? "그대로" : "완료했습니다."});
@@ -380,7 +380,7 @@ it("files written by relative path stay apart from the copy, across a crash, a r
     await until(async () => await query(s,"starts") === 5,"restart of the server");
     expect(await s.find("test.one")).toMatchObject({state:"running"});
     const data = join(home,".ccc/server/plugins/main/test.one");
-    expect(statSync(data).mode & 0o077).toBe(0);
+    if (process.platform !== "win32") expect(statSync(data).mode & 0o077).toBe(0);
     await s.call("pluginRemove",{plugin:"test.one"});
     expect(existsSync(data)).toBe(false);
 });
@@ -488,7 +488,7 @@ it("stops a download that is larger than any plugin may be", async () => {
     cleanup.push(upstream.close);
     const own = join(home,"tmp");
     mkdirSync(own);
-    vi.stubEnv("TMPDIR",own);
+    for (const name of ["TMPDIR","TEMP","TMP"]) vi.stubEnv(name,own);
     expect(tmpdir()).toBe(own);
     const total = (folder: string): number => { try { return readdirSync(folder,{withFileTypes:true}).reduce((sum,e) => sum + (e.isDirectory() ? total(join(folder,e.name)) : statSync(join(folder,e.name),{throwIfNoEntry:false})?.size ?? 0),0); } catch { return 0; } };
     let most = 0;
@@ -626,7 +626,8 @@ async function connected(s: Server, folder: string) {
     expect(await s.call("pluginRestore",{plugin:"test.one",revision:active})).toMatchObject({status:200});
     return {active};
 }
-it("takes a closed folder of CCC for no failure of the plugin, and a closed folder of the plugin for one, both without a path", async () => {
+// Windows closes no folder by its mode.
+it.skipIf(process.platform === "win32")("takes a closed folder of CCC for no failure of the plugin, and a closed folder of the plugin for one, both without a path", async () => {
     vi.spyOn(console,"error").mockImplementation(() => undefined);
     cleanup.push(() => vi.restoreAllMocks());
     const s = server(), folder = join(home,"one"), id = "test.one", {active} = await connected(s,folder);
@@ -664,7 +665,7 @@ it("takes a closed folder of CCC for no failure of the plugin, and a closed fold
     expect((await s.find(id)).versions.some(v => v.revision === active)).toBe(true);
 });
 
-it("does not call a copy changed that it cannot read, and blames no plugin for a start that CCC could not prepare", async () => {
+it.skipIf(process.platform === "win32")("does not call a copy changed that it cannot read, and blames no plugin for a start that CCC could not prepare", async () => {
     vi.spyOn(console,"error").mockImplementation(() => undefined);
     cleanup.push(() => vi.restoreAllMocks());
     const s = server(), id = "test.one", {active} = await connected(s,join(home,"one")), copy = copies.directory(id,active);
@@ -709,7 +710,8 @@ it("gives a plugin no path of a state of CCC that cannot be read, and other refu
     expect(await query(s,"ask",id)).toEqual({code:"unsupported",message:"Not here."});
 });
 
-it("survives a start for which the system has no file descriptor left, and names that cause", () => {
+// Windows has no such limit for a process.
+it.skipIf(process.platform === "win32")("survives a start for which the system has no file descriptor left, and names that cause", () => {
     const at = (path: string) => JSON.stringify(new URL(path,import.meta.url).href);
     const script = `import { openSync } from "node:fs";
         const {pluginHost} = await import(${at("../plugin/adapters/host.ts")}), {defaultLimits} = await import(${at("../plugin/adapters/process.ts")});
@@ -745,7 +747,8 @@ it("tells a program that the system could not begin from one that crashed, also 
     expect(JSON.stringify(problem.mock.calls)).not.toMatch(/EMFILE|home/);
 });
 
-it("does not say that Git is missing when only the temporary folder of CCC is", async () => {
+// Windows keeps a folder in which a program runs.
+it.skipIf(process.platform === "win32")("does not say that Git is missing when only the temporary folder of CCC is", async () => {
     const bin = join(home,"git-bin");
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),"#!/bin/sh\n/bin/rm -rf \"$PWD\"\n",{mode:0o700});

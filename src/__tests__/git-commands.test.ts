@@ -25,7 +25,7 @@ function trap(name: string, then = "cat") {
     const file = join(box.home,"trap-" + name);
     writeFileSync(file,`#!/bin/sh\n: > "${box.home}/RAN-${name}"\n${then}\n`);
     chmodSync(file,0o755);
-    return file;
+    return file.replaceAll("\\","/"); // Git hands it to a shell.
 }
 const ran = () => readdirSync(box.home).filter(name => name.startsWith("RAN-")).sort();
 const forget = () => { for (const name of ran()) rmSync(join(box.home,name)); };
@@ -254,7 +254,7 @@ it("removes the private settings of a server that was killed while Git worked", 
         await withPrivateSettings({directory:common,common},undefined,async () => { ${work} });`;
     const run = (work: string) => spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",program(work)],
         {cwd:process.cwd(),env:{...process.env,TMPDIR:temporary,TEMP:temporary},encoding:"utf8"});
-    expect(run('process.kill(process.pid,"SIGKILL"); await new Promise(() => {});').signal).toBe("SIGKILL");
+    expect(run('process.kill(process.pid,"SIGKILL"); await new Promise(() => {});')).toMatchObject(process.platform === "win32" ? {status:1} : {signal:"SIGKILL"});
     const [left] = readdirSync(temporary).filter(name => name.startsWith("ccc-git-"));
     expect(readdirSync(join(temporary,left))).not.toContain("raw");
     const next = run("");
@@ -279,7 +279,8 @@ it("allows commands to a repository and not to its path", async () => {
     expect((await openRepository(away)).untrusted).toBeUndefined();
 });
 
-it("rejects a question and a change with the cause if the system has no file descriptor left, and goes on", () => {
+// Windows has no such limit for a process.
+it.skipIf(process.platform === "win32")("rejects a question and a change with the cause if the system has no file descriptor left, and goes on", () => {
     const module = JSON.stringify(new URL("../git/adapters/process.ts",import.meta.url).href), script = join(box.home,"full.mts");
     writeFileSync(script,`import { closeSync, openSync } from "node:fs";
         const {ask,change} = await import(${module}), opened: number[] = [], said: string[] = [];

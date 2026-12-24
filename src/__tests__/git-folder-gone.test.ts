@@ -4,6 +4,8 @@ import type { RepositorySummary } from "../git/domain/model.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox;
+// Windows does not move a folder in which a program runs.
+const inFolder = it.skipIf(process.platform === "win32");
 beforeEach(() => { box = gitSandbox(); });
 afterEach(() => box.close());
 
@@ -28,20 +30,20 @@ function changedFile() {
     return box.feature();
 }
 
-it("says that the folder is gone, wherever a reading was when the user moved it",async () => {
+inFolder("says that the folder is gone, wherever a reading was when the user moved it",async () => {
     const f = changedFile();
     expect(await answersOf(() => f.status().then(() => "read"))).toEqual(["folder-missing"]);
 });
-it("says so also for the preview of a change",async () => {
+inFolder("says so also for the preview of a change",async () => {
     const f = changedFile(), files = (await f.rows("a.txt")).map(r => r.id);
     expect(await answersOf(() => f.preview({kind:"stage",files}).then(() => "read"))).toEqual(["folder-missing"]);
 });
-it("says so also in the list of the repositories",async () => {
+inFolder("says so also in the list of the repositories",async () => {
     const f = changedFile();
     const ask = () => f.api<{repositories: RepositorySummary[]}>("gitRepositories").then(({repositories:[one]}) => one.problem ?? "read");
     expect(await answersOf(ask)).toEqual(["folder-missing"]);
 });
-it("says so also when the action itself was about to start",async () => {
+inFolder("says so also when the action itself was about to start",async () => {
     const f = changedFile(), files = (await f.rows("a.txt")).map(r => r.id);
     // With another state than the confirmed one it always stops before it changes anything.
     const answers = await answersOf(() => f.run({kind:"stage",files},{[files[0]]:"another state"}).then(() => "ran"));

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -10,6 +10,7 @@ import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { limits } from "../task/domain/index.js";
 import { createTaskFeature } from "../task/presentation/feature.js";
+import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // The real store and a real coordinator over HTTP. Only the list of terminals is made up.
@@ -188,11 +189,11 @@ it("shows what an agent puts on the page of its task, with pictures copied from 
     writeFileSync(join(folder,"app","after.png"),png);
     writeFileSync(join(home,"secret.png"),png);
     writeFileSync(join(folder,"app","notes.png"),"no picture");
-    symlinkSync(join(home,"secret.png"),join(folder,"app","link.png"));
+    const links = fileSymlinkIfAllowed(join(home,"secret.png"),join(folder,"app","link.png"));
     s.sessions[0].refs = {cwdRef:"c1",folder:"app"};
     const {id,revision} = await a.use("task_add",{title:"버튼 고치기"});
     const show = (file: string) => a.use("task_show",{id,revision,pieces:[{type:"images",images:[{file,caption:"고친 후"}]}]});
-    for (const file of ["../../secret.png","link.png",join(home,"secret.png"),"notes.png","missing.png","."]) await expect(show(file)).rejects.toThrow();
+    for (const file of ["../../secret.png",...(links ? ["link.png"] : []),join(home,"secret.png"),"notes.png","missing.png","."]) await expect(show(file)).rejects.toThrow();
     await expect(other.use("task_show",{id,revision,pieces:[]})).rejects.toThrow(/Another session/);
     const shown = await show("after.png");
     expect(shown.revision).toBe(revision + 1);

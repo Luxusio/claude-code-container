@@ -28,6 +28,8 @@ it("keeps one persistent ID per folder, whatever its name or link", () => {
     expect(second.id).not.toBe(first.id);
     expect(second.name).toBe(first.name);
     expect(nativeProjects().find(a)?.project.id).toBe(first.id);
+    // Windows has no such modes. There the home folder itself is private.
+    if (process.platform === "win32") return;
     expect(lstatSync(file).mode & 0o777).toBe(0o600);
     expect(lstatSync(join(home,".ccc/server")).mode & 0o777).toBe(0o700);
 });
@@ -174,6 +176,7 @@ it("refuses newer, damaged or exposed state without changing it", () => {
         expect(readFileSync(file,"utf8")).toBe(content);
     }
     writeFileSync(file,saved);
+    if (process.platform === "win32") return;
     chmodSync(file,0o644);
     expect(() => projects.list()).toThrow(expect.objectContaining({code:"state-unreadable"}));
 });

@@ -318,11 +318,11 @@ it("names the tag of a clone in an ignored folder, and keeps the clone for a fur
     expect([look.blocked,look.confirm?.field,look.facts.tags]).toEqual([undefined,"ignored",[expect.stringMatching(/^vendor\/own: keep \(/)]]);
     inOwn("tag","-d","keep");
     inOwn("worktree","add","-q","--detach",away);
-    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(new RegExp(": " + away.replaceAll("\\","\\\\") + "$"))});
     // One inside the copy does not stay. It goes with the copy.
     const beside = join(path,"vendor/beside");
     inOwn("worktree","add","-q","--detach",beside);
-    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(new RegExp(": " + away.replaceAll("\\","\\\\") + "$"))});
     inOwn("worktree","remove",away);
     expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(/: vendor\/beside$/)});
     inOwn("worktree","remove",beside);
@@ -373,7 +373,7 @@ it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts
     save("a","1\n");
     const head = save(".gitattributes","* filter=evil\n");
     box.git("config","includeIf." + condition + ".path","extra");
-    box.put(".git/extra",`[filter "evil"]\n\tsmudge = ${trap}\n\trequired = true\n[core]\n\thooksPath = ${hooks}\n`);
+    box.put(".git/extra",`[filter "evil"]\n\tsmudge = ${trap.replaceAll("\\","/")}\n\trequired = true\n[core]\n\thooksPath = ${hooks.replaceAll("\\","/")}\n`);
     expect((await f.status()).untrusted).toBeUndefined();
     const done = await f.go({kind:"worktree-add",from:head,branch:"evil"});
     expect(done).toMatchObject({state:"done",note:expect.stringMatching(/filter\.evil\.smudge.*core\.hookspath/)});
@@ -476,7 +476,7 @@ it("names no hook if Git only calls the branch of a new copy by another name", a
     const switched = await f.go({kind:"branch-create",name:"새 가지".replace(" ","-").normalize("NFD"),from:head,switch:true});
     expect(switched).toMatchObject({state:"done",branch:(await f.status()).branch});
     box.git("switch","-q","main");
-    expect((await f.go({kind:"switch",branch:(await f.api<References>("gitReferences")).branches.find(b => b.name.startsWith("새"))!.ref})).state).toBe("done");
+    expect((await f.go({kind:"switch",branch:(await f.api<References>("gitReferences")).branches.find(b => b.name.normalize("NFC").startsWith("새"))!.ref})).state).toBe("done");
 },180000);
 
 it("recognises a copy of a branch with a second name after a lost answer", async () => {

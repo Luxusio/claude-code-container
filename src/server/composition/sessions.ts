@@ -11,7 +11,8 @@ import { Hold } from "../../terminal/application/hold.js";
 import type { Origin } from "../../terminal/domain/index.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
-import { preparedContainer, protectShell } from "../adapters/environments.js";
+import { preparedContainer } from "../adapters/containers.js";
+import { protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
@@ -183,7 +184,7 @@ export function createSessions(ports: SessionPorts) {
             return openIn(start,id,{...command,env:withProfile(command.env,profile)});
         }
         const env = terminalEnvironment(checkout.path);
-        const container = (ports.container ?? preparedContainer)(checkout.path,cwd,profile === "default" ? undefined : profile);
+        const container = await (ports.container ?? preparedContainer)(checkout.path,cwd,profile === "default" ? undefined : profile);
         return openIn(start,id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
     }
     async function openAgent(start: Start, runtime: Provider) {

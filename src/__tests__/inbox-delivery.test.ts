@@ -534,6 +534,7 @@ it("starts Git for a folder only while something in it may be unfinished", async
         expect([tree,join(tree,"sub"),root,home].map(maybeUnfinished)).toEqual([false,false,false,undefined]);
         expect(() => box.git("-C",tree,"cherry-pick","main")).toThrow();
         expect([join(tree,"sub"),root].map(maybeUnfinished)).toEqual([true,false]);
+        rmSync(join(tree,".git")); // Git hides it on Windows, and there no hidden file is created anew.
         writeFileSync(join(tree,".git"),"unclear");
         expect(maybeUnfinished(tree)).toBe(true);
     } finally { box.close(); }

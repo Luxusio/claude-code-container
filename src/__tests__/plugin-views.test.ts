@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createServers, type Servers } from "../plugin/composition/servers.js";
 import { isViewDomain, type Plugin } from "../plugin/domain/index.js";
 import { startViews } from "../web/presentation/views.js";
+import { pagesArriveOrSkip } from "./helpers/loopback.js";
 
 const root = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
 const notes: Plugin = {name:"notes",title:"메모",version:"0.2.0",description:"",permissions:["session.read"],sessionState:"notes_sessions",skills:[],settings:[],provides:[],domains:[],automations:[],needs:[],server:"notes",
@@ -50,7 +51,8 @@ it("knows only complete addresses of other computers", () => {
     for (const wrong of ["http://example.com","https://localhost","https://a.localhost","https://127.0.0.1","https://*","*","https:","'unsafe-eval'","https://example.com; script-src *","https://example.com/path"])
         expect(isViewDomain(wrong),wrong).toBe(false);
 });
-it("serves nothing but the empty frame, with the declared addresses alone", async () => {
+it("serves nothing but the empty frame, with the declared addresses alone", async context => {
+    await pagesArriveOrSkip(context);
     const views = await startViews(undefined,() => "http://127.0.0.1:1");
     try {
         const answer = await fetch(views.address({connectDomains:["https://api.example.com"]})), policy = answer.headers.get("content-security-policy")!;

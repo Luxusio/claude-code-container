@@ -329,7 +329,7 @@ it("waits when the repository service needs the user first", async () => {
     expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringContaining("원래 폴더")});
     // The same for a managed original whose server names no default branch any more.
     git(".","clone","-q","--bare",app,"server.git");
-    await w.call("repositoryAdd",{project:w.project,requestId:randomUUID(),url:"file://" + join(home,"server.git")});
+    await w.call("repositoryAdd",{project:w.project,requestId:randomUUID(),url:"file://" + join(home,"server.git").replaceAll("\\","/")});
     const managed = w.id("server"), {path} = (await w.call("repositoryList",{project:w.project})).folders.find((f: any) => f.repository === managed);
     await fork(managed);
     disconnect(path);

@@ -192,7 +192,9 @@ describe("npm package contents", () => {
         expect(pkg.scripts?.postinstall).toBe("node scripts/install.js --postinstall");
         expect(pkg.engines?.node).toBe("^24.15.0 || >=26.0.0");
 
-        const out = execFileSync("npm", ["pack", "--dry-run", "--json"], {
+        // Windows has npm only as a script for its command prompt.
+        const [npm, first] = process.platform === "win32" ? [process.execPath, [join(process.execPath, "..", "node_modules", "npm", "bin", "npm-cli.js")]] : ["npm", []];
+        const out = execFileSync(npm, [...first, "pack", "--dry-run", "--json"], {
             cwd: repoRoot,
             encoding: "utf-8",
             stdio: ["ignore", "pipe", "pipe"],

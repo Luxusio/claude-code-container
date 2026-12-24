@@ -1,4 +1,4 @@
-import { rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -138,6 +138,8 @@ it("calls a folder that the user may not change no error of CCC", () => {
     const caught = (run: () => unknown) => { try { run(); } catch (error) { return failed(error,{action:"fileWrite",changes:true}); } };
     try {
         mkdirSync(join(home,"closed"),{mode:0o555});
+        // Windows closes a file so, not a folder.
+        if (process.platform === "win32") { writeFileSync(join(home,"closed/a"),""); chmodSync(join(home,"closed/a"),0o444); }
         const answer = caught(() => writeFileSync(join(home,"closed/a"),"x"));
         expect(answer).toMatchObject({status:502,body:{code:"disk",kind:"outside"}});
         expect(answer!.body).not.toHaveProperty("uncertain");

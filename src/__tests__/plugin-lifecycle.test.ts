@@ -107,7 +107,7 @@ it("keeps a secret private and out of every answer, and removes it with the plug
     expect(await s.ask("test.one","has")).toEqual({value:true});
     const secrets = join(home,".ccc/server/plugins/secrets.json");
     expect(readFileSync(secrets,"utf8")).toContain("very-secret-value");
-    expect(statSync(secrets).mode & 0o077).toBe(0);
+    if (process.platform !== "win32") expect(statSync(secrets).mode & 0o077).toBe(0);
     expect(JSON.stringify([await s.list(),await s.call("pluginContributed",{kinds:["settings","steps"]}),s.events.since(0),readFileSync(join(home,".ccc/server/plugins/state.json"),"utf8")])).not.toContain("very-secret-value");
     await s.call("pluginRemove",{plugin:"test.one"});
     expect(readFileSync(secrets,"utf8")).not.toContain("very-secret-value");
@@ -246,7 +246,8 @@ it("contains a crash, a flood, an endless loop and an ignored cancellation, and 
     setTimeout(() => cancel.abort(),100);
     expect(await deaf).toMatchObject({code:"unconfirmed"});
     expect(await gone(before.pid)).toBe(true);
-    expect((await s.find("test.one")).problem).toMatchObject({code:"cancel-ignored"});
+    // Its number is free a moment before the server hears of the end.
+    await until(async () => (await s.find("test.one")).problem?.code === "cancel-ignored","the reason");
     expect(await who(s,"test.two")).toEqual(calm);
     await s.call("pluginReload",{plugin:"test.one"});
     await until(async () => (await who(s))?.pid,"restart");
@@ -288,7 +289,7 @@ it("turns a plugin off after repeated crashes and on again when asked", async ()
 it("ends a version that never finishes starting, and everything it started itself", async () => {
     const s = server(), pids = join(home,"pids");
     const folder = writePlugin(join(home,"one"),`import { spawn } from "node:child_process"; import { appendFileSync } from "node:fs";
-export function activate() { const c = spawn("/bin/sleep",["600"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
+export function activate() { const c = spawn(process.execPath,["-e","setTimeout(() => {},600000)"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
     await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:502,code:"activation-timeout"});
     for (const pid of readFileSync(pids,"utf8").trim().split("\n")) expect(await gone(Number(pid))).toBe(true);
     expect(await s.find("test.one")).toMatchObject({state:"failed",contributions:[]});

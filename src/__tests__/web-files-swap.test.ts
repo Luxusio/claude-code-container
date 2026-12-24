@@ -119,11 +119,12 @@ const replaceFile = (text: string) => {
     writeFileSync(join(root,"conf/deep/next"),text);
     renameSync(join(root,"conf/deep/next"),join(root,"conf/deep/rc"));
 };
-it("reads the new file if another program replaces it while it is opened", () => {
+// Windows replaces no file that another program has open.
+it.skipIf(process.platform === "win32")("reads the new file if another program replaces it while it is opened", () => {
     between.opened = () => replaceFile("theirs");
     expect(readText(root,"conf/deep/rc").text).toBe("theirs");
 });
-it("saves over a file that was replaced with the same text, and compares one with another text", () => {
+it.skipIf(process.platform === "win32")("saves over a file that was replaced with the same text, and compares one with another text", () => {
     const {revision} = readText(root,"conf/deep/rc");
     between.opened = () => replaceFile("same");
     writeText(root,"conf/deep/rc","mine",revision);
@@ -133,7 +134,7 @@ it("saves over a file that was replaced with the same text, and compares one wit
     expect(() => writeText(root,"conf/deep/rc","mine again",mine)).toThrow(expect.objectContaining({code:"changed"}));
     expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("theirs");
 });
-it("gives up with the true reason if the file is replaced every time", () => {
+it.skipIf(process.platform === "win32")("gives up with the true reason if the file is replaced every time", () => {
     let count = 0;
     const again = () => {
         replaceFile("text " + count++);

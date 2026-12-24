@@ -1,13 +1,15 @@
 import { getContainerName } from "../../docker.js";
-import { getRuntimeInvocation, runtimeSpawn } from "../../container-runtime.js";
+import { bindNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
+import { containerEngine } from "../../server/adapters/containers.js";
 import { getActiveSessionsForProjectFamily } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 
 /** Names of running containers. A stopped or missing engine runs none; one that does not answer is unknown. */
-function runningContainers(): Promise<string[] | undefined> {
-    try { getRuntimeInvocation(); } catch { return Promise.resolve([]); }
+async function runningContainers(): Promise<string[] | undefined> {
+    let engine: NativeRuntimeInvocation;
+    try { engine = await containerEngine(); } catch { return []; }
     return new Promise(done => {
-        const child = runtimeSpawn(["ps","--format","{{.Names}}"],{stdio:["ignore","pipe","ignore"],windowsHide:true});
+        const child = bindNativeRuntimeInvocation(engine).spawn(["ps","--format","{{.Names}}"],{stdio:["ignore","pipe","ignore"],windowsHide:true});
         let text = "";
         const timer = setTimeout(() => { child.kill("SIGKILL"); done(undefined); },8000);
         child.stdout?.on("data",chunk => { text += chunk; });

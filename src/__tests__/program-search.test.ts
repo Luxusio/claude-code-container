@@ -15,7 +15,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(folder,{recursive:true,force:true})
 
 it("is the first thing that every process of CCC loads", () => {
     for (const file of ["src/index.ts","src/clipboard-server.ts","src/session-ownership-guardian.ts","src/system/composition/server-process.ts","src/terminal/composition/owner-process.ts",
-        "src/environment/composition/environment-process.ts","src/plugin/composition/host-process.ts","packages/device-lab/src/broker-entry.ts","device-lab-mcp/server.mjs"]) {
+        "src/environment/composition/environment-process.ts","src/server/composition/container-thread.ts","src/plugin/composition/host-process.ts","packages/device-lab/src/broker-entry.ts","device-lab-mcp/server.mjs"]) {
         const [first] = /^import .*$/m.exec(readFileSync(join(root,file),"utf8")) ?? [];
         expect([file,first]).toEqual([file,expect.stringContaining("program-search.")]);
     }

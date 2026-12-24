@@ -269,7 +269,7 @@ it("removes a working copy only after naming what would be lost with it", async 
 });
 
 it("runs no command from the configuration of the repository until the user allows it", async () => {
-    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED");
+    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED").replaceAll("\\","/");
     box.git("config","filter.x=y.clean","touch " + proof + "; cat"); box.git("config","merge.z.driver","touch " + proof); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
     const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = touch " + proof + "; cat","merge.z.driver = touch " + proof]);
     await f.api("gitDiff",{id:now.changes[0].id}); await f.api("gitRepositories"); expect(await blockedBy({kind:"commit",message:"x"})).toBe("untrusted"); expect(await code(f.stage(now.changes))).toBe("untrusted");
@@ -312,7 +312,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
 
 it("waits for Git that a killed server left behind", async () => {
     const head = save("a","1\n"), common = join(box.root,".git"); await f.go({kind:"branch-create",name:"x",from:head}); expect(surviving(common)).toBeUndefined();
-    const left = spawn("/bin/sleep",["30"],{stdio:"ignore"}), record = join(box.home,".ccc/server/repositories/git-" + createHash("sha256").update(common).digest("hex") + ".run.json");
+    const left = spawn(process.execPath,["-e","setTimeout(() => {},30000)"],{stdio:"ignore"}), record = join(box.home,".ccc/server/repositories/git-" + createHash("sha256").update(common).digest("hex") + ".run.json");
     writeFileSync(record,JSON.stringify({cwd:box.root,pid:left.pid,started:readStableProcessStart(left.pid!)}));
     try {
         const now = await f.status(); expect(now.running).toBe(true); expect(await blockedBy({kind:"commit",message:"x"})).toBe("running");

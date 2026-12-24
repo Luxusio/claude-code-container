@@ -38,7 +38,8 @@ it("stages and unstages exactly the chosen lines, over several hunks", async () 
     expect(blob(":a.txt").toString()).toBe(base.join("\n") + "\n");
 });
 
-it("keeps CRLF, unusual bytes and a missing last line end", async () => {
+// Windows allows no such name.
+it.skipIf(process.platform === "win32")("keeps CRLF, unusual bytes and a missing last line end", async () => {
     const odd = "폴더/한 글\"[0]\\\t'x.txt";
     const old = Buffer.from("a\r\nb\r\n\xff\xfe\r\nend","latin1"), now = Buffer.from("a\r\nB\r\n\xff\xfe\r\nend\r\nmore","latin1");
     box.put(odd,old); box.git("add","."); box.git("commit","-qm","base");
@@ -109,20 +110,22 @@ it("treats binary, links, modes and submodules as a whole", async () => {
     for (const args of [["init","-q"],["commit","-q","--allow-empty","-m","one"]]) execFileSync("git",args,{cwd:sub});
     box.git("add",".");
     box.git("commit","-qm","base");
+    // Windows has no such mode.
     box.put("b.bin",Buffer.from([0,9])); chmodSync(join(box.root,"run.sh"),0o755);
     execFileSync("git",["commit","-q","--allow-empty","-m","two"],{cwd:sub});
+    const modes = process.platform === "win32" ? [] : [["run.sh",false]];
     const {changes} = await f.status();
-    expect(changes.map(r => [r.path,r.submodule ?? false])).toEqual([["b.bin",false],["run.sh",false],["sub",true]]);
+    expect(changes.map(r => [r.path,r.submodule ?? false])).toEqual([["b.bin",false],...modes,["sub",true]]);
     for (const row of changes) {
         const diff = await f.api<DiffResult>("gitDiff",{id:row.id});
         expect(diff.partial,row.path).toBe(false);
         expect(await code(f.run({kind:"stage-lines",file:row.id,lines:[0]},{patch:diff.patch}))).toBe("whole-file");
     }
-    expect(await f.api<DiffResult>("gitDiff",{id:changes[1].id})).toMatchObject({oldMode:"100644",newMode:"100755"});
+    if (modes.length) expect(await f.api<DiffResult>("gitDiff",{id:changes[1].id})).toMatchObject({oldMode:"100644",newMode:"100755"});
     await f.stage(changes);
-    expect((await f.status()).changes.map(r => r.layer)).toEqual(["staged","staged","staged"]);
+    expect((await f.status()).changes.map(r => r.layer)).toEqual(changes.map(() => "staged"));
     await f.stage((await f.status()).changes,"unstage");
-    expect((await f.status()).changes.map(r => r.layer)).toEqual(["unstaged","unstaged","unstaged"]);
+    expect((await f.status()).changes.map(r => r.layer)).toEqual(changes.map(() => "unstaged"));
 });
 
 it("unstages renames and first files, and never takes a folder for a file", async () => {

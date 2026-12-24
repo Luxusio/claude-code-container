@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
@@ -10,6 +10,7 @@ import { nativeRepositories } from "../repository/presentation/feature.js";
 import { claimContainer } from "../server/adapters/environments.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
@@ -46,7 +47,7 @@ describe("which repository an address names", () => {
         // Stands for ssh: another account or port is another server.
         writeFileSync(at("ssh"),`#!/bin/sh\nport=; while [ $# -gt 1 ]; do case "$1" in -p) port=$2; shift;; *@*) user=\${1%%@*};; esac; shift; done\ncd "${home}/remote/\${port:-$user}" && eval "exec \${1#* \\'/}" 2>/dev/null || { path=$(echo "$1" | sed "s/.* '//;s/'$//;s#^/##"); exec git-upload-pack "$path"; }\n`);
         chmodSync(at("ssh"),0o755);
-        git(home,"config","--global","core.sshCommand",at("ssh"));git(home,"config","--global","ssh.variant","ssh");
+        git(home,"config","--global","core.sshCommand",at("ssh").replaceAll("\\","/"));git(home,"config","--global","ssh.variant","ssh");
         const {projects,repositories} = client(), p = project(projects,"p");
         for (const [name,url] of [["2222","ssh://git@host:2222/team/app.git"],["2223","ssh://git@host:2223/team/app.git"],["alice","alice@box:team/app.git"],["bob","bob@box:team/app.git"]]) {
             const {checkout} = await add(repositories,p,url);
@@ -255,8 +256,8 @@ describe("a request for several repositories that fails", () => {
 it("removes an interrupted copy that can never be completed, once it holds nothing of the user", async () => {
     const work = repository("work");
     git(work,"config","filter.lock.smudge","cat");
-    writeFileSync(join(work,".gitattributes"),"z.txt filter=lock\nslow.txt filter=wait\n");writeFileSync(join(work,"slow.txt"),"");symlinkSync("a.txt",join(work,"link"));mkdirSync(join(work,"sub"));writeFileSync(join(work,"sub/x"),"x");commit(work,"z.txt");
-    git(home,"config","--global","filter.wait.smudge",`touch ${at("filtering")}; while [ ! -f ${at("go")} ]; do sleep .05; done; cat`);git(home,"config","--global","filter.wait.clean","cat");
+    writeFileSync(join(work,".gitattributes"),"z.txt filter=lock\nslow.txt filter=wait\n");writeFileSync(join(work,"slow.txt"),"");const links = fileSymlinkIfAllowed("a.txt",join(work,"link"));mkdirSync(join(work,"sub"));writeFileSync(join(work,"sub/x"),"x");commit(work,"z.txt");
+    git(home,"config","--global","filter.wait.smudge",`touch ${at("filtering").replaceAll("\\","/")}; while [ ! -f ${at("go").replaceAll("\\","/")} ]; do sleep .05; done; cat`);git(home,"config","--global","filter.wait.clean","cat");
     const {projects,repositories} = client(), p = projects.open(work).project.id, folder = work + "--job";
     const failed = refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}));
     await until(() => existsSync(at("filtering")));
@@ -274,10 +275,11 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
     expect(readFileSync(join(folder,"a.txt"),"utf8")).toBe("MY EDIT");
     writeFileSync(join(folder,"a.txt"),"one\n");
     // A file of the commit replaced by a link or a folder is work as well, and so is a staged one.
-    rmSync(join(folder,"link"));symlinkSync("z.txt",join(folder,"link"));rmSync(join(folder,"sub"),{recursive:true});writeFileSync(join(folder,"sub"),"");
+    if (links) { rmSync(join(folder,"link"));symlinkSync("z.txt",join(folder,"link")); }
+    rmSync(join(folder,"sub"),{recursive:true});writeFileSync(join(folder,"sub"),"");
     git(folder,"add","work.txt");rmSync(join(folder,"work.txt"));
-    expect((await repositories.inspect(p,copy)).files.sort()).toEqual(["link","sub","work.txt"]);
-    rmSync(join(work,".git/worktrees/work--job/index"));rmSync(join(folder,"sub"));rmSync(join(folder,"link"));
+    expect((await repositories.inspect(p,copy)).files.sort()).toEqual([...(links ? ["link"] : []),"sub","work.txt"]);
+    rmSync(join(work,".git/worktrees/work--job/index"));rmSync(join(folder,"sub"));rmSync(join(folder,"link"),{force:true});
     expect((await refusal(repositories.resume(p,copy))).code).toBe("filter-local");
     expect(await codes(repositories,p,copy)).toEqual([]);
     await remove(repositories,p,copy);
@@ -285,7 +287,8 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
     expect((await repositories.overview(p)).others).toEqual([]);
 });
 
-it("sets the upstream also when the first attempt ended right after creating the branch", async () => {
+// The slow stand-in cannot become Git itself on Windows, so nothing of it is left to finish the work.
+it.skipIf(process.platform === "win32")("sets the upstream also when the first attempt ended right after creating the branch", async () => {
     const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
     const added = await add(repositories,p,url), request = {requestId:id(),project:p,repositories:[{repository:added.repository,mode:"fork" as const,branch:"develop"}]};
     const slow = at("slow---set-upstream-to");
@@ -322,7 +325,7 @@ describe("what Git passes on to a new worktree", () => {
         expect([seen(work),seen(at("plain")),seen(job.path)]).toEqual([["small"],["small"],["small"]]);
         const own = (folder: string) => git(folder,"config","--worktree","--list");
         expect(own(job.path)).toBe(own(at("plain")));
-        expect([git(job.path,"config","user.email"),git(job.path,"rev-parse","--show-toplevel"),git(job.path,"status","--porcelain")]).toEqual(["wt@example.invalid",job.path,""]);
+        expect([git(job.path,"config","user.email"),join(git(job.path,"rev-parse","--show-toplevel")),git(job.path,"status","--porcelain")]).toEqual(["wt@example.invalid",job.path,""]);
         await remove(repositories,p,await copyAt(repositories,p,job.checkout));
         expect(existsSync(job.path)).toBe(false);
     });
@@ -358,12 +361,12 @@ describe("what Git passes on to a new worktree", () => {
         await remove(repositories,p,await copyAt(repositories,p,job.checkout));
         expect(git(work,"worktree","list").split("\n")).toHaveLength(1);
     });
-    it("is never a file elsewhere on this computer that a session linked there", async () => {
+    it("is never a file elsewhere on this computer that a session linked there", async context => {
         writeFileSync(at("secret"),"[user]\n\tname = secret\n");
         for (const name of ["config.worktree","info/sparse-checkout"]) {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
-            symlinkSync(at("secret"),join(work,".git",name));
+            fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
             expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe("git-failed");
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
@@ -376,7 +379,7 @@ it("places a copy of a nested repository outside the repository around it", asyn
     const inner = repository("outer/libs/inner"), {projects,repositories} = client(), p = projects.open(inner).project.id;
     const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"x"});
     expect(copy.path.startsWith(at(".ccc/repositories/worktrees-"))).toBe(true);
-    expect(copy.path.endsWith("/inner--x")).toBe(true);
+    expect(basename(copy.path)).toBe("inner--x");
     expect(git(outer,"status","--porcelain")).toBe("");
 });
 

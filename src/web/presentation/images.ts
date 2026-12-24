@@ -1,6 +1,6 @@
 import { failed } from "../../failure/adapters/incidents.js";
 import type { Projects } from "../../project/application/projects.js";
-import { runningContainer } from "../../server/adapters/environments.js";
+import { runningContainer } from "../../server/adapters/containers.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Sessions } from "../../server/composition/sessions.js";
 import { keepImage, keepImageInContainer } from "../adapters/images.js";
@@ -15,6 +15,6 @@ export const pastedImage = (projects: Projects, sessions: Pick<Sessions,"list">,
         if (environment.includes("/")) throw new ServerError("unsupported","이 실행 환경에는 이미지를 전달할 수 없습니다. 파일로 저장한 뒤 경로를 입력하세요.");
         if (environment !== "docker") return {status:200,body:{path:keepImage(bytes)}};
         const root = projects.resolve(project,cwdRef).checkout.path;
-        return {status:200,body:{path:await keepImageInContainer(container(root,root,profile === "default" ? undefined : profile),bytes)}};
+        return {status:200,body:{path:await keepImageInContainer(await container(root,root,profile === "default" ? undefined : profile),bytes)}};
     } catch (error) { return failed(error,{action:"image",changes:true}); }
 };

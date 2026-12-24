@@ -1,3 +1,4 @@
+import { pagesArriveOrSkip } from "./helpers/loopback.js";
 import { systemFolders } from "./helpers/programs.js";
 import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -30,7 +31,8 @@ function assets() {
     return builtAssets(directory);
 }
 
-it("serves one private address: known files, own origin, strict policy", async () => {
+it("serves one private address: known files, own origin, strict policy", async context => {
+    await pagesArriveOrSkip(context);
     const page = await startPage({assets:assets()});
     const api = vi.fn(async () => ({status:200,body:{ok:true}})), outside = vi.fn(async (_req: IncomingMessage, res: ServerResponse) => { res.writeHead(204).end(); });
     const image = vi.fn(async () => ({status:200,body:{path:"/x.png"}}));
@@ -91,7 +93,8 @@ it("serves one private address: known files, own origin, strict policy", async (
     } finally { page.server.close(); page.server.closeAllConnections(); }
 });
 
-it("packs the page and its files as the browser asks for it", async () => {
+it("packs the page and its files as the browser asks for it", async context => {
+    await pagesArriveOrSkip(context);
     const page = await startPage({assets:assets()});
     try {
         for (const [asked,used] of [["gzip, deflate, br, zstd","br"],["gzip, deflate","gzip"],["identity",null]] as const)
@@ -197,11 +200,11 @@ exec /bin/sh -c "$script" "$7" "$8"
     chmodSync(cli,0o755);
     const {captureNativeRuntimeInvocation} = await import("../container-runtime.js");
     vi.stubEnv("PATH",home + systemFolders); vi.stubEnv("CCC_RUNTIME","docker");
-    const deliver = pastedImage(projects,sessions as never,() => ({invocation:captureNativeRuntimeInvocation("docker"),containerId:"a".repeat(64),cwd:"/project"}) as PreparedDocker);
+    const deliver = pastedImage(projects,sessions as never,async () => ({invocation:captureNativeRuntimeInvocation("docker"),containerId:"a".repeat(64),cwd:"/project"}) as PreparedDocker);
     const path = (r: {body: unknown}) => (r.body as {path: string}).path;
 
     const one = await deliver(project,local,png);
-    expect(path(one)).toMatch(/\.ccc\/server\/images\/[a-f0-9-]{36}\.png$/);
+    expect(path(one).replaceAll("\\","/")).toMatch(/\.ccc\/server\/images\/[a-f0-9-]{36}\.png$/);
     expect(readFileSync(path(one))).toEqual(png);
     if (process.platform !== "win32") expect(statSync(path(one)).mode & 0o777).toBe(0o600);
     expect((await deliver(project,local,Buffer.from("<svg onload=x>"))).body).toMatchObject({code:"image-type"});

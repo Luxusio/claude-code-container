@@ -33,19 +33,19 @@ it("installs from a Git server without running anything of the repository, updat
     const git = (...args: string[]) => execFileSync("git",["-C",work,"-c","user.name=T","-c","user.email=t@t.test","-c","protocol.file.allow=always",...args],{stdio:"pipe",encoding:"utf8"});
     // Would run on a checkout: a filter from the user's own settings, and a hook folder.
     mkdirSync(join(home,"hooks"));
-    for (const hook of ["post-checkout","reference-transaction","post-index-change"]) writeFileSync(join(home,"hooks",hook),"#!/bin/sh\necho hook >> " + proof + "\n",{mode:0o755});
+    for (const hook of ["post-checkout","reference-transaction","post-index-change"]) writeFileSync(join(home,"hooks",hook),"#!/bin/sh\necho hook >> '" + proof + "'\n",{mode:0o755});
     mkdirSync(work);
     git("init","-q","-b","main");
     writePlugin(work,code("git 1"),{},{".gitattributes":"*.txt filter=run\n","note.txt":"note","package.json":JSON.stringify({scripts:{install:"touch " + proof,postinstall:"touch " + proof}})});
     git("add","."); git("commit","-qm","one"); git("tag","v1");
     mkdirSync(root);
     execFileSync("git",["clone","-q","--bare",work,join(root,"ext.git")],{stdio:"pipe"});
-    writeFileSync(join(home,"gitconfig"),`[core]\n\thooksPath = ${join(home,"hooks")}\n[filter "run"]\n\tsmudge = sh -c 'echo filter >> ${proof}; cat'\n\trequired = true\n`);
+    writeFileSync(join(home,"gitconfig"),`[core]\n\thooksPath = ${join(home,"hooks").replaceAll("\\","/")}\n[filter "run"]\n\tsmudge = sh -c 'echo filter >> ${proof.replaceAll("\\","/")}; cat'\n\trequired = true\n`);
     const http = await gitServer(root);
     cleanup.push(http.close);
     const s = server(), url = http.url + "/ext.git", requestId = randomUUID();
     // Its own temporary folder: other test files use the common one at the same time.
-    const temporary = join(home,"tmp"); mkdirSync(temporary); vi.stubEnv("TMPDIR",temporary);
+    const temporary = join(home,"tmp"); mkdirSync(temporary); for (const name of ["TMPDIR","TEMP","TMP"]) vi.stubEnv(name,temporary);
     const first = await s.call("pluginInstallGit",{url,ref:"v1",requestId});
     expect(first).toMatchObject({status:200});
     expect(first.plugins[0]).toMatchObject({state:"review",source:{type:"git",url,ref:"v1",commit:git("rev-parse","HEAD").trim()}});
@@ -84,8 +84,9 @@ it("installs from a Git server without running anything of the repository, updat
     expect(await s.find("test.one")).toMatchObject({waiting:{version:"1.1.0"}});
 
     vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
-    symlinkSync("/etc/hosts",join(work,"link"));
-    git("add","."); git("commit","-qm","link"); git("branch","linked"); git("push","-q",join(root,"ext.git"),"linked");
+    // Written by Git itself, because not every user of Windows may make a link.
+    writeFileSync(join(home,"target"),"/etc/hosts");
+    git("add","."); git("update-index","--add","--cacheinfo","120000," + git("hash-object","-w",join(home,"target")).trim() + ",link"); git("commit","-qm","link"); git("branch","linked"); git("push","-q",join(root,"ext.git"),"linked");
     expect(await s.call("pluginInstallGit",{url,ref:"linked",requestId:randomUUID()})).toMatchObject({status:400,code:"package-unsafe"});
     expect(await s.call("pluginInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:502,code:"git-failed"});
     expect(await who(s)).toBe("git 1");
@@ -147,7 +148,7 @@ it("keeps private files out of copies and packages, and says which ones", async 
     const {active,omitted:named} = await s.find("test.one") as unknown as {active: string; omitted: string[]};
     expect(named).toEqual(omitted);
     const copy = copies.directory("test.one",active);
-    expect(readdirSync(copy,{recursive:true,withFileTypes:true}).filter(f => f.isFile()).map(f => join(f.parentPath,f.name).slice(copy.length + 1)).sort()).toEqual(kept);
+    expect(readdirSync(copy,{recursive:true,withFileTypes:true}).filter(f => f.isFile()).map(f => join(f.parentPath,f.name).slice(copy.length + 1).replaceAll("\\","/")).sort()).toEqual(kept);
     // What the page lists before a package is saved is what the package holds.
     const listed = await s.call("pluginFiles",{plugin:"test.one",revision:active}) as unknown as {files: {path: string}[]};
     const {content} = await s.call("pluginExport",{plugin:"test.one",revision:active}) as unknown as {content: string};
@@ -179,7 +180,7 @@ it("marks copied files whose names may stand for secrets, before the first start
 
 it("refuses links, incompatible versions and unclear manifests before running anything", async () => {
     const s = server(), folder = writePlugin(join(home,"one"),code("a"));
-    symlinkSync("/etc",join(folder,"linked"));
+    mkdirSync(join(home,"elsewhere")); symlinkSync(join(home,"elsewhere"),join(folder,"linked"));
     expect(await s.call("pluginConnect",{path:folder})).toMatchObject({status:400,code:"package-unsafe"});
     rmSync(join(folder,"linked"));
     writePlugin(folder,code("a"),{api:"2.0"});

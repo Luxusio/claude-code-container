@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFileFeature } from "../files/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 
 let home: string;
@@ -24,14 +25,14 @@ function setup() {
 it("never leaves the selected checkout: no parent paths, links, Git data or foreign checkout", async () => {
     const {a,b,call,at} = setup();
     symlinkSync(join(home,"b"),join(home,"a/linked"));
-    symlinkSync(join(home,"b/private.txt"),join(home,"a/linked.txt"));
+    const links = fileSymlinkIfAllowed(join(home,"b/private.txt"),join(home,"a/linked.txt"));
     mkdirSync(join(home,"a/.git"));
     writeFileSync(join(home,"a/.git/config"),"x");
     const {entries} = await call("fileList",{...at,folder:""});
-    expect(entries).toEqual([{name:"src",kind:"folder"},{name:"linked",kind:"link"},{name:"linked.txt",kind:"link"}]);
+    expect(entries).toEqual([{name:"src",kind:"folder"},{name:"linked",kind:"link"},...(links ? [{name:"linked.txt",kind:"link"}] : [])]);
     for (const path of ["../b/private.txt","src/../../b/private.txt","/etc/hosts","./src/한글.ts","src//한글.ts","a\0b",join(home,"b/private.txt")])
         await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-outside"});
-    for (const path of ["linked/private.txt","linked.txt"]) {
+    for (const path of ["linked/private.txt",...(links ? ["linked.txt"] : [])]) {
         await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-link"});
         await expect(call("fileWrite",{...at,path,text:"x",revision:"0".repeat(64)}),path).rejects.toMatchObject({code:"file-link"});
     }
@@ -134,10 +135,10 @@ it("creates a deleted file again with its folders, but never over one that came 
     await expect(call("fileWrite",{...at,path,text:"other",revision:null})).rejects.toMatchObject({code:"changed",details:made});
     expect(readFileSync(file,"utf8")).toBe("mine");
     symlinkSync(join(home,"b"),join(home,"a/linked"));
-    symlinkSync(join(home,"b/none.txt"),join(home,"a/dangling.txt"));
+    const links = fileSymlinkIfAllowed(join(home,"b/none.txt"),join(home,"a/dangling.txt"));
     await expect(call("fileWrite",{...at,path:"linked/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-link"});
     await expect(call("fileWrite",{...at,path:"linked/deep/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-link"});
-    await expect(call("fileWrite",{...at,path:"dangling.txt",text:"x",revision:null})).rejects.toThrow();
+    if (links) await expect(call("fileWrite",{...at,path:"dangling.txt",text:"x",revision:null})).rejects.toThrow();
     await expect(call("fileWrite",{...at,path:"../b/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-outside"});
     await expect(call("fileWrite",{...at,path:".git/hooks/x",text:"x",revision:null})).rejects.toMatchObject({code:"file-refused"});
     expect(readdirSync(join(home,"b"))).toEqual(["private.txt"]);

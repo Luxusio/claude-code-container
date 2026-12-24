@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { getWorktreeGitMounts } from "../worktree.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, photograph, real, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
@@ -34,7 +35,7 @@ it("mixes a dirty user folder with a managed repository and forks only the liste
     writeFileSync(join(folder,"a.txt"),"staged\n");git(folder,"add","a.txt");
     writeFileSync(join(folder,"a.txt"),"staged and more\n");
     writeFileSync(join(folder,"새 파일.txt"),"untracked\n");
-    symlinkSync("a.txt",join(folder,"link"));
+    fileSymlinkIfAllowed("a.txt",join(folder,"link"));
     const before = photograph(folder), status = git(folder,"--no-optional-locks","status","--porcelain=v2","--branch");
     const {projects,repositories,events} = client();
     const project = projects.open(folder).project.id;
@@ -111,10 +112,10 @@ describe("refusals", () => {
         for (const url of ["ext::sh -c x","ext::sh","--upload-pack=x","-u","https://user:pw@host/a/b","https://token@host/a","ssh://-oProxyCommand=x/a","git@-x:a","fd::1","ftp://h/a","https://h/a?x=1"])
             expect((await refusal((async () => repositories.add({requestId:id(),project,url}))())).code,url).toBe("url-invalid");
         expect(clones()).toBe(0);
-        const lost = await refusal(repositories.add({requestId:id(),project,url:"file://" + at("none.git")}));
+        const lost = await refusal(repositories.add({requestId:id(),project,url:"file://" + at("none.git").replaceAll("\\","/")}));
         expect(lost.code).toBe("remote-unreachable");
         execFileSync(real,["init","-q","--bare",at("empty.git")]);
-        expect((await refusal(repositories.add({requestId:id(),project,url:"file://" + at("empty.git")}))).code).toBe("repository-empty");
+        expect((await refusal(repositories.add({requestId:id(),project,url:"file://" + at("empty.git").replaceAll("\\","/")}))).code).toBe("repository-empty");
         expect(repositories.list(project)).toHaveLength(1);
     });
 });

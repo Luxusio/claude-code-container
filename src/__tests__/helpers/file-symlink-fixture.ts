@@ -16,6 +16,13 @@ export function fileSymlinkOrSkip(context: Pick<TestContext, "skip">, target: st
     }
 }
 
+/** For a link that is only one of several things in a test. Says whether this computer let it be made. */
+export function fileSymlinkIfAllowed(target: string, path: string): boolean {
+    let made = true;
+    fileSymlinkOrSkip({ skip: (() => { made = false; }) as TestContext["skip"] }, target, path);
+    return made;
+}
+
 export function directorySymlink(target: string, path: string): void {
     symlinkSync(target, path, nativePlatform === "win32" ? "junction" : "dir");
 }

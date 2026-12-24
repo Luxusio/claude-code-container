@@ -3,7 +3,7 @@
 // Tests write stand-ins for programs, such as docker, as scripts that begin with #!. Windows starts only an .exe by its bare name,
 // so there each script without an ending gets one beside it that runs it. See test-script-launcher.cs.
 if (process.platform === "win32" && !process.env.CCC_TEST_SH?.endsWith("off")) {
-    const fs = require("node:fs"), { execFileSync, spawnSync } = require("node:child_process"), { createHash } = require("node:crypto"), { tmpdir } = require("node:os"), { join, extname, dirname, resolve } = require("node:path");
+    const fs = require("node:fs"), { execFileSync, spawnSync } = require("node:child_process"), { createHash } = require("node:crypto"), { tmpdir } = require("node:os"), { join, extname, dirname, resolve, basename } = require("node:path");
     const { writeFileSync, copyFileSync } = fs;
     const source = join(__dirname, "test-script-launcher.cs"), code = fs.readFileSync(source), launcher = join(tmpdir(), "ccc-test-launcher-" + createHash("sha256").update(code).digest("hex").slice(0, 12) + ".exe");
     function made() {
@@ -38,7 +38,11 @@ if (process.platform === "win32" && !process.env.CCC_TEST_SH?.endsWith("off")) {
     };
     fs.rmSync = (file, options) => {
         // A child that was just ended keeps its folder for a moment.
-        rmSync(file, options?.recursive ? { maxRetries: 10, retryDelay: 100, ...options } : options);
+        try { rmSync(file, options?.recursive ? { maxRetries: 10, retryDelay: 100, ...options } : options); }
+        catch (error) {
+            // One that is meant to outlive its parent keeps it longer. The home of a finished test may then stay behind. Everything else has to go.
+            if (!options?.recursive || !["EPERM", "EBUSY", "ENOTEMPTY"].includes(error.code) || !/^ccc-[^\\/]+$/.test(basename(String(file))) || ![resolve(tmpdir()), resolve("/tmp")].includes(dirname(resolve(String(file))))) throw error;
+        }
         // A program that a test removes is gone.
         if (typeof file === "string" && !extname(file)) try { if (fs.statSync(file + ".exe").size === fs.statSync(launcher).size) rmSync(file + ".exe"); } catch { /* it had none */ }
     };

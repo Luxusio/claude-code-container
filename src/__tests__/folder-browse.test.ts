@@ -15,13 +15,15 @@ it("lists the folders of the home folder, and what is a repository or connected"
     symlinkSync(join(home,"work"),join(home,"link"));
     const projects = nativeProjects(), {project} = projects.open(join(home,"work"));
     const all = projects.list(true);
+    rmSync(join(home,"AppData"),{recursive:true,force:true}); // programs of Windows make it in every home folder
     expect(browseFolders(all)).toEqual({path:home,parent:join(home,".."),
         entries:[{name:"A",repository:false},{name:"b9",repository:true},{name:"b10",repository:false},
         {name:"work",repository:false,project:project.id},{name:"worktree",repository:true}]});
     expect(browseFolders(all,join(home,"work"))).toEqual({path:join(home,"work"),parent:home,entries:[{name:"inner",repository:false}]});
     // Typed by hand a link is followed, and the answer says where it led.
     expect(browseFolders(all,join(home,"link")).path).toBe(join(home,"work"));
-    expect(browseFolders([],"/").parent).toBeUndefined();
+    // Above a drive of Windows are the others.
+    expect(browseFolders([],"/").parent).toBe(process.platform === "win32" ? "\\" : undefined);
 });
 
 it("refuses what is no readable folder", () => {

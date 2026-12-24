@@ -304,9 +304,11 @@ it("hands over only what the CLI really shows, and says who wrote it", async () 
         for (const provider of ["claude","codex"] as const) {
             const {id,key} = host.open(provider,undefined,"local"), peer = host.open("claude",undefined,"local").id;
             host.registry.link(id,peer,true);
-            const args = nativeArguments("claude",url), command = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.UserPromptSubmit[0].hooks[0].command;
+            const args = nativeArguments("claude",url), own = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.UserPromptSubmit[0].hooks[0] as {command: string; args?: string[]};
+            // With arguments Claude starts it without a shell.
+            const [file,given] = own.args ? [own.command,own.args] : ["/bin/sh",["-c",own.command]];
             const hook = async () => {
-                const {stdout} = await promisify(execFile)("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}});
+                const {stdout} = await promisify(execFile)(file,given,{env:{PATH:process.env.PATH,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}});
                 const context: string = stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : "";
                 expect(provider === "codex" ? Buffer.byteLength(context) : context.length).toBeLessThanOrEqual(10000);
                 return context;

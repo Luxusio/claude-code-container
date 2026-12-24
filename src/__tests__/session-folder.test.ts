@@ -8,6 +8,8 @@ import { folderContainer } from "./helpers/login-container.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // What an earlier CCC left in a container: a private folder per session with links into the profile. The scripts run with the shell of this computer.
+// These scripts run in a Linux container. Windows has neither their shell nor their programs.
+const inContainer = it.skipIf(process.platform === "win32");
 let home: string, box: ReturnType<typeof folderContainer>;
 beforeEach(() => { home = temporaryHome(); box = folderContainer(join(home,"box")); });
 afterEach(() => { rmSync(home,{recursive:true,force:true}); });
@@ -30,7 +32,7 @@ function filesOf(root: string, name = ""): Record<string, string> {
         .filter(e => e.isDirectory() || e.isFile()).map(e => e.isDirectory() ? filesOf(root,join(name,e.name)) : {[join(name,e.name)]:readFileSync(join(root,name,e.name),"utf8")}));
 }
 
-it("mixes no work of sessions in several containers that share a profile, also after a copy was broken off", () => {
+inContainer("mixes no work of sessions in several containers that share a profile, also after a copy was broken off", () => {
     const one = folderContainer(join(home,"one")), two = folderContainer(join(home,"two")), profile = join(home,"profile");
     const ids = ["1","2"].map(n => "/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n);
     mkdirSync(join(profile,"projects"),{recursive:true});
@@ -54,7 +56,7 @@ it("mixes no work of sessions in several containers that share a profile, also a
     expect(readdirSync(profile).sort()).toEqual(["projects","work-0","work-1"]);
 });
 
-it("loses no work if nobody reads what the cleanup prints", async () => {
+inContainer("loses no work if nobody reads what the cleanup prints", async () => {
     const {session,profile} = earlier(1);
     for (const name of ["a.md","b.md","c.md"]) { writeFileSync(join(session,name),"mine"); writeFileSync(join(profile,name),"other"); }
     const run = box.runner.spawn(["exec","c","/bin/sh","-c",retryEarlier],{stdio:["ignore","pipe","inherit"]});
@@ -63,7 +65,7 @@ it("loses no work if nobody reads what the cleanup prints", async () => {
     expect([existsSync(session),readdirSync(join(profile,second(session))).sort()]).toEqual([false,["a.md","b.md","c.md"]]);
 });
 
-it("has the source or the finished copy after an interruption at any step", async () => {
+inContainer("has the source or the finished copy after an interruption at any step", async () => {
     const work = {"new/deep/a":"a","taken/c":"mine","settings.json":"mine","tool/notes.md":"of a process"};
     /** Ends the shell after the change with this number. 0: never. Returns how many there were. */
     async function interrupted(at: number) {
@@ -103,7 +105,7 @@ it("has the source or the finished copy after an interruption at any step", asyn
     }
 });
 
-it("keeps of a file that the CLI wrote again and again only the newest version", () => {
+inContainer("keeps of a file that the CLI wrote again and again only the newest version", () => {
     const sessions = [1,2,3,4].map(n => earlier(n)), {profile} = sessions[0], kept = join(profile,"ccc-kept/latest/settings.json");
     writeFileSync(join(profile,"settings.json"),"profile");
     for (const [i,[text,time]] of ([["first",1000],["third",3000],["second",2000],["profile",4000]] as const).entries()) {
@@ -115,7 +117,7 @@ it("keeps of a file that the CLI wrote again and again only the newest version",
     expect([readdirSync(join(profile,"ccc-kept")),readFileSync(kept,"utf8")]).toEqual([["latest"],"third"]);
 });
 
-it("keeps a folder in which a process had a socket, but not under its own name", () => {
+inContainer("keeps a folder in which a process had a socket, but not under its own name", () => {
     const {session,profile} = earlier(1);
     mkdirSync(join(session,"tool"));
     writeFileSync(join(session,"tool/notes.md"),"mine");
@@ -125,7 +127,7 @@ it("keeps a folder in which a process had a socket, but not under its own name",
     expect(existsSync(session)).toBe(false);
 });
 
-it("removes nothing of a folder that it does not recognize, except its login", () => {
+inContainer("removes nothing of a folder that it does not recognize, except its login", () => {
     const session = box.path("/home/ccc/.ccc-session-1");
     mkdirSync(session);
     for (const name of ["notes.md","auth.json"]) writeFileSync(join(session,name),name);
@@ -133,7 +135,7 @@ it("removes nothing of a folder that it does not recognize, except its login", (
     expect(filesOf(box.path("/home/ccc"))).toEqual({"ccc-kept/1/notes.md":"notes.md"});
 });
 
-it("removes a login that an Antigravity CLI saved itself", () => {
+inContainer("removes a login that an Antigravity CLI saved itself", () => {
     const at = box.path("/home/ccc/.ccc-mac-one/home/.gemini"), written = ["oauth_creds.json","google_accounts.json",".credentials.json","antigravity-cli/.token","antigravity-cli/antigravity-oauth-token"];
     mkdirSync(join(at,"antigravity-cli"),{recursive:true});
     for (const name of written) writeFileSync(join(at,name),"secret");
@@ -141,7 +143,7 @@ it("removes a login that an Antigravity CLI saved itself", () => {
     expect(readdirSync(at,{recursive:true})).toEqual(["antigravity-cli"]);
 });
 
-it("moves what a container keeps per account into the profile before the container is removed", () => {
+inContainer("moves what a container keeps per account into the profile before the container is removed", () => {
     const store = (name: string) => box.path("/home/ccc/.ccc-mac-" + name);
     for (const folder of ["conversations","brain"]) mkdirSync(join(store("one"),folder),{recursive:true});
     writeFileSync(join(store("one"),"conversations/1"),"turn");
@@ -153,7 +155,7 @@ it("moves what a container keeps per account into the profile before the contain
     }
 });
 
-it("moves the home of an Antigravity account without its logins, sockets and links to the profile", () => {
+inContainer("moves the home of an Antigravity account without its logins, sockets and links to the profile", () => {
     const at = box.path("/home/ccc/.ccc-mac-one/home"), cli = join(at,".gemini/antigravity-cli"), gemini = box.path("/home/ccc/.gemini");
     mkdirSync(cli,{recursive:true}); mkdirSync(join(at,"app/run"),{recursive:true}); mkdirSync(box.path("/home/ccc/.ccc-mac-one/conversations"));
     mkdirSync(gemini); writeFileSync(join(gemini,"GEMINI.md"),"profile"); symlinkSync(join(gemini,"GEMINI.md"),join(at,".gemini/GEMINI.md"));
@@ -168,7 +170,7 @@ it("moves the home of an Antigravity account without its logins, sockets and lin
     expect(existsSync(box.path("/home/ccc/.ccc-mac-one"))).toBe(false);
 });
 
-it("moves the rest when one file cannot be copied, and does not take what it moved for work of another session", () => {
+inContainer("moves the rest when one file cannot be copied, and does not take what it moved for work of another session", () => {
     const {session,profile} = earlier(1);
     mkdirSync(join(session,"a-folder"));
     writeFileSync(join(session,"a-folder/file"),"moved");

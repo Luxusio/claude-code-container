@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { relative, sep } from "node:path";
+import { normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerOf, CccError, statusOf, type FailureAnswer } from "../domain/index.js";
 
@@ -24,7 +24,7 @@ export function placesOf(error: unknown): string[] {
     return lines.slice(start).flatMap(line => {
         const [,name = "",address = "",position = ""] = frame.exec(line) ?? [];
         let path = address;
-        try { if (address.startsWith("file:")) path = fileURLToPath(address); } catch { return []; }
+        try { path = address.startsWith("file:") ? fileURLToPath(address) : normalize(address); } catch { return []; }
         if (!path.startsWith(source)) return [];
         return [(name ? name + " " : "") + relative(source,path).split(sep).join("/") + position];
     }).slice(0,12);
