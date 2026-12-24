@@ -57,7 +57,12 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) 
                     listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? []};
             }
         }),
-        talkSay:action(z.strictObject({...session,requestId:z.uuid(),text}),({project,session:id,requestId,text:words}) => plain(() => { saidIn(project).say(id,requestId,words); })),
+        talkSay:action(z.strictObject({...session,requestId:z.uuid(),text}),async ({project,session:id,requestId,text:words}) => {
+            // Its program ends in a moment, and the work on this message with it. The user can take the closing back first.
+            const found = (await sessions.list(project)).sessions.find(s => s.id === id);
+            if (found && "closed" in found && found.closed !== undefined) throw new ServerError("exited","닫는 중인 세션입니다. 되살린 뒤 보내세요.");
+            plain(() => { saidIn(project).say(id,requestId,words); });
+        }),
         /** Decides what the CLI asks. The terminal shows the same question, and the first answer counts. */
         talkAnswer:action(z.strictObject({...session,id:z.uuid(),allow:z.boolean(),answers:z.record(z.string().max(4000),z.string().max(8000)).optional()}),({project,session:own,id,allow,answers}) => plain(() => {
             const asks = services.delegation?.asks(project);

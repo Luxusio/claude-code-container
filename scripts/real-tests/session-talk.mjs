@@ -124,6 +124,21 @@ await sandbox(async ({serve,home,root}) => {
         await page.getByRole("button",{name:"붙인 파일.txt 빼기"}).click();
         assert.equal(await page.locator(".talk-files .talk-file").count(),1);
         console.log("PASS files of the project are found by @, and files can be pasted, dropped and taken out again");
+
+        const say = () => server.api("talkSay",{project,session:id,requestId:crypto.randomUUID(),text:"사라지면 안 되는 말"}).then(() => "taken",error => String(error));
+        const bubbles = await log.locator(".talk-bubble").count(), draft = await field.inputValue();
+        await server.api("sessionClose",{project,id});
+        await page.getByText("닫는 중 · 곧 종료됩니다").waitFor();
+        await field.waitFor({state:"hidden"});
+        assert.notEqual(await say(),"taken","a session whose program is about to end takes no message");
+        await shot("talk-closing");
+        await page.locator(".session-view, .stage, main").getByRole("button",{name:"되살리기"}).first().click();
+        await field.waitFor();
+        assert.equal(await field.inputValue(),draft,"what was typed is still there");
+        assert.equal(await log.locator(".talk-bubble").count(),bubbles);
+        assert.equal(await say(),"taken");
+        await log.locator(".talk-bubble").getByText("사라지면 안 되는 말").waitFor();
+        console.log("PASS a session that is being closed takes no message until the user takes that back, and keeps the draft");
         await page.setViewportSize({width:390,height:800});
         await page.waitForTimeout(500);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

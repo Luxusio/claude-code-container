@@ -190,13 +190,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (stick) log.scrollTop = log.scrollHeight;
         const waits = session.activity?.state === "waiting", runs = session.state === "running";
+        // Until a closed session ends, only the user can take that back. What was typed stays for then.
+        const takes = runs && session.closed === undefined;
         const doing = now.entries?.at(-1);
         setText(status,!runs ? sessionState(session).label : waits ? "승인이나 답변을 기다립니다" : (now.listens ? now.busy : session.activity?.state === "working")
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !now.listens || !runs;
-        closed.hidden = now.listens || !runs;
+        compose.hidden = !now.listens || !takes;
+        closed.hidden = now.listens || !takes;
         setText(closed.firstElementChild!,session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."

@@ -92,6 +92,8 @@ await sandbox(async ({serve,home,root,env}) => {
         await say("오래 걸리는 다른 일");
         await until(() => seen.some(s => s.includes("다른 일")),"next turn");
         await say("그다음 일");
+        // From then on it is with the server. One that never got there is shown with "다시 보내기".
+        await log.getByText("지금 하는 일이 끝나면 전달합니다").waitFor();
         await server.end("SIGTERM");
         server = await serve();
         await page.goto(server.url + "#p/" + project + "/" + id);
