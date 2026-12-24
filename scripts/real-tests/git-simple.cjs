@@ -64,9 +64,15 @@ sandbox(async t => {
     await button("되돌린 변경 다시 가져오기").click();
     await until(() => holds("가격표.csv","9900"),"the change is back");
     // Git writes the file first and forgets the stash after that.
-    await until(() => git("stash","list") === "","nothing is left aside");
+    await until(() => { try { return git("stash","list") === ""; } catch { return false; /* Git is just deleting it */ } },"nothing is left aside");
     await back("교환 안내.md");
-    await until(() => !existsSync(join(root,"교환 안내.md")),"the new file is gone");
+    // As long as the one before is not finished, the page asks to click again.
+    const busy = panel.getByText("다른 변경을 처리하는 중입니다.",{exact:false});
+    await until(async () => {
+        if (!existsSync(join(root,"교환 안내.md"))) return true;
+        if (await busy.isVisible()) { await button("닫기").click(); await back("교환 안내.md"); }
+        return false;
+    },"the new file is gone");
     await button("되돌린 변경 다시 가져오기").click();
     await until(() => existsSync(join(root,"교환 안내.md")),"the new file is back");
 

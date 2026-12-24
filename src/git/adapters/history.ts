@@ -182,8 +182,11 @@ export async function references(repo: Repository): Promise<Omit<References,"wor
     return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:rows.length > refLimit};
 }
 export async function stashList(repo: Repository): Promise<Stash[]> {
-    if (await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) === undefined) return [];
-    const raw = await text(repo,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
+    const isThere = async () => await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) !== undefined;
+    if (!await isThere()) return [];
+    const raw = await text(repo,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"])
+        // The last one can be taken away in between.
+        .catch(async (error: unknown) => { if (await isThere()) throw error; return ""; });
     return records(raw,4).map(([sha,name,message,at],i) => ({sha,name:"stash@{" + i + "}",message:message || name,at:Number(at)}));
 }
 /**
