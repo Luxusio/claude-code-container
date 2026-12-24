@@ -1,6 +1,7 @@
+import { realPath } from "../../real-path.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -22,7 +23,7 @@ function start(entry: string, port: number, key: string, provider: Provider, plu
 
 export async function agentCli(args: string[], entry: string) {
     const [action, target, ...rest] = args;
-    const folder = realpathSync(process.cwd());
+    const folder = realPath(process.cwd());
     if (action === "serve") {
         const { serveUser } = await import("../../server/composition/user-server.js");
         return serveUser(entry, folder);

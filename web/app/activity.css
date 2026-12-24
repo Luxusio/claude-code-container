@@ -4,7 +4,7 @@
 @keyframes working{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.dot.working{animation:none;border-top-color:var(--green)}}
 .session-row{position:relative;display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
-.tree .session small{font-size:12px;flex:none;font-variant-numeric:tabular-nums}.tree .session small.failed{color:var(--red)}.tree .session small.unknown{color:var(--yellow)}
+.tree .session small{font-size:12px;flex:0 1 auto;max-width:50%;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.tree .session small.failed{color:var(--red)}.tree .session small.unknown{color:var(--yellow)}
 .tree .session .name{flex:1;min-width:0}.tree .session .count{margin-left:0}
 /* The end of the row: marks have the same middle, one below the other. */
 .tree .session>.dot{display:none}.tree .session>.dot.ready{display:block;margin:0 4px}.tree .session>.dot.working{display:block;width:11px;height:11px;margin:0 2px}

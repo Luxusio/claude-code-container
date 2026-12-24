@@ -1,5 +1,5 @@
+import { realPath } from "../../real-path.js";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { containerHooks } from "../../agent/adapters/claude-link.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
@@ -53,9 +53,9 @@ export type Typed = Pick<TypedSession,"program" | "folder" | "before" | "tool" |
 /** Opens what the user typed as a session that the page sees as well, and shows it here until it ends. The exit code of it,
  *  or undefined if nothing was opened and the command should do its work itself, as it did before there were sessions. */
 export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise<number | undefined> {
-    const folder = realpathSync(typed.folder);
+    const folder = realPath(typed.folder);
     // The whole home folder is no project.
-    if (!hasWindow() || folder === realpathSync(homedir())) return undefined;
+    if (!hasWindow() || folder === realPath(homedir())) return undefined;
     const client = randomUUID(), env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
     const request: TypedSession = {...typed,folder,env,client,...windowSize(),requestId:randomUUID()}, owner = ownerClient(launcher ? {launcher} : {});
     try {

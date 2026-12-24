@@ -160,6 +160,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     /** The tool the user wants. Until the user has named one, a tool that is not installed gives way to one that is. */
     let tool = runtime.value, named = !!like;
     const toolNote = h("p",{hidden:true});
+    // Without any agent the shell is only good for getting one. The command is the one that its maker names, and the user runs it.
+    const command = navigator.userAgent.includes("Windows") ? 'powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"' : "curl -fsSL https://claude.ai/install.sh | bash";
+    const install = h("div",{hidden:true},h("p",{},"이 컴퓨터에 아직 에이전트가 없습니다. Shell을 시작해 아래 명령을 실행하면 Claude가 설치됩니다. 끝나면 새 세션에서 Claude를 고르고, 처음 한 번 로그인하세요."),
+        h("p",{},h("code",{},command)),button("명령 복사",() => navigator.clipboard.writeText(command).then(() => app.say("복사했습니다."),() => app.say("복사하지 못했습니다. 명령을 직접 선택해 복사하세요."))));
     const environment = select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
     // What the user wants, also while another choice does not allow it. Otherwise a look at another tool would end in Local.
     const wanted = like?.refs.environment ? {environment:like.refs.environment,profile:like.refs.profile ?? "default"} : {...usual,...last.place};
@@ -253,6 +257,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         if (named || !environment.value.includes("/")) runtime.value = named || !lacks(tool) ? tool : [...agents,"shell"].find(id => !lacks(id))!;
         setText(toolNote,lacks(runtime.value) ? absent() : runtime.value === tool ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + "를 골랐습니다.");
         toolNote.hidden = !toolNote.textContent;
+        install.hidden = environment.value !== "local" || !agents.every(lacks);
     }
     /** Only combinations that the server can start. */
     function limitPlaces() {
@@ -300,7 +305,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     return {
         place,
         // What is learned later has its room from the beginning, so the buttons below never move away from the pointer.
-        nodes:[runtime.root,further,h("div",{class:"start-state"},toolNote,why,noAccount,container.root)],
+        nodes:[runtime.root,further,h("div",{class:"start-state"},toolNote,install,why,noAccount,container.root)],
         draw,
         focus() { runtime.focus(); },
         main() {

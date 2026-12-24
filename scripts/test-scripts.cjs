@@ -29,6 +29,13 @@ if (process.platform === "win32" && !process.env.CCC_TEST_SH?.endsWith("off")) {
         try { copyFileSync(made(), file + ".exe"); } catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; /* It runs, and is the same for every script. */ }
     };
     const { rmSync } = fs;
+    // A user without special rights may not make links there, but may make junctions, which are links to folders.
+    const { symlinkSync } = fs;
+    fs.symlinkSync = (target, path, type) => {
+        const place = resolve(dirname(String(path)), String(target));
+        if (!type && fs.existsSync(place) && fs.statSync(place).isDirectory()) symlinkSync(place, path, "junction");
+        else symlinkSync(target, path, type);
+    };
     fs.rmSync = (file, options) => {
         // A child that was just ended keeps its folder for a moment.
         rmSync(file, options?.recursive ? { maxRetries: 10, retryDelay: 100, ...options } : options);

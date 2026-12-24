@@ -147,7 +147,7 @@ try {
     mkdirSync(dirname(moved));
     renameSync(dirname(program),moved);
     program = join(moved,"CCC.exe");
-    app = await open([2]);
+    app = await open();
     assert.equal(server().id,first.id);
     // The window that typed had the input right.
     await app.api("sessionClaim",at);
@@ -160,10 +160,40 @@ try {
     assert.equal(readdirSync(join(local,"CCC","runtime")).length,1);
     await app.shot("4-reopened");
 
+    step("the size of the page");
+    const size = () => app.page.run("devicePixelRatio"), usual = await size();
+    // The keys go through the window, as from a keyboard.
+    const press = key => app.main.run(`{ const page = electron.BrowserWindow.getAllWindows()[0].webContents; for (const type of ["keyDown","keyUp"]) page.sendInputEvent({type,keyCode:"${key}",modifiers:["control"]}); } 0`);
+    await press("=");
+    await until("a larger page",async () => await size() > usual);
+    await app.shot("5-larger");
+    await press("0");
+    await until("the usual size",async () => await size() === usual);
+
+    step("a later version takes over");
+    await app.main.run("answers.push(0); 0");
+    await app.quit();
+    const newer = join(home,"Neu","CCC"), resources = join(newer,"resources"), version = json(join(resources.replace(newer,dirname(program)),"runtime","ccc","package.json")).version;
+    const next = version.replace(/\d$/,digit => String((Number(digit) + 1) % 10 || 1)).replace(/^\d+/,first => String((Number(first) + 1) % 10));
+    cpSync(dirname(program),newer,{recursive:true});
+    // Of the same length, so that the archive stays readable.
+    const archive = readFileSync(join(resources,"app.asar"),"latin1");
+    assert(archive.includes('"version": "' + version + '"') || archive.includes('"version":"' + version + '"'));
+    writeFileSync(join(resources,"app.asar"),archive.replaceAll('"' + version + '"','"' + next + '"'),"latin1");
+    writeFileSync(join(resources,"runtime","build"),next + "-test");
+    program = join(newer,"CCC.exe");
+    app = await open([2]);
+    await until("another server",() => server() && server().id !== first.id && !alive(first.identity.pid));
+    const last = server();
+    await app.api("sessionClaim",at);
+    await app.api("sessionInput",{...at,data:"echo later> later.txt\r"});
+    await until("the shell of the earlier version",() => existsSync(join(project,"later.txt")));
+    await app.shot("6-later");
+
     step("quit and end the session");
     const asked = await app.quit();
     assert.deepEqual(asked?.map(o => o.message),["실행 중인 세션이 2개 있습니다"]);
-    await until("end of the server",() => !alive(first.identity.pid));
+    await until("end of the server",() => !alive(last.identity.pid));
     step("done");
 } catch (error) {
     console.error(error);

@@ -1,4 +1,4 @@
-import { button, checkbox, field, iconButton, input, select, setButton } from "../ui";
+import { button, checkbox, field, form, h, iconButton, input, select, setButton } from "../ui";
 import type { Send } from "../app/contract";
 import { pullWays } from "./branch-actions";
 import type { Git } from "./git";
@@ -88,6 +88,16 @@ export class Remotes {
         else await branchActions.merge("refs/remotes/" + upstream,upstream,true,way);
     }
     private push() {
+        const {status} = this.git.folder;
+        // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
+        if (!status?.ahead || !status.behind) return this.send();
+        const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
+        const {remote,branch} = this.target, here = this.git.choices.now("folder");
+        return form({title:"원격에 새 커밋이 있습니다",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
+            failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
+            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull() : this.send(); });
+    }
+    private send() {
         const {status,refs} = this.git.folder, {remote,branch} = this.target;
         const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
         const {upstream,ahead} = status!;

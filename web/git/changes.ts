@@ -160,6 +160,7 @@ export class Changes {
         if (this.git.folder.locked()) return;
         this.git.menu(at,[
             ...(row.layer === "conflict" ? [] : !this.git.full ? [{label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(rows)}] : [{label:many + (row.layer === "staged" ? "스테이징 해제" : "스테이징"),run:() => this.stage(rows)},
+                {label:many + "변경 되돌리기",run:() => this.git.stashes.takeBack(rows)},
                 {label:many + "stash에 넣기…",run:() => this.git.stashes.create(rows)}]),
             {label:"변경 내용 보기",run:() => this.git.compare.openRow(row)},
             {label:"경로 복사",run:() => navigator.clipboard.writeText(rows.map(r => r.path).join("\n")).catch(() => this.git.message.say(row.path))},

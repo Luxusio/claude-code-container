@@ -163,9 +163,10 @@ export class History {
             {label:"여기서 새 브랜치",run:() => branchActions.create(row.sha)},
             {label:"새 작업 사본에서 열기",run:() => branchActions.addWorktree(row.sha)},
             {label:"여기에 태그",run:() => branchActions.tag(row.sha)},
-            ...(row.sha === folder.status.head ? [{label:"이 커밋 취소 (내용은 스테이징에 남음)",run:() => this.git.commit.takeBack(row.sha)}]
+            // Git asks which side of a merge should stay, and that is not a question for a menu.
+            ...(row.sha === folder.status.head ? row.parents.length > 1 ? [] : [{label:"이 커밋 취소 (내용은 스테이징에 남음)",run:() => this.git.commit.takeBack(row.sha)}]
                 : [...branchActions.integrate(row.sha,short(row.sha)),{label:"이 커밋만 가져오기 (cherry-pick)",run:() => branchActions.pick("cherry-pick",row.sha)}]),
-            {label:"이 커밋 되돌리기 (revert)",run:() => branchActions.pick("revert",row.sha)},
+            ...(row.parents.length > 1 ? [] : [{label:"이 커밋 되돌리기 (revert)",run:() => branchActions.pick("revert",row.sha)}]),
             copy,
             ...plugins.items("commit",commits),
         ]);

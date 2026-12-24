@@ -45,7 +45,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         await form({title:"할 일 추가",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
             async submit() {
                 await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
-                    const project = place.value === nowhere ? own ??= (await send<{project: {id: string}}>("projectLoose")).project.id : place.value;
+                    const project = place.value === nowhere ? own ??= (await send<{id: string}>("projectLoose")).id : place.value;
                     await send("taskAdd",{project,title:title.value,requestId});
                 })});
             }});

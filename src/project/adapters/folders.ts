@@ -4,14 +4,14 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
+import { realPath, sameSpelling } from "../../real-path.js";
 
-/** One spelling per folder. macOS opens a name in other letter case or Unicode form too, and Git answers with its own form. */
-export const realPath = (path: string) => process.platform === "darwin" ? realpathSync.native(path) : realpathSync(path);
+export { realPath };
 const realPathOr = (path: string) => { try { return realPath(path); } catch { return path; } };
 function observe(path: string): FolderIdentity | undefined {
     try {
         // A path that has become a link no longer names the registered directory.
-        if (realpathSync(path) !== path) return undefined;
+        if (!sameSpelling(realpathSync(path),path)) return undefined;
         const stat = statSync(path,{bigint:true});
         return stat.isDirectory() ? {device:String(stat.dev),inode:String(stat.ino),born:String(stat.birthtimeNs)} : undefined;
     } catch { return undefined; }
@@ -63,7 +63,7 @@ export const nativeFolders: Folders = {
         const outside = () => new ProjectError("folder-outside","Select a folder inside the project.");
         if (isAbsolute(folder) || folder.includes("\0")) throw outside();
         let real: string;
-        try { real = realpathSync(resolve(root,folder)); }
+        try { real = realPath(resolve(root,folder)); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
         const path = relative(root,real);
         if (path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) throw outside();

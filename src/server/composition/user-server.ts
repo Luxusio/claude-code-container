@@ -1,5 +1,6 @@
+import { realPath } from "../../real-path.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { noted } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
@@ -166,7 +167,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // The shell that started an earlier server may have had a temporary folder of its own, which is gone by now.
     for (const name of ["TMPDIR","TMP","TEMP"]) if (process.env[name] && !existsSync(process.env[name])) delete process.env[name];
     // New terminals open in the home folder. Asking for the address there must not make all of it a project.
-    const project = folder === realpathSync(homedir()) ? undefined : folder;
+    const project = folder === realPath(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());
     preparePrivateDirectory(serverDirectory());
     const result = await withSharedMutationLockAsync(serverLock(),async () => {

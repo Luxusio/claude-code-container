@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import "@ccc/device-lab/program-search.js";
+import { typedPlace } from "./real-path.js";
 import { earlierLogins, returnEarlierLogin } from "./credentials/adapters/earlier-login.js";
 import { isAgentAction } from "./agent/domain/actions.js";
 import { checkForgettable, forgetProfile, remembersProfile } from "./account/adapters/forget.js";
@@ -1275,6 +1276,8 @@ export async function main(): Promise<void> {
 
 /** The CLI error boundary also releases claims from failed startup. */
 export function runCli(): Promise<void> {
+    const place = typedPlace(process.cwd());
+    if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
         try { cleanupSession(); } catch (cleanupError) {
             console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);

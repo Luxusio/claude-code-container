@@ -61,7 +61,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
         : request.unattended && await checksPush(repo) ? blocked("not-permitted","이 저장소에는 push 전에 실행되는 프로그램(pre-push 훅)이 있습니다. 자동화는 이 프로그램을 실행하지 않으므로 직접 push하세요.")
-        : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Fetch하세요.") : {};
+        : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Pull로 받아 합친 뒤 다시 Push하세요.") : {};
     // The panel shows no submodule, so it sends none. The check of the user for commits that are missing there stays.
     const recurse = await maybe(repo,["config","--get","push.recurseSubmodules"]);
     const submodules = !recurse || /^(no|false|off|0)$/i.test(recurse) ? "no" : "check";

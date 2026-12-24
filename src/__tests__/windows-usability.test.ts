@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { realPath, typedPlace } from "../real-path.js";
+import { nativeFolders } from "../project/adapters/folders.js";
 import { browseFolders } from "../project/adapters/browse.js";
 import { environment } from "../plugin/adapters/process.js";
 import { createNativeHostCredentialRefreshPorts } from "../credentials/adapters/host-refresh.js";
@@ -67,4 +69,17 @@ it.runIf(windows)("hands the ends of lines of this computer to Git in a containe
         writeFileSync(join(directory,"config"),copied);
         expect(execFileSync("git",["config","--file",join(directory,"config"),"core.autocrlf"],{encoding:"utf8"}).trim()).toBe(system);
     } finally { rmSync(directory,{recursive:true,force:true}); }
+});
+
+it.runIf(windows)("gives a folder one spelling, however it was typed", () => {
+    const folder = realPath(mkdtempSync(join(tmpdir(),"ccc-Spelled-")));
+    try {
+        for (const typed of [folder.toLowerCase(),folder.toUpperCase(),folder[0].toLowerCase() + folder.slice(1),folder.replaceAll("\\","/")]) {
+            expect(realPath(typed),typed).toBe(folder);
+            expect(typedPlace(typed),typed).toBe(folder);
+            expect(nativeFolders.canonical(typed).path,typed).toBe(folder);
+        }
+        // Saved by an earlier version, and still the same folder.
+        expect(nativeFolders.observe(folder.toLowerCase())).toEqual(nativeFolders.observe(folder));
+    } finally { rmSync(folder,{recursive:true,force:true}); }
 });

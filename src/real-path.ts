@@ -1,0 +1,26 @@
+import { realpathSync } from "node:fs";
+import { toNamespacedPath } from "node:path";
+
+const windows = process.platform === "win32";
+const capital = (path: string) => /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
+
+/** The real folder of a path, in one spelling. macOS and Windows open a name in other letter case too, and Git answers with its own form.
+ *  Containers, conversations and saved projects are found by this text, so every path that comes from outside goes through here. */
+export function realPath(path: string): string {
+    if (process.platform !== "darwin" && !windows) return realpathSync(path);
+    const real = realpathSync.native(path);
+    // A drive that stands for a network folder keeps its letter, as the user knows it.
+    return windows && real.startsWith("\\\\") && !path.startsWith("\\\\") ? capital(realpathSync(path)) : capital(real);
+}
+/** Whether both name the same place without following a link. */
+export const sameSpelling = (a: string, b: string) => windows ? toNamespacedPath(a).toLowerCase() === toNamespacedPath(b).toLowerCase() : a === b;
+
+/** The folder in which a command was typed. A shell of Windows keeps what the user wrote after `cd`, in any letter case.
+ *  A link stays the link that it is. */
+export function typedPlace(path: string): string {
+    if (!windows) return path;
+    try {
+        const real = realPath(path);
+        return sameSpelling(real,path) ? real : capital(path);
+    } catch { return capital(path); }
+}
