@@ -1,11 +1,10 @@
 // What agents hear about saving their work. The real hook of the CLIs against a real coordinator. No CLI and no model runs.
 import { once } from "node:events";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { operator } from "../agent/domain/message.js";
+import { runHook } from "./helpers/hook-command.js";
 
 const first = "019a0b6e-3c1f-7d20-9a55-0242ac120002", second = "019a0b6e-3c1f-7d20-9a55-0242ac120003";
 let host: ReturnType<typeof coordinator>, url: string, on: boolean;
@@ -19,9 +18,10 @@ beforeEach(async () => {
 afterEach(() => host.shutdown());
 /** What the model of a CLI gets with a prompt. */
 async function prompt(key: string) {
-    const args = nativeArguments("claude",url), command = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.UserPromptSubmit[0].hooks[0].command;
-    const {stdout} = await promisify(execFile)("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}});
-    return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext as string : "";
+    const args = nativeArguments("claude",url), hook = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.UserPromptSubmit[0].hooks[0];
+    const {out,code} = await runHook(hook,"",{CCC_AGENT_URL:url,CCC_AGENT_KEY:key});
+    expect(code).toBe(0);
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext as string : "";
 }
 const shows = (key: string, id: string) => fetch(url + "/conversation",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({id})});
 

@@ -86,7 +86,7 @@ void removals;
 const root = fileURLToPath(new URL("../../../",import.meta.url));
 it("removes working copies and branches in one place each", () => {
     // src/worktree.ts belongs to the older `ccc @branch` command, which has checks of its own.
-    const sources = readdirSync(join(root,"src"),{recursive:true,encoding:"utf8"}).map(name => "src/" + name)
+    const sources = readdirSync(join(root,"src"),{recursive:true,encoding:"utf8"}).map(name => "src/" + name.replaceAll("\\","/"))
         .filter(name => name.endsWith(".ts") && !name.startsWith("src/__tests__/") && name !== "src/worktree.ts");
     const using = (pattern: RegExp) => sources.filter(file => pattern.test(readFileSync(join(root,file),"utf8")));
     expect(using(/"worktree",\s*"(remove|prune)"/)).toEqual(["src/repository/adapters/git.ts"]);

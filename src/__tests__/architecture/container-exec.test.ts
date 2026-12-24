@@ -1399,7 +1399,8 @@ describe("native clipboard session handoff", () => {
         // Every user of the computer can read arguments. The token is only in a private file that is gone afterwards.
         expect(JSON.stringify(calls.map(call => call[1]))).not.toContain(connection.token);
         const content = `CCC_CLIPBOARD_URL=${connection.url}\nCCC_CLIPBOARD_TOKEN=${connection.token}\nCCC_CLIPBOARD_GENERATION=${connection.generation}\n`;
-        expect(files).toEqual([`0\n${content}`, `0\n${content}`]);
+        // Windows has no such mode. The folder for temporary files belongs to the user there.
+        expect(files.map(text => originalNativePlatform === "win32" ? text.replace(/^\d+/, "0") : text)).toEqual([`0\n${content}`, `0\n${content}`]);
         expect(existsSync(file)).toBe(false);
         expect(calls).toHaveLength(3);
         expectAssetChecker(calls[0][1] as string[]);

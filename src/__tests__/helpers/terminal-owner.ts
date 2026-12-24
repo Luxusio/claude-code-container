@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OwnerLauncher, ownerClient } from "../../terminal/adapters/owner-client.js";
@@ -10,8 +11,8 @@ export type OwnerConnection = ReturnType<typeof ownerClient>;
 export const launcher: OwnerLauncher = {command:process.execPath,
     args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../terminal/composition/owner-process.ts",import.meta.url))]};
 
-// A Unix socket path is limited to about 100 bytes, so avoid the long macOS TMPDIR.
-export const temporaryHome = () => realpathSync(mkdtempSync("/tmp/ccc-t-"));
+// A Unix socket path is limited to about 100 bytes, so avoid the long macOS TMPDIR. Windows has no /tmp, and named pipes without such a limit.
+export const temporaryHome = () => realpathSync.native(mkdtempSync(process.platform === "win32" ? join(tmpdir(),"ccc-t-") : "/tmp/ccc-t-"));
 
 export const alive = (pid: number) => { try { process.kill(pid,0); return true; } catch { return false; } };
 export async function gone(pid: number, timeout = 60000) {

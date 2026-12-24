@@ -28,7 +28,8 @@ export function standinLogins(home: string) {
         antigravity(place = "home") { seal(join(place === "home" ? home : profile(place,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
         /** Whether every login is as its CLI left it. */
         untouched: () => [...sealed].every(([file,content]) => {
-            if ((statSync(file).mode & 0o777) !== 0) return false;
+            // Windows knows only whether a file may be written.
+            if ((statSync(file).mode & 0o777) !== (process.platform === "win32" ? 0o444 : 0)) return false;
             chmodSync(file,0o600);
             const same = readFileSync(file,"utf8") === content;
             chmodSync(file,0);

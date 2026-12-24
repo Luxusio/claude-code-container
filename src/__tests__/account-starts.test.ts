@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bindingStore } from "../account/adapters/store.js";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -171,8 +171,9 @@ it("opens one conversation once, also for two requests at the same time", async 
 
 /** A session directly on this computer. The CLIs only have to exist. */
 function local(runtime: "claude" | "codex" | "antigravity", extra: Partial<StartSession> = {}, apiKey = "") {
-    for (const name of ["claude","codex","agy"]) { writeFileSync(join(home,"bin",name),"#!/bin/sh\n"); chmodSync(join(home,"bin",name),0o755); }
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    const ending = process.platform === "win32" ? ".exe" : "";
+    for (const name of ["claude","codex","agy"]) { writeFileSync(join(home,"bin",name + ending),"#!/bin/sh\n"); chmodSync(join(home,"bin",name + ending),0o755); }
+    vi.stubEnv("PATH",[join(home,"bin"),"/usr/bin","/bin"].join(delimiter));
     for (const name of Object.keys(process.env)) if (/^(ANTHROPIC|CLAUDE|CODEX)_/.test(name)) vi.stubEnv(name,"");
     vi.stubEnv("ANTHROPIC_API_KEY",apiKey);
     return start({environment:"local",profile:"default",runtime,...extra});

@@ -3,6 +3,10 @@ import { expect, it, vi } from "vitest";
 import { sandbox } from "../automation/adapters/sandbox.js";
 import type { Json } from "../automation/domain/json.js";
 
+/** Lines of the number of the parent and the command of every process. */
+const processes: [string,string[]] = process.platform === "win32"
+    ? ["powershell.exe",["-NoProfile","-Command","Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ParentProcessId + ' ' + $_.CommandLine }"]]
+    : ["/bin/ps",["-A","-o","ppid=,command="]];
 const main = (body: string) => "export default async function (ccc: any): Promise<unknown> { " + body + " }";
 const run = (source: string, call = vi.fn(async (_operation: string, input: Json): Promise<Json> => ({got:input})), limits = {}) =>
     sandbox({ownTime:1500,...limits}).run({source,input:{a:1},event:{type:"t"},now:5,signal:new AbortController().signal,call});
@@ -40,5 +44,5 @@ it("ends loops, floods and large memory use, and leaves no process behind", asyn
     const task = sandbox().run({source:main("for (;;);"),input:{},event:{},now:1,signal:abort.signal,call:async () => 1});
     setTimeout(() => abort.abort(),200);
     await expect(task).rejects.toMatchObject({code:"cancelled"});
-    await vi.waitFor(() => expect(execFileSync("/bin/ps",["-A","-o","ppid=,command="],{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).split("\n").filter(l => l.trim().startsWith(process.pid + " ") && l.includes("--permission"))).toEqual([]),5000);
+    await vi.waitFor(() => expect(execFileSync(...processes,{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).split("\n").filter(l => l.trim().startsWith(process.pid + " ") && l.includes("--permission"))).toEqual([]),5000);
 });

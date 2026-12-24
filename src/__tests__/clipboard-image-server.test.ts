@@ -7,6 +7,7 @@ import { fileURLToPath } from "url";
 import { createHash } from "crypto";
 import { tmpdir } from "os";
 import { truncateSync, existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, symlinkSync, chmodSync, renameSync } from "fs";
+import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import {createSlackSizedClipboardImageFixture, slackClipboardImageMinimums} from "./helpers/clipboard-image-fixture.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), platform: "win32", home: "" }));
@@ -562,7 +563,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
         } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
-    it("delivers file snapshot bytes without a share and refuses path arguments, links and oversized files", async () => {
+    it("delivers file snapshot bytes without a share and refuses path arguments and oversized files", async () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-image-rpc-"));
         try {
             const path = join(root, "한글.webp");
@@ -576,15 +577,24 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             expect((await get("image/png")).body).toEqual(bytes);
             expect((await get("text")).status).toBe(204);
             expect(existsSync(join(fixtureHome, ".ccc/run/clipboard-files"))).toBe(false);
-            const link = join(root, "link.png");
-            symlinkSync(path, link);
-            state = { sequence: 2, image: null, text: link };
-            expect((await get("image/png")).status).toBe(204);
             truncateSync(path, 32 * 1024 * 1024 + 1);
             state = { sequence: 3, image: null, text: path };
             expect((await get("image/png")).status).toBe(204);
             expect((await get("text")).body.toString()).toBe(path);
             expect(mod.parseClipboardFileUriList("file://remote/tmp/image.jpg")).toEqual([]);
+        } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("does not follow a link to an image file", async context => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-image-rpc-"));
+        try {
+            const path = join(root, "한글.webp"), link = join(root, "link.png");
+            writeFileSync(path, "RIFF....WEBP");
+            fileSymlinkOrSkip(context, path, link);
+            state = { sequence: 1, image: null, text: link };
+            native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+            await start("darwin");
+            expect((await get("image/png")).status).toBe(204);
         } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

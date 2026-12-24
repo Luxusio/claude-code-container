@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const firstLine = text => String(text ?? "").split("\n")[0].slice(0, 300);
 
@@ -23,8 +23,9 @@ export function readPart({ root, files, report, outside, ending, failed, log }) 
     const total = { passed: 0, failed: 0, skipped: 0 };
     const problems = [];
     const skipped = [];
+    // Vitest writes names with "/" on Windows too.
     for (const file of files) {
-        const result = report?.testResults.find(entry => entry.name === join(root, file));
+        const result = report?.testResults.find(entry => resolve(entry.name) === join(root, file));
         if (!result || (result.assertionResults.length === 0 && result.status !== "failed")) {
             problems.push(`${file}\n    no result: ${ending}`);
             continue;

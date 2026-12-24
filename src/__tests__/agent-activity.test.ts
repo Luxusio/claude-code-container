@@ -1,21 +1,21 @@
 // The real hook commands of both CLIs against a real coordinator. The CLIs themselves are not used.
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
+import { runHook, type HookCommand } from "./helpers/hook-command.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 startsManyProcesses();
 
 type Event = Record<string,unknown> & {hook_event_name: string};
-interface Group { matcher?: string; hooks: {command: string; timeout?: number; async?: boolean}[] }
+interface Group { matcher?: string; hooks: (HookCommand & {timeout?: number; async?: boolean})[] }
 const open: ReturnType<typeof coordinator>[] = [];
 afterEach(() => { for (const c of open.splice(0)) c.shutdown(); });
 
@@ -32,20 +32,17 @@ async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
     return {host,url,state,states,facts,jobs};
 }
 /** This one waits until the user answers, and is followed in the real CLI. */
-const waits = (group: Group) => group.hooks.some(({command}) => command.includes(" asking "));
+const waits = (group: Group) => group.hooks.some(({command,args = command.split(" ")}) => args.includes("asking"));
 const claudeHooks = (url: string) => {
     const args = nativeArguments("claude",url);
     return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>;
 };
-const run = (command: string, input: unknown, env: Record<string,string>) => new Promise<{out: string; code: unknown}>(done => {
-    const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH!,...env}},(error,out) => done({out,code:error?.code ?? 0}));
-    child.stdin!.on("error",() => undefined).end(typeof input === "string" ? input : JSON.stringify(input));
-});
+const run = (command: string | HookCommand, input: unknown, env: Record<string,string>) => runHook(typeof command === "string" ? {command} : command,input,env);
 /** What Claude Code does with an event: every hook whose matcher fits gets it on its standard input, all of them at the same time. */
 async function claude(url: string, key: string, event: Event) {
     const groups = (claudeHooks(url)[event.hook_event_name] ?? [])
         .filter(group => !waits(group)).filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
-    const ended = await Promise.all(groups.flatMap(g => g.hooks).map(({command}) => run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
+    const ended = await Promise.all(groups.flatMap(g => g.hooks).map(hook => run(hook,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
     for (const {out,code} of ended) expect([out,code]).toEqual(["",0]);
 }
 async function openClaude() {
@@ -76,7 +73,7 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
     expect(states()).toEqual(["working","waiting","working","ready","idle"]);
     host.close(id);
     expect(host.registry.list()[0].activity).toBeUndefined();
-    await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},
+    await expect(run(claudeHooks(url).Stop[0].hooks[0],{hook_event_name:"Stop"},
         {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
 });
 
@@ -118,12 +115,12 @@ it("sends event names only, in the background, and gives up without a word", asy
     const deaf = createServer(() => { /* never answers */ });
     for (const s of [spy,deaf]) { s.listen(0,"127.0.0.1"); await once(s,"listening"); }
     const at = (s: typeof spy) => "http://127.0.0.1:" + (s.address() as {port: number}).port;
-    const command = hooks.PermissionRequest[0].hooks[0].command;
+    const command = hooks.PermissionRequest[0].hooks[0];
     const input = {hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input:{command:"rm -rf SECRET"},prompt:"SECRET",cwd:"/SECRET",message:"SECRET"};
     expect(await run(command,input,{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(seen).toEqual([["/activity",{event:"PermissionRequest",type:""}]]);
     // Of a prompt it adds only what tells it from others.
-    await run(hooks.UserPromptSubmit.at(-1)!.hooks[0].command,{...input,hook_event_name:"UserPromptSubmit"},{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key});
+    await run(hooks.UserPromptSubmit.at(-1)!.hooks[0],{...input,hook_event_name:"UserPromptSubmit"},{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key});
     expect(seen.slice(1)).toEqual([["/activity",{event:"UserPromptSubmit",type:"",prompt:createHash("sha256").update("SECRET").digest("hex")}]]);
     // Ends by itself, after the limit in the command, although nobody answers.
     const began = performance.now();
@@ -135,7 +132,8 @@ it("sends event names only, in the background, and gives up without a word", asy
     for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
 });
 
-it("runs the hooks with a Node.js that is still there, untouched by the options and the proxy of the user", async () => {
+// Windows runs hook.sh only in containers.
+it.skipIf(process.platform === "win32")("runs the hooks with a Node.js that is still there, untouched by the options and the proxy of the user", async () => {
     const root = temporaryHome(), {host,url,state} = await serve(), folder = join(import.meta.dirname,"../../scripts/agent-hooks");
     try {
         const {id,key} = host.open("claude"), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME:root}, event = (hook_event_name: string) => ({hook_event_name});
@@ -160,7 +158,7 @@ it("runs the hooks with a Node.js that is still there, untouched by the options 
 it("asks about the step that waits, not about the same command that ran before", async () => {
     const {host,url,id,key} = await openClaude(), root = temporaryHome(), file = join(root,"talk.jsonl"), tool_input = {command:"npm test"};
     const line = (content: object) => JSON.stringify({message:{content:[content]}}) + "\n", step = (use: string) => line({type:"tool_use",id:use,name:"Bash",input:tool_input});
-    const command = claudeHooks(url).PermissionRequest.find(waits)!.hooks[0].command, uses = () => host.asks.read(id).map(a => a.use);
+    const command = claudeHooks(url).PermissionRequest.find(waits)!.hooks[0], uses = () => host.asks.read(id).map(a => a.use);
     try {
         writeFileSync(file,step("first") + line({type:"tool_result",tool_use_id:"first",content:"ok"}));
         const asked = run(command,{hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input,transcript_path:file},{CCC_AGENT_URL:url,CCC_AGENT_KEY:key});
@@ -176,7 +174,8 @@ it("asks about the step that waits, not about the same command that ran before",
     } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
-it("learns what is left of a Claude account from the status line only, and shows the one of the user", async () => {
+// windows-agents.test.ts has the one for the shells of Windows.
+it.skipIf(process.platform === "win32")("learns what is left of a Claude account from the status line only, and shows the one of the user", async () => {
     const heard: [string,LimitWindow[]][] = [], {host,url} = await serve({limits:(session,windows) => void heard.push([session,windows])});
     const {id,key} = host.open("claude"), args = nativeArguments("claude",url);
     const {type,command} = JSON.parse(args[args.indexOf("--settings") + 1]).statusLine as {type: string; command: string};
@@ -212,13 +211,14 @@ it("asks the installed Codex itself what is left, after an answer and not too of
     const setting = nativeArguments("codex",url).find(a => a.startsWith("hooks.Stop="))!;
     const command = [...setting.matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m => JSON.parse(m[1]) as string)[1];
     // Answers as the documentation of `codex app-server` says, with a message of its own in between.
+    if (process.platform === "win32") writeFileSync(join(root,"codex.cmd"),`@"${process.execPath}" "%~dp0codex" %*\r\n`);
     const program = (answer: string) => writeFileSync(join(root,"codex"),`#!/usr/bin/env node
 const fs=require("node:fs"),say=m=>console.log(JSON.stringify(m));fs.appendFileSync(${JSON.stringify(asked)},process.argv.slice(2).join(" ")+"\\n");
 require("node:readline").createInterface({input:process.stdin}).on("line",l=>{const {id,method,params}=JSON.parse(l);fs.appendFileSync(${JSON.stringify(asked)},method+" "+JSON.stringify(params)+"\\n");
 if(method==="initialize"){say({method:"configWarning",params:{}});say({id,result:{userAgent:"x"}})}
 if(method==="account/read")say({id,result:{account:{type:"chatgpt",email:"team@example.com",planType:"pro"},requiresOpenaiAuth:true}});
 if(method==="account/rateLimits/read")say(${answer})});`,{mode:0o700});
-    const env = {PATH:root + ":" + process.env.PATH!,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}, resetsAt = 1798016107;
+    const env = {PATH:root + delimiter + process.env.PATH!,CCC_AGENT_URL:url,CCC_AGENT_KEY:key}, resetsAt = 1798016107;
     const stop = () => run(command,{hook_event_name:"Stop"},env);
     vi.useFakeTimers({toFake:["Date"]});
     try {

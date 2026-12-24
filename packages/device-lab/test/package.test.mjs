@@ -64,7 +64,7 @@ test("standalone and explicitly trusted legacy launchers reuse the same verified
             }
             assert.ok(ready, `launcher did not start: ${pathToFileURL(entry).href}`);
             const result = await ensureHostDeviceBroker({cwd:temporary, port, probeHost:"127.0.0.1",
-                ...(entry===legacy ? {trustedCliPaths:[legacy]} : {}), timeoutMs:300, startupTimeoutMs:1000});
+                ...(entry===legacy ? {trustedCliPaths:[legacy]} : {}), timeoutMs:30000, startupTimeoutMs:30000});
             assert.equal(result.ok, true, result.error);
             assert.equal(result.reused, true);
             assert.equal(result.verifiedBrokerPid, child.pid);

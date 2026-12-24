@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { once } from "node:events";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { coordinator } from "../agent/adapters/server.js";
 import { envelope } from "../agent/adapters/rpc.js";
 import { nativeArguments, finalText } from "../agent/adapters/native.js";
+import { runHook, type HookCommand } from "./helpers/hook-command.js";
 
 let host: ReturnType<typeof coordinator>;
 let url: string;
@@ -52,12 +51,12 @@ it("queues Korean text, signals the terminal and consumes once via the real prom
     expect(await (await post("preview",{id:a.id})).json()).toMatchObject([{from:"operator"}]);
     expect(await (await post("list",{})).json()).toMatchObject([{queued:1,retrieved:0}]);
     const args = nativeArguments("claude",url);
-    const command = JSON.parse(args[args.indexOf("--settings")+1]).hooks.UserPromptSubmit[0].hooks[0].command;
-    const run = () => promisify(execFile)("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:url,CCC_AGENT_KEY:a.key}});
-    const message = JSON.parse((await run()).stdout).hookSpecificOutput.additionalContext;
+    const hook = JSON.parse(args[args.indexOf("--settings")+1]).hooks.UserPromptSubmit[0].hooks[0];
+    const run = () => runHook(hook,"",{CCC_AGENT_URL:url,CCC_AGENT_KEY:a.key});
+    const message = JSON.parse((await run()).out).hookSpecificOutput.additionalContext;
     expect(message).toContain("한글 입력 중 👋");
     expect(message).toContain("$(echo injected)");
-    expect((await run()).stdout).toBe("");
+    expect(await run()).toEqual({out:"",code:0});
     expect(await (await post("list",{})).json()).toMatchObject([{retrieved:1,queued:0}]);
 });
 
@@ -66,18 +65,19 @@ it("passes on the conversation that the prompt hook of either CLI reads from its
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     const address = "http://127.0.0.1:" + (host.server.address() as {port: number}).port, id = "019a0b6e-3c1f-7d20-9a55-0242ac120002";
     const agent = host.open("claude");
-    const run = (command: string, input: object) => new Promise<string>((done,fail) => {
-        const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:address,CCC_AGENT_KEY:agent.key}},(error,out) => error ? fail(error) : done(out));
-        child.stdin!.end(JSON.stringify(input));
-    });
+    const run = (hook: HookCommand, input: object) => runHook(hook,input,{CCC_AGENT_URL:address,CCC_AGENT_KEY:agent.key});
     const claude = nativeArguments("claude",address), codex = nativeArguments("codex",address);
-    const command = JSON.parse(claude[claude.indexOf("--settings") + 1]).hooks.UserPromptSubmit[1].hooks[0].command as string;
-    expect(codex.find(a => a.startsWith("hooks.UserPromptSubmit="))).toContain(JSON.stringify(command));
+    const own = JSON.parse(claude[claude.indexOf("--settings") + 1]).hooks.UserPromptSubmit[1].hooks[0] as HookCommand;
+    const given = codex.find(a => a.startsWith("hooks.UserPromptSubmit="))!, line: string = JSON.parse([...given.matchAll(/command=("(?:[^"\\]|\\.)*")/g)][1][1]);
+    // Without arguments of its own the one of Claude is a line for a shell, too.
+    if (!own.args) expect(line).toBe(own.command);
     // The fields that both CLIs document for this event.
-    expect(await run(command,{session_id:id,transcript_path:"/x.jsonl",cwd:"/",hook_event_name:"UserPromptSubmit",prompt:"SECRET"})).toBe("");
-    expect(heard).toEqual([[agent.id,id]]);
-    for (const session_id of ["--dangerous","$(id)",7]) expect(await run(command,{session_id})).toBe("");
-    expect(heard).toHaveLength(1);
+    for (const hook of [own,{command:line}]) {
+        expect(await run(hook,{session_id:id,transcript_path:"/x.jsonl",cwd:"/",hook_event_name:"UserPromptSubmit",prompt:"SECRET"})).toEqual({out:"",code:0});
+        expect(heard.splice(0)).toEqual([[agent.id,id]]);
+    }
+    for (const session_id of ["--dangerous","$(id)",7]) expect(await run(own,{session_id})).toEqual({out:"",code:0});
+    expect(heard).toEqual([]);
     host.shutdown();
 });
 

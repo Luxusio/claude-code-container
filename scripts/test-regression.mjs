@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Runs every test file except the two that build container images, in parts, and prints one summary. See doc/verification/GUIDE__complete-regression.md.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPart } from "./regression-report.mjs";
 
+const windows = process.platform === "win32";
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const filesPerPart = 40;
 // Only for a part that hangs. The slowest one took a fraction of this on a busy computer.
@@ -21,6 +22,8 @@ if (wanted.some(value => value.startsWith("-"))) {
 // These build and retag the real image of the user. They must never be part of this run.
 const buildsImages = file => /^e2e.*\.test\.ts$/.test(basename(file));
 const files = globSync(["src/__tests__/**/*.test.{ts,js,mts,mjs,cts,cjs}", "scripts/real-tests/**/*.test.{ts,js,mts,mjs,cts,cjs}"], { cwd: root })
+    // Vitest looks for files by a part of their name, and those have "/" everywhere.
+    .map(file => file.replaceAll("\\", "/"))
     .filter(file => !buildsImages(file))
     .filter(file => wanted.length === 0 || wanted.some(part => file.includes(part)))
     .sort();
@@ -34,11 +37,22 @@ if (files.length + scriptTests.length === 0) {
 
 const results = join(root, "results", "regression", new Date().toISOString().replace(/[:.]/g, "-"));
 mkdirSync(results, { recursive: true });
-const home = realpathSync(mkdtempSync("/tmp/ccc-rg-"));
+// Short on Unix, where a socket path is limited. Windows has no /tmp.
+const home = realpathSync.native(mkdtempSync(windows ? join(tmpdir(), "ccc-rg-") : "/tmp/ccc-rg-"));
 
+const noEngine = windows ? "npipe:////./pipe/ccc-regression-nonexistent" : "unix:///nonexistent";
 // Only what programs need to run. Secrets and settings of the user's shell stay out, so they cannot change a result either.
-const environment = { HOME: home, CCC_TEST_SHARED_HOME: home, DOCKER_HOST: "unix:///nonexistent", CONTAINER_HOST: "unix:///nonexistent", CCC_E2E_SKIP_BUILD: "1", npm_config_update_notifier: "false" };
-for (const name of ["PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"]) {
+const environment = { HOME: home, CCC_TEST_SHARED_HOME: home, DOCKER_HOST: noEngine, CONTAINER_HOST: noEngine, CCC_E2E_SKIP_BUILD: "1", npm_config_update_notifier: "false" };
+const passed = ["PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"];
+if (windows) {
+    // The home folder of Node and of most programs on Windows. Their settings folders are below it.
+    Object.assign(environment, { USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") });
+    mkdirSync(environment.APPDATA, { recursive: true });
+    mkdirSync(environment.LOCALAPPDATA, { recursive: true });
+    passed.push("SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERNAME", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS");
+}
+for (const name of passed) {
     if (process.env[name] !== undefined) environment[name] = process.env[name];
 }
 
@@ -62,6 +76,7 @@ function guarded(command) {
 let running;
 let interrupted = false;
 function stop() {
+    if (windows) return void spawnSync("taskkill", ["/PID", String(running.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     try { process.kill(-running.pid, "SIGKILL"); } catch { /* It has ended. */ }
 }
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -75,7 +90,7 @@ function run(name, command) {
     const log = openSync(join(results, `${name}.log`), "w");
     return new Promise(resolve => {
         const [program, ...args] = guarded(command);
-        running = spawn(program, args, { cwd: root, env: environment, stdio: ["ignore", log, log], detached: true });
+        running = spawn(program, args, { cwd: root, env: environment, stdio: ["ignore", log, log], detached: !windows, windowsHide: true });
         let ending = "";
         const limit = setTimeout(() => {
             ending = `stopped after ${partLimit / 60_000} minutes`;
@@ -115,7 +130,9 @@ const parts = [];
 for (let at = 0; at < files.length; at += filesPerPart) parts.push(files.slice(at, at + filesPerPart));
 console.log(`${files.length + scriptTests.length} files, results in ${results}`);
 
-const build = await run("build", ["npm", "run", "build"]);
+// Windows starts npm.cmd only through a shell, so the script itself is used there.
+const npm = windows ? [process.execPath, join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")] : ["npm"];
+const build = await run("build", [...npm, "run", "build"]);
 if (build.code !== 0) {
     problems.push(`build\n    ${build.ending}: see ${join(results, "build.log")}`);
 } else {

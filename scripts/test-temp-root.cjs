@@ -19,12 +19,33 @@ if (process.platform === "darwin") {
 // Files of one run must not find each other's state either, so the HOME that scripts/test-regression.mjs gives to all of them counts the same.
 // Kept short: a Unix socket path below it is limited to about 100 bytes.
 const commonHomes = [require("node:os").userInfo().homedir, process.env.CCC_TEST_SHARED_HOME];
-if (process.platform !== "win32" && commonHomes.includes(require("node:os").homedir())) {
+if (commonHomes.includes(require("node:os").homedir())) {
     const { mkdtempSync, realpathSync, rmSync } = require("node:fs");
+    const windows = process.platform === "win32";
     // A real path, like a real home folder has. CCC refuses private folders behind a link, and /tmp is one on macOS.
-    const home = realpathSync(mkdtempSync("/tmp/ccc-home-"));
+    const home = realpathSync.native(mkdtempSync(windows ? require("node:path").join(require("node:os").tmpdir(), "ccc-home-") : "/tmp/ccc-home-"));
     process.env.HOME = home;
+    if (windows) process.env.USERPROFILE = home;
     process.once("exit", () => { try { rmSync(home, { recursive: true, force: true }); } catch { /* A child still ends. */ } });
+}
+
+// Tests give code and programs another home with HOME. On Windows Node.js and most programs look at USERPROFILE instead, so it follows
+// HOME here. A test that sets both keeps what it sets last.
+if (process.platform === "win32" && !process.env[Symbol.for("ccc.homeFollows")]) {
+    const given = process.env.USERPROFILE;
+    process.env = new Proxy(process.env, {
+        get: (env, name) => name === Symbol.for("ccc.homeFollows") ? true : Reflect.get(env, name),
+        set(env, name, value) {
+            env[name] = value;
+            if (name === "HOME") env.USERPROFILE = value;
+            return true;
+        },
+        deleteProperty(env, name) {
+            delete env[name];
+            if (name === "HOME" && given !== undefined) env.USERPROFILE = given;
+            return true;
+        },
+    });
 }
 
 // A failed comparison or a child's output can print the environment, and logs keep it. Tests never need the user's real secrets.
