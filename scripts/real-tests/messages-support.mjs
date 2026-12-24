@@ -19,6 +19,8 @@ export async function until(check, what, timeout = 15000) {
 const standIn = `
 const {execFile}=require("node:child_process"),fs=require("node:fs"),args=process.argv.slice(2),name=require("node:path").basename(process.argv[1]);
 const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME}=process.env;
+// CCC asks Codex first for its app server. A stand-in has none, and Codex starts as always then.
+if(name==="codex"&&args[0]==="app-server")process.exit(1);
 const settings=name==="claude"&&JSON.parse(args[args.indexOf("--settings")+1]);
 const hook=name==="claude"?settings.hooks.UserPromptSubmit[0].hooks[0].command:name==="codex"?JSON.parse(/command=("(?:[^"\\\\]|\\\\.)*")/.exec(args.find(a=>a.startsWith("hooks.UserPromptSubmit=")))[1]):undefined;
 const post=(path,body)=>fetch(url+path,{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify(body)});

@@ -337,6 +337,7 @@ const delegated = () => sandbox("a job delegated to an agent: once after kill -9
     env.DOCKER_HOST = "unix:///nonexistent";
     // Stand-in for the CLI in its terminal. It reports with the tool of CCC, a held one as soon as its file exists, and tries again while no server runs.
     writeFileSync(join(bin,"codex"),"#!" + process.execPath + `
+if (process.argv[2] === "app-server") process.exit(1);
 const fs = require("node:fs"), text = process.argv.at(-1).split("\\n\\n(This task")[0], [,name] = /hold (\\S+)/.exec(text) ?? [];
 fs.appendFileSync(process.env.HOME + "/jobs",JSON.stringify({text,pid:process.pid,name}) + "\\n");
 if (text.includes("fail")) process.exit(3);

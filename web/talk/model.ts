@@ -20,7 +20,7 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
 }
 
 const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
-    [/^(Bash|shell|exec|exec_command|local_shell|write_stdin)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
+    [/^(Bash|shell|exec|exec_command|local_shell|write_stdin|wait)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
     [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"]];
 export const verbOf = (tool: string) => verbs.find(([names]) => names.test(tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
