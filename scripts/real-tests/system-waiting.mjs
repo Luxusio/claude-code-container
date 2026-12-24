@@ -22,7 +22,7 @@ cpSync("dist",join(app,"dist"),{recursive:true});
 cpSync("package.json",join(app,"package.json"));
 symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
 // CCC_PROFILE keeps the usage display away from the login of this Mac.
-const env = {HOME:home,TMPDIR:temporary,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent",
+const env = {HOME:home,CCC_AUTOMATION:"1",TMPDIR:temporary,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent",
     GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
 execFileSync("git",["init","-q","-b","main"],{cwd:project,env});
 execFileSync("git",["commit","-q","--allow-empty","-m","main"],{cwd:project,env});

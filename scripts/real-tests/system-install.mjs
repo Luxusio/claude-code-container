@@ -35,7 +35,7 @@ symlinkSync(process.execPath,join(bin,"node"));
 // A tool manager may put a shell script in place of npm.
 const beside = join(dirname(process.execPath),"../lib/node_modules/npm/bin/npm-cli.js");
 const npm = existsSync(beside) ? beside : realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
+const env = {HOME:home,CCC_AUTOMATION:"1",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
     // Without it the usage display reads the login of this Mac from the keychain, whatever HOME says.
     CCC_PROFILE:"default",
     // No container of this computer is ever asked.
