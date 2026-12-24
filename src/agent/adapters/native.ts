@@ -74,10 +74,10 @@ const trust = (event: string, command: string, {timeout = 600,async = false}: Ho
 })).digest("hex");
 const codexHook = (command: string, {timeout,async}: Hook) => '{hooks=[{type="command",command=' + JSON.stringify(command)
     + (timeout ? ",timeout=" + timeout : "") + (async ? ",async=true" : "") + "}]}";
-const codexSettings = ({line}: HookCommands, hooks: Record<string, HookGroup[]>) => [
+const codexSettings = ({line,settingsFile}: HookCommands, hooks: Record<string, HookGroup[]>) => [
     ...Object.entries(hooks).map(([event,groups]) => "hooks." + event + "=[" + groups.map(g => codexHook(line(g.hook.name),g.hook)).join(",") + "]"),
     "hooks.state={" + Object.entries(hooks).flatMap(([event,groups]) => groups.map(({hook},group) =>
-        `"/<session-flags>/config.toml:${codexLabel(event)}:${group}:0"={trusted_hash="${trust(event,line(hook.name),hook)}"}`)).join(",") + "}",
+        `${JSON.stringify(`${settingsFile}:${codexLabel(event)}:${group}:0`)}={trusted_hash="${trust(event,line(hook.name),hook)}"}`)).join(",") + "}",
     ...unasked.map(name => `mcp_servers.ccc_agent.tools.${name}.approval_mode="approve"`),
 ].flatMap(setting => ["-c",setting]);
 

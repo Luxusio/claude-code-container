@@ -233,7 +233,7 @@ if(method==="account/rateLimits/read")say(${answer})});`,{mode:0o700});
         expect(await stop()).toEqual({out:"",code:0});
         vi.setSystemTime(Date.now() + 3 * 60_000);
         rmSync(join(root,"codex"));
-        env.PATH = "/usr/bin:/bin";
+        env.PATH = process.platform === "win32" ? join(process.env.SystemRoot!,"System32") : "/usr/bin:/bin";
         expect(await stop()).toEqual({out:"",code:0});
         expect(heard).toHaveLength(1);
     } finally { vi.useRealTimers(); rmSync(root,{recursive:true,force:true}); }

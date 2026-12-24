@@ -12,6 +12,8 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 const isWindows = process.platform === "win32";
+// The programs below are looked for in PATH only (packages/device-lab/src/program-search.ts).
+if (isWindows) process.env.NoDefaultCurrentDirectoryInExePath ??= "ccc";
 const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
 /** `isAway`: nobody answered, so a later attempt may work. `isRefused`: CCC answered with a refusal. */
 const failure = kind => Object.assign(new Error(),{[kind]:true});
@@ -90,7 +92,7 @@ const all = {
             try { line = JSON.parse(readFileSync(file,"utf8")).statusLine; } catch { continue; }
             if (!line) continue;
             if (line.command) await new Promise(done => {
-                const own = spawn(shell[0],[...shell.slice(1),line.command],{stdio:["pipe","inherit","inherit"]});
+                const own = spawn(shell[0],[...shell.slice(1),line.command],{stdio:["pipe","inherit","inherit"],windowsHide:true});
                 own.on("error",done).on("close",done);
                 // It need not read all of it.
                 own.stdin.on("error",() => undefined).end(raw);
@@ -105,7 +107,7 @@ const all = {
         if (!(await ask("/limits",{})).wanted) return;
         const codex = spawn("codex",["app-server"],{stdio:["pipe","pipe","ignore"],
             // npm installs a command file there, which only a shell starts.
-            shell:isWindows}), waiting = new Map();
+            shell:isWindows,windowsHide:true}), waiting = new Map();
         const over = new Promise(done => { codex.on("error",done).on("close",done); }).then(() => ({}));
         const timer = setTimeout(() => codex.kill("SIGKILL"),20_000);
         codex.stdin.on("error",() => undefined);

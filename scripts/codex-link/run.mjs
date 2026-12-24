@@ -7,6 +7,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+// Programs are looked for in PATH only (packages/device-lab/src/program-search.ts).
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "ccc";
 // With its own app server, Codex needs no other one in the background and refuses a word about it.
 const [program,...given] = process.argv.slice(2), args = given.filter(arg => arg !== "--no-daemon"), {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
 const pause = ms => new Promise(done => setTimeout(done,ms)), text = (value,length = 6000) => (typeof value === "string" ? value : JSON.stringify(value)).slice(0,length);
@@ -55,6 +57,9 @@ function hasPrompt() {
     const words = args.filter((arg,i) => !arg.startsWith("-") && args[i - 1] !== "-c");
     return words.length > (["resume","fork"].includes(words[0]) ? 2 : 0);
 }
+/** Codex names the folder in small letters on Windows, where the case makes no difference. */
+const folderName = path => process.platform === "win32" ? path.toLowerCase() : path;
+const isTrusted = (projects,folder) => Object.entries(projects ?? {}).some(([path,{trust_level:level} = {}]) => level && folderName(path) === folderName(folder));
 /** Codex does not ask whether the user trusts the folder when its app server holds the conversation, and would just begin.
  *  So Codex as always starts first and asks. After the answer this one takes over, unless something was already said there. */
 async function enter(call, linked) {
@@ -62,7 +67,7 @@ async function enter(call, linked) {
     const here = realpathSync(process.cwd()), root = repository(here);
     async function isSettled() {
         const {config,layers} = await call("config/read",{cwd:here,includeLayers:true});
-        return [here,root].some(f => f && config.projects?.[f]?.trust_level) || !root && !layers.some(l => l.name.type === "project");
+        return [here,root].some(f => f && isTrusted(config.projects,f)) || !root && !layers.some(l => l.name.type === "project");
     }
     if (await isSettled()) return linked();
     const from = Math.floor(Date.now() / 1000);

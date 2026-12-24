@@ -9,6 +9,8 @@ export interface HookCommands {
     line: (name: HookName) => string;
     /** With `args`, Claude starts the program without a shell. */
     claude: (name: HookName) => {command: string; args?: string[]};
+    /** The name that Codex gives to settings from its command line, there where it runs. It files its trust in a hook under it. */
+    settingsFile: string;
     /** Claude takes a status line only as text for a shell. */
     status: string;
     env: Record<string,string>;
@@ -21,19 +23,21 @@ const quoted = (text: string) => "'" + text.replaceAll("'","'\\''") + "'";
 export function unixHooks(folder: string, node?: string): HookCommands {
     const start = (name: HookName) => ["/bin/sh",quoted(folder + "/hook.sh"),name,...(node ? [quoted(node)] : [])].join(" ");
     const line = (name: HookName) => "/usr/bin/env -u NODE_OPTIONS " + start(name);
-    return {line,claude:name => ({command:line(name)}),status:start("status"),env:{}};
+    return {line,claude:name => ({command:line(name)}),status:start("status"),settingsFile:"/<session-flags>/config.toml",env:{}};
 }
-/** On Windows, Codex uses cmd.exe. Claude uses Git Bash or else PowerShell, which agree on hardly any quoting, but both know `~`.
+/** On Windows, Codex 0.167 uses cmd.exe and 0.169 PowerShell. The line for it means the same in both: it has no path in it, because PowerShell takes a
+ *  quoted one at the beginning for a text, and the cmd.exe inside puts in the variable. Claude uses Git Bash or else PowerShell, which agree on hardly any quoting, but both know `~`.
  *  Git Bash cannot start a command file in a folder with a space, however it is written without quotes. Windows PowerShell can, and both start that. */
 export function windowsHooks(folder: string, node: string, home = homedir()): HookCommands {
     const script = join(folder,"hook.mjs"), status = join(folder,"status.cmd"), inHome = relative(home,status);
     const isInHome = !inHome.startsWith("..") && !isAbsolute(inHome), isPlain = /^[\w:\\/.~-]+$/;
     return {
-        line:name => `"${node}" "${script}" ${name}`,
+        line:name => `cmd.exe /d /s /c "%CCC_HOOK_COMMAND% ${name}"`,
+        settingsFile:"C:\\<session-flags>\\config.toml",
         claude:name => ({command:node,args:[script,name]}),
         status:isPlain.test(status) ? (isInHome ? "~/" + inHome : status).split(sep).join("/")
             : "powershell.exe -NoProfile -Command '& $env:CCC_HOOK_STATUS'",
-        env:{CCC_HOOK_NODE:node,CCC_HOOK_STATUS:status},
+        env:{CCC_HOOK_NODE:node,CCC_HOOK_STATUS:status,CCC_HOOK_COMMAND:`"${node}" "${script}"`},
     };
 }
 /** For a CLI on this computer, with the Node.js of CCC. */

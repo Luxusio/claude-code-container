@@ -140,7 +140,7 @@ it("pins trust to the constant Codex submission hook without a global override",
     const args = nativeArguments("codex","http://localhost:9876");
     expect(args.join(" ")).not.toContain("bypass-hook-trust");
     const state = args.find(a => a.startsWith("hooks.state="))!;
-    const hashes = state.matchAll(/"\/<session-flags>\/config\.toml:(\w+:\d+:0)"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g);
+    const hashes = state.matchAll(/"(?:\/<session-flags>\/|C:\\\\<session-flags>\\\\)config\.toml:(\w+:\d+:0)"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g);
     const trusted = new Map([...hashes].map(([,key,hash]) => [key,hash]));
     expect([...trusted.keys()]).toEqual(["user_prompt_submit:0:0","user_prompt_submit:1:0","user_prompt_submit:2:0",
         "post_tool_use:0:0","permission_request:0:0","stop:0:0","stop:1:0","interrupt:0:0"]);

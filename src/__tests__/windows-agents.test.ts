@@ -48,7 +48,7 @@ it("starts the program behind a command file of npm or pnpm itself, and refuses 
     expect(() => find("codex","own")).toThrow("cannot start");
 });
 
-it("gives Claude its hooks without a shell, and Codex a line for cmd.exe", () => {
+it("gives Claude its hooks without a shell, and Codex a line for every shell of Windows", () => {
     const home = join(root,"First Last"), hooks = windowsHooks(join(home,".ccc/hooks/1"),"C:\\CCC app\\node.exe",home), script = join(home,".ccc/hooks/1/hook.mjs");
     const claude = nativeArguments("claude","http://x",undefined,undefined,[],{hooks}), settings = JSON.parse(claude[claude.indexOf("--settings") + 1]);
     expect(settings.hooks.Interrupt).toEqual([{hooks:[{type:"command",command:"C:\\CCC app\\node.exe",args:[script,"activity"],timeout:2}]}]);
@@ -57,7 +57,9 @@ it("gives Claude its hooks without a shell, and Codex a line for cmd.exe", () =>
     expect(hooks.env.CCC_HOOK_STATUS).toBe(join(home,".ccc/hooks/1/status.cmd"));
     const plain = join(root,"Luxus");
     expect(windowsHooks(join(plain,".ccc/hooks/1"),"node.exe",plain).status).toBe("~/.ccc/hooks/1/status.cmd");
-    const line = `"C:\\CCC app\\node.exe" "${script}" activity`;
+    const line = `cmd.exe /d /s /c "%CCC_HOOK_COMMAND% activity"`;
+    expect(hooks.env.CCC_HOOK_COMMAND).toBe(`"C:\\CCC app\\node.exe" "${script}"`);
+    expect(nativeArguments("codex","http://x",undefined,undefined,[],{hooks}).find(a => a.startsWith("hooks.state="))).toContain(String.raw`"C:\\<session-flags>\\config.toml:interrupt:0:0"={trusted_hash="sha256:`);
     expect(nativeArguments("codex","http://x",undefined,undefined,[],{hooks})).toContain(`hooks.Interrupt=[{hooks=[{type="command",command=${JSON.stringify(line)},timeout=2}]}]`);
 });
 
@@ -94,3 +96,19 @@ it.runIf(process.platform === "win32").each(shells.flatMap(([name,shell,own]) =>
             expect(heard).toEqual(Array(2).fill('/limits{"five_hour":{"used_percentage":20}}'));
         } finally { server.close(); server.closeAllConnections(); }
     });
+
+it.runIf(process.platform === "win32").each([["cmd.exe",["cmd.exe","/d","/s","/c"]],["PowerShell",powershell]] as [string,string[]][])("runs the line for Codex in %s", async (_name,shell) => {
+    const folder = join(root,"First Last (x86)","hooks");
+    cpSync(join(import.meta.dirname,"../../scripts/agent-hooks"),folder,{recursive:true});
+    const heard: string[] = [], server = createServer((req,res) => { heard.push(req.url!); req.resume().on("end",() => res.end("{}")); });
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    try {
+        const hooks = windowsHooks(folder,process.execPath,root), line = hooks.line("conversation"), isCmd = shell[0] === "cmd.exe";
+        const child = spawn(shell[0],[...shell.slice(1),isCmd ? `"${line}"` : line],{windowsHide:true,windowsVerbatimArguments:isCmd,stdio:["pipe","ignore","ignore"],
+            env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k",...hooks.env}});
+        child.stdin.on("error",() => undefined).end(JSON.stringify({session_id:"a"}));
+        expect(await once(child,"close")).toEqual([0,null]);
+        expect(heard).toEqual(["/conversation"]);
+    } finally { server.close(); server.closeAllConnections(); }
+});
