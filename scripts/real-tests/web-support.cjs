@@ -167,8 +167,10 @@ async function sandbox(run, extra = {}) {
         },
         /** Opens a tool. The rarely used ones, panels of plugins and "layout" are behind one more button. */
         async tool(page, name) {
-            const button = page.locator(name === "layout" ? '.tools [data-action="layout"]' : `.tools :is([data-tool="${name}"],[data-plugin="${name}"])`);
-            if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
+            const own = name === "layout" ? '[data-action="layout"]' : `:is([data-tool="${name}"],[data-plugin="${name}"])`, button = page.locator(".tools " + own);
+            await button.waitFor({state:"attached"});
+            // Asked in one step: the page may draw the buttons of plugins anew at any moment, and one that was replaced is in no menu.
+            if (await page.locator("#more " + own).count()) await page.locator(".tools > button").last().click();
             await button.click();
         },
         /** Ends a program at once. Closing a session in the page gives the user half a minute to take it back. */
