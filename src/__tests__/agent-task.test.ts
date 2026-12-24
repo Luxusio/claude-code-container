@@ -42,7 +42,7 @@ const stop=extra=>{const out=fire("Stop",extra).filter(o=>o.decision);note({stop
  if(text.includes("task_input"))note({input:JSON.parse((await rpc("tools/call",{name:"task_input",arguments:{}})).content[0].text)});
  if(text.includes("early")||text.includes("silent")){if(stop({background_tasks:text.includes("busy")?[{id:"x"}]:[]})&&text.includes("silent"))stop({background_tasks:text.includes("busy")?[{id:"x"}]:[]});}
  if(text.includes("decide")){note({asked:await rpc("tools/call",{name:"ask_user",arguments:{question:"어떻게 저장할까요?",choices:["파일","데이터베이스"],recommended:1,why:"여러 곳에서 씁니다."}})});
-  const hook=hooks("Stop").map(c=>require("node:child_process").execFile("/bin/sh",["-c",c],(e,out)=>{if(!c.includes("/stopping"))return;if(!out)return note({over:true});note({answered:JSON.parse(out).reason});report("고른 방법대로 했습니다").then(()=>stop())}));
+  const hook=hooks("Stop").map(c=>require("node:child_process").execFile("/bin/sh",["-c",c],(e,out)=>{if(!c.includes(" stopping "))return;if(!out)return note({over:true});note({answered:JSON.parse(out).reason});report("고른 방법대로 했습니다").then(()=>stop())}));
   hook.forEach(h=>h.stdin.end(JSON.stringify({hook_event_name:"Stop"})));return;}
  if(text.includes("silent")){while(!fs.existsSync(home+"/go"))await new Promise(r=>setTimeout(r,20));fire("UserPromptSubmit");}
  while(text.includes("stay")&&!fs.existsSync(home+"/go"))await new Promise(r=>setTimeout(r,20));

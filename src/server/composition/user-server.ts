@@ -23,6 +23,7 @@ import { foldersBeingRemoved } from "../../git/adapters/lock.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
+import { attachedFile } from "../../talk/presentation/attach.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
@@ -105,7 +106,7 @@ async function become(entry: string, folder?: string) {
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,image:pastedImage(projects,sessions),outside});
+    page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects,sessions),outside});
     const {server} = page;
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};

@@ -1,0 +1,51 @@
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
+import type { PreparedDocker } from "../../execution/adapters/docker.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import { featureDirectory } from "../../server/adapters/json-store.js";
+import { plainName } from "../domain/files.js";
+
+export const maxFileBytes = 30 * 1024 * 1024;
+/** The same for a container. */
+export const attachedInContainer = "/tmp/ccc-files";
+const id = /^[0-9a-f-]{36}$/;
+/** Of one project, so that a session can be allowed to read this folder and sees nothing of another project. */
+export function attachmentFolder(project: string) {
+    if (!id.test(project)) throw new ServerError("unknown-project","Select a registered project.");
+    const folder = join(featureDirectory("attachments"),project);
+    mkdirSync(folder,{recursive:true,mode:0o700});
+    return folder;
+}
+/** Kept as long as the user keeps it: the conversation of the CLI goes on naming this path. */
+export function keepFile(project: string, name: string, bytes: Buffer) {
+    const own = randomUUID(), folder = join(attachmentFolder(project),own), path = join(folder,plainName(name));
+    mkdirSync(folder,{mode:0o700});
+    writeFileSync(path,bytes,{flag:"wx",mode:0o600});
+    return {path,own};
+}
+/** Containers have no mount for this. The bytes travel over the input of one docker exec, and the path there names the copy here. */
+export async function copyIntoContainer({invocation,containerId}: PreparedDocker, own: string, name: string, bytes: Buffer) {
+    const receive = `mkdir -p "${attachedInContainer}/$1" && cat > "${attachedInContainer}/$1/$2" && chmod 644 "${attachedInContainer}/$1/$2"`;
+    const child = bindNativeRuntimeInvocation(invocation).spawn(["exec","-i",containerId,"/bin/sh","-c",receive,"ccc",own,plainName(name)],{stdio:["pipe","ignore","ignore"]});
+    const timer = setTimeout(() => child.kill("SIGKILL"),60_000);
+    const code = await new Promise<number | null>(done => {
+        child.once("error",() => done(null));
+        child.once("close",done);
+        child.stdin?.on("error",() => { /* the exit code tells */ });
+        child.stdin?.end(bytes);
+    }).finally(() => clearTimeout(timer));
+    if (code !== 0) throw new ServerError("attachment-undelivered","The file could not be copied into the container. Check that it still runs.");
+    return [attachedInContainer,own,plainName(name)].join("/");
+}
+/** An attached file for the page. Only what CCC keeps for this project: any other path in a conversation stays a name. */
+export function attached(project: string, path: string) {
+    const [own,name] = path.split(/[/\\]/).slice(-2);
+    if (!own || !name || !id.test(own) || plainName(name) !== name) return undefined;
+    const file = join(attachmentFolder(project),own,name);
+    try {
+        const stat = lstatSync(file);
+        return stat.isFile() && stat.size <= maxFileBytes ? readFileSync(file) : undefined;
+    } catch { return undefined; }
+}

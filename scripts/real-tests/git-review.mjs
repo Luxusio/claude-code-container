@@ -45,7 +45,7 @@ await sandbox(async ({serve,home,root}) => {
         await page.goto(server.url + `#p/${project}/${agent.id}`);
         const panel = page.locator('[data-panel="git"]'), graph = panel.locator(".git-graph"), rows = graph.locator(".git-row"), files = panel.locator(".git-chosen .git-list .git-row");
         const button = name => panel.getByRole("button",{name,exact:true}), code = panel.locator(".git-code"), review = panel.locator(".git-review");
-        await page.getByRole("button",{name:"입력권 가져오기"}).click();
+        await page.getByRole("button",{name:"여기서 입력하기"}).click();
         await page.locator('[data-tool="git"]').click();
 
         // The history comes first. Nothing else is in view, also not the form for saving.
@@ -84,8 +84,8 @@ await sandbox(async ({serve,home,root}) => {
         await rows.first().click();
         await panel.locator(".git-work .git-row",{hasText:"안내문.md"}).click();
         await code.getByText("5만 원 이상은 무료입니다.").waitFor();
-        // The files need the room. The form for saving is back as soon as the lines are closed.
-        assert.equal(await panel.locator(".git-commit").isVisible(),false);
+        // The message can be written with the lines in view, see git-simple.cjs for a low window.
+        assert.equal(await panel.locator(".git-commit").isVisible(),true);
         await shot("working");
         assert.equal(await review.locator("li").count(),2);
         assert.equal(await code.locator(".said").count(),0);

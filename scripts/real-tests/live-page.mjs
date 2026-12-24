@@ -85,11 +85,12 @@ await serveUser(${JSON.stringify(dist + "/index.js")},process.cwd());`);
         await page.mouse.wheel(0,-600);
         await t.until(async () => await inApp("scrollY") === 0,"the page scrolls back");
 
-        await page.getByRole("button",{name:"짚어서 말하기"}).click();
+        await page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
         await press(150,170);
         await page.locator(".live-chip").getByText("‘쿠폰 적용’").waitFor();
         assert.equal(await inApp("said.textContent"),"취소했습니다","pointing does not press");
         await page.getByLabel("고칠 점 말하기").fill("한 번 쓰면 못 누르게 해 줘");
+        assert.equal(await page.locator(".live-screen.pointing").count(),0,"one press is taken, the next goes to the app again");
         await picture(page,"3-point");
         const sent = page.waitForRequest(r => r.postDataJSON?.()?.action === "messageSend");
         await page.keyboard.press("Enter");

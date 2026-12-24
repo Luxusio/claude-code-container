@@ -7,14 +7,14 @@ import { codes, kindOf } from "../failure/domain/index.js";
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
 const areas = ["account","agent","automation","board","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
-    "project","repository","server","system","task","terminal","web"];
+    "project","repository","server","system","talk","task","terminal","web"];
 const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
 const makers: Record<string,number> = {refuse:0,refused:0,stop:0,blocked:0,kill:0,gaveUp:0,problem:0,must:2};
 /** Its `stop` ends a Git process and takes the reason, not a code. */
 const unrelated = new Set(["src/git/adapters/process.ts"]);
 /** Here a code that was thrown elsewhere, or chosen by a plugin, is passed on. Everybody else has to write it down. */
-const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/automation/adapters/sandbox.ts",
+const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/talk/presentation/feature.ts","src/automation/adapters/sandbox.ts",
     "src/automation/presentation/feature.ts",
     "src/dashboard/presentation/feature.ts","src/environment/composition/container-jobs.ts","src/environment/presentation/feature.ts",
         "src/plugin/adapters/host.ts",

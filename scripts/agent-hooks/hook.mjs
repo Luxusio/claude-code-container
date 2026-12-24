@@ -1,0 +1,193 @@
+// What Claude Code and Codex run at their events, so that CCC knows what the session does: node hook.mjs <what>
+// One file without other modules, because it also runs in containers. It never disturbs the CLI: whatever fails, it says nothing and ends well.
+// Neither message contents nor the key are arguments or shell input.
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { request } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as pause } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+
+const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
+/** `isAway`: nobody answered, so a later attempt may work. `isRefused`: CCC answered with a refusal. */
+const failure = kind => Object.assign(new Error(),{[kind]:true});
+/** With an agent of its own, no proxy of the environment gets to see it. */
+const ask = (path,data,seconds = 2) => new Promise((done,fail) => {
+    const away = () => { fail(failure("isAway")); };
+    const sent = request(url + path,{method:"POST",agent:false,headers:{Authorization:"Bearer " + key},signal:AbortSignal.timeout(seconds * 1000)},answer => {
+        const parts = [];
+        answer.on("data",part => { parts.push(part); }).on("error",away).on("end",() => {
+            if (answer.statusCode >= 300) return fail(failure("isRefused"));
+            try { done(JSON.parse(Buffer.concat(parts).toString())); } catch (error) { fail(error); }
+        });
+    });
+    sent.on("error",away).end(JSON.stringify(data));
+});
+async function input() {
+    const parts = [];
+    for await (const part of process.stdin) parts.push(part);
+    return Buffer.concat(parts);
+}
+const event = async () => JSON.parse((await input()).toString());
+function needed(from, name) {
+    if (from[name] === undefined) throw new Error("missing");
+    return from[name];
+}
+/** Ends once the CLI has it. */
+const say = answer => new Promise((done,fail) => { process.stdout.write(JSON.stringify(answer) + "\n",error => { if (error) fail(error); else done(); }); });
+/** Nobody waits for the answer any more. */
+const isLeft = () => process.ppid === 1;
+/** The first characters. Never half of one. */
+const start = (text,length) => Array.from(text.slice(0,length * 2)).slice(0,length).join("").toWellFormed();
+
+const all = {
+    /** A message counts as received once it was printed for the CLI. Otherwise the next prompt brings it again. */
+    async inbox() {
+        const {context,ids} = await ask("/inbox",{confirm:true});
+        if (!context) return;
+        await say({hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:context}});
+        if (ids.length) await ask("/received",{ids});
+    },
+    /** Claude announces its helpers itself. Their task and output are not read. */
+    async subagent() {
+        const e = await event();
+        await ask("/subagent",{event:needed(e,"hook_event_name"),id:needed(e,"agent_id"),type:e.agent_type || ""});
+    },
+    /** Says which conversation the CLI shows. Both CLIs document `session_id` on the standard input of this event. */
+    async conversation() { await ask("/conversation",{id:needed(await event(),"session_id")}); },
+    /** Says what the agent does: the name of the event and the type of a notification. Of a prompt it sends a hash, which tells CCC its own prompts
+     *  from those of the user, and the first line, once and only if CCC answers that the session has no name yet. It prints nothing, so it decides nothing. */
+    async activity() {
+        const e = await event(), seen = {event:needed(e,"hook_event_name"),type:start(String(e.notification_type || ""),200)};
+        if (seen.event === "UserPromptSubmit" && typeof e.prompt === "string") seen.prompt = createHash("sha256").update(e.prompt).digest("hex");
+        if (!(await ask("/activity",seen)).name) return;
+        const line = e.prompt.split(/[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/).map(l => l.trim()).find(Boolean);
+        if (line) await ask("/name",{line:start(line,200)});
+    },
+    /** Claude tells a status line, and nothing else, what is left of its account. This one passes only that on. Then it shows the status line that
+     *  the user has set up, which the one of CCC takes the place of: the same settings files in the same order as in the documentation. */
+    async status() {
+        const raw = await input();
+        let told;
+        try { told = JSON.parse(raw.toString()); } catch { /* The user's own status line may understand it. */ }
+        const limits = told?.rate_limits ?? {}, left = Object.fromEntries(["five_hour","seven_day"].filter(name => limits[name]).map(name => [name,limits[name]]));
+        const report = Object.keys(left).length ? ask("/limits",left).catch(() => undefined) : undefined;
+        const root = told?.workspace?.project_dir ?? process.cwd(), home = process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude");
+        for (const file of [join(root,".claude/settings.local.json"),join(root,".claude/settings.json"),join(home,"settings.json")]) {
+            let line;
+            try { line = JSON.parse(readFileSync(file,"utf8")).statusLine; } catch { continue; }
+            if (!line) continue;
+            if (line.command) await new Promise(done => {
+                const own = spawn("/bin/sh",["-c",line.command],{stdio:["pipe","inherit","inherit"]});
+                own.on("error",done).on("close",done);
+                // It need not read all of it.
+                own.stdin.on("error",() => undefined).end(raw);
+            });
+            break;
+        }
+        await report;
+    },
+    /** Codex tells its own app server, and nothing else, what is left of its account. This asks the installed program after an answer, as its
+     *  documentation describes, and only when CCC wants to know. CCC itself never sees the login. */
+    async limits() {
+        if (!(await ask("/limits",{})).wanted) return;
+        const codex = spawn("codex",["app-server"],{stdio:["pipe","pipe","ignore"]}), waiting = new Map();
+        const over = new Promise(done => { codex.on("error",done).on("close",done); }).then(() => ({}));
+        const timer = setTimeout(() => codex.kill("SIGKILL"),20_000);
+        codex.stdin.on("error",() => undefined);
+        createInterface({input:codex.stdout}).on("line",line => {
+            let answer;
+            try { answer = JSON.parse(line); } catch { return void codex.kill("SIGKILL"); }
+            if (!("method" in answer)) waiting.get(answer.id)?.(answer.result ?? {});
+        });
+        const tell = message => { codex.stdin.write(JSON.stringify(message) + "\n"); };
+        const call = (id,method,params) => Promise.race([over,new Promise(done => { waiting.set(id,done); tell({id,method,params}); })]);
+        try {
+            await call(1,"initialize",{clientInfo:{name:"ccc",title:"CCC",version:"1.0.0"}});
+            tell({method:"initialized"});
+            const {account} = await call(2,"account/read",{refreshToken:false}), {rateLimits} = await call(3,"account/rateLimits/read",null);
+            const windows = [rateLimits?.primary,rateLimits?.secondary].filter(Boolean).map(w =>
+                Object.fromEntries(["usedPercent","windowDurationMins","resetsAt"].filter(name => w[name] != null).map(name => [name,w[name]])));
+            await ask("/limits",{windows,...(account?.email ? {email:account.email} : {})});
+        } finally {
+            clearTimeout(timer);
+            codex.kill("SIGKILL");
+        }
+    },
+    /** Asks CCC whether the agent of a task may stop. Both CLIs document this answer, which sends the agent back to work with the reason.
+     *  While a question to the user is open it waits for the answer, also through a restart of the server, and hands it over as that reason.
+     *  Claude also says what still runs in the background and may wake it. */
+    async stopping() {
+        const e = await event(), some = list => Boolean(list && Object.keys(list).length), busy = some(e.background_tasks) || some(e.session_crons);
+        const isLater = error => { if (!error.isAway && !error.isRefused) throw error; };
+        let answer;
+        for (let i = 0; i < 20 && !answer; i++) {
+            try { answer = await ask("/stopping",{busy},5); } catch (error) { isLater(error); await pause(1000); }
+        }
+        while (answer?.wait) {
+            await pause(1000);
+            if (isLeft()) return;
+            try { answer = await ask("/stopping",{waiting:answer.wait},5); } catch (error) { isLater(error); }
+        }
+        if (!answer?.reason) return;
+        await say({decision:"block",reason:answer.reason});
+        if (answer.ids?.length) await ask("/received",{ids:answer.ids},5);
+    },
+    /** Tells CCC what Claude asks the user before it uses a tool, while the terminal shows the same question. As documented, whoever decides first
+     *  counts. Without an answer it prints nothing, and the question stays in the terminal. Of long arguments CCC gets the beginning. */
+    async asking() {
+        const e = await event(), tool = needed(e,"tool_name"), given = e.tool_input ?? {}, data = {id:randomUUID(),tool,about:{}};
+        if (tool === "AskUserQuestion") {
+            data.choices = given.questions.map(q => ({question:q.question,header:q.header || "",many:Boolean(q.multiSelect),
+                options:q.options.map(o => ({label:o.label,description:o.description || ""}))}));
+        } else {
+            let left = 12_000;
+            for (const [name,value] of Object.entries(given)) {
+                if (left <= 0) break;
+                const text = start(typeof value === "string" ? value : JSON.stringify(value),Math.min(6000,left));
+                data.about[start(name,100)] = text;
+                left -= text.length;
+            }
+        }
+        try { data.use = step(e) ?? ""; } catch { /* The page then shows the question without its place in the conversation. */ }
+        let decision;
+        while (!decision) {
+            if (isLeft()) return;
+            let answer;
+            try { answer = await ask("/asking",data,30); }
+            catch (error) {
+                if (!error.isAway) return;
+                await pause(1000);
+                continue;
+            }
+            if (answer.over) return;
+            decision = answer.decision;
+        }
+        const {allow,answers} = decision, asks = ["AskUserQuestion","ExitPlanMode"].includes(tool);
+        await say({hookSpecificOutput:{hookEventName:"PermissionRequest",decision:!allow ? {behavior:"deny",message:"The user declined this in CCC."}
+            : {behavior:"allow",...(asks ? {updatedInput:{...given,...(answers && Object.keys(answers).length ? {answers} : {})}} : {})}}});
+    },
+};
+/** The step of the conversation that asks, from the end of its file. */
+function step({transcript_path:path,tool_name:tool,tool_input:given}) {
+    const file = openSync(path,"r");
+    let lines;
+    try {
+        const {size} = fstatSync(file), from = Math.max(0,size - 4_000_000), part = Buffer.alloc(size - from);
+        lines = part.toString("utf8",0,readSync(file,part,0,part.length,from)).split("\n");
+    } finally { closeSync(file); }
+    for (const line of lines.reverse()) {
+        let content;
+        try { ({message:{content}} = JSON.parse(line)); } catch { continue; }
+        const found = Array.isArray(content) && content.find(p => p.type === "tool_use" && p.name === tool && isDeepStrictEqual(p.input,given));
+        if (found) return found.id;
+    }
+}
+
+// The CLI may have ended. Then nobody reads what this says.
+process.stdout.on("error",() => undefined);
+try { await all[process.argv[2]](); } catch { /* CCC is away, or the event is of another kind. The CLI goes on as without CCC. */ }
+process.exit(0);

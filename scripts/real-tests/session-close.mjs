@@ -40,7 +40,7 @@ sandbox(async t => {
     await typing();
     await say("blocked");
     await t.until(async () => await mark(third.id) === "waiting","the mark of a question");
-    await row(third.id).getByText("답변 필요").waitFor();
+    await row(third.id).getByTitle("답변 필요").waitFor();
     await picture("1-상태");
     console.log("PASS a program in a shell says what it does, and a session that rests shows nothing");
 

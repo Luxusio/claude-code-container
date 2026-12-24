@@ -1,0 +1,51 @@
+/** One thing in the conversation of a session, as its CLI wrote it down. `id` stays the same while the entry changes. */
+export type TalkEntry = {id: string; at: number} & (
+    | {kind: "user"; text: string; files?: number}
+    | {kind: "answer"; text: string}
+    /** Something the agent did. `about`: the file, command or question it was about. */
+    | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
+    /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. */
+    | {kind: "note"; what: "summary" | "stopped"});
+
+/** What one line of a file says. `ends`: the result of a step that began before. */
+export type Told = TalkEntry | {ends: string; failed: boolean} | typeof unknown;
+/** A part of the conversation that this version of CCC does not understand. The user is told, and the terminal shows it. */
+export const unknown = {unknown:true} as const;
+export const longest = {text:32768,about:300} as const;
+export const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
+const isRecord = (value: unknown): value is Record<string,unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export const record = (value: unknown) => isRecord(value) ? value : {};
+export const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];
+export const word = (value: unknown) => typeof value === "string" ? value : "";
+
+/** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
+export function finder(entries: readonly TalkEntry[]) {
+    const there = entries.filter(e => e.kind === "user");
+    return (text: string, at: number) => {
+        const i = there.findIndex(e => e.at >= at - 1000 && e.text.trim() === cut(text.trim(),longest.text));
+        return i >= 0 && there.splice(i,1).length > 0;
+    };
+}
+/** The conversation so far. It takes lines in the order of the file and forgets the oldest entries. */
+export function talk(kept = 400) {
+    const entries = new Map<string,TalkEntry>();
+    let dropped = false, missed = 0;
+    return {
+        take(told: Told) {
+            if ("unknown" in told) { missed++; return; }
+            if ("ends" in told) {
+                const step = entries.get(told.ends);
+                if (step?.kind === "step") entries.set(told.ends,{...step,state:told.failed ? "failed" : "done"});
+                return;
+            }
+            entries.set(told.id,told);
+            for (const id of entries.keys()) {
+                if (entries.size <= kept) break;
+                entries.delete(id);
+                dropped = true;
+            }
+        },
+        /** `more`: something came before the first entry. `missed`: parts that were not understood. */
+        read:() => ({entries:[...entries.values()],more:dropped,missed}),
+    };
+}

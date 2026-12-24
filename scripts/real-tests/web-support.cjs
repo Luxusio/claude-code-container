@@ -84,7 +84,8 @@ async function sandbox(run, extra = {}) {
     const t = {
         home, problems, until, delay, small,
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
-        program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
+        /** CCC asks Codex first for its app server. A stand-in has none, and Codex starts as always then. */
+        program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + (name === "codex" ? 'if (process.argv[2] === "app-server") process.exit(1);' : "") + source); chmodSync(join(bin,name),0o755); },
         ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
         async serve(cwd, more = {}, program) {
             const child = spawn(process.execPath,program ? [join(process.cwd(),program)] : [join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env:{...env,...more},stdio:["ignore","pipe","pipe"]});
@@ -166,8 +167,10 @@ async function sandbox(run, extra = {}) {
         },
         /** Opens a tool. The rarely used ones, panels of plugins and "layout" are behind one more button. */
         async tool(page, name) {
-            const button = page.locator(`.tools :is([data-tool="${name}"],[data-plugin="${name}"],[data-action="${name}"])`);
-            if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
+            const own = name === "layout" ? '[data-action="layout"]' : `:is([data-tool="${name}"],[data-plugin="${name}"])`, button = page.locator(".tools " + own);
+            await button.waitFor({state:"attached"});
+            // Asked in one step: the page may draw the buttons of plugins anew at any moment, and one that was replaced is in no menu.
+            if (await page.locator("#more " + own).count()) await page.locator(".tools > button").last().click();
             await button.click();
         },
         /** Ends a program at once. Closing a session in the page gives the user half a minute to take it back. */

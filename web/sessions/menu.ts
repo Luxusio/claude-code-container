@@ -1,9 +1,10 @@
 import type { App } from "../app/contract";
 import { folderLabel, showFolder } from "../app/folder";
 import { page } from "../app/page";
-import type { Session } from "../app/store";
+import type { Project, Session } from "../app/store";
 import type { MenuItem } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
+import { renameProject, renameSession } from "./name";
 import { closes, closeSession, reopens, reopenSession, stopLabel, stopSession } from "./stop";
 import { archived } from "../app/tree";
 
@@ -34,10 +35,24 @@ async function close(app: App, s: Session) {
     const next = store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) ?? store.rows(s.project).active.find(row => row.session)?.session;
     app.select({project:s.project,...(next ? {session:next.id} : {})});
 }
+export async function archiveProject(app: App, project: Project) {
+    const {id,archived:hidden} = project;
+    if (!hidden && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
+    try {
+        await app.change({about:"프로젝트 보관",of:{project:id},done:() => hidden ? "복원했습니다." : "보관했습니다.",run:send => send("projectArchive",{project:id,archived:!hidden})});
+        await page().store.load();
+    } catch (error) { app.failed(error); }
+}
+/** The same actions as for a session, in the same place and order. */
+export const projectMenu = (app: App, project: Project): MenuItem[] => [
+    {label:"이름 변경",data:{action:"rename"},run:() => void renameProject(app,project)},
+    {label:project.archived ? "복원" : "보관",data:{action:"archive"},run:() => void archiveProject(app,project)},
+];
 /** What can be done with a session itself. The last one ends something. */
 export function sessionMenu(app: App, s: Session): MenuItem[] {
     const own = s.source === "ccc", item = (label: string, action: string, run: () => unknown, rest: Partial<MenuItem> = {}): MenuItem => ({label,run,data:{action},...rest});
     return [
+        ...(own ? [item("이름 변경","rename",() => void renameSession(app,s))] : []),
         ...(own && s.fork ? [item("포크","fork",() => void forkSession(app,s),{blocked:forkBlocked(s)})] : []),
         ...(own ? [item(s.completed ? "보관 해제" : "보관","archive",() => complete(app,s,!s.completed),{title:archiving})] : []),
         ...(own ? [item(folderLabel,"folder",() => showFolder(app,s.project,s.refs.cwdRef))] : []),

@@ -1,0 +1,31 @@
+import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+
+function about(input: string) {
+    let given: Record<string,unknown> = {};
+    try { given = record(JSON.parse(input)); } catch { /* a free text */ }
+    const command = given.command ?? given.cmd, first = Array.isArray(command) ? command.at(-1) : command;
+    const patch = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m.exec(input)?.[1];
+    return cut((patch ?? (word(first) || word(given.path) || word(given.query) || (Object.keys(given).length ? "" : input))).trim().split("\n")[0],longest.about);
+}
+/** What Codex keeps for itself or says a second time. */
+const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
+const calls = new Set(["function_call","custom_tool_call","local_shell_call","web_search_call","tool_search_call","image_generation_call"]);
+/** One line of a conversation file of Codex. `number`: its place in the file, because these lines have no ID of their own. */
+export function codexLine(value: unknown, number: number): Told[] {
+    const line = record(value), item = record(line.payload), at = Date.parse(word(line.timestamp)), id = "line:" + number;
+    if (!Number.isFinite(at)) return line.type === "response_item" ? [unknown] : [];
+    if (line.type === "compacted") return [{id,at,kind:"note",what:"summary"}];
+    if (line.type === "event_msg") return item.type === "turn_aborted" ? [{id,at,kind:"note",what:"stopped"}] : [];
+    if (line.type !== "response_item") return [];
+    if (item.type === "function_call" || item.type === "custom_tool_call")
+        return [{id:word(item.call_id),at,kind:"step",tool:word(item.name),about:about(word(item.arguments) || word(item.input)),state:"running"}];
+    if (item.type === "function_call_output" || item.type === "custom_tool_call_output") return [{ends:word(item.call_id),failed:record(item.output).success === false}];
+    if (calls.has(word(item.type))) return [{id:word(item.call_id) || id,at,kind:"step",tool:word(item.type).replace(/_call$/,""),about:about(JSON.stringify(item.action ?? {})),state:"done"}];
+    if (item.type !== "message") return quiet.has(word(item.type)) ? [] : [unknown];
+    if (!Array.isArray(item.content)) return [unknown];
+    const parts = list(item.content), texts = parts.map(p => word(p.text)), files = parts.filter(p => p.type === "input_image").length;
+    if (item.role === "assistant") return texts.join("").trim() ? [{id,at,kind:"answer",text:cut(texts.join("\n"),longest.text)}] : [];
+    // Codex puts its own instructions into messages of the user, in tags or below a heading.
+    const text = texts.filter(t => !/^\s*(<[a-z_]+|# AGENTS\.md)/.test(t)).join("\n").trim();
+    return item.role === "user" && (text || files) ? [{id,at,kind:"user",text:cut(text,longest.text),...(files ? {files} : {})}] : [];
+}

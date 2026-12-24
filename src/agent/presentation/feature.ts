@@ -26,6 +26,7 @@ const explained: Record<AgentError["code"],string> = {
     "not-saved":"해제한 연결과 줄인 권한은 지금부터 적용되지만 아직 저장하지 못했습니다. 늘린 권한은 적용하지 않았습니다. "
         + "CCC가 계속 다시 저장합니다. 그 전에 CCC가 강제로 종료되면 이전 설정이 돌아올 수 있습니다. 디스크 공간을 확인하세요.",
     uncertain:"지난 요청으로 자식 세션이 열렸는지 확인할 수 없습니다. 목록과 바뀐 파일을 확인하세요. 다시 만들면 새 자식이 시작됩니다.",
+    answered:"이미 답했거나 더 기다리지 않는 물음입니다.",
     "place-unknown":"이 세션이 일한 폴더를 알 수 없어 자식을 만들지 않았습니다. 다른 세션에서 만드세요.",
 };
 async function plain<T>(run: () => T | Promise<T>): Promise<T> {

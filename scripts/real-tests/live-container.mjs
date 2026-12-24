@@ -118,8 +118,11 @@ exec sh "$(dirname "$(readlink -f "$0")")/../agent.sh" "$@"
         await page.waitForTimeout(500);
         await picture(page,"2-open");
         pass("letters and a press reach the app of the agent");
+        // This check opened the session itself, so the page is a second window until it takes the input.
+        await page.getByRole("button",{name:"여기서 입력하기"}).click();
+        await page.getByText("여기서는 보기만 합니다").waitFor({state:"hidden"});
 
-        await page.getByRole("button",{name:"짚어서 말하기"}).click();
+        await page.getByRole("button",{name:"화면에서 고칠 곳 고르기"}).click();
         await page.mouse.click(...await spot("coupon"));
         await page.locator(".live-chip").getByText("‘쿠폰 적용’").waitFor();
         await page.getByLabel("고칠 점 말하기").fill("한 번 쓰면 못 누르게 해 줘");

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import { containerHooks } from "../../agent/adapters/claude-link.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
 import { agentIdentity, guestUrl } from "../../agent/adapters/launch.js";
 import { isProvider } from "../../agent/domain/session.js";
@@ -17,10 +18,10 @@ import { labelOf, named } from "./session-title.js";
 import { referencesOf, resolveFolders } from "./session-place.js";
 
 /** The same `ccc` command again, in a terminal that every window can show. `link`: how its CLI reaches the server. */
-export function typedCommand({program,before,tool,words,env,runtime}: TypedSession, cwd: string, link?: {port: number; key: string}): Command {
+export function typedCommand({program,before,tool,words,env,runtime,profile}: TypedSession, cwd: string, link?: {port: number; key: string}): Command {
     const [file,...start] = program;
     const own = link && isProvider(runtime) ? {url:guestUrl(link.port),key:link.key} : undefined;
-    const [,...options] = own && isProvider(runtime) ? nativeArguments(runtime,own.url) : [""];
+    const [,...options] = own && isProvider(runtime) ? nativeArguments(runtime,own.url,undefined,undefined,[],{hooks:containerHooks(runtime,profile)}) : [""];
     return {file,args:[...start,...before,tool,...options,...words],cwd,mode:"pty",env:{...env,...(own ? agentIdentity(own.key,own.url) : {})}};
 }
 export const typedReferences = (place: ReturnType<typeof resolveFolders>, {profile,runtime}: TypedSession) =>

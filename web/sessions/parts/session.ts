@@ -1,7 +1,7 @@
 import "./session.css";
 import { iconButton } from "../../ui/atoms/button";
 import { h, type Child } from "../../ui/element";
-import { nameOf, runtimes, sessionState, workTexts, type ShownSession, type Work } from "./state";
+import { nameOf, runtimes, sessionState, shortAgo, workTexts, type ShownSession, type Work } from "./state";
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
@@ -13,12 +13,20 @@ export const workWords = (work: Work): Child[] => {
     return [h("span",{},running),waiting ? h("span",{class:"work-waits"},waiting) : undefined];
 };
 
-/** The second part of a row: what the user has to know first, else the tool. */
-function besides(s: ShownSession, tool?: string) {
+/** Before the mark at the end of a row: a word for what is unusual, else when it last did something. What goes on or needs the user has only its mark. */
+function ending(s: ShownSession) {
     const {life,mark,label} = sessionState(s);
-    if (mark === "waiting" || mark === "ready" || mark === "working") return h("small",{class:mark},label);
+    if (mark === "waiting" || mark === "ready" || mark === "working") return;
     if (s.source === "external" && life === "running") return h("small",{},"다른 터미널");
-    return life === "running" ? tool && h("small",{},tool) : h("small",{},label);
+    if (life !== "running" || mark === "failed") return h("small",{class:mark},label);
+    return s.activity && h("small",{data:{since:String(s.activity.since)}},shortAgo(s.activity.since));
+}
+/** Time goes on while the list stays as it is. */
+export function tellTimes(list: ParentNode) {
+    for (const e of list.querySelectorAll<HTMLElement>("small[data-since]")) {
+        const text = shortAgo(Number(e.dataset.since));
+        if (e.textContent !== text) e.textContent = text;
+    }
 }
 export interface RowOptions {
     depth: number;
@@ -38,13 +46,13 @@ function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
 
 /** A session in the list on the left. Its `data-key` finds it again after the list was drawn anew. */
 export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork,alone}: RowOptions): HTMLElement[] {
-    const {label} = sessionState(s), {name,tool} = nameOf(s), words = [name,tool,label].filter(Boolean), queued = s.agent?.queued, inset = alone ? -14 : 0;
-    const line = h("button",{type:"button",class:"session",title:words.join(" · "),ariaLabel:words.join(", "),data:{key:"s:" + s.id,project},
+    const {label,mark} = sessionState(s), {name,tool} = nameOf(s), words = [name,tool,label].filter(Boolean), queued = s.agent?.queued, inset = alone ? -14 : 0;
+    const line = h("button",{type:"button",class:"session" + (mark === "waiting" || mark === "ready" ? " unseen" : ""),title:words.join(" · "),ariaLabel:words.join(", "),data:{key:"s:" + s.id,project},
         onclick:open,ondblclick:rename,
         attrs:{"aria-level":String(depth + 2)},
         onkeydown(event) { if (event.key === "F2") { event.preventDefault(); rename(); } }},
-        stateDot(s),toolMark(s.refs.runtime),h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
-        queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined);
+        toolMark(s.refs.runtime),h("span",{class:"clip name"},name),
+        queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined,ending(s),Object.assign(stateDot(s),{title:label}));
     const row = h("div",{class:"session-row"},indented(line,depth,inset),iconButton("edit","세션 이름 바꾸기 (F2)",rename,{data:{key:"e:" + s.id}}));
     if (!work.running && !work.waiting) return [row];
     const below = h("button",{type:"button",class:"work-line",title:"이 세션이 맡긴 작업 보기",data:{key:"w:" + s.id,project},onclick:openWork},...workWords(work));

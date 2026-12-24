@@ -1,10 +1,12 @@
 .project-view{height:100%;overflow:auto}
 .overview{padding:28px clamp(16px,4vw,56px);max-width:860px}
-.overview h1{font-size:var(--size-head);margin:0 0 14px}
+.overview-head{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.overview h1{flex:1;min-width:0;font-size:var(--size-head);margin:0}
+.overview h1 .ui-button{max-width:100%;min-height:0;margin-left:-8px;padding:2px 8px;font:inherit;color:inherit;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .overview h2{margin:28px 0 6px;font-size:14px}
 .checkout{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border-faint)}
 .checkout>div{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
 .checkout code{overflow-wrap:anywhere}
 .overview>.ui-button{margin-top:12px}
-.session-info{flex:1}.session-id{margin:0;padding:0 16px}
+.session-info{flex:1}.term>.behind{display:none}.session-id{margin:0;padding:0 16px}
 .term [hidden]{display:none!important}

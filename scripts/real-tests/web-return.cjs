@@ -12,7 +12,9 @@ sandbox(async t => {
     const online = page.locator("body:not(:has(footer .line:not([hidden])))"), dialog = page.locator("dialog[open]");
     await project.click();
     await online.waitFor();
-    await page.locator('[data-panel="session"]').getByRole("button",{name:"보관",exact:true}).click();
+    await page.locator('.tools > [data-action="more"]').click();
+    assert.deepEqual(await page.locator("#more [data-action=rename], #more [data-action=archive]").allInnerTexts(),["이름 변경","보관"]);
+    await page.locator("#more").getByRole("button",{name:"보관",exact:true}).click();
     await dialog.waitFor();
     await server.end("SIGKILL");
     await page.locator("footer").getByText(/다시 연결하는 중/).waitFor();

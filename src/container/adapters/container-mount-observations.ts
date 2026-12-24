@@ -275,6 +275,14 @@ function readStoppedProjectMountMarker(containerId: string, markerPath: string):
     }
 }
 
+/** A guard against a wait without an end. Measured: up to 5 seconds, once more than 30. */
+const LATE_VIEW_LIMIT_MS = 60_000;
+/** Docker Desktop shows new content of a file at once, but cut to the size that the file had before, until it learns of the new one.
+ *  Another file, or one that was replaced on the host, does not begin the same way. */
+function isCutToEarlierSize(seen: unknown, current: Buffer): boolean {
+    return Buffer.isBuffer(seen) && seen.length > 0 && seen.length < current.length && current.subarray(0, seen.length).equals(seen);
+}
+
 function proveContainerSeesCurrentBindSource(
     containerId: string,
     hostPath: string,
@@ -321,10 +329,10 @@ function proveContainerSeesCurrentBindSource(
             if (observed.size > 1024 * 1024) {
                 return { kind: "mismatch", reason: `bind source file is too large to verify for ${containerPath}` };
             }
-            const expectedContent = readFileSync(expected.realpath);
+            let expectedContent = readFileSync(expected.realpath);
             const fileIdentity = observeBindMountSourceIdentity(hostPath, expected);
             if (fileIdentity.kind !== "verified") return fileIdentity;
-            let result = runtimeSpawnSync(["exec", containerId, "cat", containerPath],
+            const readMounted = () => runtimeSpawnSync(["exec", containerId, "cat", containerPath],
                 {
                     encoding: null,
                     stdio: ["pipe", "pipe", "pipe"],
@@ -333,6 +341,15 @@ function proveContainerSeesCurrentBindSource(
                     killSignal: "SIGKILL",
                 },
             );
+            let result = readMounted();
+            // The program that starts next would read the cut file as well, so it has to wait.
+            const isCut = () => result.status === 0 && isCutToEarlierSize(result.stdout, expectedContent);
+            const sleeper = new Int32Array(new SharedArrayBuffer(4));
+            for (const until = Date.now() + LATE_VIEW_LIMIT_MS; isCut() && Date.now() < until;) {
+                Atomics.wait(sleeper, 0, 0, 200);
+                expectedContent = readFileSync(expected.realpath);
+                result = readMounted();
+            }
             const engineFailure = result.status !== 0 ? containerEngineFailureHint(Buffer.isBuffer(result.stderr) ? result.stderr.toString("utf8") : result.stderr) : undefined;
             if (engineFailure) throw new ContainerEngineUnavailableError(engineFailure);
             let containerExecReady = false;
@@ -350,6 +367,8 @@ function proveContainerSeesCurrentBindSource(
                 const currentContent = readFileSync(expected.realpath);
                 if (!currentContent.equals(expectedContent)) {
                     verification = { kind: "retryable", reason: `bind source file changed during proof for ${containerPath}` };
+                } else if (isCut()) {
+                    verification = { kind: "retryable", reason: `the container does not show all of ${containerPath} yet` };
                 } else if (!Buffer.isBuffer(result.stdout) || !result.stdout.equals(expectedContent)) {
                     verification = { kind: "mismatch", reason: `bind file content changed for ${containerPath}` };
                 } else {

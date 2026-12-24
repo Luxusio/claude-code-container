@@ -3304,6 +3304,46 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
+        it("waits while the container shows a changed file cut to its earlier size", () => {
+            const inspected = JSON.parse(fullCredentialMountsJson());
+            const claudeJsonMount = inspected.Mounts.find(
+                (mount: { Destination: string }) => mount.Destination === "/home/ccc/.claude.json",
+            );
+            if (!claudeJsonMount) throw new Error("test fixture is missing the Claude JSON mount");
+            const lexicalSource = claudeJsonMount.Source;
+            mockRealpathSync.mockImplementation((path: string) => (
+                path === lexicalSource ? `/System/Volumes/Data${path}` : path
+            ));
+            mockLstatSync.mockImplementation((path: string) => ({
+                isFile: () => path.endsWith(".json"),
+                isDirectory: () => !path.endsWith(".json"),
+                isSymbolicLink: () => false,
+                dev: 1,
+                ino: 1,
+                size: 1024,
+            }));
+            mockReadFileSync.mockReturnValue(Buffer.from("current-host-content"));
+            const seen = ["current-", "current-host", "current-host-content"];
+            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                const args = argsValue as string[];
+                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
+                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
+                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
+                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
+                if (args[0] === "ps") return makeResult(0, "abc123\n");
+                if (args[0] === "exec" && args[2] === "cat" && args[3] === "/home/ccc/.claude.json") {
+                    return { ...makeResult(0), stdout: Buffer.from(seen.length > 1 ? seen.shift()! : seen[0]) } as unknown as SpawnSyncReturns<string>;
+                }
+                return makeResult(0);
+            });
+            const replacementGuard = vi.fn(() => false);
+
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard })).toBe(getContainerName(projectPath));
+            expect(seen).toEqual(["current-host-content"]);
+            expect(replacementGuard).not.toHaveBeenCalled();
+            expectNoContainerReplacement();
+        });
+
         it("rejects an arbitrary credential-file source even when its bytes match", () => {
             const inspected = JSON.parse(fullCredentialMountsJson());
             const claudeJsonMount = inspected.Mounts.find(

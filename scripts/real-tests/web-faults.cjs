@@ -189,7 +189,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const copy = await context.newPage();
     await copy.addInitScript(value => { if (!sessionStorage.getItem("ccc-client")) sessionStorage.setItem("ccc-client",value); },mine);
     await copy.goto(page.url());
-    await copy.locator(center + " .note").getByText(/이 창에는 아직 입력권이 없습니다/).waitFor();
+    await copy.locator(center + " .note").getByText(/여기서는 보기만 합니다/).waitFor();
     assert.notEqual(await copy.evaluate(() => sessionStorage.getItem("ccc-client")),mine);
     await copy.close();
     assert.equal(await l(center + " .stage").getAttribute("data-owner"),"true");

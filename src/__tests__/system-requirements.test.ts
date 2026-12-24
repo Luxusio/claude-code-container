@@ -177,6 +177,8 @@ const writers: Record<string,string[]> = {
     "assistant/adapters/engine.ts":["assistant/folder/"],
     "assistant/adapters/store.ts":["assistant/conversation.jsonl"],
     "agent/adapters/claude-link.ts":["claude-link/"],
+    "agent/adapters/said-file.ts":["said/<project>.json"],
+    "talk/adapters/attachments.ts":["attachments/<project>/"],
     "agent/adapters/queue-file.ts":["messages/<project>.json"],
     "agent/adapters/reports.ts":["reports/<session>.json","reports/<session>.input.json"],
     "automation/adapters/past-events.ts":["automation-events/<rule>.json"],

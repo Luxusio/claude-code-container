@@ -3,8 +3,9 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { hookCommand } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
@@ -30,6 +31,8 @@ async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
     const states = () => facts.flatMap(f => f.kind === "activity" ? [f.state] : []);
     return {host,url,state,states,facts,jobs};
 }
+/** This one waits until the user answers, and is followed in the real CLI. */
+const waits = (group: Group) => group.hooks.some(({command}) => command.includes(" asking "));
 const claudeHooks = (url: string) => {
     const args = nativeArguments("claude",url);
     return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>;
@@ -41,7 +44,7 @@ const run = (command: string, input: unknown, env: Record<string,string>) => new
 /** What Claude Code does with an event: every hook whose matcher fits gets it on its standard input, all of them at the same time. */
 async function claude(url: string, key: string, event: Event) {
     const groups = (claudeHooks(url)[event.hook_event_name] ?? [])
-        .filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
+        .filter(group => !waits(group)).filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
     const ended = await Promise.all(groups.flatMap(g => g.hooks).map(({command}) => run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
     for (const {out,code} of ended) expect([out,code]).toEqual(["",0]);
 }
@@ -102,11 +105,10 @@ it("sends event names only, in the background, and gives up without a word", asy
     const seen: unknown[] = [];
     const {host,url} = await serve();
     const {key} = host.open("claude"), hooks = claudeHooks(url);
-    for (const [event,groups] of Object.entries(hooks)) for (const {command,async,timeout} of groups.at(-1)!.hooks) {
+    for (const [event,groups] of Object.entries(hooks)) for (const {async,timeout} of groups.filter(g => !waits(g)).at(-1)!.hooks) {
         if (event.startsWith("Subagent")) continue;
         // Claude Code ignores `async` for an interrupt.
         expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);
-        expect(command).toContain("timeout=2");
     }
     const {createServer} = await import("node:http");
     const spy = createServer((req,res) => {
@@ -124,11 +126,35 @@ it("sends event names only, in the background, and gives up without a word", asy
     await run(hooks.UserPromptSubmit.at(-1)!.hooks[0].command,{...input,hook_event_name:"UserPromptSubmit"},{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key});
     expect(seen.slice(1)).toEqual([["/activity",{event:"UserPromptSubmit",type:"",prompt:createHash("sha256").update("SECRET").digest("hex")}]]);
     // Ends by itself, after the limit in the command, although nobody answers.
+    const began = performance.now();
     expect(await run(command,input,{CCC_AGENT_URL:at(deaf),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
+    expect(performance.now() - began).toBeGreaterThan(1900);
     for (const broken of ["","not json","[]",{},{hook_event_name:"Other"}])
          expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(host.registry.list()[0].activity).toBeUndefined();
     for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
+});
+
+it("runs the hooks with a Node.js that is still there, untouched by the options and the proxy of the user", async () => {
+    const root = temporaryHome(), {host,url,state} = await serve(), folder = join(import.meta.dirname,"../../scripts/agent-hooks");
+    try {
+        const {id,key} = host.open("claude"), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME:root}, event = (hook_event_name: string) => ({hook_event_name});
+        const hostile = {NODE_OPTIONS:"--require " + join(root,"missing.cjs"),NODE_USE_ENV_PROXY:"1",http_proxy:"http://127.0.0.1:1"};
+        expect(await run(hookCommand(folder,process.execPath)("activity"),event("UserPromptSubmit"),{...env,...hostile})).toEqual({out:"",code:0});
+        expect(state(id)).toBe("working");
+        // As in a container: none is given, and mise has an old one of the project, too.
+        const installs = join(root,".local/share/mise/installs/node");
+        for (const [version,text] of [["16","exit 9"],["22",`exec '${process.execPath}' "$@"`]]) {
+            mkdirSync(join(installs,version,"bin"),{recursive:true});
+            writeFileSync(join(installs,version,"bin/node"),"#!/bin/sh\n" + text + "\n",{mode:0o755});
+        }
+        expect(await run(hookCommand(folder)("activity"),event("PermissionRequest"),{...env,PATH:"/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(state(id)).toBe("waiting");
+        // Node.js was updated while the session runs.
+        rmSync(installs,{recursive:true});
+        expect(await run(hookCommand(folder,join(root,"gone/node"))("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + ":/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(state(id)).toBe("working");
+    } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
 it("learns what is left of a Claude account from the status line only, and shows the one of the user", async () => {

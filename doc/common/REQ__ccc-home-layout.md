@@ -20,6 +20,7 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │   │   ├── claude/        # mounted at /home/ccc/.claude
 │   │   ├── claude.json    # mounted at /home/ccc/.claude.json
 │   │   └── codex/         # mounted at /home/ccc/.codex
+│   │                      # CCC Web writes only `ccc-link/` into claude/ and codex/: programs that carry messages of the page
 │   └── <name>/            # same three entries per named profile
 │       └── shared/        # .agents, .omx, .gemini of a profile with separate settings
 ├── run/                   # disposable: locks/, clipboard.port, clipboard.starting.v2,

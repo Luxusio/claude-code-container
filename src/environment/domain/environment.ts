@@ -18,6 +18,8 @@ export function usualChoice({standard,projects}: Settings, project?: string): Ch
 
 /** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins. */
 export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
+/** For the `ccc` command of a session of the page: the program in the container that starts Codex so that CCC can add messages. */
+export const linkedCodexVariable = "CCC_LINKED_CODEX";
 
 /** One project folder with one profile. This pair is what a CCC container belongs to. */
 export interface Place { project: string; checkout: string; profile: string; root: string; container: string;
