@@ -175,10 +175,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.missed) put("missed","",() => h("div",{class:"talk-mark"},"이 버전의 CCC가 알아보지 못한 내용이 있습니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         for (const part of parts(now.entries ?? [])) put(part.id,JSON.stringify(part),() => make(part));
-        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + (own.failed ?? ""),() => {
+        const runs = session.state === "running";
+        // Until a closed session ends, only the user can take that back. What was typed stays for then.
+        const takes = runs && session.closed === undefined, canSay = now.listens && takes;
+        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + (own.failed ?? ""),() => {
             const drop = button("지우기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}); draw(); },{kind:"quiet"});
-            const again = button("다시 보내기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}).then(() => say(own.state === "failed" ? own.id : crypto.randomUUID(),own.text)); },{kind:"quiet"});
+            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}).then(() => say(own.state === "failed" ? own.id : crypto.randomUUID(),own.text)); },{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,again,drop] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+                : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
@@ -189,15 +193,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (stick) log.scrollTop = log.scrollHeight;
-        const waits = session.activity?.state === "waiting", runs = session.state === "running";
-        // Until a closed session ends, only the user can take that back. What was typed stays for then.
-        const takes = runs && session.closed === undefined;
+        const waits = session.activity?.state === "waiting";
         const doing = now.entries?.at(-1);
         setText(status,!runs ? sessionState(session).label : waits ? "승인이나 답변을 기다립니다" : (now.listens ? now.busy : session.activity?.state === "working")
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !now.listens || !takes;
+        compose.hidden = !canSay;
         closed.hidden = now.listens || !takes;
         setText(closed.firstElementChild!,session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."

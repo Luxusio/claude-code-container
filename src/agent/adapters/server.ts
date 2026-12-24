@@ -143,7 +143,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const askedLimits = new Map<string, number>();
     /** Linked CLIs that wait for a message. */
     const links = new Map<string, () => void>();
-    const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said);
+    const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said, id => continuity?.saved?.sessions.some(s => s.id === id && s.phase === "open") === true);
     /** What CLIs ask the user in their terminals and here. */
     const asks = createAsks(Date.now);
     /** Prompts that CCC sent through the link, and whether the user wrote them. */
@@ -239,7 +239,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         registry.close(id, end);
         askedLimits.delete(id);
         sent.delete(id);
-        said.forget(id);
+        said.end(id);
         asks.forget(id);
         revoke(id);
         external.delete(id);
