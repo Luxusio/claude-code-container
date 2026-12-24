@@ -26,7 +26,7 @@ sandbox(async t => {
     await part("notices").waitFor({state:"hidden"});
     await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
     await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
-    assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
+    assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:settings,v:home");
     await picture("1-빈 홈");
     console.log("PASS an empty home says what is not there, and the sidebar names one page");
 

@@ -8,7 +8,7 @@ import { moveFocus } from "./keys";
 const always = ["git","files","terminal"];
 
 /** The tools of the session screen. Panels of plugins stand with the rarely used ones, so installing some does not crowd the bar. */
-export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session itself. */ session(): MenuItem[]}) {
+export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void; /** What can be done with the session or the project that is open. */ session(): MenuItem[]}) {
     function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
         const made = button(label,run,{icon:name,kind:"quiet",data});
         made.classList.add("tool");

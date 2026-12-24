@@ -53,14 +53,14 @@ main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main
 .dv-render-overlay:not([style*=width]){opacity:0}
 .panel-failed{padding:18px}
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:var(--text);margin-bottom:6px}
-/* The last line of the side bar. Without the side bar it goes below the page. */
+/* The last line of the side bar. Without the side bar it goes below the page and looks like a part of it, as it is mostly empty. */
 body>footer{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:30px;padding:0 10px 4px 18px;font-size:var(--size-small);background:var(--bg-side);color:var(--muted);min-width:0}
 body>main{grid-area:1/2/-1}
 body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1 1 0}#status:empty{display:none}
 /* The page has round corners where it meets the side bar, and reaches the other edges of the window. */
 @media(min-width:831px){body:not(.compact){background:var(--bg-side)}body:not(.compact)>footer{background:none}
 body:not(.compact)>main{background:var(--bg);border-radius:var(--radius-dialog) 0 0 var(--radius-dialog);box-shadow:0 0 0 1px var(--border-faint);overflow:clip}}
-@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0}}
-@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
-body>aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}
+@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0;background:none}}
+@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0;background:none}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
+body>aside{display:none;position:fixed;inset:0 auto 0 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}
 @media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}body>footer .line span{display:none}}

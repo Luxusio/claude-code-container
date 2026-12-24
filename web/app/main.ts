@@ -182,7 +182,8 @@ function loadDock() {
     loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
         const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset(),session() {
             const {project,session} = store.scope(), s = store.session(project,session);
-            return s ? screen.sessionMenu(app,s) : [];
+            const p = store.project(project);
+            return s ? screen.sessionMenu(app,s) : p && !session ? screen.projectMenu(app,p) : [];
         }});
         bar.plugins(external);
         bar.root.prepend(screen.createTalkToggle());

@@ -90,7 +90,8 @@ sandbox(async t => {
     assert.deepEqual(await l(".tools > .tool .ui-label").allTextContents(),["변경","파일","터미널","더보기"]);
     await l(".tools > button").last().focus();
     await press("Enter");
-    await t.until(async () => await focused() === "보관","what can be done with the session comes first");
+    await t.until(async () => await focused() === "이름 변경","what can be done with the session comes first");
+    await press("ArrowDown"); assert.equal(await focused(),"보관");
     await press("ArrowDown");
     assert.match(await focused(),/에서 열기$|^폴더 열기$/);
     await press("ArrowDown");

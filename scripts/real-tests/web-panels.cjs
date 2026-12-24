@@ -47,12 +47,12 @@ sandbox(async t => {
     assert.deepEqual(parts.filter(n => /^(screen|dock|view|editor|surface|terminal|messages|attention|live)/.test(n)),[]);
     await home.context().close();
 
-    // The settings entry stays at the bottom while the tree scrolls.
+    // The settings entry stays beside the name of the app while the tree scrolls.
     const fixed = async () => page.evaluate(() => {
         const tree = document.querySelector(".tree"), extra = document.createElement("div"), button = document.getElementById("settings"), side = document.querySelector("aside").getBoundingClientRect();
         extra.style.height = "2000px"; tree.append(extra);
         const top = button.getBoundingClientRect(); tree.scrollTop = 500;
-        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && side.bottom - top.bottom < 12;
+        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && top.top - side.top < 12 && side.right - top.right < 20;
         extra.remove(); tree.scrollTop = 0; return ok;
     });
     assert(await fixed());
@@ -61,7 +61,7 @@ sandbox(async t => {
     await select("one");
     // A question opens at once also while the server is away, and says why nothing was saved.
     await page.route("**/*",route => route.abort("connectionrefused"));
-    await l(".overview").getByRole("button",{name:"이름 변경"}).click();
+    await l(".overview h1 button").click();
     await l("dialog").getByLabel("이름").fill("uno");
     await page.keyboard.press("Enter");
     await l("dialog .ui-notice").waitFor();

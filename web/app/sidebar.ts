@@ -1,11 +1,11 @@
 import { h, icon, iconButton } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
-import { found, nameOf } from "./labels";
+import { found } from "./labels";
 import { panels } from "./panels";
-import { rename as askName } from "./questions";
 import type { Project, Session, Store } from "./store";
 import { relations, waits as waiting, workShown, type Row } from "./tree";
+import { renameSession } from "../sessions/name";
 import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
 
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
@@ -30,13 +30,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         store.show(view);
     }
     async function rename(s: Session) {
-        const {name} = nameOf(s), back = document.activeElement;
-        await askName(app,{title:"세션 이름",name,hint:"비우면 자동으로 붙은 이름으로 돌아갑니다.",back,async submit(title) {
-            if (title.trim() === name) return;
-            const params = {project:s.project,session:s.id,title};
-            await app.change({about:"‘" + name + "’ 세션 이름",done:() => "바꿨습니다.",run:send => send("sessionRename",params)});
-            await store.loadSessions(s.project);
-        }});
+        await renameSession(app,s);
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
         tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
     }

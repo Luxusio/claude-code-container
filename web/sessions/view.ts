@@ -3,10 +3,11 @@ import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
 import { load, page } from "../app/page";
-import { rename as askName } from "../app/questions";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
+import { archiveProject } from "./menu";
+import { renameProject } from "./name";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
@@ -42,18 +43,6 @@ function overview(app: App, project: Project, past: HTMLElement, shown: () => bo
             await store.load();
         } catch (error) { app.failed(error); }
     };
-    const rename = () => {
-        const back = document.activeElement;
-        return askName(app,{title:"프로젝트 이름",name:project.name,back,async submit(name) {
-            const params = {project:project.id,name};
-            await app.change({about:project.name + " 프로젝트 이름",done:() => "바꿨습니다.",run:send => send("projectRename",params)});
-            await store.load();
-        }});
-    };
-    const archive = async () => {
-        if (!project.archived && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
-        await run("프로젝트 보관",project.archived ? "복원했습니다." : "보관했습니다.","projectArchive",{archived:!project.archived});
-    };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
         c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet"}),
@@ -63,9 +52,10 @@ function overview(app: App, project: Project, past: HTMLElement, shown: () => bo
         const sure = await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
         if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
-    return h("div",{class:"overview"},h("h1",{},project.name),
-        h("div",{class:"line"},!project.archived && button("새 세션",() => page().newSession(project.id),{kind:"main",data:{action:"new-session"}}),
-            button("이름 변경",() => void rename()),button(project.archived ? "복원" : "보관",() => void archive())),
+    const name = button(project.name,() => void renameProject(app,project),{kind:"quiet"});
+    name.title = "이름 변경";
+    return h("div",{class:"overview"},h("div",{class:"overview-head"},h("h1",{},name),
+            project.archived ? button("복원",() => void archiveProject(app,project)) : button("새 세션",() => page().newSession(project.id),{kind:"main",data:{action:"new-session"}})),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
         button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}),
         ...(hasAutomation() ? [h("h2",{},"자동화"),toggle("이 프로젝트에서 자동화 허용",{checked:!!project.trusted,onchange:trusted =>
