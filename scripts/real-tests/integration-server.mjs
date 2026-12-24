@@ -19,7 +19,7 @@ const token = "tok-SECRET-" + randomUUID();
 // /usr/bin/git of macOS searches the real one again for each new home folder, for more than a second a call.
 const gitFolder = execFileSync("git",["--exec-path"],{encoding:"utf8"}).trim();
 // Without CCC_PROFILE the quota bar of the page asks for the login of this Mac, whatever HOME says.
-const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,gitFolder,"/usr/bin","/bin","/usr/sbin","/sbin"].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
+const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,gitFolder,"/usr/bin","/bin","/usr/sbin","/sbin"].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_AUTOMATION:"1",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
     GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A start that a busy computer did not confirm in time is looked at again after a minute, with the next look 30 seconds later at most. */
