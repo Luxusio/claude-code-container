@@ -66,7 +66,7 @@ import { hyperVPreviewConflicts } from "./device-lab/domain/broker-observation-c
 import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputLimit, observeDesktopExecution, observeDesktopDirect, observeDesktopDirectFailure, desktopReceiptPresentation } from "./device-lab/broker/hyper-v/desktop-native.js";
 import { spawn, spawnSync } from "child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
-import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
+import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -1505,6 +1505,12 @@ export function incomingMessageBody(response: IncomingMessage): ReadableStream<U
     });
 }
 
+// One connection for each request, closed by this side once it has the whole answer, so a finished CLI process is not held
+// open by a socket waiting for the next request. With `agent: false` the broker closes first, and Windows then often loses
+// the answer with an ECONNRESET.
+const hostBrokerConnections = new HttpAgent({ keepAlive: true });
+hostBrokerConnections.keepSocketAlive = () => false;
+
 async function hostBrokerHttpRequest(url: string, init: {
     method: string;
     headers: Record<string, string>;
@@ -1516,9 +1522,7 @@ async function hostBrokerHttpRequest(url: string, init: {
         const request = httpRequest(url, {
             method: init.method,
             headers: { ...init.headers, "content-length": String(payload.byteLength) },
-            // A one-off agent: nothing is pooled, so a finished CLI process is not
-            // held open by a keep-alive socket waiting on the next request.
-            agent: false,
+            agent: hostBrokerConnections,
             signal: init.signal,
         }, (response) => {
             const headers = new Headers();

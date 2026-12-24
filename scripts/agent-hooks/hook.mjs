@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,10 +15,13 @@ const isWindows = process.platform === "win32";
 const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
 /** `isAway`: nobody answered, so a later attempt may work. `isRefused`: CCC answered with a refusal. */
 const failure = kind => Object.assign(new Error(),{[kind]:true});
-/** With an agent of its own, no proxy of the environment gets to see it. */
+/** With an agent of its own, no proxy of the environment gets to see it. This side closes the connection once it has the answer: if CCC did, Windows would
+ *  often lose the answer (src/closing-agent.ts). */
+const connections = new Agent({keepAlive:true});
+connections.keepSocketAlive = () => false;
 const ask = (path,data,seconds = 2) => new Promise((done,fail) => {
     const away = () => { fail(failure("isAway")); };
-    const sent = request(url + path,{method:"POST",agent:false,headers:{Authorization:"Bearer " + key},signal:AbortSignal.timeout(seconds * 1000)},answer => {
+    const sent = request(url + path,{method:"POST",agent:connections,headers:{Authorization:"Bearer " + key},signal:AbortSignal.timeout(seconds * 1000)},answer => {
         const parts = [];
         answer.on("data",part => { parts.push(part); }).on("error",away).on("end",() => {
             if (answer.statusCode >= 300) return fail(failure("isRefused"));

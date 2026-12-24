@@ -43,3 +43,12 @@ it("tells a time limit, a missing server and a server that dies from each other"
     await new Promise(done => gone.close(done));
     await expect(askLocal(half,"/","k",{})).rejects.toMatchObject({code:"ECONNREFUSED"});
 });
+
+// If the server closed first, Windows would lose many of these answers.
+it("closes the connection itself, and gets every answer", async () => {
+    const asked: (string | undefined)[] = [], port = await serve((req,res) => { asked.push(req.headers.connection); req.resume().on("end",() => res.end("{}")); });
+    for (let i = 0; i < 100; i++) expect(await (await askLocal(port,"/","k",{i})).json()).toEqual({});
+    expect(new Set(asked)).toEqual(new Set(["keep-alive"]));
+    // None stays open for a next request.
+    await expect.poll(() => new Promise(done => { servers[0].getConnections((_error,count) => done(count)); })).toBe(0);
+});

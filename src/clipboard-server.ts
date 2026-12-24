@@ -4,7 +4,7 @@
 // 1. Standalone entry point: when spawned as detached process, starts HTTP server
 // 2. Library: exports ensureClipboardServer() and stopClipboardServerIfLast() for index.ts
 
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from "http";
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "child_process";
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { StringDecoder } from "string_decoder";
@@ -30,6 +30,7 @@ import {
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
 import { platform } from "os";
 import { fileURLToPath } from "url";
+import { closingAgent } from "./closing-agent.js";
 import { cccHome, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
 import { tryAcquireClipboardStartupLock, recoverDeadClipboardStartupLock, releaseClipboardStartupLock } from "./clipboard-startup-lock.js";
 import { clipboardPortBindAdmission, clipboardPortMayHaveBindUsers } from "./clipboard-bind-users.js";
@@ -329,6 +330,19 @@ class ClipboardUploadError extends Error {
     constructor(readonly status: number) {
         super("Invalid clipboard upload");
     }
+}
+
+const REFUSED_UPLOAD_GRACE_MS = 1000;
+/** Answers an upload that is not wanted. What still comes of it is thrown away for a moment, so that the client gets to read the answer: if this side
+ *  closed first, Windows would often drop the answer (closing-agent.ts). After that the connection ends, however much is left. */
+function refuseUpload(req: IncomingMessage, res: ServerResponse, status: number, text: string): void {
+    res.writeHead(status, { "Content-Type": "text/plain" });
+    res.end(text);
+    if (req.complete) return;
+    const limit = setTimeout(() => req.destroy(), REFUSED_UPLOAD_GRACE_MS);
+    limit.unref();
+    req.once("close", () => clearTimeout(limit));
+    req.resume();
 }
 
 function readClipboardUpload(req: IncomingMessage, maximumBytes = MAX_CLIPBOARD_TEXT_BYTES): Promise<string> {
@@ -1404,18 +1418,14 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 options.retirePublication?.(); // Parent owns any final marker; this child can never write again.
                 res.once("finish", finishShutdown);
                 res.once("close", finishShutdown);
-                res.writeHead(200, { "Content-Type": "application/json", "Connection": "close" });
+                // The client closes the connection, which ends this process at once. Otherwise the limit in finishShutdown does.
+                res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ service: "ccc-clipboard", retirement: WRITER_SETTLEMENT, settled: true }));
                 return;
             }
 
             if (method === "POST" && url === "/clipboard/text") {
-                // Close rejected uploads rather than draining unbounded bodies.
-                const rejectUpload = (status: number) => {
-                    res.writeHead(status, { "Content-Type": "text/plain", "Connection": "close" });
-                    res.end("Clipboard upload failed");
-                    res.once("finish", () => req.destroy());
-                };
+                const rejectUpload = (status: number) => refuseUpload(req, res, status, "Clipboard upload failed");
                 const contentType = req.headers["content-type"] ?? "";
                 if (!/^text\/plain(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(contentType)) {
                     rejectUpload(415);
@@ -1438,11 +1448,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
             }
 
             if (method === "POST" && url === "/host/open-url") {
-                const rejectOpen = (status: number) => {
-                    res.writeHead(status, { "Content-Type": "text/plain", "Connection": "close" });
-                    res.end("Host browser request failed");
-                    res.once("finish", () => req.destroy());
-                };
+                const rejectOpen = (status: number) => refuseUpload(req, res, status, "Host browser request failed");
                 const contentType = req.headers["content-type"] ?? "";
                 if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(contentType)) {
                     rejectOpen(415);
@@ -1916,7 +1922,7 @@ function shutdownServer(port: number, token?: string): Promise<boolean> {
             const headers: Record<string, string> = {};
             if (token) headers["Authorization"] = `Bearer ${token}`;
             req = httpRequest(
-                { hostname: "127.0.0.1", port, path: "/shutdown", method: "POST", headers },
+                { hostname: "127.0.0.1", port, path: "/shutdown", method: "POST", headers, agent: closingAgent },
                 (res) => {
                     res.on("error", () => finish(false));
                     let body = "";

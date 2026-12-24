@@ -1,10 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
-import { Agent, request as send } from "node:http";
+import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { closingAgent } from "../../closing-agent.js";
 import { Hold, type Fate } from "../application/hold.js";
 import {
     earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest,
@@ -50,17 +51,11 @@ export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) =>
 
 const restartNeeded = () => new TerminalError("restart-needed","Restart the CCC server to use the installed version.");
 
-/** One connection per request, closed from this side. With `agent: false` the owner closes it as soon as it has answered. On macOS
- *  that can happen before the last part of a long request counts as written here, and the answer is lost with an EPIPE. */
-const connections = new Agent({keepAlive:true});
-// Never used again: the owner may have ended in the meantime. Node takes a limit of 0 free connections for no limit.
-connections.keepSocketAlive = () => false;
-
 function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
     return new Promise<unknown>((done,fail) => {
         const body = JSON.stringify(params);
         let connected = false;
-        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:connections,signal,timeout,
+        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:closingAgent,signal,timeout,
             headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)}},res => {
             const chunks: Buffer[] = [];
             res.on("data",(chunk:Buffer) => chunks.push(chunk));

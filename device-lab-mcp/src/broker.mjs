@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import { createHash, createHmac, randomBytes } from "crypto";
 import { spawn, spawnSync } from "child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
-import { request as httpRequest } from "http";
+import { Agent as HttpAgent, request as httpRequest } from "http";
 import { homedir } from "os";
 import { delimiter, dirname, join, resolve } from "path";
 import { performance } from "node:perf_hooks";
@@ -694,6 +694,11 @@ async function readBrokerHttpJson(response, maxBytes) {
     }
 }
 
+// One connection for each request, closed by this side once it has the whole answer. If the broker closes first, Windows often
+// loses the answer with an ECONNRESET.
+const brokerConnections = new HttpAgent({ keepAlive: true });
+brokerConnections.keepSocketAlive = () => false;
+
 function brokerRpcHttpJsonRequest({ host, port, path, headers, body, timeoutMs, maxBytes }) {
     assertMacosCreateAllowance();
     timeoutMs = macosCreateTimeoutMs(timeoutMs);
@@ -713,9 +718,8 @@ function brokerRpcHttpJsonRequest({ host, port, path, headers, body, timeoutMs, 
             headers: {
                 ...headers,
                 "content-length": String(Buffer.byteLength(body)),
-                connection: "close",
             },
-            agent: false,
+            agent: brokerConnections,
         });
         const timer = setTimeout(() => {
             const error = new Error("broker RPC timed out");
