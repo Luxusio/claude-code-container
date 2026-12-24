@@ -4,7 +4,7 @@ import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, rea
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
-import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
@@ -149,6 +149,9 @@ async function clean(command: Pick<Command,"cleanup">) {
     }
 }
 
+/** Asking for it takes a program of its own on Windows. Meanwhile the other terminals go on. */
+const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
+
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
     const child = spawnProcess(command.file,command.args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
         windowsHide:true,stdio:["ignore","pipe","ignore"]});
@@ -160,7 +163,7 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;
     return {
-        pid, started:readStableProcessStart(pid) ?? undefined,
+        pid, started:startOf(pid),
         write() { throw new TerminalError("invalid","This session does not accept terminal input."); },
         resize() { /* no terminal */ },
         pause:() => { child.stdout.pause(); },
@@ -209,7 +212,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             if (command.mode === "pipe") return pipe(command,data,exit);
             // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
             if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
-            const pty = start(command,{cols,rows}), started = readStableProcessStart(pty.pid) ?? undefined;
+            const pty = start(command,{cols,rows}), started = startOf(pty.pid);
             let ended = false;
             const stream = pty.onData(data);
             pty.onExit(({exitCode,signal:ending}) => {
@@ -224,10 +227,10 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 pause:() => pty.pause(),
                 resume:() => pty.resume(),
                 async kill() {
-                    const cleaning = clean(command);
+                    const cleaning = clean(command), record = {pid:pty.pid,started:await started};
                     const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
                         // Closing the console there does not always report the end of its process.
-                        () => ended || windows && survivor({pid:pty.pid,started}) === "gone");
+                        () => ended || windows && survivor(record) === "gone");
                     return await cleaning && done;
                 },
             };

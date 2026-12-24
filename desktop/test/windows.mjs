@@ -3,15 +3,18 @@
 // Real: CCC.exe, server, page, terminal owner, cmd.exe through ConPTY. Stand-in: the answers to dialogs.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
-const program = join(dirname(import.meta.dirname),"out/CCC-win32-" + process.arch,"CCC.exe"), shots = process.argv[2];
+const built = join(dirname(import.meta.dirname),"out/CCC-win32-" + process.arch), shots = process.argv[2];
 const home = realpathSync.native(mkdtempSync(join(tmpdir(),"cccd-"))), project = join(home,"가게 shop"), roaming = join(home,"AppData","Roaming"), local = join(home,"AppData","Local");
 for (const folder of [project,roaming,local,...(shots ? [shots] : [])]) mkdirSync(folder,{recursive:true});
+// A copy, because this test moves the folder of the app like a user does.
+let program = join(home,"Downloads","CCC","CCC.exe");
+cpSync(built,dirname(program),{recursive:true});
 const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
 const server = () => json(join(home,".ccc/server/state/server.json"));
 const owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
@@ -102,19 +105,64 @@ try {
     await pause(1000);
     await app.shot("2-shell");
 
+    step("copy, interrupt and paste");
+    // The clipboard belongs to the user of this computer, so the test only counts what would reach it.
+    await app.page.run(`globalThis.seen = []; for (const type of ["copy","paste"]) addEventListener(type,e => { seen.push(type); e.stopImmediatePropagation(); if (type === "paste") e.preventDefault(); },true);
+        const send = fetch; globalThis.fetch = (url,options) => { try { const {action,data} = JSON.parse(options.body); if (action === "sessionInput" && !/^\\x1b\\[[IO]$/.test(data)) seen.push(data); } catch { } return send(url,options); }; 0`);
+    await app.api("sessionInput",{...at,data:"echo select-me\r"});
+    await until("the session in the list",() => app.page.run(`document.querySelector(".tree button.session") !== null`));
+    await app.page.run(`document.querySelector(".tree button.session").click(); 0`);
+    await until("the terminal",() => app.page.run(`document.querySelector(".xterm-screen") !== null`));
+    await pause(1500);
+    if (await app.page.run(`!!document.querySelector("[data-action=claim]")`)) await app.page.run(`document.querySelector("[data-action=claim]").click(); 0`);
+    await until("the input right",() => app.page.run(`document.querySelector(".stage").dataset.owner === "true"`));
+    const key = async (letter,shift = 0) => {
+        const params = {modifiers:2 + shift,key:letter,code:"Key" + letter.toUpperCase(),windowsVirtualKeyCode:letter.toUpperCase().charCodeAt(0)};
+        await app.page.send("Input.dispatchKeyEvent",{type:"rawKeyDown",...params});
+        await app.page.send("Input.dispatchKeyEvent",{type:"keyUp",...params});
+        await pause(500);
+        return app.page.run("globalThis.seen.splice(0)");
+    };
+    await app.page.run(`document.querySelector(".xterm-helper-textarea").focus(); 0`);
+    await pause(1000);
+    await app.page.run("seen.length = 0");
+    assert.deepEqual(await key("c"),["\x03"],"Ctrl+C without a selection");
+    assert.deepEqual(await key("v"),["paste"],"Ctrl+V");
+    const spot = await app.page.run(`(() => { const r = document.querySelector(".xterm-screen").getBoundingClientRect(); return {x:r.left + 12,y:r.top + 9}; })()`);
+    for (const type of ["mousePressed","mouseReleased"]) for (const clickCount of [1]) await app.page.send("Input.dispatchMouseEvent",{type,...spot,button:"left",clickCount});
+    for (const type of ["mousePressed","mouseReleased"]) await app.page.send("Input.dispatchMouseEvent",{type,...spot,button:"left",clickCount:3});
+    await pause(300);
+    assert.deepEqual(await key("c"),["copy"],"Ctrl+C with a selection");
+    await app.shot("3-selected");
+    await app.page.send("Input.dispatchKeyEvent",{type:"rawKeyDown",modifiers:10,key:"P",code:"KeyP",windowsVirtualKeyCode:80});
+    await until("the list of commands from a terminal",() => app.page.run(`document.querySelector("dialog[open]") !== null`));
+    await app.page.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+
     step("quit and keep the session");
     await app.main.run("answers.push(0); 0");
     await app.quit();
     assert(alive(owner()) && alive(first.identity.pid),"the session and the server go on");
+    // The user puts the folder somewhere else, as with every update from a zip.
+    const moved = join(home,"Programme","CCC");
+    mkdirSync(dirname(moved));
+    renameSync(dirname(program),moved);
+    program = join(moved,"CCC.exe");
     app = await open([2]);
     assert.equal(server().id,first.id);
+    // The window that typed had the input right.
+    await app.api("sessionClaim",at);
     await app.api("sessionInput",{...at,data:"echo again> again.txt\r"});
     await until("the same shell",() => existsSync(join(project,"again.txt")));
-    await app.shot("3-reopened");
+    const second = await app.api("sessionStart",{project:shop,environment:"local",runtime:"shell",client,requestId:crypto.randomUUID(),cols:100,rows:30});
+    assert(second.id,JSON.stringify(second));
+    await app.api("sessionInput",{project:shop,id:second.id,client,data:"echo new> new.txt\r"});
+    await until("a new session after the move",() => existsSync(join(project,"new.txt")));
+    assert.equal(readdirSync(join(local,"CCC","runtime")).length,1);
+    await app.shot("4-reopened");
 
     step("quit and end the session");
     const asked = await app.quit();
-    assert.deepEqual(asked?.map(o => o.message),["실행 중인 세션이 1개 있습니다"]);
+    assert.deepEqual(asked?.map(o => o.message),["실행 중인 세션이 2개 있습니다"]);
     await until("end of the server",() => !alive(first.identity.pid));
     step("done");
 } catch (error) {

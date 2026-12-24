@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { featureDirectory, persistentDirectory } from "../../server/adapters/json-store.js";
 import { recorder } from "./process.js";
@@ -11,15 +11,18 @@ import { recorder } from "./process.js";
 const name = (common: string) => "git-" + createHash("sha256").update(common).digest("hex");
 const directory = () => join(persistentDirectory(),"repositories"), suffix = ".run.json";
 const runs = (common: string) => join(directory(),name(common) + suffix);
-const run = z.object({cwd:z.string(),pid:z.int().positive(),started:z.string(),removes:z.string().optional()});
+const run = z.object({cwd:z.string(),pid:z.int().positive(),started:z.string().optional(),removes:z.string().optional()});
 function recorded(file: string) {
     try { return run.parse(JSON.parse(readFileSync(file,"utf8"))); } catch { return undefined; }
 }
+/** Git that this server runs now. It is known to live, without asking the system about it again and again. */
+const own = new Set<number>();
 function isAlive({pid,started}: z.infer<typeof run>) {
+    if (own.has(pid)) return true;
     if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return false;
     // The number may belong to a later process by now.
     const now = readStableProcessStart(pid);
-    return !now || now === started;
+    return !now || !started || now === started;
 }
 /** Git that changes this repository right now, even if the server that started it has ended. */
 export function surviving(common: string): {cwd: string} | undefined {
@@ -43,15 +46,22 @@ export function foldersBeingRemoved(): string[] {
  */
 export async function withRepositoryLock<T>(common: string, work: () => Promise<T>, busy: () => Error, waitMs: number): Promise<T> {
     const file = join(featureDirectory("repositories"),name(common) + ".lock"), end = performance.now() + waitMs;
+    let running: number | undefined;
     const record = {
         begin(cwd: string, pid: number, removes?: string) {
-            // Without a start time the process has already ended. Git runs in any case, so a full disk must not break this off.
-            try {
-                const started = readStableProcessStart(pid);
-                if (started) writeJsonFileAtomically(runs(common),{cwd,pid,started,removes});
-            } catch { /* not recorded */ }
+            // Git runs in any case, so a full disk must not break this off.
+            const keep = (started?: string) => { try { writeJsonFileAtomically(runs(common),{cwd,pid,started,removes}); } catch { /* not recorded */ } };
+            running = pid;
+            own.add(pid);
+            keep();
+            // Tells it from a later process with this number. Nothing waits for the answer.
+            void readStableProcessStartAsync(pid).then(started => { if (started && running === pid) keep(started); },() => undefined);
         },
-        end() { rmSync(runs(common),{force:true}); },
+        end() {
+            if (running !== undefined) own.delete(running);
+            running = undefined;
+            rmSync(runs(common),{force:true});
+        },
     };
     let started = false;
     try {

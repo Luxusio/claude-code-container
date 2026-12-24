@@ -206,7 +206,12 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             });
             s.shell = shell;
             s.record.pid = shell.pid;
-            if (shell.started) s.record.started = shell.started;
+            if (typeof shell.started === "string") s.record.started = shell.started;
+            else void shell.started?.then(started => {
+                if (!started || s.record.pid !== shell.pid) return;
+                s.record.started = started;
+                host.changed();
+            });
             if (evicted) remove(evicted);
             sessions.set(s.record.id,s);
             host.changed();

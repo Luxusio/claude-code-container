@@ -106,7 +106,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         }
         if (status.note) tell({note:undefined});
         // Enter hands a line over, Ctrl+C and Ctrl+U drop it.
-        unsent = !/[\r\x03\x15]$/.test(data);
+        unsent = !["\r","\x03","\x15"].includes(data.at(-1)!);
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.

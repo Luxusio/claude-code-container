@@ -15,6 +15,8 @@ import {
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
     readDeviceRuntimeProcessStartToken,
+    readStableProcessStart,
+    readStableProcessStartAsync,
     rememberOwnChild,
     signalDeviceRuntimeProcess,
     signalDeviceRuntimeProcessAsync,
@@ -124,9 +126,21 @@ describe("broker device runtime process identity", () => {
         const script = windowsProcessIdentityScriptForTest(321);
         expect(script).toMatch(/^\[Console\]::OutputEncoding = \[Text.UTF8Encoding\]::new\(\$false\); /);
         expect(script).toContain("$H = Get-Process -Id 321");
-        expect(script).toContain("startToken = $H.StartTime.ToUniversalTime().ToString('o')");
+        expect(script).toContain("$S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S;");
         expect(script).toContain("commandLine = [string]$P.CommandLine");
         expect(script).not.toContain("startToken = $P.CreationDate");
+    });
+
+    it.runIf(process.platform === "win32")("takes a service that now has the number of a recorded process for another one", async () => {
+        const service = Number(childProcess.execFileSync("powershell.exe", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_Process -Filter \"Name='svchost.exe'\" | Where-Object { -not $_.CommandLine })[0].ProcessId"], { encoding: "utf8", windowsHide: true }));
+        expect(service).toBeGreaterThan(0);
+        const listed = readDeviceRuntimeProcessIdentity(service)!, record = { pid: service, startToken: "windows:2026-01-01T00:00:00.0000000Z", commandHash: "0".repeat(64) };
+        expect(inspectDeviceRuntimeProcessIdentity(record, service).status).toBe("mismatch");
+        expect((await inspectDeviceRuntimeProcessIdentityAsync(record, service)).status).toBe("mismatch");
+        // At the same moment it may be the recorded one, which an administrator started.
+        expect(inspectDeviceRuntimeProcessIdentity({ ...record, startToken: listed.startToken.slice(0, -2) + "7Z" }, service).status).toBe("unavailable");
+        expect(await readStableProcessStartAsync(process.pid)).toBe(readStableProcessStart(process.pid));
+        expect(await readStableProcessStartAsync(service)).toBe(listed.startToken);
     });
 
     it.runIf(process.platform === "win32")("hashes the raw Unicode Windows command line identically through both public identity bindings", async () => {

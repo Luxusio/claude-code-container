@@ -24,6 +24,13 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
     for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done});
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
     const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
+    /** For what no request waits for. The change counts already, and a file that another program holds is written a moment later. */
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const keepSoon = () => {
+        clearTimeout(again);
+        try { keep(); }
+        catch { again = setTimeout(keepSoon,5000); (again as {unref?(): void}).unref?.(); }
+    };
     return {
         /** The same request says nothing twice. */
         say(session: string, id: string, text: string) {
@@ -84,7 +91,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             if (!one || !there.length) return;
             one.said = one.said.filter(s => !there.includes(s.id));
             one.entered = [...new Set([...one.entered,...there])].slice(-longest);
-            keep();
+            keepSoon();
         },
         refused(session: string, ids: string[]) {
             const one = of(session);
@@ -97,7 +104,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             if (!one) return;
             if (one.said.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
             else sessions.delete(session);
-            keep();
+            keepSoon();
         },
         /** Another session goes on with the conversation of an ended one, and with what did not reach it. Stored in one step. */
         carry(from: string, to: string) {
@@ -114,9 +121,9 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         prune(isKnown: (session: string) => boolean) {
             const gone = [...sessions].filter(([id,one]) => !listens(one) && !isKnown(id));
             for (const [id] of gone) sessions.delete(id);
-            if (gone.length) keep();
+            if (gone.length) keepSoon();
         },
-        forget(session: string) { if (sessions.delete(session)) keep(); },
+        forget(session: string) { if (sessions.delete(session)) keepSoon(); },
     };
 }
 export type SaidHere = ReturnType<typeof createSaid>;

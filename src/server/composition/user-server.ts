@@ -119,7 +119,7 @@ async function become(entry: string, folder?: string) {
     }
     const republish = setInterval(() => {
         repair();
-        hosts.look();
+        try { hosts.look(); } catch (error) { report(error); }
     },3000);
     async function shut() {
         closing = true;
@@ -182,6 +182,9 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
         return;
     }
     const {own} = result;
+    // One fault must not end the page, the hooks and the messages of every project.
+    process.on("uncaughtException",error => noted("Unexpected",error));
+    process.on("unhandledRejection",error => noted("Unexpected",error));
     for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,own.end);
     void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
     // The link opens a host shell. Never write it to a log file.

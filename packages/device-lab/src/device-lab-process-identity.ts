@@ -75,10 +75,17 @@ function identityProbeOptions(timeout: number) {
     return { encoding: "utf8" as const, timeout, killSignal: "SIGKILL" as const, windowsHide: true };
 }
 
+/** A normal user may not ask a service or an elevated program for its start. Windows still lists when it was made, to the microsecond. */
+const windowsListedStart = (row: string) => `${row}.CreationDate.ToUniversalTime().ToString('o')`;
+function windowsProcessStartScript(pid: number): string {
+    return `$P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { $S = try { ${windowsStartTokenExpression("$P")} } catch { $null }; `
+        + `if (-not $S) { $C = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; if ($C.CreationDate) { $S = ${windowsListedStart("$C")} } }; [Console]::Out.Write($S) }`;
+}
+
 function windowsProcessStartToken(pid: number, remainingMs?: () => number): string | null {
     const powershell = canonicalWindowsPowerShellPath();
     if (!powershell) return null;
-    const script = `$P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { [Console]::Out.Write(${windowsStartTokenExpression("$P")}) }`;
+    const script = windowsProcessStartScript(pid);
     const timeout = processIdentityProbeTimeoutMs(remainingMs);
     if (!timeout) return null;
     const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), identityProbeOptions(timeout));
@@ -134,14 +141,23 @@ function windowsProcessIdentity(pid: number, remainingMs?: () => number): Device
 }
 
 function windowsProcessIdentityScript(pid: number): string {
-    return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { [pscustomobject]@{ startToken = ${windowsStartTokenExpression("$H")}; commandLine = [string]$P.CommandLine } | ConvertTo-Json -Compress }`;
+    return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { ${windowsStartTokenExpression("$H")} } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = ${windowsListedStart("$P")} } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
 }
 
 export const windowsProcessIdentityScriptForTest = windowsProcessIdentityScript;
 
+/** In the place of the command of a process that this user may not look into. It equals no recorded one. */
+const unreadable = "unreadable";
+/** A process that denies the look is another one if it began at another time. If the times agree, it may be the expected one, started by an administrator. */
+const mayBeExpected = (expected: unknown, current: DeviceRuntimeProcessIdentity) => {
+    const start = (expected as Partial<DeviceRuntimeProcessIdentity> | null | undefined)?.startToken, exact = "windows:2026-01-01T00:00:00.000000".length;
+    return typeof start !== "string" || start.slice(0, exact) === current.startToken.slice(0, exact);
+};
+
 function parseWindowsProcessIdentity(pid: number, output: string): DeviceRuntimeProcessIdentity | null {
     try {
-        const parsed = JSON.parse(output) as { startToken?: unknown; commandLine?: unknown };
+        const parsed = JSON.parse(output) as { startToken?: unknown; commandLine?: unknown; listed?: unknown };
+        if (typeof parsed.listed === "string") return { pid, startToken: `windows:${parsed.listed.trim()}`, commandHash: unreadable };
         return identity(
             pid,
             // Trimmed like the standalone reader trims its stdout. Nothing `o` emits can carry
@@ -305,7 +321,10 @@ export async function readDeviceRuntimeProcessIdentityAsync(pid: unknown, option
 
 /** What this process stores about itself for others to recognise it by, see `stable`. */
 export function ownProcessRecord(remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
-    const current = withOwnFacts(readDeviceRuntimeProcessIdentity(process.pid, { remainingMs }), remainingMs);
+    let own = readDeviceRuntimeProcessIdentity(process.pid, { remainingMs });
+    // Right after the login or below a virus scanner the first PowerShell can take longer than it may.
+    for (let tries = 0; !own && process.platform === "win32" && tries < 2 && processIdentityProbeTimeoutMs(remainingMs); tries++) own = readDeviceRuntimeProcessIdentity(process.pid, { remainingMs });
+    const current = withOwnFacts(own, remainingMs);
     return current && processIdentityProbeTimeoutMs(remainingMs) ? current : null;
 }
 
@@ -346,12 +365,17 @@ export function probeDeviceRuntimeProcessLiveness(pid: unknown): "alive" | "exit
     }
 }
 
+/** The identity takes a further program there, for half a second and more. A number that nobody has needs none. */
+const endedOnWindows = (pid: number, options: ProcessIdentityAsyncOptions) => (options.platform || process.platform) === "win32" && !options.readIdentity && !options.probeLiveness
+    && probeDeviceRuntimeProcessLiveness(pid) === "exited";
+
 export function inspectDeviceRuntimeProcessIdentity(
     expected: unknown,
     pid: unknown,
     options: ProcessIdentityOptions = {},
 ): DeviceRuntimeProcessObservation {
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return { status: "unavailable", current: null, liveness: "unknown" };
+    if (endedOnWindows(pid, options)) return { status: "exited", current: null, liveness: "exited" };
     const readIdentity = options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentity(value, options));
     const current = readIdentity(pid);
     const observation = classifyCurrentIdentity(expected, current, options);
@@ -364,6 +388,7 @@ function classifyCurrentIdentity(
     { remainingMs, childHeld }: Pick<ProcessIdentityOptions, "remainingMs" | "childHeld">,
 ): DeviceRuntimeProcessObservation | null {
     const hasTime = processIdentityProbeTimeoutMs(remainingMs) > 0;
+    if (current?.commandHash === unreadable && mayBeExpected(expected, current)) return hasTime ? null : { status: "unavailable", current: null, liveness: "unknown" };
     if (current) {
         let matches = deviceRuntimeProcessIdentityMatches(expected, current)
             || isOwnChildAfterLauncher(expected, current)
@@ -400,6 +425,7 @@ export async function inspectDeviceRuntimeProcessIdentityAsync(
     const expectedRecord = expected as Partial<DeviceRuntimeProcessIdentity> | null;
     const saved = expectedRecord && typeof expectedRecord === "object" && !Array.isArray(expectedRecord)
         ? { pid: expectedRecord.pid, startToken: expectedRecord.startToken, commandHash: expectedRecord.commandHash, stable: expectedRecord.stable } : expected;
+    if (endedOnWindows(pid, options)) return { status: "exited", current: null, liveness: "exited" };
     const readIdentity = options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options));
     const current = await readIdentity(pid);
     const observation = classifyCurrentIdentity(saved, current, options);
@@ -470,6 +496,18 @@ export async function signalDeviceRuntimeProcessAsync(runtime: unknown, signal: 
     const observation = await inspectDeviceRuntimeProcessIdentityAsync(processIdentity, pid, options);
     // No yield between the final allowance check and the caller's authority-checking kill.
     return signalObservedRuntimeProcess(pid, signal, observation, options);
+}
+
+/** The same without waiting for the program that has to be asked on Windows and macOS. */
+export async function readStableProcessStartAsync(pid: number): Promise<string | null> {
+    if (process.platform === "linux") return readDeviceRuntimeProcessStartToken(pid);
+    if (process.platform === "darwin") {
+        const value = await execFileText("/bin/ps", psArgs(pid, "lstart="), undefined, stablePsEnvironment);
+        return value ? `utc:${value}` : null;
+    }
+    const powershell = await canonicalWindowsPowerShellPathAsync();
+    const value = powershell && await execFileText(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", windowsProcessStartScript(pid)]));
+    return value ? `windows:${value}` : null;
 }
 
 /** Start time of a process, the same for every caller. For values that this version alone writes. */
