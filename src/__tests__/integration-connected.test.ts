@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -24,18 +24,20 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
  * service behind the plugin (a file), logins and quota, and the sessions. */
 const secret = "s3cret-VALUE";
 const kind = "test.forge/work";
-/** Issues and merge requests live in one file, so the test sees what the plugin was asked. */
-const forge = `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+/** Only the test writes the file of the service. Calls and merge requests are lines that both sides append to files of their own, so neither
+ *  takes back what the other wrote at the same time. */
+const forge = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const read = file => JSON.parse(readFileSync(file,"utf8"));
-const write = (file, state) => { writeFileSync(file + ".new",JSON.stringify(state)); renameSync(file + ".new",file); };
+const lines = file => existsSync(file) ? readFileSync(file,"utf8").split("\\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+const add = (file, value) => appendFileSync(file,JSON.stringify(value) + "\\n");
 function open(settings, call) {
     const file = new URL(settings.address).searchParams.get("x") ?? decodeURIComponent(new URL(settings.address).pathname), state = read(file);
-    state.calls.push([call,settings]);
-    write(file,state);
+    state.merges = lines(file + ".merges");
+    add(file + ".calls",[call,settings]);
     if (settings.token !== "${secret}") throw Object.assign(new Error("refused " + settings.token),{code:"login"});
     const faults = existsSync(file + ".faults") ? read(file + ".faults") : {};
     if (faults.down) throw Object.assign(new Error("down"),{code:"unreachable"});
-    return {state,faults,save:() => write(file,state)};
+    return {state,faults,save:made => add(file + ".merges",made)};
 }
 const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
 export function activate(context) {
@@ -46,7 +48,7 @@ export function activate(context) {
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
         findMergeRequest:async (s,repository,source) => { const {state,faults:{late = []}} = open(s,"find"); return [...state.merges,...late].filter(m => m.repository === repository && m.source === source).at(-1); },
-        createMergeRequest:async (s,request) => { const {state,save,faults:{lost,denied,slowly = 0}} = open(s,"create"), hit = f => f === true || f === request.repository; if (hit(lost)) throw new TypeError("fetch failed"); if (hit(denied)) throw Object.assign(new Error("no commits"),{code:"refused"}); await new Promise(next => setTimeout(next,slowly)); const made = {id:String(state.merges.length + 1),url:"https://forge.example/m/" + (state.merges.length + 1),state:"open",...request}; state.merges.push(made); save(); if (state.crash) process.exit(1); return made; }});
+        createMergeRequest:async (s,request) => { const {state,save,faults:{lost,denied,slowly = 0}} = open(s,"create"), hit = f => f === true || f === request.repository; if (hit(lost)) throw new TypeError("fetch failed"); if (hit(denied)) throw Object.assign(new Error("no commits"),{code:"refused"}); await new Promise(next => setTimeout(next,slowly)); const made = {id:String(state.merges.length + 1),url:"https://forge.example/m/" + (state.merges.length + 1),state:"open",...request}; save(made); if (state.crash) process.exit(1); return made; }});
 }`;
 let home: string, service: string, logins: ReturnType<typeof standinLogins>;
 const cleanup: (() => unknown)[] = [];
@@ -60,7 +62,7 @@ beforeEach(async () => {
     git("init","-q"); git("commit","-q","--allow-empty","-m","main"); git("branch","develop");
     git("remote","add","origin","git@forge.example:team/app.git");
     service = join(home,"service.json");
-    writeFileSync(service,JSON.stringify({calls:[],merges:[],repositories:[{id:"7",name:"team/app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"},{id:"8",name:"other/app",cloneUrl:"https://forge.example/other/app.git",defaultBranch:"main"}],
+    writeFileSync(service,JSON.stringify({repositories:[{id:"7",name:"team/app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"},{id:"8",name:"other/app",cloneUrl:"https://forge.example/other/app.git",defaultBranch:"main"}],
         issues:[issue(1),issue(2),issue(3),{...issue(4),key:"-rf /"}]}));
     logins = standinLogins(home);
 });
@@ -71,10 +73,17 @@ afterEach(async () => {
 });
 const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app"),encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
-const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
+const lines = (file: string) => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+const stored = (file = service) => ({...JSON.parse(readFileSync(file,"utf8")),calls:lines(file + ".calls"),merges:lines(file + ".merges")}) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the plugin only, so the test may change it while the plugin works. */
 const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
-const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
+const change = (apply: (state: ReturnType<typeof stored>) => void) => { 
+    const state = stored(), known = state.merges.length;
+    apply(state);
+    const {calls:_,merges,...own} = state;
+    for (const made of merges.slice(known)) appendFileSync(service + ".merges",JSON.stringify(made) + "\n");
+    writeFileSync(service + ".new",JSON.stringify(own)); renameSync(service + ".new",service);
+};
 
 const settingsFile = () => join(home,".ccc/server/integration/settings.json");
 type Stored = {baseUrl: string; service?: string; place?: string; past?: object[]; settings: Record<string,unknown>};
@@ -1113,7 +1122,7 @@ it("tells a run that sends its merge request again about a later uncertain one o
 it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the plugin %s", async when => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]), corrected = service + ".corrected", old = {id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"};
-    writeFileSync(corrected,JSON.stringify({...stored(),merges:[old]}));
+    writeFileSync(corrected,readFileSync(service)); writeFileSync(corrected + ".merges",JSON.stringify(old) + "\n");
     await install(w);
     const lead = (to: string) => w.call("pluginSettings",{plugin:"test.forge",values:{address:to},secrets:{}});
     await lead(address());
@@ -1129,7 +1138,7 @@ it.each(["during the creation","after the question"])("takes an older merge requ
     expect(await answer("recheck")).toBe("unconfirmed");
     expect(await answer("retry")).toBe("done");
     expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"2",state:"open"}]);
-    expect([sent(),JSON.parse(readFileSync(corrected,"utf8")).merges.length]).toEqual([1,2]);
+    expect([sent(),stored(corrected).merges.length]).toEqual([1,2]);
 });
 it("finds the merged request of a run although a setting that names no place was changed meanwhile", async () => {
     change(s => { s.issues.splice(1); });
