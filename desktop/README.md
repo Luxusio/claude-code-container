@@ -49,7 +49,6 @@ Tested on macOS (arm64) by `test/app.mjs`: opened through LaunchServices in a ho
 Not tested: the permission questions of macOS for Documents, Desktop and Downloads, full screen, a Mac with an Intel processor, a container started from the app.
 
 - The app is signed only for the computer that built it. Another Mac refuses it until it is signed with an Apple developer ID and notarized. After each new build macOS may ask for folders again.
-- The hooks of Claude and Codex sessions run `/usr/bin/python3`. A Mac without the command line tools of Xcode has none.
 - `logs`: the errors of the server are in `~/Library/Application Support/CCC/server.log`, menu CCC, "서버 기록 보기".
 
 ### Windows
@@ -59,7 +58,19 @@ The package can be built on a Mac and has never been started. What the code of C
 | | |
 | --- | --- |
 | Expected to work | Window, server, page, shell sessions (`cmd.exe` through ConPTY, the library is included), Docker through `docker.exe` |
-| Does not work | Claude, Codex and Antigravity on this computer. `executable` in `src/server/adapters/environments.ts` reads `env.PATH`, but a copy of the Windows environment has `Path`, and it looks for `claude` without `.exe` or `.cmd`. A `.cmd` file also needs `cmd.exe` to start. |
-| Does not work | Activity, messages and limits of such sessions. Their hooks in `src/agent/adapters/native.ts` run `/usr/bin/python3` and `/bin/sh`. |
+| Expected to work | Claude, Codex and Antigravity on this computer, also as npm installs them, with their activity, messages and limits. Checked with stand-ins on a Mac only: `src/__tests__/windows-agents.test.ts` |
 | Not supported yet | Start at login |
 | Unsigned | SmartScreen warns at the first start |
+
+First check on a Windows PC, in this order. It needs Node.js for nothing, and Claude Code or Codex only from step 4 on.
+
+1. Copy `CCC-<version>-win32-x64.zip`, unpack it into a folder of its own and start `CCC.exe`. SmartScreen warns, because it is not signed.
+2. The page appears in the window, and its top line has room for the buttons of Windows.
+3. A shell session opens, takes Korean input and ends.
+4. A Claude and a Codex session start, show their activity (working, ready) and take a message from the page.
+5. The status line of the user appears in Claude, once with and once without Git Bash.
+6. A question for permission can be answered in the page.
+7. Quit with a running session: keep it, open CCC again, and it is still there. Then end it.
+8. With Docker Desktop: a session in a container.
+
+Errors: `%APPDATA%\CCC\server.log`.
