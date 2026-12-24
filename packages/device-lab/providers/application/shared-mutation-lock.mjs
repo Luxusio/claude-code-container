@@ -121,7 +121,9 @@ export function createSharedMutationLock(ports) {
         if (lock.host === ports.host() && Number.isInteger(lock.pid)) {
             if (!ports.alive(lock.pid)) return {stale:true};
             if (lock.processIdentity) {
-                if (!asynchronous && ports.platform() === 'win32') return {stale:false};
+                // The look at a process takes a program of its own there, and nothing else goes on meanwhile. A change takes some
+                // milliseconds, so only a lock that is held for much longer may be the one of a process that was killed.
+                if (!asynchronous && ports.platform() === 'win32' && !(ports.now()-Date.parse(lock.createdAt ?? '') >= 2000)) return {stale:false};
                 return {probe:{...lock,processIdentity:lock.processIdentity}};
             }
             return {stale:false};

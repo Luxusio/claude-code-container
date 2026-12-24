@@ -846,7 +846,7 @@ describe("device-lab host broker Appium session authority", () => {
                 }),
             }));
             expect(commandRunner).toHaveBeenCalledTimes(1);
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
 
             const reused = await fetch(endpoint, {
                 method: "POST",
@@ -880,7 +880,7 @@ describe("device-lab host broker Appium session authority", () => {
                     signal: expect.objectContaining({ attempted: false, ok: true, simulated: true }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
@@ -1405,7 +1405,7 @@ describe("device-lab host broker Appium session authority", () => {
                     }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commandRunner).toHaveBeenCalledTimes(1);
         } finally {
             await close(server);
@@ -1487,7 +1487,7 @@ describe("device-lab host broker Appium session authority", () => {
                     signal: expect.objectContaining({ attempted: false, ok: true, simulated: true }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             const devicesFile = JSON.parse(readFileSync(join(root, "devices.json"), "utf8")) as { devices: Array<{ id: string; appium: unknown }> };
             expect(devicesFile.devices.find((device) => device.id === "phone-owned")?.appium).toBeNull();
         } finally {
@@ -1525,7 +1525,7 @@ describe("device-lab host broker Appium session authority", () => {
                     signal: expect.objectContaining({ attempted: false, ok: true }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
@@ -1575,7 +1575,7 @@ describe("device-lab host broker Appium session authority", () => {
                     result: expect.objectContaining({ signal: expect.objectContaining({ attempted: false, ok: true }) }),
                 }));
             }
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
@@ -1625,7 +1625,7 @@ describe("device-lab host broker Appium session authority", () => {
                 error: "appium-stop-failed",
                 signal: expect.objectContaining({ attempted: false, ok: false, [process.platform === "win32" ? "error" : "reason"]: "runtime-process-identity-mismatch" }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             const state = JSON.parse(readFileSync(join(root, "devices.json"), "utf8")) as { devices: Array<Record<string, unknown>> };
             expect(state.devices[0]?.appium).toEqual(expect.objectContaining({ runtimeId: "mismatched-runtime" }));
         } finally {
@@ -1823,7 +1823,7 @@ describe("device-lab host broker Appium session authority", () => {
                     appium: expect.objectContaining({ serverPid: 77777, port: 8400 }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commandRunner).toHaveBeenCalledTimes(1);
         } finally {
             await close(server);
@@ -2177,7 +2177,7 @@ describe("device-lab host broker Appium session authority", () => {
             }));
             expect(payload.rollback).not.toHaveProperty("receipt");
             expect(payload.rollback).not.toHaveProperty("body");
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             const persisted = JSON.parse(readFileSync(join(root, "devices.json"), "utf8")) as { devices: Array<Record<string, unknown>> };
             expect(persisted.devices[0]?.appium).toEqual(successor);
         } finally {

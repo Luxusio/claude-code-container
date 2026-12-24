@@ -27,6 +27,8 @@ static class Launcher {
         // The shell would change arguments that look like a Unix path.
         start.EnvironmentVariables["MSYS_NO_PATHCONV"] = "1";
         start.EnvironmentVariables["MSYS2_ARG_CONV_EXCL"] = "*";
+        // Otherwise it takes braces and stars in the arguments for patterns: HEAD^{commit} would become HEAD^commit.
+        start.EnvironmentVariables["MSYS"] = "noglob";
         // Its tools, such as mkdir and cat, are beside the shell. A test may give a PATH without them.
         if (sh != null && program == sh) start.EnvironmentVariables["PATH"] = start.EnvironmentVariables["PATH"] + ";" + Path.GetDirectoryName(sh);
         try { using (var child = Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } }

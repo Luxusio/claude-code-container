@@ -47,7 +47,8 @@ export function served(name: string) {
     const source = repository("src-" + name);
     git(source,"branch","develop");
     git(home,"clone","-q","--bare",source,at(name + ".git"));
-    return {url:"file://" + at(name + ".git"),bare:at(name + ".git"),source};
+    // With a third slash the shell of the stand-in would have to turn /C:/ into C:/, which it must not do for other arguments.
+    return {url:"file://" + at(name + ".git").replaceAll("\\","/"),bare:at(name + ".git"),source};
 }
 /** Every file, link and time that a user or an outside Git GUI could notice. */
 export function photograph(folder: string, skip = /^\.git\/(refs|logs|worktrees|objects)(\/|$)/) {

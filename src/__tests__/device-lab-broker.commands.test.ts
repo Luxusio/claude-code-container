@@ -4885,7 +4885,7 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(recordStop.status).toBe(409);
             expect(await recordStop.json()).toEqual(expect.objectContaining({ ok: false, error: "physical-device-not-attached" }));
             expect(commandRunner).toHaveBeenCalledTimes(1);
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
@@ -8229,7 +8229,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                     device: expect.objectContaining({ id: "pixel-record", recording: null }),
                 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commands).toEqual([
                 expect.objectContaining({ args: ["-s", "emulator-5580", "shell", "screenrecord", "--time-limit", "12", "/sdcard/owned.mp4"] }),
                 expect.objectContaining({ args: ["-s", "emulator-5580", "shell", "pkill", "-2", "screenrecord"] }),
@@ -8340,7 +8340,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(response.status).not.toBe(200);
             expect(await response.json()).toMatchObject({ ok: false });
             expect(commandRunner).not.toHaveBeenCalled();
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].recording).toEqual(recording);
         } finally { killSpy.mockRestore(); await close(server); cleanupOwner(ownerId); }
     });
@@ -8450,7 +8450,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             } });
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].recording).toEqual(recording);
             expect(commandRunner).not.toHaveBeenCalled();
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally { killSpy.mockRestore(); await close(server); cleanupOwner(ownerId); }
     });
 
@@ -8897,7 +8897,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 currentRecording: expect.objectContaining({ runtimeId: successor.runtimeId, pid: 31001 }),
                 rollback: expect.objectContaining({ attempted: false, ok: true, simulated: true }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].recording).toEqual(successor);
         } finally {
             await close(server);
@@ -8956,7 +8956,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 error: "recording-runtime-state-conflict",
                 currentRecording: expect.objectContaining({ runtimeId: successor.runtimeId, pid: 32002 }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commandRunner.mock.calls.some(([command]) => command.args?.includes("pull") || command.args?.includes("rm"))).toBe(false);
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].recording).toEqual(successor);
         } finally {
@@ -9092,7 +9092,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             });
             expect(response.status).toBe(200);
             expect(await response.json()).toMatchObject({ ok: true, result: { stopped: true, recording: { active: false, runtimeId: recording.runtimeId }, device: { recording: null } } });
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commandRunner.mock.calls.some(([command]) => command.args?.includes("pkill"))).toBe(false);
             expect(commandRunner.mock.calls.filter(([command]) => command.args?.includes("pull"))).toHaveLength(1);
             expect(readFileSync(localPath, "utf8")).toBe("previous generation video");

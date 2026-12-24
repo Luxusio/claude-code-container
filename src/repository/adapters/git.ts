@@ -74,7 +74,10 @@ async function status(path: string): Promise<Status> {
 /** Commits that would exist nowhere else. */
 async function lonely({read}: View, tips: string[], places: string[], limit: number) {
     const range = [...tips,"--not",...places,"--"];
-    const unpushed = Number(await read(["rev-list","--count",...range]));
+    const counted = (await read(["rev-list","--count",...range])).trim();
+    // Without a number nobody knows, and that must not look like nothing to lose.
+    if (!/^\d+$/.test(counted)) throw new RepositoryError("git-failed","Git could not do this. It did not say which commits exist only here.");
+    const unpushed = Number(counted);
     const commits = unpushed && limit ? (await read(["log","--no-show-signature","-z","--format=%H%x09%s","--max-count=" + limit,...range])).split("\0").filter(Boolean)
         .map(row => ({sha:row.slice(0,row.indexOf("\t")),subject:row.slice(row.indexOf("\t") + 1,row.indexOf("\t") + 201)})) : [];
     return {unpushed,commits};

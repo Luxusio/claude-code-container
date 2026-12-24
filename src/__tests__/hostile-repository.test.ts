@@ -59,7 +59,8 @@ function trap(name: string, then = "cat") {
     const file = join(box.home,"trap-" + name);
     writeFileSync(file,`#!/bin/sh\necho "${name}" >> "${box.home}/ran"\n${then}\n`);
     chmodSync(file,0o755);
-    return file;
+    // Git hands it to a shell, which would drop every backslash. Then nothing could run, and these tests would prove nothing.
+    return file.replaceAll("\\","/");
 }
 /** What was started since the last call. */
 function ran() {
@@ -191,7 +192,8 @@ async function lookAtEverything() {
     expect(all).toHaveLength(3);
     for (const {id,path} of all) {
         const table = looks(id,path);
-        expect([...Object.keys(table),"gitPreview","gitRun"].sort()).toEqual(Object.keys(f.actions).sort());
+        // Of the two that are left out one changes the settings of the user, not of the repository, and one makes a repository.
+        expect([...Object.keys(table),"gitAuthor","gitInit","gitPreview","gitRun"].sort()).toEqual(Object.keys(f.actions).sort());
         for (const [name,look] of Object.entries(table)) expect([...new Set(await look())].filter(c => c !== "done"),name + " " + path).toEqual([]);
         for (const [name,ask] of Object.entries(f.services.git!)) await quietly("services.git." + name,(ask as (p: string, c: string) => Promise<unknown>)(f.base.project,id));
     }
@@ -296,8 +298,8 @@ it("starts none of its programs for any request of the page before the user has 
     plant(programs);
     const onlyPrograms = readFileSync(own);
     plant(connections);
-    writeFileSync(join(box.home,"more"),`[filter "plain"]\n\tclean = ${trap("include")}\n`);
-    writeFileSync(join(box.home,"some"),`[filter "if"]\n\tclean = ${trap("include-if")}\n`);
+    writeFileSync(join(box.home,"more"),`[filter "plain"]\n\tclean = ${trap("include").replaceAll("\\","/")}\n`);
+    writeFileSync(join(box.home,"some"),`[filter "if"]\n\tclean = ${trap("include-if").replaceAll("\\","/")}\n`);
     set(own,[["include.path",join(box.home,"more")],["includeIf.gitdir:**.path",join(box.home,"some")]]);
     change();
     ran();
@@ -353,7 +355,7 @@ it("starts none of its programs for the repositories, which leave them out witho
     // A clone of the server, whose settings a session changes afterwards.
     const added = await go("repositoryAdd",{project,requestId:requestId(),url:http.url + "/server.git"});
     expect(added.code).toBe("done");
-    const original = readdirSync(join(box.home,".ccc/repositories"),{recursive:true,encoding:"utf8"}).find(name => name.endsWith(".git/config"))!;
+    const original = readdirSync(join(box.home,".ccc/repositories"),{recursive:true,encoding:"utf8"}).find(name => name.replaceAll("\\","/").endsWith(".git/config"))!;
     const common = join(box.home,".ccc/repositories",original,"..");
     set(join(common,"config"),[...silent(),...named(),...connecting(http.url)].filter(([key]) => !key.startsWith("filter.")));
     hooks(join(common,"hooks"),"own-");
@@ -478,11 +480,14 @@ it("starts none of its programs for any single use of Git by repositories, integ
 it("knows every file that starts Git or uses the part that does",() => {
     const all = files(), having = (pattern: RegExp) => all.filter(({text}) => pattern.test(text)).map(({path}) => path).sort();
     // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
-    expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*["'`]git\b/))
-        .toEqual(["git/adapters/process.ts","worktree.ts"]);
+    expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*(?:hostProgram\()?["'`]git\b/))
+        // The one in `credentials` reads only the settings of the computer, in the home folder.
+        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts","talk/adapters/find.ts"]);
+        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts",
+            // Makes a repository in the empty folder of a new project.
+            "server/presentation/api.ts","talk/adapters/find.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

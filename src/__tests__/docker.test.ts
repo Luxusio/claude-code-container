@@ -925,7 +925,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
                 ["ps", "-q", "-f", "name=^my-container$"],
-                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL" },
+                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
             );
         });
 
@@ -942,7 +942,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
                 ["ps", "-q", "-f", `id=${containerId}`],
-                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL" },
+                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
             );
         });
 
@@ -2061,7 +2061,7 @@ describe("docker.ts module exports", () => {
             spawnSyncMock.mockReturnValue(makeResult(0));
             expect(pullImage("repo/ccc:1.0.0")).toBe(true);
             expect(spawnSyncMock).toHaveBeenCalledWith(
-                "docker", ["pull", "repo/ccc:1.0.0"], { stdio: "inherit" },
+                "docker", ["pull", "repo/ccc:1.0.0"], { stdio: "inherit", windowsHide: true },
             );
         });
 
@@ -2076,7 +2076,7 @@ describe("docker.ts module exports", () => {
             spawnSyncMock.mockReturnValue(makeResult(0));
             expect(tagImage("repo/ccc:1.0.0", "ccc")).toEqual({ kind: "completed" });
             expect(spawnSyncMock).toHaveBeenCalledWith(
-                "docker", ["tag", "repo/ccc:1.0.0", "ccc"], { stdio: "ignore" },
+                "docker", ["tag", "repo/ccc:1.0.0", "ccc"], { stdio: "ignore", windowsHide: true },
             );
         });
 
@@ -2200,7 +2200,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "podman",
                 ["pull", `docker.io/luxusio/claude-code-container:${CLI_VERSION}`],
-                { stdio: "inherit" },
+                { stdio: "inherit", windowsHide: true },
             );
             mockExit.mockRestore();
         });
@@ -4745,7 +4745,7 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
 
             expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL" });
+            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
             expect(stoppedExecAttempts).toBe(0);
             if (source === "/run/host-services/docker.proxy.sock") {
                 const startIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "start");

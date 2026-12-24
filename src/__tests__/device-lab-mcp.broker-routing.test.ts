@@ -990,7 +990,7 @@ require('module').syncBuiltinESMExports();
                     stopped: true,
                     recording: expect.objectContaining({ active: false, localPath: projectTestPath("mcp.mp4") }),
             }));
-            expect(killSpy).not.toHaveBeenCalled();
+            expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
             expect(commandRunner).toHaveBeenCalledWith(expect.objectContaining({
                 mode: "detached",
                 provider: "adb",

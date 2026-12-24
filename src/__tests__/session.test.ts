@@ -2112,7 +2112,7 @@ describe("session.ts", () => {
             expect(mockUnlinkSync).toHaveBeenCalledWith(join(fixtureLocks, current));
             expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining(stale));
             expect(mockReadFileSync).toHaveBeenCalledWith(expect.stringContaining(stale), "utf-8");
-            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) });
+            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
             expect(mockCleanupOwnerDevices).toHaveBeenCalledTimes(1);
         });
 
@@ -2146,7 +2146,7 @@ describe("session.ts", () => {
             expect(mockUnlinkSync).toHaveBeenCalledWith(join(fixtureLocks, current));
             expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining(foreign));
             expect(mockReadFileSync).toHaveBeenCalledWith(expect.stringContaining(foreign), "utf-8");
-            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) });
+            expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID), { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
             expect(mockCleanupOwnerDevices).toHaveBeenCalledTimes(1);
         });
 
@@ -2208,7 +2208,7 @@ describe("session.ts", () => {
 
             expect(order).toEqual(["critical-start", "session-check", "session-check", "stop", "unlink", "critical-end"]);
             expect(mockSpawnSync).toHaveBeenCalledWith(fixtureInvocation.executable, stopArgs(PINNED_ID),
-                { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", shell: false, env: expect.any(Object) });
+                { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true, shell: false, env: expect.any(Object) });
             expect(mockUnlinkSync).toHaveBeenCalledWith(join(fixtureLocks, current));
         });
 

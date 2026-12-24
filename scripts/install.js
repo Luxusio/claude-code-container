@@ -4,7 +4,7 @@ import { createInstallerApplication } from "./install/application.mjs";
 import { errorCode } from "./install/domain.mjs";
 import { constants, existsSync, lstatSync, lchownSync, mkdirSync, mkdtempSync, rmdirSync, realpathSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, readdirSync, openSync, fstatSync, closeSync } from "fs";
 import { createHash } from "crypto";
-import { basename, dirname, join, relative, resolve } from "path";
+import { basename, dirname, join, relative, sep, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { execSync, execFileSync, spawnSync } from "child_process";
 import { homedir } from "os";
@@ -344,7 +344,7 @@ function copyRuntimePackages(sourceRoot, targetDir) {
                 throw new Error(`The dependency ${name} is not installed. Run npm install first.`);
             }
             // Nested packages stay below the package that needs them. All others share one folder.
-            const nested = found.modules.startsWith(from + "/") && from !== root;
+            const nested = found.modules.startsWith(from + sep) && from !== root;
             const target = join(nested ? base : targetDir, "node_modules", name);
             if (copied.has(target)) {
                 if (copied.get(target) !== found.path) throw new Error(`Two versions of ${name} cannot share one installation. Run npm ci first.`);
@@ -352,7 +352,7 @@ function copyRuntimePackages(sourceRoot, targetDir) {
             }
             copied.set(target, found.path);
             const source = realpathSync(found.path);
-            cpSync(source, target, { recursive: true, filter: path => relative(source, path).split("/")[0] !== "node_modules" });
+            cpSync(source, target, { recursive: true, filter: path => relative(source, path).split(sep)[0] !== "node_modules" });
             copyDependencies(found.path, target);
         }
     }

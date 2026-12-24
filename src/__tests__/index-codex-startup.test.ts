@@ -318,7 +318,7 @@ it("CLI startup failure still cleans a container started by this invocation", as
     f.realCleanup = true; f.failState = true;
     await expect(runCli()).rejects.toMatchObject({ status: 1 });
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
     expect(getCurrentSession().lockFile).toBeNull();
 });
 it("a successfully launched session retains normal final container/device cleanup", async () => {
@@ -326,7 +326,7 @@ it("a successfully launched session retains normal final container/device cleanu
     await expect(main()).rejects.toMatchObject({ status: 0 });
     expect(f.events).toContain("command");
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
 });
 
 it.each([false, true])("preserves another caller's running container after initial exists=%s", async exists => {
@@ -351,7 +351,7 @@ it("retains this invocation's start authority across a later same-ID readiness h
     await expect(runCli()).rejects.toMatchObject({ status: 1 });
     expect(f.start).toHaveBeenCalledTimes(2);
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
 });
 
 it("awaits the captured start acknowledgement before CLI cleanup after a helper failure", async () => {
@@ -377,7 +377,7 @@ it("awaits the captured start acknowledgement before CLI cleanup after a helper 
     const { cleanupSession } = await import("../session.js");
     cleanupSession();
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true });
 });
 
 
@@ -504,7 +504,7 @@ it("outer CLI cleanup settles its started container when environment preparation
     // Startup restores access before MCP setup; application and CLI cleanup restore it again.
     expect(f.events.filter(event => event === "restore")).toHaveLength(3);
     expect(f.devices).toHaveBeenCalledOnce();
-    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], {stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL"});
+    expect(f.spawn).toHaveBeenCalledWith("docker", ["stop", f.finalId], {stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true});
     expect(getCurrentSession().lockFile).toBeNull();
 });
 

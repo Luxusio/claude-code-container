@@ -476,7 +476,7 @@ describe("settings and files that a session in a container can write", () => {
         const {url} = served("one"), secret = repository("secret"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q");
         commit(secret,"secret.txt");
         const added = await add(repositories,p,url), folder = projects.resolve(p,added.checkout).cwd, config = (...args: string[]) => git(folder,"config",...args);
-        const common = git(folder,"rev-parse","--path-format=absolute","--git-common-dir"), mark = (name: string) => `touch ${at("RAN-" + name)}; `;
+        const common = git(folder,"rev-parse","--path-format=absolute","--git-common-dir"), mark = (name: string) => `touch ${at("RAN-" + name).replaceAll("\\","/")}; `;
         for (const kind of ["clean","smudge","process"]) config("filter.x." + kind,mark(kind) + "cat");
         mkdirSync(join(common,"info"),{recursive:true});writeFileSync(join(common,"info/attributes"),"* filter=x\n");
         config("remote.origin.uploadpack",mark("uploadpack") + "git-upload-pack");
@@ -508,7 +508,7 @@ describe("settings and files that a session in a container can write", () => {
     it("never run a hook that the settings name when branches and folders are made or removed", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q"), work = repository("work"), ran = at("RAN-hook");
         const trap = (folder: string) => {
-            git(folder,"config","hook.x.command",`touch ${ran}; true`);
+            git(folder,"config","hook.x.command",`touch ${ran.replaceAll("\\","/")}; true`);
             for (const event of ["reference-transaction","post-checkout","post-index-change","pre-auto-gc","post-commit"]) git(folder,"config","--add","hook.x.event",event);
         };
         const managed = await add(repositories,p,url);

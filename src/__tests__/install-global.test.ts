@@ -1221,9 +1221,9 @@ function nativeWindowsInstallerFixture(pathFailure: "read" | "write" | null = nu
         export function execSync(command,options){record(command,[],options);}
         export function execFileSync(command,args,options){
             record(command,args,options);
-            const reading = args.at(-1).includes('GetEnvironmentVariable') && !args.at(-1).includes('SetEnvironmentVariable');
+            const reading = args.at(-1).includes('.GetValue(');
             if(process.env.FIXTURE_PATH_FAILURE === (reading ? 'read' : 'write'))throw Error(reading ? 'User PATH read denied' : 'User PATH write denied');
-            return reading ? 'C:\\\\Tools\\r\\n' : '';
+            return reading ? Buffer.from('%USERPROFILE%\\\\도구;C:\\\\Tools').toString('base64') + '\\r\\n' : '';
         }
         export function spawnSync(command,args,options){
             record(command,args,options);
@@ -1262,12 +1262,13 @@ describe("native Windows installer materialization and presentation", () => {
         expect(f.calls).toHaveLength(3);
         expect(f.calls[1]).toEqual({
             command: f.powershell,
-            args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", '[Environment]::GetEnvironmentVariable("Path","User")'],
+            // As it is saved, and as Base64, because the code page of the system has no place for most letters.
+            args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringMatching(/'DoNotExpandEnvironmentNames'.*ToBase64String/)],
             options: { encoding: "utf8", windowsHide: true },
         });
         expect(f.calls[2].command).toBe(f.powershell);
-        expect(f.calls[2].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", '[Environment]::SetEnvironmentVariable("Path", $env:__CCC_NEW_PATH, "User")']);
-        expect(f.calls[2].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `C:\\Tools;${f.installDirectory}` } });
+        expect(f.calls[2].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringContaining("$K.SetValue('Path', $env:__CCC_NEW_PATH, $T)")]);
+        expect(f.calls[2].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `%USERPROFILE%\\도구;C:\\Tools;${f.installDirectory}` } });
         expect(f.result.stdout).toContain(`Installed: ${launcher}`);
         expect(f.result.stdout).toContain("Added to User PATH. Open a new terminal to pick it up.");
         expect(f.result.stdout).toContain("CLI installed.");
