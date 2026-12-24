@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { hookCommand } from "../agent/adapters/hook-command.js";
+import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
@@ -140,7 +140,7 @@ it("runs the hooks with a Node.js that is still there, untouched by the options 
     try {
         const {id,key} = host.open("claude"), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME:root}, event = (hook_event_name: string) => ({hook_event_name});
         const hostile = {NODE_OPTIONS:"--require " + join(root,"missing.cjs"),NODE_USE_ENV_PROXY:"1",http_proxy:"http://127.0.0.1:1"};
-        expect(await run(hookCommand(folder,process.execPath)("activity"),event("UserPromptSubmit"),{...env,...hostile})).toEqual({out:"",code:0});
+        expect(await run(unixHooks(folder,process.execPath).line("activity"),event("UserPromptSubmit"),{...env,...hostile})).toEqual({out:"",code:0});
         expect(state(id)).toBe("working");
         // As in a container: none is given, and mise has an old one of the project, too.
         const installs = join(root,".local/share/mise/installs/node");
@@ -148,11 +148,11 @@ it("runs the hooks with a Node.js that is still there, untouched by the options 
             mkdirSync(join(installs,version,"bin"),{recursive:true});
             writeFileSync(join(installs,version,"bin/node"),"#!/bin/sh\n" + text + "\n",{mode:0o755});
         }
-        expect(await run(hookCommand(folder)("activity"),event("PermissionRequest"),{...env,PATH:"/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(await run(unixHooks(folder).line("activity"),event("PermissionRequest"),{...env,PATH:"/usr/bin:/bin"})).toEqual({out:"",code:0});
         expect(state(id)).toBe("waiting");
         // Node.js was updated while the session runs.
         rmSync(installs,{recursive:true});
-        expect(await run(hookCommand(folder,join(root,"gone/node"))("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + ":/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(await run(unixHooks(folder,join(root,"gone/node")).line("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + ":/usr/bin:/bin"})).toEqual({out:"",code:0});
         expect(state(id)).toBe("working");
     } finally { rmSync(root,{recursive:true,force:true}); }
 });

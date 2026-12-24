@@ -15,8 +15,9 @@ import type { Origin } from "../../terminal/domain/index.js";
 import type { SessionReferences } from "../../terminal/domain/session.js";
 import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
-import { executable, preparedContainer } from "../adapters/environments.js";
+import { preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
+import { program } from "../adapters/program.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
@@ -105,9 +106,10 @@ export function agentCommand(request: AgentCommand): Command {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks:localHooks()});
-        const direct = {file:executable(name,env),args};
-        return {...(provider === "codex" && mode === "pty" ? linkedCodex(direct.file,args) : direct),cwd,mode,env:{...env,...agentIdentity(key,url)}};
+        const hooks = localHooks();
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
+        const {file,args:before} = program(name,env), direct = {file,args:[...before,...args]};
+        return {...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}};
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);

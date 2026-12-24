@@ -16,11 +16,13 @@ const free = "--dangerously-bypass-approvals-and-sandbox", goesOn = args.some((a
 const settings = [...args.flatMap((arg,i) => arg === "-c" ? [arg,args[i + 1]] : []),...(goesOn ? ["-c",'approval_policy="never"',"-c",'sandbox_mode="danger-full-access"'] : [])];
 const token = randomBytes(32).toString("base64url"), tokenName = "CCC_CODEX_LINK";
 let screen, server;
+// On Windows CCC names the script that npm installed. Windows does not start a script itself.
+const start = (args,options) => /\.[cm]?js$/i.test(program) ? spawn(process.execPath,[program,...args],options) : spawn(program,args,options);
 
 /** The app server says where it listens. It takes only clients that know the token, which no other program sees. */
 function begin() {
     return new Promise((done,fail) => {
-        server = spawn(program,["app-server",...settings,"--listen","ws://127.0.0.1:0","--ws-auth","capability-token","--ws-token-sha256",createHash("sha256").update(token).digest("hex")],
+        server = start(["app-server",...settings,"--listen","ws://127.0.0.1:0","--ws-auth","capability-token","--ws-token-sha256",createHash("sha256").update(token).digest("hex")],
             {stdio:["ignore","pipe","pipe"]});
         let said = "";
         const timer = setTimeout(() => { fail(new Error("silent")); },15_000);
@@ -32,7 +34,7 @@ function begin() {
     });
 }
 function show(more) {
-    screen = spawn(program,[...more,...(more.length ? goesOn ? args.filter(arg => arg !== free) : args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
+    screen = start([...more,...(more.length ? goesOn ? args.filter(arg => arg !== free) : args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
     screen.once("error",() => { finish(127); });
     const own = screen;
     screen.once("exit",(code,signal) => { if (own === screen) finish(code ?? (signal ? 130 : 1)); });

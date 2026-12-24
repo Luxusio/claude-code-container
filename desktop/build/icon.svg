@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#36363d"/><stop offset="1" stop-color="#17171b"/></linearGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#g)"/>
+<!-- The mark of web/ui/atoms/icon.ts -->
+<path transform="translate(218 212) scale(25)" fill="none" stroke="#f1f1f3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M20 7 12 2 3 7v10l9 5 8-5M20 12l-8-5-5 3v4l5 3 5-3"/></svg>

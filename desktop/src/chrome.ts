@@ -1,0 +1,58 @@
+import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
+
+/** The top row of the page is the top row of the window. The page itself does not know about it: this adds a style to it,
+ *  which relies on `.brand` and `main>header`, the two parts of that row in web/app/app.css. test/app.mjs measures that
+ *  nothing lies under the buttons of the window. */
+const mac = process.platform === "darwin";
+const row = 45, symbols = {light:"#26262b",dark:"#e7e7e8"};
+export const chrome = (dark: boolean): BrowserWindowConstructorOptions => mac
+    ? {titleBarStyle:"hidden",trafficLightPosition:{x:18,y:17}}
+    : {titleBarStyle:"hidden",titleBarOverlay:{color:"#00000000",symbolColor:symbols[dark ? "dark" : "light"],height:row - 1}};
+
+const moving = `
+.brand,main>header{app-region:drag}
+:is(.brand,main>header) :is(button,a,input,select,textarea,label,[role=button],[tabindex]),dialog,[popover]{app-region:no-drag}
+/* A menu closes with a click beside it, and the open side bar of a narrow window lies above the row. A row that moves the window never tells the page of a click. */
+:root:has([popover=auto]:popover-open) :is(.brand,main>header){app-region:no-drag}
+@media(max-width:830px){body.menu>main>header{app-region:no-drag}}
+`;
+/** Without the side bar the header begins at the left edge: closed by the user, or in a narrow window. */
+const left = `
+body>aside>.brand{padding-left:82px}
+body.compact>main>header{padding-left:86px}
+@media(max-width:830px){body>main>header{padding-left:86px}}
+`;
+const right = `body>main>header{padding-right:calc(100vw - env(titlebar-area-width,100vw) + 8px)}`;
+
+export function joinTitleBar(window: BrowserWindow) {
+    const {webContents:page} = window;
+    let room: Promise<string> | undefined;
+    const add = (css: string) => page.insertCSS(css).catch(() => "");
+    /** macOS hides the buttons in full screen. */
+    function fit() {
+        if (!mac) return;
+        const full = window.isFullScreen();
+        if (full && room) { void room.then(key => page.removeInsertedCSS(key)).catch(() => undefined); room = undefined; }
+        else if (!full) room ??= add(left);
+    }
+    page.on("did-navigate",(_event,url) => {
+        room = undefined;
+        if (!url.startsWith("http:")) return void add("html{app-region:drag}");
+        void add(moving);
+        if (mac) fit(); else { void add(right); void followTheme(); }
+    });
+    window.on("enter-full-screen",fit).on("leave-full-screen",fit);
+
+    /** Windows draws the buttons in one color, and the theme of the page can differ from the one of the system. */
+    async function followTheme() {
+        const url = page.getURL();
+        for (let shown = ""; !window.isDestroyed() && page.getURL() === url;) {
+            const now = await page.executeJavaScript(`new Promise(done => {
+                const root = document.documentElement, look = () => { const now = root.dataset.theme === "light" ? "light" : "dark"; if (now !== ${JSON.stringify(shown)}) { seen.disconnect(); done(now); } };
+                const seen = new MutationObserver(look); seen.observe(root,{attributeFilter:["data-theme"]}); look(); })`).catch(() => undefined) as keyof typeof symbols | undefined;
+            if (!now || window.isDestroyed()) return;
+            window.setTitleBarOverlay({color:"#00000000",symbolColor:symbols[now],height:row - 1});
+            shown = now;
+        }
+    }
+}

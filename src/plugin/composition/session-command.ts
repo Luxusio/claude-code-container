@@ -1,7 +1,7 @@
 import type { SessionCommand } from "@ccc/plugin-sdk";
 import { isAbsolute } from "node:path";
-import { executable } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { program } from "../../server/adapters/program.js";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import type { Hold } from "../../terminal/application/hold.js";
@@ -26,9 +26,12 @@ export async function extendedCommand(plugins: ContributionService | undefined,
     const outer: SessionCommand & {cleanup?: string[]} = environment ? checked(await environment.command(place,inner,signal),environment.title) : inner;
     if (outer.cleanup !== undefined && !valid(outer.cleanup)) throw new ServerError("invalid",environment!.title + "의 정리 명령이 올바르지 않습니다.");
     const env = {...terminalEnvironment(path),...outer.env};
-    const file = (name: string) => isAbsolute(name) ? name : executable(name,env);
-    const command: Command = {file:file(outer.argv[0]),args:outer.argv.slice(1),cwd:path,env,mode:"pty",
-        ...(outer.cleanup ? {cleanup:{file:file(outer.cleanup[0]),args:outer.cleanup.slice(1)}} : {})};
+    function start([name,...rest]: string[]) {
+        const {file,args} = isAbsolute(name) ? {file:name,args:[]} : program(name,env);
+        return {file,args:[...args,...rest]};
+    }
+    const command: Command = {...start(outer.argv),cwd:path,env,mode:"pty",
+        ...(outer.cleanup ? {cleanup:start(outer.cleanup)} : {})};
     const holder = "session:" + session;
     hold.take({never:() => plugins!.release(holder)});
     for (const {plugin} of [runtime,environment].filter(v => v !== undefined)) if (plugin.revision) plugins!.hold(holder,plugin.id,plugin.revision);

@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
+const isWindows = process.platform === "win32";
 const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key} = process.env;
 /** `isAway`: nobody answered, so a later attempt may work. `isRefused`: CCC answered with a refusal. */
 const failure = kind => Object.assign(new Error(),{[kind]:true});
@@ -39,7 +40,12 @@ function needed(from, name) {
 /** Ends once the CLI has it. */
 const say = answer => new Promise((done,fail) => { process.stdout.write(JSON.stringify(answer) + "\n",error => { if (error) fail(error); else done(); }); });
 /** Nobody waits for the answer any more. */
-const isLeft = () => process.ppid === 1;
+function isLeft() {
+    if (!isWindows) return process.ppid === 1;
+    try { process.kill(process.ppid,0); return false; } catch (error) { return error.code === "ESRCH"; }
+}
+/** The shell in which the CLI itself would have run the command of the user. Git Bash sets MSYSTEM for its programs. */
+const shell = !isWindows ? ["/bin/sh","-c"] : process.env.MSYSTEM ? ["bash","-c"] : ["powershell","-NoProfile","-Command"];
 /** The first characters. Never half of one. */
 const start = (text,length) => Array.from(text.slice(0,length * 2)).slice(0,length).join("").toWellFormed();
 
@@ -81,7 +87,7 @@ const all = {
             try { line = JSON.parse(readFileSync(file,"utf8")).statusLine; } catch { continue; }
             if (!line) continue;
             if (line.command) await new Promise(done => {
-                const own = spawn("/bin/sh",["-c",line.command],{stdio:["pipe","inherit","inherit"]});
+                const own = spawn(shell[0],[...shell.slice(1),line.command],{stdio:["pipe","inherit","inherit"]});
                 own.on("error",done).on("close",done);
                 // It need not read all of it.
                 own.stdin.on("error",() => undefined).end(raw);
@@ -94,7 +100,9 @@ const all = {
      *  documentation describes, and only when CCC wants to know. CCC itself never sees the login. */
     async limits() {
         if (!(await ask("/limits",{})).wanted) return;
-        const codex = spawn("codex",["app-server"],{stdio:["pipe","pipe","ignore"]}), waiting = new Map();
+        const codex = spawn("codex",["app-server"],{stdio:["pipe","pipe","ignore"],
+            // npm installs a command file there, which only a shell starts.
+            shell:isWindows}), waiting = new Map();
         const over = new Promise(done => { codex.on("error",done).on("close",done); }).then(() => ({}));
         const timer = setTimeout(() => codex.kill("SIGKILL"),20_000);
         codex.stdin.on("error",() => undefined);

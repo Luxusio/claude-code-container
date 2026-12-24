@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { Provider } from "../domain/session.js";
-import { hookCommand, hookFiles } from "./hook-command.js";
+import { hookFiles, hooksIn, unixHooks } from "./hook-command.js";
 import { getClaudeDir, getCodexDir } from "../../utils.js";
 
 const files = [".claude-plugin/plugin.json","hooks/hooks.json","hooks/register.ts"];
@@ -50,10 +50,10 @@ export function codexLink(profile: string) {
 /** The hooks of a session on this computer. A copy, because the session outlives an update of CCC. */
 export function localHooks() {
     const folder = join(featureDirectory("claude-link"),"hooks");
-    return hookCommand(join(folder,placeVersion("agent-hooks",folder,hookFiles)),process.execPath);
+    return hooksIn(join(folder,placeVersion("agent-hooks",folder,hookFiles)));
 }
 /** The same for a container, which has its own Node.js. */
 export function containerHooks(provider: Provider, profile: string) {
     const [home,inside] = provider === "codex" ? [getCodexDir(profile),"/home/ccc/.codex"] : [getClaudeDir(profile),"/home/ccc/.claude"];
-    return hookCommand(placeForContainer("agent-hooks",home,inside,hookFiles));
+    return unixHooks(placeForContainer("agent-hooks",home,inside,hookFiles));
 }
