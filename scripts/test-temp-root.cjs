@@ -48,5 +48,8 @@ if (process.platform === "win32" && !process.env[Symbol.for("ccc.homeFollows")])
     });
 }
 
+// A test that names its own PATH must not find the programs of the user.
+if (process.platform === "win32") process.env.CCC_PROGRAM_FOLDERS = "given";
+
 // A failed comparison or a child's output can print the environment, and logs keep it. Tests never need the user's real secrets.
 for (const name of Object.keys(process.env)) if (/TOKEN|SECRET|PASSWORD|CREDENTIAL|(^|_)(API_?)?KEY(_|$)/i.test(name)) delete process.env[name];

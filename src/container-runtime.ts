@@ -24,6 +24,7 @@
 import { spawnSync, type SpawnSyncOptions } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/container-runtime.js";
 import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
 import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
@@ -121,7 +122,8 @@ export function setRuntimeOverride(name: string | undefined | null): void {
  * `which`/`where` is avoided to stay OS-agnostic.
  */
 function isRuntimeOnPath(name: RuntimeName): boolean {
-    const result = spawnSync(name, ["--version"], {
+    const result = spawnSync(hostProgram(name), ["--version"], {
+        windowsHide: true,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,
@@ -135,6 +137,7 @@ function isRuntimeOnPath(name: RuntimeName): boolean {
  * Throws if neither runtime is available and no override is set.
  */
 export function resolveRuntime(): RuntimeName {
+    refreshProgramFolders();
     return createContainerRuntimeSelector({
         getExplicitOverride: () => _runtimeOverride,
         getEnvironmentOverride: () => process.env.CCC_RUNTIME,
@@ -256,6 +259,7 @@ export function isSelinuxEnforcing(): boolean {
     } catch { /* ignore */ }
     try {
         const r = spawnSync("getenforce", [], {
+            windowsHide: true,
             encoding: "utf-8",
             stdio: ["pipe", "pipe", "pipe"],
         });

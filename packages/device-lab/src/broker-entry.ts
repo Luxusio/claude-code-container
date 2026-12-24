@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./program-search.js";
 import { startDeviceBrokerServe } from "./device-lab-broker.js";
 
 const args = process.argv.slice(2);

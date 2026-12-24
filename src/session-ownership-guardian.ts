@@ -1,3 +1,4 @@
+import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
 import { createSessionOwnershipGuardian } from "./session/application/session-ownership.js";

@@ -1,4 +1,5 @@
 import { isAbsolute, join } from "node:path";
+import { refreshProgramFolders, withoutProgramSearch } from "@ccc/device-lab/program-search.js";
 import type { Command } from "../ports/host.js";
 
 /** What describes the terminal, the agent or the session that the server was started from. zsh on macOS even keeps its
@@ -14,12 +15,14 @@ const inheritedFamily = /^(ITERM|KITTY|WEZTERM|ALACRITTY|GHOSTTY|KONSOLE|VSCODE)
 
 /** The user's environment, minus the terminal and agent identity of the server. */
 export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = process.env, windows = process.platform === "win32") {
+    if (source === process.env) refreshProgramFolders();
     const env: Record<string,string> = {};
     for (const [key,value] of Object.entries(source)) {
         if (value !== undefined && !inherited.has(key) && !inheritedFamily.test(key))
             // Windows names it `Path`, and a copy of the environment tells the two apart.
             env[windows && key.toUpperCase() === "PATH" ? "PATH" : key] = value;
     }
+    withoutProgramSearch(env);
     env.PWD = cwd;
     // Without any locale a shell drops Korean input. This happens when the server
     // was not started from a terminal application.

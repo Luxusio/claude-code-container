@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
@@ -90,7 +91,8 @@ export function leftContainer(root: string, profile: string): {containerId: stri
 
 /** After Docker failed. CCC_RUNTIME names it without a look whether it is there. */
 export function dockerProblem(): EngineProblem {
-    const {error} = spawnSync("docker",["--version"],{stdio:"ignore",timeout:5000,killSignal:"SIGKILL"});
+    refreshProgramFolders();
+    const {error} = spawnSync(hostProgram("docker"),["--version"],{windowsHide:true,stdio:"ignore",timeout:5000,killSignal:"SIGKILL"});
     return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "engine-missing" : "engine-unavailable";
 }
 /** After the engine failed: which one was asked, if there is any. */

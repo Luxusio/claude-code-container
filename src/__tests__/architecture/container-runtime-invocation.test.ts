@@ -409,53 +409,22 @@ describe("modeled native Windows executable search", () => {
         native.spawnSync.mockReturnValue(successful(contextMetadata("npipe:////./pipe/engine-a", { name: "default", tlsPath: "<IN MEMORY>" })));
     }
 
-    it.each(["docker", "podman"] as const)("captures %s from cwd when PATH has no matching executable", runtime => {
+    it.each(["docker", "podman"] as const)("starts no %s of the current folder when PATH has none", runtime => {
         files("C:\\fixture\\work\\" + runtime + ".EXE");
-        if (runtime === "podman") native.spawnSync.mockReturnValue(successful(podmanInfo(false, {
-            graphRoot: "C:\\fixture\\store", runRoot: "C:\\fixture\\run",
-        })));
-        const invocation = captureNativeRuntimeInvocation(runtime, {
+        expect(() => captureNativeRuntimeInvocation(runtime, {
             env: { USERPROFILE: "C:\\fixture\\home" }, cwd: "C:\\fixture\\work", platform: "win32",
-        });
-        expect(invocation.executable.toLowerCase()).toBe("c:\\fixture\\work\\" + runtime + ".exe");
-        expect(native.spawnSync).toHaveBeenCalledTimes(1);
-        expect(native.spawnSync.mock.calls[0][0]).toBe(invocation.executable);
-        expect(native.spawnSync.mock.calls[0][2].cwd).toBe("C:\\fixture\\work");
-    });
-
-    it("prefers cwd EXE over a COM in a later PATH directory", () => {
-        files("C:\\fixture\\work\\docker.EXE", "C:\\fixture\\bin\\docker.COM");
-        const invocation = captureNativeRuntimeInvocation("docker", {
-            env: { PATH: "C:\\fixture\\bin", USERPROFILE: "C:\\fixture\\home" },
-            cwd: "C:\\fixture\\work", platform: "win32",
-        });
-        expect(invocation.executable.toLowerCase()).toBe("c:\\fixture\\work\\docker.exe");
+        })).toThrow();
+        expect(native.spawnSync).not.toHaveBeenCalled();
     });
 
     it.each([
-        ["NoDefaultCurrentDirectoryInExePath", ""],
-        ["nodefaultcurrentdirectoryinexepath", "0"],
-        ["nOdEfAuLtCuRrEnTdIrEcToRyInExEpAtH", "ignored"],
-    ] as const)("suppresses implicit cwd by presence of %s even with value %j", (key, value) => {
-        files("C:\\fixture\\work\\docker.EXE", "C:\\fixture\\bin\\docker.EXE");
+        "C:\\fixture\\bin", ".;C:\\fixture\\bin", '"";C:\\fixture\\bin', ".\\native;C:\\fixture\\bin",
+    ])("never takes a program of the current folder with the PATH %s", path => {
+        files("C:\\fixture\\work\\docker.EXE", "C:\\fixture\\work\\native\\docker.EXE", "C:\\fixture\\bin\\docker.EXE");
         const invocation = captureNativeRuntimeInvocation("docker", {
-            env: { PATH: "C:\\fixture\\bin", USERPROFILE: "C:\\fixture\\home", [key]: value },
-            cwd: "C:\\fixture\\work", platform: "win32",
+            env: { PATH: path, USERPROFILE: "C:\\fixture\\home" }, cwd: "C:\\fixture\\work", platform: "win32",
         });
         expect(invocation.executable.toLowerCase()).toBe("c:\\fixture\\bin\\docker.exe");
-    });
-
-    it.each([
-        [".;C:\\fixture\\bin", "C:\\fixture\\work\\docker.EXE"],
-        ['"";C:\\fixture\\bin', "C:\\fixture\\work\\docker.EXE"],
-        [".\\native;C:\\fixture\\bin", "C:\\fixture\\work\\native\\docker.EXE"],
-    ] as const)("honors explicit relative or quoted-empty PATH entry %s when implicit cwd is suppressed", (path, expected) => {
-        files(expected, "C:\\fixture\\bin\\docker.EXE");
-        const invocation = captureNativeRuntimeInvocation("docker", {
-            env: { PATH: path, USERPROFILE: "C:\\fixture\\home", NoDefaultCurrentDirectoryInExePath: "" },
-            cwd: "C:\\fixture\\work", platform: "win32",
-        });
-        expect(invocation.executable.toLowerCase()).toBe(expected.toLowerCase());
     });
 
     it("skips raw empty Windows PATH entries instead of restoring suppressed cwd", () => {

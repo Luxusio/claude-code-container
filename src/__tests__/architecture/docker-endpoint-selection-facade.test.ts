@@ -95,7 +95,7 @@ describe("native Docker endpoint composition", () => {
         expect(contextCalls()).toEqual([[executable, metadataArgs(context), {
             env: expect.objectContaining({ PATH: "/fixture/bin", DOCKER_CONTEXT: context, DOCKER_HOST: "tcp://shadowed:2376" }),
             cwd: "/fixture/work", encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000,
-            killSignal: "SIGKILL", maxBuffer: 512 * 1024, shell: false,
+            killSignal: "SIGKILL", maxBuffer: 512 * 1024, shell: false, windowsHide: true,
         }]]);
         expect(native.spawn.mock.calls.map(call => call[1])).toEqual([
             metadataArgs(context), [...prefix("unix:///selected.sock"), "--version"],

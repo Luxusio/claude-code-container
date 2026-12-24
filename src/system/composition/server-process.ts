@@ -1,6 +1,7 @@
 // Not a command of its own. A running server and the login service start it by path.
 //   check          prints whether this version can start and reach the terminals that run now. Changes nothing.
 //   serve [pid]    starts the user's server without connecting a folder. `pid` starts it again when it asks for it.
+import "@ccc/device-lab/program-search.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nativeProjects } from "../../project/composition/native.js";

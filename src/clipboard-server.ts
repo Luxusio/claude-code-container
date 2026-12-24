@@ -4,6 +4,7 @@
 // 1. Standalone entry point: when spawned as detached process, starts HTTP server
 // 2. Library: exports ensureClipboardServer() and stopClipboardServerIfLast() for index.ts
 
+import "@ccc/device-lab/program-search.js";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "child_process";
 import { randomBytes, createHash, timingSafeEqual } from "crypto";

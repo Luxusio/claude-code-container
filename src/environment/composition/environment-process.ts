@@ -1,5 +1,6 @@
 // Runs the synchronous container code of CCC outside the server. `run` outlives the server
 // and, once a container is prepared, stays until that container ends. `shell` stays as long as one shell of the page.
+import "@ccc/device-lab/program-search.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { containerFiles, observeContainer } from "../adapters/container.js";
 import { operationStore } from "../adapters/state.js";

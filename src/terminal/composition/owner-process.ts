@@ -1,4 +1,5 @@
 // The process that owns every PTY of one OS user. Web servers come and go around it.
+import "@ccc/device-lab/program-search.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";

@@ -35,7 +35,7 @@ export function errorPlace(directory: string, main: string) {
     function syntax(message: string): string | undefined {
         const files = [join(root,main)], end = Date.now() + 5000;
         for (let i = 0; i < files.length && i < 100 && Date.now() < end; i++) {
-            const file = files[i], {stderr} = spawnSync(process.execPath,["--check",file],{encoding:"utf8",timeout:3000});
+            const file = files[i], {stderr} = spawnSync(process.execPath,["--check",file],{encoding:"utf8",timeout:3000,windowsHide:true});
             const line = stderr?.includes("SyntaxError: " + message) ? /:(\d+)\r?\n/.exec(stderr)?.[1] : undefined;
             if (line) return relative(root,file).split(sep).join("/") + ":" + line;
             for (const [,name] of readFileSync(file,"utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"'\n]+\.m?js)["']/g)) {

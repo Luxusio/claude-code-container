@@ -1,3 +1,4 @@
+import "@ccc/device-lab/program-search.js";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

@@ -28,7 +28,7 @@ export function worker(launcher = defaultLauncher()) {
         return schema.parse(JSON.parse(stdout));
     }
     const detached = (args: string[], failed: (error: Error) => void) => {
-        const child = spawn(launcher.command,[...launcher.args,...args],{...options(),detached:true,stdio:"ignore"});
+        const child = spawn(launcher.command,[...launcher.args,...args],{...options(),detached:true,stdio:"ignore",windowsHide:true});
         child.once("error",failed);
         child.unref();
     };

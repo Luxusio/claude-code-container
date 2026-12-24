@@ -31,7 +31,7 @@ export function local(resolve: (request: Request) => string): Environment {
             if (!isAbsolute(cwd)) throw new Error("Select a local project folder.");
             const [command,...args] = request.argv;
             const group = process.platform !== "win32";
-            const child = spawn(command,args,{cwd, shell:false, detached:group, stdio:["ignore","pipe","pipe"]});
+            const child = spawn(command,args,{cwd, shell:false, windowsHide:true, detached:group, stdio:["ignore","pipe","pipe"]});
             return observe(request.requestId,child,output,()=>{
                 if (!group) { child.kill(); return; }
                 if (!child.pid) return;

@@ -7,6 +7,7 @@ import {
 import { accessSync, chmodSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
+import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import type { RuntimeName } from "../domain/container-runtime.js";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
@@ -223,14 +224,14 @@ export function bindNativeRuntimeInvocation(value: NativeRuntimeInvocation): Bou
         spawnSync: ((args: readonly string[], options: SpawnSyncOptions = {}) => {
             const compiled = compileNativeRuntimeInvocation(invocation, args, options.env ?? process.env);
             const cleanup = materializeConnection(compiled);
-            try { return spawnSync(compiled.executable, compiled.args, { ...options, env: compiled.env, shell: false }); }
+            try { return spawnSync(compiled.executable, compiled.args, { windowsHide: true, ...options, env: compiled.env, shell: false }); }
             finally { cleanup(); }
         }) as BoundNativeSpawnSync,
         spawn: (args: readonly string[], options: SpawnOptions = {}) => {
             const compiled = compileNativeRuntimeInvocation(invocation, args, options.env ?? process.env);
             const cleanup = materializeConnection(compiled);
             try {
-                const child = spawn(compiled.executable, compiled.args, { ...options, env: compiled.env, shell: false });
+                const child = spawn(compiled.executable, compiled.args, { windowsHide: true, ...options, env: compiled.env, shell: false });
                 if (compiled.connection) child.once("close", cleanup);
                 return child;
             } catch (error) { cleanup(); throw error; }
@@ -257,22 +258,7 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
     const path = environmentValue(env, "PATH", platform) ?? (platform === "win32" ? "" : "/usr/bin:/bin");
     let directories: string[];
     if (platform === "win32") {
-        // Match Node/libuv's native basename lookup: permitted cwd, then PATH.
-        // Quoted PATH entries may contain semicolons; empty raw entries are skipped.
-        directories = environmentValue(env, "NoDefaultCurrentDirectoryInExePath", platform) === undefined ? [cwd] : [];
-        for (let start = 0; start < path.length;) {
-            const quote = path[start] === '"' || path[start] === "'" ? path[start] : undefined;
-            const close = quote ? path.indexOf(quote, start + 1) : start;
-            let end = close === -1 ? path.length : path.indexOf(";", close);
-            if (end === -1) end = path.length;
-            let directory = path.slice(start, end);
-            if (directory.length) {
-                if (directory.startsWith('"') || directory.startsWith("'")) directory = directory.slice(1);
-                if (directory.endsWith('"') || directory.endsWith("'")) directory = directory.slice(0, -1);
-                directories.push(directory);
-            }
-            start = end + 1;
-        }
+        directories = windowsProgramFolders(path);
     } else directories = path.split(posix.delimiter);
     // Native Windows dispatch ignores PATHEXT and tries only .com, then .exe.
     const extensions = platform === "win32" ? [".com", ".exe"] : [""];
@@ -290,7 +276,7 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
 
 function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): unknown {
     const result = spawnSync(executable, args, { env: { ...env }, cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
-        timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false });
+        timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false, windowsHide: true });
     if (result.status !== 0 || result.error || typeof result.stdout !== "string" || Buffer.byteLength(result.stdout, "utf8") > METADATA_LIMIT) return captureFailed();
     try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
 }

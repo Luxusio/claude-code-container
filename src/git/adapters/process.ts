@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hostProgram } from "@ccc/device-lab/program-search.js";
 
 /**
  * The only place that starts Git for the Git panel, the working copies, extensions and integrations. The callers add
@@ -145,7 +146,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
     const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","gc.auto=0","maintenance.auto=false",...config])];
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn("git",[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
+        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
             env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
@@ -212,7 +213,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         const stdio: StdioOptions = ["pipe",(answer ?? output).file,output.file];
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
-        const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
+        const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
         if (child.pid) record?.begin(cwd,child.pid,options.removes);
         let timedOut = false, cancelled = false, size = 0, last = performance.now();

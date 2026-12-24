@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import "@ccc/device-lab/program-search.js";
 import { earlierLogins, returnEarlierLogin } from "./credentials/adapters/earlier-login.js";
 import { isAgentAction } from "./agent/domain/actions.js";
 import { checkForgettable, forgetProfile, remembersProfile } from "./account/adapters/forget.js";
