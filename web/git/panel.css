@@ -160,8 +160,10 @@
 .git-panel2[data-level=simple]>.git-main:is([data-tab=work],.chosen[data-shown=commit]):not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,2fr) minmax(0,5fr)}
 .git-panel2[data-level=simple]>.git-main>:is(.git-work,.git-chosen){border-top:1px solid var(--border-strong)}
 .git-panel2[data-level=simple] .git-graph code{display:none}
-/* The files need the room while the lines of one are open. */
-.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit{display:none}
+/* The files need the room while the lines of one are open. Where there is enough, a message can be written with them in view. */
+@media (max-height:799px){.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit{display:none}}
+@media (min-height:800px){.git-panel2[data-level=simple]>.git-main[data-tab=work][data-shown=row]:not(.nofile){grid-template-rows:minmax(0,1fr) minmax(0,2fr) minmax(0,2fr)}
+.git-panel2[data-level=simple]>.git-main:not(.nofile)>.git-work>.git-commit textarea{min-height:var(--target);height:auto}}
 /* Turning to a branch or joining two belongs to all of Git, so the names only tell. */
 .git-panel2[data-level=simple] .git-graph .ref{pointer-events:none}
 .git-panel2[data-level=simple] .git-work .git-row{padding-left:10px}
