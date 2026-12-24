@@ -45,7 +45,7 @@ const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
     const root = h("div",{class:"term-screen",hidden:true});
     const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
-        fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,
+        fontFamily:'"SFMono-Regular", Menlo, Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
         theme:terminalTheme(),minimumContrastRatio:4.5});
     const offTheme = onTheme(() => {

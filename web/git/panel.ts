@@ -116,7 +116,9 @@ class GitPanel implements Panel, Git {
             same:() => this.look(false),
             readable:() => this.message.done("state"),
             failed:error => {
-                this.message.fail(error,{about:"state",again:() => this.folder.poll()});
+                if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
+                    {kind:"state",next:{label:"변경 기록 시작",run:() => this.begin()}});
+                else this.message.fail(error,{about:"state",again:() => this.folder.poll()});
                 this.history.stall();
             },
             attempt:(about,work,options) => this.attempt(about,work,options),
@@ -189,6 +191,12 @@ class GitPanel implements Panel, Git {
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
+    /** Git keeps the changes of this folder from now on. */
+    private async begin() {
+        const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
+        try { await app.request("gitInit",{project,checkout}); this.message.clear(); await folder.loadRepositories(); }
+        catch (error) { this.failed(error); }
+    }
     attempt: Git["attempt"] = async (about,work,{again,choice = this.choices.now("folder"),repeat} = {}) => {
         const {signal} = this.folder, turn = (this.turns.get(about) ?? 0) + 1;
         this.turns.set(about,turn);

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { userEnvironment, type Environment } from "./environment.js";
 import { chrome, joinTitleBar } from "./chrome.js";
 import { tell as show, unseen } from "./dialogs.js";
-import { applicationMenu, contextMenu } from "./menu.js";
+import { applicationMenu, contextMenu, zoom } from "./menu.js";
 import { runtime } from "./program.js";
 import { published, request, StartError, userServer, type Address, type Session, type State } from "./server.js";
 
@@ -81,7 +81,7 @@ async function look() {
     } finally { asking = false; }
 }
 
-interface Bounds { x?: number; y?: number; width: number; height: number }
+interface Bounds { x?: number; y?: number; width: number; height: number; zoom?: number; maximized?: boolean }
 function savedBounds(): Bounds {
     const usual = {width:1360,height:880};
     try {
@@ -102,13 +102,17 @@ function openWindow() {
         window.focus();
         return;
     }
-    const dark = nativeTheme.shouldUseDarkColors;
-    const shown = window = new BrowserWindow({...savedBounds(),minWidth:640,minHeight:420,title:name,...chrome(dark),
+    const dark = nativeTheme.shouldUseDarkColors, bounds = savedBounds();
+    const shown = window = new BrowserWindow({...bounds,minWidth:640,minHeight:420,title:name,...chrome(dark),
         ...(unseen ? {show:false,opacity:0,focusable:false} : {}),backgroundColor:dark ? "#181819" : "#fdfdfe",webPreferences:{backgroundThrottling:!unseen,contextIsolation:true,sandbox:true,nodeIntegration:false}});
     if (unseen) { shown.setIgnoreMouseEvents(true); shown.showInactive(); }
-    contextMenu(shown);
-    joinTitleBar(shown);
-    shown.on("close",() => { try { writeFileSync(data("window.json"),JSON.stringify(shown.getNormalBounds())); } catch { /* only a convenience */ } });
+    // With a scaled display Windows makes a window without a title bar a little larger than asked for, more with every start.
+    if (bounds.x !== undefined) shown.setBounds({x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});
+    if (bounds.maximized && !unseen) shown.maximize();
+    contextMenu(shown,() => shell.showItemInFolder(log()));
+    const bar = joinTitleBar(shown);
+    zoom(shown,bounds.zoom ?? 0,bar.zoomed);
+    shown.on("close",() => { try { writeFileSync(data("window.json"),JSON.stringify({...shown.getNormalBounds(),zoom:shown.webContents.getZoomLevel(),maximized:shown.isMaximized()})); } catch { /* only a convenience */ } });
     shown.on("closed",() => { if (window === shown) window = undefined; });
     const {webContents:page} = shown;
     // The page asks this if a file has unsaved changes. Electron would keep the window open without a word.

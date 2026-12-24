@@ -23,5 +23,6 @@ export function saidFile(project: string, report: (error: unknown) => void) {
             return {};
         },
         keep(sessions: SavedSaid) { writeJsonFileAtomically(path(),{version:1,sessions}); },
+        later(run: () => void) { setTimeout(run,5000).unref(); },
     };
 }

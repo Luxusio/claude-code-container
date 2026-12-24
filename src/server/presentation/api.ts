@@ -8,6 +8,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { callAboutListed, fenceInput, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { ServerError } from "../adapters/errors.js";
+import { change } from "../../git/adapters/process.js";
 import type { Events } from "../application/events.js";
 import type { SessionClosing } from "../composition/closing.js";
 import type { Sessions } from "../composition/sessions.js";
@@ -134,7 +135,12 @@ export function sessionApi(ports: {
         eventList,
         projectList:({archived}) => ({projects:projects.list(archived)}),
         projectOpen:({path,name}) => { const {project} = projects.open(path,name); return published(projects.list(true).find(p => p.id === project.id)); },
-        projectCreate:({name}) => published(projects.create(name)),
+        async projectCreate({name}) {
+            const project = projects.create(name);
+            // Then 변경 shows from the start what the agents do in there. Without Git it is a folder like any other.
+            await change(project.checkouts[0].path,["init","--quiet"]).catch(() => undefined);
+            return published(project);
+        },
         /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
         async projectLoose() {
             for (const project of projects.untouched())

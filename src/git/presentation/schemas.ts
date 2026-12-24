@@ -60,6 +60,7 @@ export const schemas = {
     gitLost:z.strictObject(checkout),
     gitAuthor:z.strictObject({...checkout,name:typed(person,"이름을 적으세요. < > 기호와 줄바꿈은 쓸 수 없습니다."),
         email:typed(person.refine(value => /^[^\s@]+@[^\s@]+$/.test(value)),"이메일 주소를 확인하세요. 예: name@example.com")}),
+    gitInit:z.strictObject(checkout),
     gitTrust:z.strictObject({...checkout,id:row}),
     gitCancel:z.strictObject({...checkout,requestId:z.uuid()}),
     gitConflict:z.strictObject({...checkout,id:row}),

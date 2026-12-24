@@ -49,9 +49,12 @@ export function createServers({enabled,space,data,report,changed,failed}: Ports)
     }
     function connections(project: string): Connection[] {
         const all = enabled(project).flatMap(e => Object.keys(e.plugin.servers).map(server => ({...e,server,name:connectionName(e.plugin.name,server)})));
-        const twice = all.find((c,i) => all.findIndex(o => o.name === c.name) !== i);
-        if (twice) throw new PluginError("conflict","두 플러그인의 서버 이름이 같습니다: " + twice.name);
-        return all;
+        // Names that two plugins give their servers alike. The first plugin keeps it, and the other one says so on its card. No session waits for that.
+        return all.filter((c,i) => {
+            const first = all.findIndex(o => o.name === c.name) === i;
+            if (!first) failed?.(c.plugin.name,c.revision,new PluginError("conflict","다른 플러그인이 같은 서버 이름을 먼저 쓰고 있어 이 서버를 켜지 않았습니다: " + c.name));
+            return first;
+        });
     }
     function runningServer(project: string, connection: Connection) {
         const {plugin,root,revision,server,env,verify} = connection, owner = space(project), version = versionOf(connection);

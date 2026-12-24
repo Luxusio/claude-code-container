@@ -12,16 +12,19 @@ interface Listing { path: string; parent?: string; entries: {name: string; repos
 
 const absolute = (path: string) => /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
 /** The folder below `path`, written the way the server writes that path. */
-export const below = (path: string, name: string) => path.replace(/[/\\]$/,"") + (/^[A-Za-z]:|^\\\\/.test(path) ? "\\" : "/") + name;
+export const below = (path: string, name: string) => path === "\\" ? name : path.replace(/[/\\]$/,"") + (/^[A-Za-z]:|^\\\\/.test(path) ? "\\" : "/") + name;
 
 /** The folder that a typed text names, or why it names none. `home` is known once the first list is there. */
 export function typedFolder(text: string, home?: string): {path: string} | {blocked: string} {
-    const typed = text.trim();
+    // Explorer copies a path with quotes around it.
+    const typed = text.trim().replace(/^"(.*)"$/,"$1");
     if (!typed) return {blocked:"폴더를 고르세요."};
+    if (typed === "\\") return {blocked:"드라이브를 고르세요."};
+    if (/^[A-Za-z]:$/.test(typed)) return {path:typed.toUpperCase() + "\\"};
     if (absolute(typed)) return {path:typed};
     // The usual way to write a folder on a Mac. The server knows no "~".
     const inside = /^~(?:[/\\]+(.*))?$/.exec(typed);
-    if (!inside) return {blocked:"/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요."};
+    if (!inside) return {blocked:home && /^[A-Za-z]:|^\\\\/.test(home) ? "D:\\작업처럼 드라이브부터 전체 경로를 입력하세요." : "/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요."};
     if (home === undefined) return {blocked:"홈 폴더를 확인하지 못했습니다. 전체 경로를 입력하세요."};
     return {path:inside[1] ? below(home,inside[1]) : home};
 }

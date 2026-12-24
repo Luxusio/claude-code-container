@@ -8,7 +8,7 @@ export interface Said { id: string; text: string; at: number; reach: Reach }
 interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
 export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
-export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void }
+export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
 /** How long a CLI may be silent although it asks again and again. */
 const silence = 45_000, longest = 50;
 
@@ -25,11 +25,15 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
     const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
     /** For what no request waits for. The change counts already, and a file that another program holds is written a moment later. */
-    let again: ReturnType<typeof setTimeout> | undefined;
+    let waits = false;
     const keepSoon = () => {
-        clearTimeout(again);
         try { keep(); }
-        catch { again = setTimeout(keepSoon,5000); (again as {unref?(): void}).unref?.(); }
+        catch (error) {
+            if (!store?.later) throw error;
+            if (waits) return;
+            waits = true;
+            store.later(() => { waits = false; keepSoon(); });
+        }
     };
     return {
         /** The same request says nothing twice. */

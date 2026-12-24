@@ -6,14 +6,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { PluginError } from "../domain/index.js";
 import type { PluginServer } from "../domain/index.js";
+import { environment } from "./process.js";
 
-/** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services. */
-const passed = /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ComSpec|PATHEXT|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|https?_proxy|no_proxy|all_proxy)$/i;
 function own() {
-    const kept = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string,string] => passed.test(entry[0]) && entry[1] !== undefined));
+    const kept = environment();
     // CCC started at login has a short PATH. The Node.js that runs CCC exists in any case, after everything the user chose.
-    const name = Object.keys(kept).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-    return {...kept,[name]:[kept[name],dirname(process.execPath)].filter(Boolean).join(delimiter)};
+    return {...kept,PATH:[kept.PATH,dirname(process.execPath)].filter(Boolean).join(delimiter)};
 }
 
 const attempts = 3, within = 600000, startLimit = 20000;

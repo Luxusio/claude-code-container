@@ -226,13 +226,15 @@ function trustedWindowsPowerShell() {
     return powershell;
 }
 
+// PowerShell prints in the code page of the system, which has no place for most letters. So the value travels as Base64,
+// and as it is saved, with its %variables%.
 function readUserPath() {
     const out = execFileSync(trustedWindowsPowerShell(), hiddenWindowsPowerShellArgs([
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
-        "-Command", `[Environment]::GetEnvironmentVariable("Path","User")`,
+        "-Command", `$V = (Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames'); [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$V))`,
     ]), { encoding: "utf8", windowsHide: true });
-    return out.replace(/\r?\n$/, "");
+    return Buffer.from(out.trim(), "base64").toString("utf8");
 }
 
 /** @param {string} value */
@@ -240,7 +242,10 @@ function writeUserPath(value) {
     execFileSync(trustedWindowsPowerShell(), hiddenWindowsPowerShellArgs([
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
-        "-Command", `[Environment]::SetEnvironmentVariable("Path", $env:__CCC_NEW_PATH, "User")`,
+        "-Command", `$ErrorActionPreference = 'Stop'; $K = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); `
+            + `$T = if ($K.GetValueNames() -contains 'Path') { $K.GetValueKind('Path') } else { 'ExpandString' }; $K.SetValue('Path', $env:__CCC_NEW_PATH, $T); $K.Close(); `
+            // This tells the running programs that the environment has changed. The name itself is not kept.
+            + `[Environment]::SetEnvironmentVariable('__CCC_PATH_CHANGED', $null, 'User')`,
     ]), {
         encoding: "utf8",
         windowsHide: true,

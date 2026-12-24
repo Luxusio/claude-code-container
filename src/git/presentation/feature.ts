@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
 import { outsideUsers } from "../../repository/adapters/users.js";
@@ -11,6 +12,7 @@ import { action, reading, type FeatureFactory } from "../../server/presentation/
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
+import { change } from "../adapters/process.js";
 import type { Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
@@ -261,6 +263,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             }),
             gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
             gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
+            /** Begins to keep what changes in a folder. It records nothing yet. */
+            gitInit:action(schemas.gitInit,async ({project,checkout}) => {
+                const {cwd} = projects.resolve(project,checkout);
+                if (existsSync(join(cwd,".git"))) return;
+                const {code,output} = await change(cwd,["init","--quiet"]);
+                if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
+                events.publish({type:"project.changed",project});
+                events.publish({type:"git.changed",project});
+            }),
             /** For every repository of the user, like Git asks for it. What one of them says about itself still comes first. */
             gitAuthor:action(schemas.gitAuthor,async ({project,checkout,name,email}) => {
                 const repo = await at({project,checkout});

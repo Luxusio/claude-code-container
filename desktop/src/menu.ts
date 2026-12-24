@@ -27,14 +27,34 @@ export function applicationMenu(name: string, act: {quit(): void; open(): void; 
     ]));
 }
 
+const levels = {min:-3,max:5};
+/** On macOS the menu has the keys for the size. Here Ctrl with +, - and 0 or the wheel change it, as in every browser. */
+export function zoom(window: BrowserWindow, first: number, changed: () => void) {
+    const page = window.webContents;
+    function set(level: number) { page.setZoomLevel(Math.max(levels.min,Math.min(levels.max,level))); changed(); }
+    page.on("did-finish-load",() => set(first));
+    page.on("zoom-changed",(_event,direction) => { first = page.getZoomLevel() + (direction === "in" ? 0.5 : -0.5); set(first); });
+    if (process.platform === "darwin") return;
+    page.on("before-input-event",(event,{type,control,alt,meta,key}) => {
+        const step = {"+":0.5,"=":0.5,"-":-0.5,"0":0}[key];
+        if (type !== "keyDown" || !control || alt || meta || step === undefined) return;
+        event.preventDefault();
+        first = step ? page.getZoomLevel() + step : 0;
+        set(first);
+    });
+}
+
 /** Electron shows nothing on a right click. A click that the page answers itself does not arrive here. */
-export function contextMenu(window: BrowserWindow) {
+export function contextMenu(window: BrowserWindow, log: () => void) {
     window.webContents.on("context-menu",(_event,{linkURL,selectionText,isEditable,editFlags}) => {
         const items: MenuItemConstructorOptions[] = [];
         if (/^https?:/.test(linkURL)) items.push({label:"브라우저에서 열기",click:() => void shell.openExternal(linkURL)},{label:"링크 복사",click:() => clipboard.writeText(linkURL)});
         if (isEditable) items.push({role:"cut",label:"오려두기",enabled:editFlags.canCut});
         if (isEditable || selectionText.trim()) items.push({role:"copy",label:"복사",enabled:editFlags.canCopy});
         if (isEditable) items.push({role:"paste",label:"붙여넣기",enabled:editFlags.canPaste});
+        // Without a menu bar this is the only place for them.
+        if (!items.length && process.platform !== "darwin") items.push({role:"reload",label:"새로고침"},{role:"zoomIn",label:"확대"},{role:"zoomOut",label:"축소"},{role:"resetZoom",label:"실제 크기"},
+            {type:"separator"},{label:"서버 기록 보기",click:log});
         if (items.length) Menu.buildFromTemplate(items).popup({window});
     });
 }

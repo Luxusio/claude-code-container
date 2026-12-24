@@ -1,3 +1,4 @@
+import { noted } from "../../failure/adapters/incidents.js";
 import { claudeLink, codexLink, linkedCodex, localHooks } from "../../agent/adapters/claude-link.js";
 import { attachedInContainer, attachmentFolder } from "../../talk/adapters/attachments.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
@@ -177,8 +178,10 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? agentContainer(cwd,profile,ports.container) : undefined;
-    // Asked before anything is registered, because two plugins may claim one name.
-    const plugins = main === undefined ? ports.plugins?.()?.names(work.project) ?? [] : [];
+    // An agent works without its plugins, for example if nobody can read which ones are on. The plugin page tells why.
+    let plugins: string[] = [];
+    try { if (main === undefined && provider !== "antigravity") plugins = ports.plugins?.()?.names(work.project) ?? []; }
+    catch (error) { noted("Plugins are left out of a session",error); }
     const refs = referencesOf(work,{...work,runtime:provider});
 
     async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {

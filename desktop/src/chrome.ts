@@ -41,6 +41,9 @@ export function joinTitleBar(window: BrowserWindow) {
         void add(moving);
         if (mac) fit(); else { void add(right); void followTheme(); }
     });
+    /** Windows draws its buttons in points of the screen, and the page is larger or smaller by the zoom. */
+    let symbol: string = symbols.dark;
+    const overlay = () => { if (!mac && !window.isDestroyed()) window.setTitleBarOverlay({color:"#00000000",symbolColor:symbol,height:Math.round(row * page.getZoomFactor()) - 1}); };
     window.on("enter-full-screen",fit).on("leave-full-screen",fit);
 
     /** Windows draws the buttons in one color, and the theme of the page can differ from the one of the system. */
@@ -51,8 +54,10 @@ export function joinTitleBar(window: BrowserWindow) {
                 const root = document.documentElement, look = () => { const now = root.dataset.theme === "light" ? "light" : "dark"; if (now !== ${JSON.stringify(shown)}) { seen.disconnect(); done(now); } };
                 const seen = new MutationObserver(look); seen.observe(root,{attributeFilter:["data-theme"]}); look(); })`).catch(() => undefined) as keyof typeof symbols | undefined;
             if (!now || window.isDestroyed()) return;
-            window.setTitleBarOverlay({color:"#00000000",symbolColor:symbols[now],height:row - 1});
+            symbol = symbols[now];
+            overlay();
             shown = now;
         }
     }
+    return {zoomed:overlay};
 }

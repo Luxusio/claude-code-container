@@ -149,24 +149,27 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return open.find(p => p.id === scope.project) ?? open[0];
     }
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
-    async function openLogin(profile: string, runtime: Runtime, known?: {id: string}) {
+    async function openLogin(profile: string, runtime: Runtime, here: boolean, known?: {id: string}) {
         const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => send<{id: string}>("projectLoose")})).value;
-        const params = {project:project.id,environment:"docker",runtime,profile,signIn:true,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
+        const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
         const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
             done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => send<{id: string}>("sessionStart",params)});
         // Who went on to something else stays there.
         if (!told) app.select({project:project.id,session:id});
     }
-    const steps = (runtime: Runtime) => names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
+    /** Whether new sessions of the user run on this computer. Then the login belongs there too, and needs no Docker. */
+    const isHere = async (project?: {id: string}) => (await app.request<{effective: {environment: string}}>("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
+    const steps = (runtime: Runtime, here: boolean) => here ? names[runtime] + "를 이 컴퓨터에서 엽니다. 거기서 로그인하면 이 컴퓨터에서 실행하는 세션이 그 계정을 씁니다."
+        + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.")) : names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."));
     async function signIn(profile: string, runtime: Runtime) {
         const signal = question.next();
         let at: Scope | undefined;
         try {
-            const project = await anywhere();
+            const project = await anywhere(), here = await isHere(project);
             if (signal.aborted) return;
             at = {...(project ? {project:project.id} : {}),profile};
-            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime),signal})) await openLogin(profile,runtime,project);
+            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime,here),signal})) await openLogin(profile,runtime,here,project);
         } catch (error) { app.failed(error,{scope:at}); }
     }
     /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
@@ -182,24 +185,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function add(wanted: Runtime = "claude") {
         const data = accounts.value()?.data;
         if (!data) return;
+        const project = await anywhere(), here = await isHere(project);
         const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => draw()}), signal = question.next();
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
             const {profile} = placeFor(data!,chosen());
-            setText(note,steps(chosen()));
-            setText(own,profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
-            own.hidden = profile === "default";
+            setText(note,steps(chosen(),here));
+            setText(own,here || profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
+            own.hidden = here || profile === "default";
         }
         draw();
         await ask({signal,title:"계정 추가",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(data,runtime);
-            const project = await anywhere();
-            if (made && profile !== "default") {
+            if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
                 await apply(change,await look(change),profile + " 프로필 만들기");
             }
-            await openLogin(profile,runtime,project);
+            await openLogin(profile,runtime,here,project);
         }});
     }
 

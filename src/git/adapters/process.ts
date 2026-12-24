@@ -1,10 +1,11 @@
-import { execFile, spawn, type ChildProcess, type StdioOptions } from "node:child_process";
+import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
+import { endTree } from "../../process-tree.js";
 
 /**
  * The only place that starts Git for the Git panel, the working copies, extensions and integrations. The callers add
@@ -110,21 +111,6 @@ function given(args: Args): string[] {
 }
 
 const own = process.platform !== "win32";
-/** Kills the whole group: hooks and helpers of Git must not outlive it. Resolves once that is done.
- *  The git.exe in PATH of Windows only starts the real one, so there the children are looked up while it still lives. */
-function kill(pid: number | undefined, signal: NodeJS.Signals): Promise<void> {
-    if (!pid) return Promise.resolve();
-    if (own) {
-        try { process.kill(-pid,signal); } catch { /* already gone */ }
-        return Promise.resolve();
-    }
-    return new Promise(done => {
-        execFile(join(process.env.SystemRoot ?? "C:\\Windows","System32","taskkill.exe"),["/PID",String(pid),"/T","/F"],{windowsHide:true,timeout:10000},() => {
-            try { process.kill(pid,signal); } catch { /* already gone */ }
-            done();
-        });
-    });
-}
 /** Addresses may carry a login. */
 export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
 
@@ -164,7 +150,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             if (stopped) return;
             stopped = reason;
             // A program that got away from that may keep the output open. Nobody waits for it.
-            void kill(child.pid,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
+            void endTree(child.pid,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
         };
         const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
@@ -235,8 +221,8 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // Windows knows only one way to end a program.
         const stop = () => {
             if (stopping) return;
-            stopping = kill(child.pid,"SIGTERM");
-            if (own) setTimeout(() => void kill(child.pid,"SIGKILL"),3000).unref();
+            stopping = endTree(child.pid,"SIGTERM");
+            if (own) setTimeout(() => void endTree(child.pid,"SIGKILL"),3000).unref();
         };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
         const timer = setTimeout(end,timeout), watch = setInterval(() => {

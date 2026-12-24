@@ -8,7 +8,15 @@ export function sessionClaimName(prefix: string, sessionId: string): string {
 
 export type SessionClaimOwnershipKind = "direct" | "monitored";
 
-export function encodeSessionClaim(pid: number, startToken: string | null, ownershipKind?: SessionClaimOwnershipKind): string {
+/** Every CCC, also an earlier one, compares the start of a Windows process with the ticks since the year 1.
+ *  Whoever claims for another process knows it as a date with the same precision. */
+function claimToken(token: string | null): string | null {
+    const date = typeof token === "string" ? /^windows:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.(\d{7})Z$/.exec(token) : null;
+    return date ? `windows:${BigInt(Date.parse(date[1] + "Z")) * 10_000n + BigInt(date[2]) + 621_355_968_000_000_000n}` : token;
+}
+
+export function encodeSessionClaim(pid: number, start: string | null, ownershipKind?: SessionClaimOwnershipKind): string {
+    const startToken = claimToken(start);
     if (ownershipKind !== undefined) {
         if ((ownershipKind !== "direct" && ownershipKind !== "monitored") || !Number.isSafeInteger(pid) || pid <= 0
             || (startToken !== null && (typeof startToken !== "string" || !startToken.length || startToken.length > 256))) {

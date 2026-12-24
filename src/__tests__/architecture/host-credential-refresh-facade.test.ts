@@ -10,6 +10,8 @@ vi.mock("fs", async original => {
     } };
 });
 vi.mock("os", async original => ({ ...await original<typeof import("node:os")>(), homedir: native.home }));
+const line = vi.hoisted(() => ({ ends: "" }));
+vi.mock("../../credentials/adapters/system-line-ends.js", () => ({ systemLineEnds: () => line.ends }));
 const adapter = await import("../../credentials/adapters/host-refresh.js");
 const { createHostCredentialRefresh } = await import("../../credentials/application/host-refresh.js");
 const assets = await import("../../credentials/adapters/ssh-material.js");

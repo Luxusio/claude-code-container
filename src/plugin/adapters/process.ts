@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
+import { endTree } from "../../process-tree.js";
 import { PluginError, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
 import { fromPlugin, lineLimit, lines, readContributions, type ToPlugin } from "./protocol.js";
@@ -45,10 +46,12 @@ export interface ProcessOptions {
     /** Reported once, also for a process that never became ready. */
     exited(reason: {code: string; message: string}): void;
 }
-/** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services. */
-function environment() {
+/** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services.
+ *  Windows names the search path `Path`. Beside another `PATH` only one of the two would count, so it has one name everywhere. */
+export function environment(): Record<string,string> {
     const keep = /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ComSpec|PATHEXT|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|https?_proxy|no_proxy|all_proxy)$/i;
-    return Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
+    return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string,string] => keep.test(entry[0]) && entry[1] !== undefined)
+        .map(([key,value]) => [key.toUpperCase() === "PATH" ? "PATH" : key,value]));
 }
 
 /** It named the error itself. What it printed before that explains the error. */
@@ -57,7 +60,9 @@ const told = new Set(["activation-failed","crashed"]);
 /** One process. It is ended for a wrong protocol, too many messages, or no sign of life. */
 export function pluginProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
-    const child = spawn(command,args,{cwd:options.data,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
+    const child = spawn(command,args,{cwd:options.data,env:environment(),
+        // With a usual pipe a Windows program that waits for the next message cannot send one of its own until that arrives.
+        stdio:["ignore","pipe","pipe","overlapped"],detached:process.platform !== "win32",windowsHide:true});
     // Without a free file descriptor Node.js returns a process without streams. Its "error" event follows and says why.
     const streams = (child.stdio ?? []) as (Socket | null)[];
     const pipe = streams[3] ?? new Socket().destroy();
@@ -71,8 +76,8 @@ export function pluginProcess(options: ProcessOptions) {
     const exited = new Promise<void>(done => { gone = done; });
 
     function signal() {
-        if (!child.pid) return;
-        try { process.kill(process.platform === "win32" ? child.pid : -child.pid,"SIGKILL"); } catch { /* already gone */ }
+        // Once it has ended, Windows may give its number to any other program.
+        if (process.platform !== "win32" || (child.exitCode === null && child.signalCode === null)) void endTree(child.pid);
     }
     function kill(code: string, message: string) {
         if (closed) return;
