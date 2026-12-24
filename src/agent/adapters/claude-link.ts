@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureDirectory } from "../../server/adapters/json-store.js";
+import type { Provider } from "../domain/session.js";
+import { hookCommand, hookFiles } from "./hook-command.js";
 import { getClaudeDir, getCodexDir } from "../../utils.js";
 
 const files = [".claude-plugin/plugin.json","hooks/hooks.json","hooks/register.ts"];
@@ -19,15 +21,18 @@ function place(from: string, folder: string, names: string[]) {
         renameSync(fresh,path);
     }
 }
-/** Files that a container reads. Docker Desktop shows a replaced file up to half a minute later in there, but a new one at once.
- *  So every content gets its own folder, and a session after an update of CCC never starts with the earlier files. */
-function placeForContainer(from: string, home: string, inside: string, names: string[]) {
+/** Every content gets its own folder, so running sessions keep the files they started with. Returns its name. */
+function placeVersion(from: string, folder: string, names: string[]) {
     const hash = createHash("sha256");
     for (const file of names) hash.update(file + "\0").update(readFileSync(join(source(from),file))).update("\0");
     const version = hash.digest("hex").slice(0,16);
-    place(from,join(home,"ccc-link",version),names);
-    return inside + "/ccc-link/" + version;
+    place(from,join(folder,version),names);
+    return version;
 }
+/** Files that a container reads. Docker Desktop shows a replaced file up to half a minute later in there, but a new one at once.
+ *  So a session after an update of CCC never starts with the earlier files. */
+const placeForContainer = (from: string, home: string, inside: string, names: string[]) =>
+    inside + "/ccc-link/" + placeVersion(from,join(home,"ccc-link"),names);
 /** The extension of Claude Code that takes messages of CCC. A copy, because Claude writes its own files next to what it loads.
  *  `profile`: for a container, which sees nothing new but the folders of its profile. Returns the path that Claude sees. */
 export function claudeLink(profile?: string) {
@@ -41,4 +46,14 @@ export const linkedCodex = (codex: string, args: readonly string[]) => ({file:pr
 /** The same program for a container. */
 export function codexLink(profile: string) {
     return placeForContainer("codex-link",getCodexDir(profile),"/home/ccc/.codex",["run.mjs"]) + "/run.mjs";
+}
+/** The hooks of a session on this computer. A copy, because the session outlives an update of CCC. */
+export function localHooks() {
+    const folder = join(featureDirectory("claude-link"),"hooks");
+    return hookCommand(join(folder,placeVersion("agent-hooks",folder,hookFiles)),process.execPath);
+}
+/** The same for a container, which has its own Node.js. */
+export function containerHooks(provider: Provider, profile: string) {
+    const [home,inside] = provider === "codex" ? [getCodexDir(profile),"/home/ccc/.codex"] : [getClaudeDir(profile),"/home/ccc/.claude"];
+    return hookCommand(placeForContainer("agent-hooks",home,inside,hookFiles));
 }

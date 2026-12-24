@@ -1,4 +1,4 @@
-import { claudeLink, codexLink, linkedCodex } from "../../agent/adapters/claude-link.js";
+import { claudeLink, codexLink, linkedCodex, localHooks } from "../../agent/adapters/claude-link.js";
 import { attachedInContainer, attachmentFolder } from "../../talk/adapters/attachments.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
@@ -105,11 +105,11 @@ export function agentCommand(request: AgentCommand): Command {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation});
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks:localHooks()});
         const direct = {file:executable(name,env),args};
         return {...(provider === "codex" && mode === "pty" ? linkedCodex(direct.file,args) : direct),cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
-    const command = containerAgent(entry,provider,port,key,task,prompt,{plugins,skills,readable,conversation});
+    const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);
     // A key of the host environment would silently replace the chosen account.
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;

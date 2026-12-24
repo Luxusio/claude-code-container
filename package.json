@@ -27,6 +27,7 @@
     "scripts/ccc-entrypoint.sh",
     "scripts/clipboard-shims/",
     "scripts/ccc-x11-bridge",
+    "scripts/agent-hooks/",
     "scripts/claude-link/",
     "scripts/codex-link/",
     "scripts/lib/clipboard-x11-sync.sh",

@@ -19,7 +19,7 @@ for (const folder of [home,app,project,bin,plugin,temporary]) mkdirSync(folder);
 symlinkSync(process.execPath,join(bin,"node"));
 writeFileSync(join(bin,"claude"),"#!/bin/sh\nexec /bin/cat\n",{mode:0o755});
 cpSync("dist",join(app,"dist"),{recursive:true});
-for (const link of ["claude-link","codex-link"]) cpSync("scripts/" + link,join(app,"scripts",link),{recursive:true});
+for (const link of ["agent-hooks","claude-link","codex-link"]) cpSync("scripts/" + link,join(app,"scripts",link),{recursive:true});
 cpSync("package.json",join(app,"package.json"));
 symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
 // CCC_PROFILE keeps the usage display away from the login of this Mac.

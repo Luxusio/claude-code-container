@@ -18,7 +18,7 @@ const root = realpathSync(mkdtempSync("/tmp/ccc-y-")), home = join(root,"h"), ap
 for (const folder of [home,app,project,bin]) mkdirSync(folder);
 symlinkSync(process.execPath,join(bin,"node"));
 cpSync("dist",join(app,"dist"),{recursive:true});
-for (const link of ["claude-link","codex-link"]) cpSync("scripts/" + link,join(app,"scripts",link),{recursive:true});
+for (const link of ["agent-hooks","claude-link","codex-link"]) cpSync("scripts/" + link,join(app,"scripts",link),{recursive:true});
 symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
 // CCC_PROFILE keeps the usage display away from the login of this Mac.
 const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent"};

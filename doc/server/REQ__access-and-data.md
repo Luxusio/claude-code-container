@@ -48,7 +48,7 @@ Below `~/.ccc/server`, without locks and local sockets. Logins and text of conve
 | `assistant/conversation.jsonl` | The conversation of the user with their main agent | Text. [It outlives the CLI that answers, and a restart](../assistant/GUIDE__main-agent.md) |
 | `assistant/folder/` | Working folder of the main agent, which writes no files | No |
 | `assistant/state.json` | Session of the main agent, sessions that got work from it, turns that are left, last entry that the user saw | Result or reason of the last report of each session, as in `tasks/<project>.json` |
-| `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it | No |
+| `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it. In `hooks/` the copies of `scripts/agent-hooks` that running sessions use | No |
 | `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
