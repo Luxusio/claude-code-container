@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import type { TaskRow } from "../../web/tasks/words.js";
 import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
-import { elsewhere, mainList, movedTo, ordered, settingsOf } from "../../web/home/order.js";
+import { elsewhere, hiddenTiles, mainList, movedTo, ordered, settingsOf, tilesOf, withoutTile, withTiles, type Tile } from "../../web/home/order.js";
+import { fitting, partKinds, standard, widgetKind } from "../../web/home/kinds.js";
 import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
@@ -73,4 +74,26 @@ it("finds the list in the middle, also if the one that was meant is gone", () =>
     expect(mainList(doc("widget:late",list("late",9),list("first",0)))).toMatchObject({id:"late"});
     expect(mainList(doc("widget:gone",list("late",9)))).toMatchObject({id:"late"});
     expect([mainList(doc("issues")),mainList(doc("assistant",list("a",0)))]).toEqual([null,undefined]);
+});
+
+const size = (type: string) => widgetKind(type).size, at = (tiles: Tile[]) => tiles.map(t => t.id + ":" + t.size);
+const widget = (id: string, type: string, y: number) => ({id,type,rect:[0,y,6,3] as [number, number, number, number]});
+it("puts a home from before the tiles on the board without losing anything", () => {
+    const doc = {schemaVersion:1,id:"h",columns:12,widgets:[widget("usage","ccc.usage",9),widget("mine","ccc.issues",4),widget("git","ccc.changedRepositories",0)],
+        home:{main:"widget:mine",order:["plan","board","work","notices"],hidden:["todo"]}} as never;
+    expect(at(tilesOf(doc,standard,size))).toEqual(["widget:mine:large","plan:medium","widget:git:medium","widget:usage:small","work:medium","notices:medium","reviews:small","issues:small"]);
+    expect(at(tilesOf(undefined,standard,size))).toEqual(standard.map(t => t.id + ":" + partKinds[t.id].size));
+    // All widgets were hidden at once, but the list in the middle was not.
+    expect(hiddenTiles({...doc as object,home:{main:"issues",hidden:["board","plan"]}} as never)).toEqual(["widget:usage","widget:git","plan"]);
+});
+
+it("keeps the order and the sizes of the user, and what is put away can come back", () => {
+    const doc = {schemaVersion:1,id:"h",columns:12,widgets:[widget("a","ccc.usage",0),widget("b","ccc.issues",3)],home:{main:"widget:b",projects:["p"],hidden:["board"]}} as never;
+    const kept = withTiles(doc,[{id:"todo",size:"large"},{id:"widget:b",size:"small"}]), all = tilesOf(kept,standard,size);
+    expect(at(all).slice(0,2)).toEqual(["todo:large","widget:b:small"]);
+    expect(kept.home).toMatchObject({projects:["p"],hidden:["widget:a"]});
+    const less = withoutTile(kept,all,"todo"), none = withoutTile(less,tilesOf(less,standard,size),"widget:b");
+    expect([hiddenTiles(less),none.widgets.map(w => w.id)]).toEqual([["widget:a","todo"],["a"]]);
+    expect(at(tilesOf(none,standard,size))).not.toContain("todo:large");
+    expect([fitting("small",widgetKind("ccc.sessionGraph")),fitting("large",widgetKind("ccc.usage")),widgetKind("constructor").icon]).toEqual(["large","large","plugin"]);
 });

@@ -53,10 +53,16 @@ await sandbox(async ({serve,home}) => {
         page.setDefaultTimeout(15000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = page.locator(".home-part[data-part=assistant]"), field = part.getByLabel("메인 에이전트에게 부탁하기"), log = part.getByRole("log"), box = page.locator("dialog[open]");
+        const part = page.locator("[data-part=assistant]"), field = part.getByLabel("메인 에이전트에게 부탁하기"), log = part.getByRole("log"), box = page.locator("dialog[open]");
         const ask = async text => { await field.fill(text); await field.press("Enter"); }, calls = () => readFileSync(join(home,"calls"),"utf8").split("\n");
         const rules = async () => (await server.api("automationList")).rules;
-        await page.goto(server.url + "#v/home");
+        // With automations 홈 is made of tiles, and the conversation opens from the field.
+        const goHome = async () => {
+            await page.goto(server.url + "#v/home");
+            await field.waitFor();
+            if (await part.locator("[data-aside]").count()) await part.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        };
+        await goHome();
         await log.getByText("의존성 점검해 줘").waitFor();
         await ask("의존성 점검 부탁해");
         await box.getByRole("button",{name:"시작"}).click();
@@ -88,7 +94,7 @@ await sandbox(async ({serve,home}) => {
         await page.getByRole("button",{name:"삭제",exact:true}).first().waitFor();
         console.log("PASS one press makes the automation with the words of the user, on, and with the way back");
 
-        await page.goto(server.url + "#v/home");
+        await goHome();
         await ask("의존성 점검 한 번 더");
         await until(() => calls().filter(c => c === "start_session").length === 2,"the work is given away again");
         await until(async () => (await server.api("assistantRead")).status.state === "idle","the turn ends");

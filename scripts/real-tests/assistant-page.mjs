@@ -51,11 +51,17 @@ await sandbox(async ({serve,home,stored}) => {
         page.on("pageerror",e => errors.push(e.message));
         page.on("dialog",d => void d.accept());
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = page.locator(".home-part[data-part=assistant]"), field = part.getByLabel("메인 에이전트에게 부탁하기"), log = part.getByRole("log"), box = page.locator("dialog[open]");
+        const part = page.locator("[data-part=assistant]"), field = part.getByLabel("메인 에이전트에게 부탁하기"), log = part.getByRole("log"), box = page.locator("dialog[open]");
         const said = text => log.locator(".talk-answer").filter({hasText:text});
         const ask = async text => { await field.fill(text); await field.press("Enter"); };
         const read = () => server.api("assistantRead");
-        await page.goto(server.url + "#v/home");
+        // With automations 홈 is made of tiles, and the conversation opens from the field.
+        const goHome = async () => {
+            await page.goto(server.url + "#v/home");
+            await field.waitFor();
+            if (await part.locator("[data-aside]").count()) await part.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        };
+        await goHome();
         await part.getByText("할 일을 말하면").waitFor();
         await shot("assistant-empty");
         await part.getByRole("button",{name:"지금 어떤 일이 진행 중이야?"}).click();
@@ -101,7 +107,7 @@ await sandbox(async ({serve,home,stored}) => {
         await ask("배포해 줘");
         const question = log.locator("[data-question]");
         await question.getByRole("button",{name:"운영 서버"}).waitFor();
-        assert.equal(await page.locator(".home-part[data-part=notices]").getByText("메인 에이전트가 묻습니다").count(),0,"the page asks it once");
+        assert.equal(await page.locator("[data-part=notices]").getByText("메인 에이전트가 묻습니다").count(),0,"the page asks it once");
         assert.equal((await server.api("inboxList")).notices.filter(n => n.feature === "assistant" && n.attention).length,1);
         await part.getByText("결정을 기다립니다").waitFor();
         await shot("assistant-question");
@@ -126,7 +132,7 @@ await sandbox(async ({serve,home,stored}) => {
         await until(async () => (await read()).entries.at(-1).text === "<b>답</b> 질문 49","all answers",60000);
         await server.end("SIGTERM");
         server = await serve();
-        await page.goto(server.url + "#v/home");
+        await goHome();
         await said("질문 49").waitFor();
         assert.equal(await log.getByText("실패하는 시험 고쳐 줘").count(),0);
         for (let i = 0; i < 6 && !await log.getByText("실패하는 시험 고쳐 줘").count(); i++) {
@@ -154,13 +160,13 @@ await sandbox(async ({serve,home,stored}) => {
         console.log("PASS the end of the CLI is told, and another one goes on with the next message");
 
         assert.equal(await side.getByText("메인 에이전트").count(),0);
-        assert.equal(await page.locator(".home-part:not([data-part=assistant])").getByText("메인 에이전트").count(),0,"neither its session nor its end is listed as work of the user");
+        assert.equal(await page.locator(":is(.home-part,.tile):not([data-part=assistant])").getByText("메인 에이전트").count(),0,"neither its session nor its end is listed as work of the user");
         await part.getByRole("button",{name:"터미널에서 보기"}).click();
         await page.locator(".xterm:visible").first().waitFor();
         await shot("assistant-terminal");
         for (const [width,name] of [[1360,"wide"],[430,"narrow"]]) {
             await page.setViewportSize({width,height:900});
-            await page.goto(server.url + "#v/home");
+            await goHome();
             await said("다시 있어?").waitFor();
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name + " does not scroll sideways");
             await shot("assistant-" + name);

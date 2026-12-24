@@ -44,8 +44,8 @@ const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("plu
     .map(([,name]) => "ccc-" + name));
 
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
-const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-group","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
-    .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
+const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-group","group","wall","tile"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
+    .concat([["tile","tile-fill"],["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
 /** Rules that name both colors. The same rule in code, a style sheet or a string. */
 function pairs(text: string) {
     const found: [string,string][] = [], alone: string[] = [];
@@ -98,6 +98,9 @@ const others: [string,string[],number][] = [
     // Filled buttons, the line below a chosen tab, and the lines of the session relations.
     ...["main","danger","talks","uses"].flatMap(c => ["bg","bg-side","bg-bar","bg-raised","group"].map((g): [string,string[],number] => [c,[g],3])),
     ["red",["alert"],3],
+    // How much is done, on a tile of 홈, and the white icon of each tile.
+    ["ring",["tile","tile-fill"],3],...["blue","green","orange","purple","teal","pink"].map((c): [string,string[],number] => ["on-tint",["tint-" + c],3]),
+    ...["focus","red","off","main"].flatMap(c => [["wall"],["tile"]].map((g): [string,string[],number] => [c,g,3])),
 ];
 
 it("every color has a value in both themes", () => {
@@ -140,7 +143,7 @@ const paints = new RegExp("^(?:-webkit-)?(?:(?:background|border|outline|text-de
 const measures = /^border-spacing$|-(?:radius|width|style|offset)$|^background-(?:size|position|repeat)$/;
 /** Words of these properties that are no color. Everything else that is no token is a color of its own. */
 const plainWords = new Set(["none","transparent","inherit","currentcolor","solid","dashed","dotted","inset","collapse",
-    "in","srgb","color-mix","linear-gradient","important","auto","underline","line-through","px","vmax","em","rem","deg"]);
+    "in","srgb","color-mix","linear-gradient","conic-gradient","important","auto","underline","line-through","px","vmax","em","rem","deg"]);
 interface Paint { file: string; property: string; value: string }
 /** What is painted: declarations of style sheets, also of those in code, and properties and attributes that code sets to a text. */
 const paintsOf = (file: string, text: string): Paint[] => {
@@ -227,7 +230,7 @@ it("every color of the page, its parts and its panels is a token", () => {
 
 /** Lines and grounds that only decorate, so they need no contrast. Never the only sign of a control or a state. */
 const decorative = new Set(["border","border-side","border-faint","border-strong","yellow-line","alert-line","info-line","divider","backdrop","diff-none",
-    "shadow","shadow-small","shadow-side","shadow-thumb",
+    "shadow","shadow-small","shadow-side","shadow-thumb","tile-line","tile-shadow",/* how much is done, no color */ "part",
     // Seen only by whoever asks the system for more contrast, see the edge of every button and field below.
     "edge","edge-field"]);
 it("every color that is painted is checked for its contrast or known to decorate only", () => {

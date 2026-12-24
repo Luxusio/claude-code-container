@@ -71,13 +71,10 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
         if (now.active === undefined) await send("automationActivate",{rule:now.id,revision:now.revision});
         return now.id;
     }
-    /** The user works through it, so it takes the middle, and the conversation is one press away. */
-    let middle = homes().settings().main !== "work";
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
     await form({title:heading,action:entry ? "저장" : "만들기",body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
-        field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place,
-        !entry && homes().settings().main === "assistant" && checkbox("홈 가운데에 표시",{checked:middle,onchange(on) { middle = on; }})].filter(e => e !== false),
+        field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
         prepare() {
             const text = which.value === "own" ? own.trim() : mine();
             if (!text) { asked.error("이슈를 찾을 조건을 입력하세요."); query.focus(); throw silent; }
@@ -92,7 +89,8 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
                     if (entry && doc.widgets.some(w => w.id === entry.id)) return updateWidget(doc,entry.id,change);
                     const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5]);
                     const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
-                    return middle ? {...made,home:{...settingsOf(doc),main:"widget:" + id}} : made;
+                    // The user works through the first one, so it comes first. Another one comes last.
+                    return doc.widgets.some(w => w.type === "ccc.issues") ? made : {...made,home:{...doc.home as object | undefined,main:"widget:" + id}};
                 });
             }});
         },

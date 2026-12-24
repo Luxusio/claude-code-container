@@ -31,9 +31,10 @@ export const asks = (wait: Wait | undefined) => wait?.reason === "answer" || wai
 export interface Answer { choice?: string; text?: string }
 export interface Target { checkout: string; head?: string; branch?: string }
 export interface RunEvent { id: string; type: string; at: number; data: Json }
-/** The issue that an event is about, whoever sent it. */
+/** The issue that an event is about, whoever sent it, or what the user gave an app. */
 export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: string} | undefined {
-    const issue = isObject(data) ? data.issue : undefined;
+    const issue = isObject(data) ? data.issue : undefined, app = isObject(data) ? data.app : undefined;
+    if (isObject(app) && typeof app.about === "string" && app.about) return {key:app.about.slice(0,200)};
     if (!isObject(issue) || typeof issue.key !== "string" || !issue.key.trim()) return undefined;
     return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
 }
@@ -42,7 +43,7 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
 export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
 /** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
 export function trackedIssue(data: Json): {connection: string; key: string; url?: string} | undefined {
-    const key = subject({data})?.key, {connection,issue} = isObject(data) ? data : {}, url = isObject(issue) ? issue.url : undefined;
+    const {connection,issue} = isObject(data) ? data : {}, key = isObject(issue) ? subject({data:{issue}})?.key : undefined, url = isObject(issue) ? issue.url : undefined;
     return key && typeof connection === "string" ? {connection,key,...(typeof url === "string" && /^https?:\/\//i.test(url) ? {url} : {})} : undefined;
 }
 

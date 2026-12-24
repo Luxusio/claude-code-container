@@ -23,6 +23,13 @@ export interface Services {
     issues?: IssueService;
     board?: BoardService;
     assistant?: AssistantService;
+    applets?: AppletService;
+}
+
+/** src/applet. The small apps on 홈. */
+export interface AppletService {
+    /** With these an agent designs an app that the user has asked for. */
+    tools(server: McpServer, caller: {session: string; project: string}): void;
 }
 
 /** src/task. The tasks that sessions report and the user follows. */
@@ -270,6 +277,9 @@ export interface AutomationService {
     madeBy?(session: string, since: number): {rule: string; name: string}[];
     /** Refuses with `trust-needed` until the user lets automations work in this project. */
     allowed?(project: string): Promise<void>;
+    /** Makes a rule that belongs to something else, or gives it this content, and applies it. The same request makes one. One that the user turned off stays off. */
+    put?(requestId: string, content: {name: string; project: string; draft: unknown}, rule?: string): Promise<string>;
+    drop?(rule: string): Promise<void>;
     /** Undefined: there is no such rule any more. */
     enabled?(rule: string): boolean | undefined;
     /** Newest first. */

@@ -245,7 +245,6 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         if (!aside) return;
         behind = on;
         root.toggleAttribute("data-aside",on);
-        field.placeholder = on ? "메인 에이전트에게 부탁하기" : "할 일을 말해 주세요";
         talk.hidden = !on;
         back.hidden = on || !returns;
         draw(!on);

@@ -10,6 +10,8 @@ import { createIssues, type Issue } from "./source";
 export interface Around {
     /** The sessions that work on the issues of the list. Other parts of the page then need not show them. */
     covers(sessions: string[]): void;
+    /** How many of them nobody has begun. Undefined if that is not known. */
+    open?(count: number | undefined): void;
 }
 const at = (s: {project: string; session: string}) => s.project + " " + s.session;
 
@@ -33,6 +35,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         more = !!now && "issues" in now && now.more;
         if (now && "setup" in now) content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
         else if (!now) content.replaceChildren();
+        around.open?.(known ? issues.filter(i => !i.progress).length : undefined);
         around.covers(issues.flatMap(i => i.progress?.session ? [i.progress.session.session] : []));
         notices.setScope?.({});
         draw();

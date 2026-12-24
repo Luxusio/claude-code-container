@@ -7,6 +7,8 @@ import { archived, relations, treeRows, waits, type TreeSession } from "../app/t
 import { runText, runTone } from "../automation/parts/run";
 import { homes as shared } from "./homes";
 import { progress, states, whyText, type TaskRow } from "../tasks/words";
+import type { Tell } from "./order";
+import { ring } from "./ring";
 import { dot, type Tone } from "../ui/atoms/badge";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
@@ -73,12 +75,12 @@ export async function readJobs(app: App, signal: AbortSignal) {
 function card(j: Job, app: App) {
     const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
     return h("button",{type:"button",class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",title:j.title},j.title),
-        j.steps && h("meter",{min:0,max:j.steps.all,value:j.steps.done,ariaLabel:"끝낸 단계"}),j.detail && h("span",{class:"ui-quiet"},j.detail),
+        j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : h("meter",{min:0,max:j.steps.all,value:j.steps.done,ariaLabel:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
 }
 
 /** `covered`: sessions whose work another part of the page shows. */
-export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySet<string>): Panel {
+export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySet<string>, tell?: Tell): Panel {
     const homes = shared();
     const count = h("span",{class:"home-count"}), problem = h("div"), list = h("div",{class:"home-jobs"}), reading = createReading(app);
     root.replaceChildren(h("header",{},h("h2",{},"진행 중"),count,button("작업 모두 보기",() => app.open("tasks",{}),{kind:"quiet"})),problem,list);
@@ -89,6 +91,7 @@ export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySe
         draw(now) {
             root.toggleAttribute("data-none",!!now && !now.length && covered().size > 0);
             count.textContent = now?.length ? String(now.length) : "";
+            tell?.(now && {value:String(now.length),caption:"진행 중인 일"});
             const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.job : undefined;
             list.replaceChildren(...(!now ? [] : now.length ? now.map(j => card(j,app)) : [h("p",{class:"ui-quiet"},"진행 중인 일이 없습니다.")]));
             if (focused) list.querySelector<HTMLElement>(`[data-job="${CSS.escape(focused)}"]`)?.focus();

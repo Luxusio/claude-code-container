@@ -106,6 +106,7 @@ const others: Record<string,string> = {
     "web/git/plugin-actions.ts":"commands of plugins in the Git panel",
     "web/git/words.ts":"changes and commands of Git",
     "web/git/sheet.ts":"commands of Git",
+    "web/home/arrange.ts":"the button that ends arranging the tiles",
     "web/home/edit.ts":"the button that ends editing the home page",
     "web/inbox/parts/notice.ts":"kinds of notices, also of automations",
     "web/talk/view.ts":"steps of an agent in a conversation",
@@ -114,6 +115,7 @@ const others: Record<string,string> = {
     "web/integrations/model.ts":"whether an issue still takes a place",
     "web/tasks/words.ts":"states of tasks",
     "web/boards/words.ts":"states of started work",
+    "web/applet/widget.ts":"states of an app that runs",
 };
 const root = join(import.meta.dirname,"../..");
 function files(folder: string): string[] {

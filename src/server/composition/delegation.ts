@@ -13,7 +13,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, AssistantService, AutomationService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, AssistantService, AppletService, AutomationService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -31,6 +31,7 @@ interface DelegationPorts {
     tasks?(): TaskService | undefined;
     assistant?(): AssistantService | undefined;
     automations?(): AutomationService | undefined;
+    applets?(): AppletService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
@@ -203,7 +204,10 @@ export function delegation(ports: DelegationPorts) {
                 context:() => ports.assistant?.()?.context() ?? "",
                 link:async (path,session,data,signal) => ports.assistant?.()?.link(path,session,data,signal),
             },
-            automations:{tools:(server,session,main) => ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session)})},
+            automations:{tools(server,session,main) {
+                ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session)});
+                if (!main) ports.applets?.()?.tools(server,{session,project});
+            }},
             commits,
             stop:session => void jobs.stop(session).catch((error: unknown) => {
                 // The end of this server is no failure of its work.

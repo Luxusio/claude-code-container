@@ -1,0 +1,96 @@
+/* 홈 as tiles. The ground is grey and every tile a white piece on it, so nothing needs a line around it. Color is only in the icons. */
+body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
+.tiles{box-sizing:border-box;min-height:100%;max-width:1176px;margin:0 auto;padding:12px 24px 40px;font-size:14.5px}
+.panel-body:has(>.tiles){container-type:inline-size}
+.tiles :is(.tile-body,.tiles-talk) .panel-body{height:auto;overflow:visible}
+.tiles-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:196px;grid-auto-flow:dense;gap:20px;margin-top:22px}
+.tile{position:relative;display:flex;flex-direction:column;min-width:0;box-sizing:border-box;padding:18px 20px;border-radius:24px;background:var(--tile);box-shadow:var(--tile-shadow)}
+.tile[data-size=medium]{grid-column:span 2}.tile[data-size=large]{grid-area:span 2/span 2}
+.tile-icon{position:absolute;z-index:2;left:20px;top:18px;display:grid;place-items:center;width:24px;height:24px;border-radius:7px;color:var(--on-tint)}.tile-icon>svg{width:15px;height:15px}
+.tile-icon[data-tint=blue]{background:var(--tint-blue)}.tile-icon[data-tint=green]{background:var(--tint-green)}.tile-icon[data-tint=orange]{background:var(--tint-orange)}
+.tile-icon[data-tint=purple]{background:var(--tint-purple)}.tile-icon[data-tint=teal]{background:var(--tint-teal)}.tile-icon[data-tint=pink]{background:var(--tint-pink)}
+/* The name, beside the icon. What a list can do stands at its end. */
+.tile[data-part] header:has(>h2){display:flex;align-items:center;gap:4px;height:24px;min-height:0;margin:0 0 8px;padding-left:32px}
+.tile[data-part] header>h2{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.tile header>.home-count{display:none}
+.tile-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;margin:0 -8px;padding:0 8px}
+/* The heading of a list stays while the list moves. */
+.tile-body header:has(>h2){position:sticky;top:0;z-index:1;background:var(--tile)}
+.tile>header+.tile-body header:has(>h2){display:none}
+.tile .ui-button{min-height:30px;padding:0 14px;border:0;border-radius:99px;background:var(--tile-fill);font-size:13px;font-weight:600}.tile .ui-button.main{background:var(--main)}
+.tile .ui-button:not(.main,[aria-disabled=true]):hover{background:var(--active)}
+.tile .ui-button:focus-visible{outline-offset:2px}.tile .ui-button.icon{width:30px;padding:0}.tile header .ui-button{margin-block:-3px;background:none;color:var(--muted)}.tile header .ui-button:hover{background:var(--tile-fill)}.tile header .ui-button:last-of-type{margin-right:-8px}
+.tile .ui-quiet{color:var(--muted);font-size:12.5px}.tile p.ui-quiet{margin:4px 0;font-size:13.5px}
+/* What a list can do is there when somebody turns to the tile. A finger cannot point, so there it always is. */
+@media(hover:hover){.tile header .ui-button{opacity:0}.tile:is(:hover,:focus-within) header .ui-button{opacity:1}}
+.tile-body :is(p.ui-quiet,.ui-empty):only-child{display:grid;place-items:center;align-content:center;min-height:100px;margin:0;padding:0;text-align:center}
+/* One line of a list. Only a thin line parts it from the next one. */
+.tile[data-part] :is(.ui-row,.home-job){position:relative;min-height:62px;column-gap:12px}.tile .ui-row+.ui-row:before,.tile .home-job+.home-job:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--tile-line)}
+.tile .ui-row-main{padding:4px 0}.tile :is(button,a).ui-row-main:hover{background:none}.tile :is(button,a).ui-row-main:hover .ui-clip:first-child{text-decoration:underline;text-underline-offset:3px}
+.tile .ui-row-text>.ui-clip:first-child{font-weight:550}.tile .ui-dot:not(.bad){display:none}
+.tile .home-job{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;align-items:center;gap:1px 12px;width:100%;padding:4px 0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.tile .home-job>*{grid-column:1}.tile .home-job>strong{font-weight:550}.tile .home-job>.home-ring{grid-area:1/2/span 2}
+.tile .home-job>.ui-quiet+.home-state{display:none}.tile .home-state{display:flex;align-items:center;gap:7px;min-width:0}
+.tile .ui-toggle input:checked{background:var(--main)}
+.tile .board-group{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
+.tile .board .ui-details{margin-top:6px;border-top:1px solid var(--tile-line)}
+.tile .board :is(.board-group:not(:first-child),div:not([hidden])+div>.board-group)+.ui-row:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--tile-line)}
+.tile .inbox-list{display:grid;gap:12px;padding:0;overflow:visible}.tile .inbox-card{gap:8px;padding:0;border:0;border-radius:0;background:none}.tile .inbox-card+.inbox-card{padding-top:12px;border-top:1px solid var(--tile-line)}
+.tile .board .inbox-list:not(:empty){padding-bottom:12px}
+.tile .inbox-card>header h3{font-size:14.5px;font-weight:550}.tile .notice-head{min-height:0}
+.tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:14px;background:var(--tile-fill)}
+.tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter meter::-webkit-meter-optimum-value{background:var(--ring)}
+.tile .dash-meter meter,.tile .dash-meter meter::-webkit-meter-bar{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}
+.tile-invite{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;min-height:128px}.tile-invite p{line-height:1.5}
+/* How much is done. */
+.home-ring{position:relative;display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%}
+.home-ring:before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ring) var(--part),var(--tile-fill) 0);mask:radial-gradient(closest-side,transparent 67%,black 69%)}
+.home-ring[data-large]{width:106px;height:106px}.home-ring[data-large]:before{mask:radial-gradient(closest-side,transparent 77%,black 78%)}
+.home-ring>b{position:relative;font-size:24px;font-weight:650;letter-spacing:-.03em}
+/* A small tile says one thing. Pressed, it opens where it stands. */
+.tile-figure,.tile-open,.tile>.tile-close{display:none}
+.tile[data-size=small] header .ui-button{display:none}
+.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-figure{display:flex;flex-direction:column;justify-content:flex-end;position:absolute;inset:50px 20px 18px}
+.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-body>.panel-body>:not(header){visibility:hidden}
+.tile[data-size=small][data-said] .tile-body{overflow:hidden}
+.tile-figure>b{font-size:60px;font-weight:650;letter-spacing:-.03em;line-height:1}.tile-figure>span:last-child{overflow:hidden;margin-top:4px;color:var(--muted);font-size:13.5px;text-overflow:ellipsis;white-space:nowrap}
+.tile-figure:has(>.home-ring){align-items:center}.tile .tile-figure>.home-ring{width:92px;height:92px}
+.tile[data-size=small][data-said] .tile-open{display:block;position:absolute;inset:0;z-index:2;border-radius:inherit}.tile[data-size=small][data-said] .tile-open:hover{background:none}
+.tile[data-open]>.tile-close{display:inline-flex;position:absolute;right:12px;top:15px;z-index:2;background:none}.tile[data-open] header{padding-right:30px}
+/* The place to write to the main agent, always on top. Turned to, the conversation takes the page. */
+.tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write){display:none}
+.tiles .assistant .talk-write{min-height:50px;box-sizing:border-box;padding:6px 8px 6px 12px;border:0;border-radius:25px;background:var(--tile);box-shadow:var(--tile-shadow)}.tiles .talk-write:focus-within{box-shadow:0 0 0 2px var(--focus)}
+.tiles .talk-write .talk-send{width:34px;height:34px}
+.tiles[data-talking]{display:flex;flex-direction:column;max-width:860px;height:100%;padding-bottom:20px}.tiles[data-talking]>.tiles-talk{flex:1;min-height:0}
+.tiles[data-talking]>.tiles-talk>.assistant[data-talk]{display:flex;flex-direction:column;height:100%}.tiles[data-talking] .talk-log{flex:1;min-height:0;max-height:none}.tiles[data-talking] .talk-log>:first-child{margin-top:auto}
+.tiles .assistant>header{display:flex;align-items:center;gap:8px}
+/* While it is arranged. */
+.tiles-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:8px 8px 8px 20px;border-radius:24px;background:var(--bg-raised);box-shadow:var(--shadow-small)}
+.tiles-bar .ui-actions{margin:0 0 0 auto;flex-wrap:nowrap}.tiles-bar .ui-button{border-radius:99px}.tiles-said{overflow:hidden;color:var(--muted);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+.tiles-talk[inert]{opacity:.5}
+.tile-cover{position:absolute;inset:0;z-index:3;border-radius:inherit;cursor:grab;touch-action:none;user-select:none}.tile-cover:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.tile-cover>.ui-button.icon{position:absolute;top:-9px;left:-9px;width:28px;height:28px;min-height:0;background:var(--main);color:var(--on-main)}
+.tile-cover>.ui-button.icon:not(:first-child){left:auto;right:12px;top:14px;background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-thumb)}
+.tile-sizes{position:absolute;right:12px;bottom:12px;display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--bg-raised);box-shadow:var(--shadow-small)}.tile-sizes:empty{display:none}
+.tile-sizes>button{display:grid;place-items:center;width:34px;height:28px;padding:0;border-radius:9px}.tile-sizes>button[aria-pressed=true]{background:var(--active)}
+.tile-sizes i{width:8px;height:8px;border-radius:2.5px;background:var(--text-soft)}.tile-sizes [data-resize=medium] i{width:17px}.tile-sizes [data-resize=large] i{width:17px;height:17px;border-radius:4px}
+.tile-moving{z-index:6;box-shadow:var(--shadow-small)}.tile-moving .tile-cover{cursor:grabbing}
+@media(prefers-reduced-motion:no-preference){.tile-new{animation:tile-new .9s ease-out}}
+@keyframes tile-new{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 0 0 12px transparent}}
+@container (max-width:920px){.tiles-board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:560px){.tiles{padding-inline:12px}.tiles-board{gap:12px;grid-auto-rows:184px}.tile{padding:16px}.tile-icon{left:16px;top:16px}.tiles-said,.tiles-bar strong{display:none}}
+/* An app fills its tile. A large one keeps the inputs above the result; opened, what it did before stands on the left and the chosen result on the right. */
+.tile-body:has(.applet){display:flex;flex-direction:column}.tile-body>.panel-body:has(.applet){flex:1;display:flex;flex-direction:column;min-height:0}
+.tile[data-size=large] .applet[data-view=now]{grid-template:auto minmax(0,1fr)/minmax(0,1fr);gap:14px}
+.tile[data-size=large] .applet[data-view=now]>.applet-form{display:flex;max-height:180px;padding-bottom:14px;border-bottom:1px solid var(--tile-line)}
+.tile[data-size=large] .applet[data-view=now] :is(.applet-last,[data-again]){display:none}
+.tile[data-open]:has(.applet){grid-area:span 3/1/auto/-1}
+.tile[data-open] .applet[data-view]{grid-template:auto minmax(0,1fr)/300px minmax(0,1fr);gap:18px 28px}
+.tile[data-open] .applet[data-view]>.applet-form{display:flex;grid-area:1/1;max-height:none;padding:0;border:0}
+.tile[data-open] .applet[data-view]>.applet-now{display:flex;grid-area:1/2/span 2;padding-left:28px;border-left:1px solid var(--tile-line)}
+.tile[data-open] .applet>.applet-past{display:block;grid-area:2/1;overflow:auto;scrollbar-width:none}
+.tile[data-open] .applet[data-view] :is(.applet-last,[data-again]){display:none}
+.tile[data-open] .applet-field{grid-column:1/-1}
+.tile-body:has(>.panel-body>.applet-making)>.panel-body{height:100%;display:flex;flex-direction:column}
+@container (max-width:720px){.tile[data-open] .applet[data-view]{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}.tile[data-open] .applet[data-view]>.applet-now{grid-area:2/1;padding:0;border:0}.tile[data-open] .applet>.applet-past{grid-area:3/1;max-height:150px}}
+.tile[data-open] [data-expand]{display:none}

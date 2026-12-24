@@ -1,19 +1,20 @@
 import type { WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import type { Catalog, Content } from "../dashboard/widgets";
+import { ring } from "../home/ring";
 import { button, empty, h, row } from "../ui";
 import { createIssues, type Issue } from "./source";
 import { said, states, statusText } from "./words";
 
 interface Act { label: string; blocked?: string; start?(again?: string): Promise<void>; open?(): void }
 /** One issue: it leads to the page of the issue, or to the work on it, and behind it stands the one thing to do next.
- *  `grouped`: a heading above already says its state. */
+ *  `grouped`: it stands among issues of the same state, and a ring shows how far running work is. */
 export function issueRow({key,title,status,url,progress:p}: Issue, {label,blocked = "",start,open}: Act, grouped = false) {
-    const actions = p && !p.over ? grouped && p.state === "doing" ? [p.steps && h("meter",{min:0,max:p.steps.all,value:p.steps.done,ariaLabel:"끝낸 단계"})]
+    const actions = p && !p.over ? grouped && p.state === "doing" ? [p.steps && ring(p.steps.done / p.steps.all,{label:`${p.steps.all}단계 중 ${p.steps.done}단계 끝남`})]
             : [button(p.state === "attention" ? "확인" : "열기",open,{kind:"quiet",data:{key:key + ":open"}})]
         : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run),{kind:"quiet",blocked,data:{key:key + ":start"}})]
         : [button(label,() => start?.(),{blocked,data:{key:key + ":start"}})];
-    return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},
+    return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped && p.state === "doing" && !!p.steps) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},
         ...(p && grouped ? {open} : {href:url}),actions});
 }
 /** Draws the rows again and leaves the focus and the place of the list where they were. */

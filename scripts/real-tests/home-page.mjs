@@ -12,9 +12,10 @@ sandbox(async t => {
     const server = await t.serve(t.folder("shop-api")), [project] = (await server.api("projectList")).projects;
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1),
         colorScheme:process.env.THEME ?? "light"});
-    const page = await t.page(context,server.url + "#v/home"), l = s => page.locator(s), part = id => l(`.home-part[data-part=${id}]`);
+    const page = await t.page(context,server.url + "#v/home"), l = s => page.locator(s), part = id => l(`.tile[data-part="${id}"]`);
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,name + ".png")}); };
     const home = () => l('[data-key="v:home"]').click();
+    const homes = async item => { await l(".home-switch > button").first().click(); await l(".ui-menu:popover-open").locator(item).click(); };
     const rule = async (name, draft) => {
         let made = await server.api("automationCreate",{requestId:randomUUID(),name,project:project.id,draft});
         assert.deepEqual(made.problems.filter(p => !p.warning),[]);
@@ -23,7 +24,7 @@ sandbox(async t => {
         return made.id;
     };
 
-    await part("notices").waitFor({state:"hidden"});
+    await part("notices").getByText("확인할 알림이 없습니다.").waitFor();
     await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
     await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
     assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:settings,v:home");
@@ -56,14 +57,14 @@ sandbox(async t => {
     const card = part("notices").locator(".inbox-card").filter({hasText:"스테이징에 배포할까요?"});
     await card.waitFor();
     await t.until(async () => await l('[data-key="v:home"] .count').textContent() === "1","the number in the sidebar");
-    assert.equal(await part("notices").locator(".home-count").textContent(),"1");
+    assert.equal(await part("notices").locator(".tile-figure b").textContent(),"1");
     await picture("2-홈");
     console.log("PASS questions, running work and planned rules stand on one page, without what ended or is switched off");
 
     await card.getByRole("button",{name:"예",exact:true}).click();
     await card.waitFor({state:"detached"});
     await part("work").getByText("배포 확인").waitFor({state:"detached"});
-    assert.equal(await part("notices").locator(".home-count").textContent(),"");
+    assert.equal(await part("notices").locator(".tile-figure b").textContent(),"0");
     console.log("PASS a question is answered on the page, and its run goes on");
 
     await part("plan").locator(`[data-rule="${morning}"]`).click();
@@ -92,7 +93,7 @@ sandbox(async t => {
     await part("plan").getByRole("button",{name:"모두 보기"}).click();
     await l(".auto-list:visible").getByText("꺼 둔 자동화").waitFor();
     await home();
-    await l(".home footer").getByRole("button",{name:"지난 알림"}).click();
+    await homes('[data-action="notices"]');
     await l(".inbox-bar:visible").waitFor();
     await home();
     await part("work").locator(`[data-job="${work}"]`).click();
@@ -101,40 +102,63 @@ sandbox(async t => {
     console.log("PASS every row leads to its own place, and home leads back");
 
     // The page itself becomes the editor. Nothing is kept before the user says so.
-    const homes = async item => { await l(".home-switch > button").first().click(); await l(".ui-menu:popover-open").locator(item).click(); };
-    const edit = () => homes('[data-action="edit-home"]'), bar = l(".home-bar");
+    const edit = () => homes('[data-action="edit-home"]'), bar = l(".tiles-bar");
     const stored = async () => (await server.api("dashboardList",{kind:"dashboard"})).items.filter(i => !i.builtin);
+    const order = () => l(".tiles-board > .tile").evaluateAll(all => all.map(t => t.dataset.part + ":" + t.dataset.size));
+    const first = await order();
+    assert.deepEqual(first,["work:medium","notices:medium","plan:medium","todo:medium","reviews:small","issues:small"]);
     await edit();
     await bar.waitFor();
-    assert.equal(await part("board").locator(".dash-widget").count(),0,"the standard widgets are not repeated");
+    await picture("6-편집");
     await l('[data-hide="plan"]').click();
-    await part("plan").waitFor({state:"hidden"});
+    await part("plan").waitFor({state:"detached"});
     await bar.getByRole("button",{name:"취소",exact:true}).click();
     await bar.waitFor({state:"detached"});
     await part("plan").waitFor();
-    assert.deepEqual(await stored(),[],"cancelling keeps nothing");
+    assert.deepEqual([await stored(),await order()],[[],first],"cancelling keeps nothing");
     await edit();
     await l('[data-hide="plan"]').click();
+    await part("todo").locator('[data-resize="large"]').click();
+    const from = await part("todo").boundingBox(), to = await part("work").boundingBox();
+    await page.mouse.move(from.x + 200,from.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 300,to.y + 100,{steps:8});
+    await page.mouse.up();
+    await part("reviews").locator(".tile-cover").focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    const arranged = ["todo:large","reviews:small","work:medium","notices:medium","issues:small"];
+    assert.deepEqual(await order(),arranged);
     await bar.getByRole("button",{name:"완료",exact:true}).click();
     await bar.waitFor({state:"detached"});
-    await part("plan").waitFor({state:"hidden"});
+    await part("plan").waitFor({state:"detached"});
     assert.deepEqual((await stored()).map(i => i.doc.home.hidden),[["plan"]]);
-    await edit();
-    await l('[data-action="add"]').click();
-    await l(".ui-menu:popover-open").getByRole("menuitem").first().click();
-    await bar.getByRole("button",{name:"완료",exact:true}).click();
-    await bar.waitFor({state:"detached"});
+    await page.reload();
+    await part("todo").waitFor();
+    await t.until(async () => JSON.stringify(await order()) === JSON.stringify(arranged),"the arrangement is kept");
+    const add = async name => { await l(".home-plus").click(); await l(".ui-menu:popover-open").getByRole("menuitem",{name,exact:true}).click(); };
+    await add("자동화");
     await part("plan").waitFor();
-    console.log("PASS the page is arranged in place, kept with 완료 and left alone with 취소");
+    await add("변경된 저장소");
+    await part("widget:changedRepositories").getByText(/저장소|작업 사본/).first().waitFor();
+    assert.deepEqual((await order()).slice(-2),["plan:medium","widget:changedRepositories:medium"]);
+    console.log("PASS tiles are moved, made larger, put away and added in place, kept with 완료 and left alone with 취소");
+    await part("reviews").getByRole("button",{name:"리뷰 요청 펼치기"}).click();
+    assert.equal(await part("reviews").getAttribute("data-size"),"large");
+    await page.waitForTimeout(500);
+    await picture("7-펼친 위젯");
+    await page.keyboard.press("Escape");
+    assert.equal(await part("reviews").getAttribute("data-size"),"small");
+    console.log("PASS a small tile opens where it stands");
     const doc = {schemaVersion:1,id:"mine",title:"내 홈",columns:12,widgets:[{id:"usage",type:"ccc.changedRepositories",rect:[0,0,12,2]}]};
     await server.api("dashboardSave",{kind:"dashboard",id:"mine",base:0,doc});
     await server.api("dashboardSelect",{kind:"dashboard",id:"mine"});
     await homes('[data-home="mine"]');
-    await part("board").locator('.dash-widget[data-id="usage"]').getByText(/저장소|작업 사본/).first().waitFor();
+    await part("widget:usage").getByText(/저장소|작업 사본/).first().waitFor();
     await picture("4-내 위젯");
     await page.setViewportSize({width:390,height:800});
     await page.waitForTimeout(300);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await picture("5-좁은 화면");
-    console.log("PASS widgets that the user saved follow below, also in a narrow window");
+    console.log("PASS widgets of a home from before stand among the tiles, also in a narrow window");
 });

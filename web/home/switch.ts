@@ -1,8 +1,9 @@
 import "./switch.css";
 import type { App } from "../app/contract";
+import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
 import { addIcons } from "../ui/atoms/icon";
-import { button, setButton } from "../ui/atoms/button";
+import { button, iconButton, setButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { menu, type MenuItem } from "../ui/molecules/menu";
 import { homes as shared, type Home } from "./homes";
@@ -18,8 +19,11 @@ export function mountSwitch(app: App) {
     let counts = new Map<string,Count>(), shown = false;
     const name = button("홈",undefined,{kind:"quiet",icon:"open"}), others = button("",() => name.click(),{kind:"quiet"});
     others.classList.add("home-others");
-    const root = h("div",{class:"home-switch",hidden:true},name,others);
+    const plus = iconButton("plus","위젯 추가");
+    plus.classList.add("home-plus");
+    const root = h("div",{class:"home-switch",hidden:true},name,others,plus);
     menu(name,items);
+    menu(plus,() => homes.additions()?.() ?? []);
 
     const own = (h: Home) => h.builtin ? undefined : h.doc;
     /** Only with several homes there is something to compare. */
@@ -42,6 +46,7 @@ export function mountSwitch(app: App) {
         // What belongs to every home is already here.
         const mine = home ? counts.get(home.id)?.needs ?? 0 : 0, more = needs > mine;
         others.hidden = !more;
+        plus.hidden = !homes.additions();
         setButton(others,{label:"다른 홈에 확인 필요"});
     }
     const during = "편집을 먼저 끝내세요.";
@@ -53,7 +58,8 @@ export function mountSwitch(app: App) {
             {label:"새 홈",icon:"plus",apart:all.length > 0,blocked,data:{action:"new-home"},async run() {
                 try { await (await import("./setup")).newHome(app); } catch (error) { app.failed(error); }
             }},
-            {label:"이 홈 편집",icon:"edit",blocked,data:{action:"edit-home"},run() { app.open("home"); homes.edit(); }}];
+            {label:"이 홈 편집",icon:"edit",blocked,data:{action:"edit-home"},run() { app.open("home"); homes.edit(); }},
+            ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox"); }}] : [])];
     }
     homes.on(() => { reading.moved(); draw(); });
     draw();

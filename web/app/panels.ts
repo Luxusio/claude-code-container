@@ -5,7 +5,7 @@ import { hasAutomation } from "./offered";
 const all: PanelEntry[] = [
     {id:"git",title:"변경",place:"right",entry:"session",load:() => import("../git/panel")},
     {id:"repositories",title:"저장소",place:"right",entry:"session",load:() => import("../repositories/panel")},
-    {id:"home",title:"홈",place:"center",entry:"page",load:() => import("../home/panel")},
+    {id:"home",title:"홈",place:"center",entry:"page",load:() => hasAutomation() ? import("../home/tiles") : import("../home/panel")},
     {id:"dashboard",title:"대시보드",place:"center",entry:"page",within:"home",load:() => import("../dashboard/panel")},
     {id:"tasks",title:"작업",place:"center",entry:"page",within:"home",load:() => import("../tasks/panel")},
     {id:"inbox",title:"알림",place:"center",entry:"page",within:"home",load:() => import("../inbox/panel")},

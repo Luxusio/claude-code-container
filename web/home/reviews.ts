@@ -5,6 +5,7 @@ import { said, states } from "../boards/words";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { row } from "../ui/molecules/layout";
+import type { Tell } from "./order";
 import { homes as shared } from "./homes";
 
 interface Review { item: string; repository: string; mark: string; title: string; author: string; url: string; files?: number; project?: string; progress?: Progress }
@@ -12,7 +13,7 @@ interface Service { connection: string; name: string; failed?: string; reviews: 
 const shown = 6;
 
 /** Merge requests that wait for the user. A session reads one and writes down what it finds. It posts nothing. */
-export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) => void): Panel {
+export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) => void, tell?: Tell): Panel {
     const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), reading = createReading(app);
     root.replaceChildren(h("header",{},h("h2",{},"리뷰 요청"),count),problem,list);
     const found = reading.reader<string,Service[]>({of:() => homes.key(),place:problem,waiting:"",events:["integration.changed","board.changed"],every:300000,
@@ -25,7 +26,9 @@ export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) 
             covers(all.slice(0,shown).flatMap(r => r.progress?.session ? [r.progress.session.session] : []));
             root.toggleAttribute("data-none",!all.length && !failed.length);
             count.textContent = all.length ? String(all.length) : "";
+            tell?.({value:String(all.length),caption:"기다리는 리뷰"});
             list.replaceChildren(...all.slice(0,shown).map(line),...failed.map(s => h("p",{class:"ui-quiet"},s.name + ": " + s.failed)),
+                ...(tell && !all.length && !failed.length ? [h("p",{class:"ui-quiet"},"기다리는 리뷰가 없습니다.")] : []),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
         }});
     function line(r: Review) {

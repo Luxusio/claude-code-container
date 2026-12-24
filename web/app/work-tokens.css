@@ -8,6 +8,8 @@
 --code-keyword:#cf8ce3;--code-name:#ec8a91;--code-function:#6db6f2;--code-constant:#d9a876;--code-type:#e5c07b;--code-operator:#66bfca;--code-comment:#9ca5b5;--code-string:#9fca82;
 --diff-added:#1b3229;--on-diff-added:#a0dfba;--diff-removed:#3a252a;--on-diff-removed:#f1acb4;--diff-none:#161617;
 --lane-1:#8db7fb;--lane-2:#83cba4;--lane-3:#e6be61;--lane-4:#d79af0;--lane-5:#f29c9e;--lane-6:#71d0d8;--lane-7:#c5cc6b;--lane-8:#f0a56b;--green-soft:#7acda21a;--green-chosen:#7acda226;--red-soft:#ff91851a;--red-chosen:#ff918526;
+--wall:#0e0e10;--tile:#1f1f22;--tile-fill:#7676804d;--tile-line:#ffffff17;--ring:#d6d6da;--tile-shadow:inset 0 .5px 0 #ffffff17;
+--tint-blue:#3b6fd4;--tint-green:#2a9158;--tint-orange:#d0662c;--tint-purple:#7f59cc;--tint-teal:#1f8d9d;--tint-pink:#c74c82;--on-tint:#fff;
 }
 :root[data-theme=light]{
 --yellow-line:#d6b25a;--talks:#7a3fb0;--uses:#1f6f8c;--selected:#d9e6fb;
@@ -17,4 +19,6 @@
 --code-keyword:#7a28a3;--code-name:#a8323b;--code-function:#1a56b0;--code-constant:#8a4b08;--code-type:#76560a;--code-operator:#0b6572;--code-comment:#565d6a;--code-string:#2f6b1e;
 --diff-added:#e2f4e8;--on-diff-added:#14532d;--diff-removed:#fde9ea;--on-diff-removed:#8c1d25;--diff-none:#f3f3f5;
 --lane-1:#1a5abd;--lane-2:#17693c;--lane-3:#7d5200;--lane-4:#823aa6;--lane-5:#ad2f38;--lane-6:#0b6572;--lane-7:#5c6110;--lane-8:#9a4712;--green-soft:#17693c1a;--green-chosen:#17693c26;--red-soft:#b3261e1a;--red-chosen:#b3261e26;
+--wall:#ececef;--tile:#fff;--tile-fill:#76768021;--tile-line:#3c3c431f;--ring:#3a3a40;--tile-shadow:0 1px 1px #00000008,0 4px 16px #0000000e;
+--tint-blue:#3b6fd4;--tint-green:#2a9158;--tint-orange:#d0662c;--tint-purple:#7f59cc;--tint-teal:#1f8d9d;--tint-pink:#c74c82;--on-tint:#fff;
 }

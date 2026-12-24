@@ -10,12 +10,13 @@ import { h } from "../ui/element";
 import { field } from "../ui/molecules/field";
 import { form } from "../ui/molecules/form";
 import { row } from "../ui/molecules/layout";
+import type { Tell } from "./order";
 import { homes as shared } from "./homes";
 
 interface Named { id: string; name: string; loose?: true }
 const shown = 8, nowhere = "none";
 /** What the user wrote down for later. One press gives it to a session. */
-export function mount(root: HTMLElement, app: App): Panel {
+export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), reading = createReading(app);
     const add = iconButton("plus","할 일 추가",() => void create());
     root.replaceChildren(h("header",{},h("h2",{},"내 할 일"),count,add),problem,list);
@@ -28,6 +29,7 @@ export function mount(root: HTMLElement, app: App): Panel {
         },
         draw(now) {
             count.textContent = now?.tasks.length ? String(now.tasks.length) : "";
+            tell?.(now && {value:String(now.tasks.length),caption:"적어 둔 일"});
             if (!now) return list.replaceChildren();
             const names = new Map(now.projects.map(p => [p.id,p.loose ? "프로젝트 없음" : p.name])), more = now.tasks.length - shown;
             list.replaceChildren(...(now.tasks.length ? now.tasks.slice(0,shown).map(t => row({title:t.title,tip:t.title,stacked:true,tone:"off",detail:names.get(t.project) ?? "",data:{todo:t.id},

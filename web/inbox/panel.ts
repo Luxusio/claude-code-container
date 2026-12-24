@@ -26,7 +26,7 @@ export interface Brief {
     shows(notice: Pick<Notice,"feature" | "project" | "session">): boolean;
     key(): string;
     /** What the notice is about, for a place that knows it better than the session does. */
-    names?(notice: Pick<Notice,"project" | "session">): {title: string; detail: string; open?(): void} | undefined;
+    names?(notice: Pick<Notice,"feature" | "project" | "session">): {title: string; detail: string; open?(): void} | undefined;
     /** The first answer of the first notice is the main button of the page. */
     lead?: boolean;
     /** Says nothing without a notice. */

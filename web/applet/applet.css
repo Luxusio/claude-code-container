@@ -1,0 +1,30 @@
+/* A small app. Its inputs and its result take the same place, one after the other, until there is room for both. */
+.applet{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.applet-form,.applet-now{display:flex;flex-direction:column;min-width:0;min-height:0;gap:8px}
+.applet[data-view=form]>.applet-now,.applet[data-view=now]>.applet-form,.applet-past{display:none}
+.applet-inputs{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-content:start;gap:8px 10px;overflow:auto;scrollbar-width:none;margin:-3px;padding:3px}
+.applet-field{display:flex;flex-direction:column;gap:3px;min-width:0}.applet-field>span{overflow:hidden;color:var(--muted);font-size:12.5px;text-overflow:ellipsis;white-space:nowrap}.applet-field>.ui-input{width:100%;max-width:none;box-sizing:border-box}.applet-field>select.ui-input{height:40px;padding-left:14px;border:0;border-radius:14px;background-color:var(--tile-fill)}
+.applet-field[data-kind=long]{grid-column:1/-1}.applet-field>textarea{resize:none}
+.applet-field:only-child{flex:1}.applet-inputs:has(>[data-kind=long]:only-child){align-content:stretch}.applet-inputs>[data-kind=long]:only-child>textarea{flex:1}
+.applet-foot{display:flex;align-items:center;gap:8px;min-height:30px}.applet-foot>:first-child:not(.ui-button){flex:1;min-width:0}
+.applet-foot>:last-child{margin-left:auto}.applet-foot>.ui-problem{font-size:12.5px}.applet-foot>.ui-problem:empty+.applet-last{flex:1}.applet-foot>.ui-problem:empty{display:none}.applet-foot>.ui-problem:not(:empty)+.applet-last{display:none}
+.applet-last{overflow:hidden;min-width:0;padding:4px 0;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;text-align:left;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}.applet-last:hover{text-decoration:underline;text-underline-offset:3px}
+.applet-last[hidden]{display:block;visibility:hidden}
+.applet-about{margin:0;overflow:hidden;color:var(--muted);font-size:12.5px;text-overflow:ellipsis;white-space:nowrap}
+.applet-result{flex:1;min-height:0;display:block;overflow:auto;scrollbar-width:none;font-size:14.5px;outline-offset:2px}.applet-result{padding-bottom:16px;mask-image:linear-gradient(var(--text) calc(100% - 20px),transparent)}.applet-result>*+*{margin-top:8px}.applet-result[hidden]{display:none}.applet-result:focus-visible{border-radius:8px}
+.applet-going{display:flex;align-items:center;gap:14px;padding:8px 0}.applet-going>div{display:grid;gap:2px;min-width:0}.applet-going strong{font-size:15.5px;font-weight:600}
+.applet-going>.applet-turning{width:36px;height:36px}
+@media(prefers-reduced-motion:no-preference){.applet-turning{animation:applet-turning 1.1s linear infinite}}
+@keyframes applet-turning{to{rotate:1turn}}
+.applet-asks{overflow:auto}.applet[data-asked] .applet-state{display:none}.applet:not([data-asked]) .applet-asks{display:none}.applet[data-asked] .applet-asks{flex:1}
+.applet-now:has(>.applet-result[hidden])>.applet-foot{margin-top:auto}
+.applet-past>h3{margin:0 0 4px;color:var(--muted);font-size:12.5px;font-weight:600}
+.applet-past>button{display:grid;gap:1px;width:100%;padding:8px 10px;border:0;border-radius:12px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.applet-past>button>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.applet-past small{color:var(--muted)}.applet-past>button:hover,.applet-past>button[aria-pressed=true]{background:var(--tile-fill)}
+/* An app before it is kept, as it will stand on 홈. */
+.applet-picture{position:relative;display:flex;flex-direction:column;gap:8px;min-height:150px;padding:18px 20px;border-radius:24px;background:var(--tile);box-shadow:var(--tile-shadow)}
+.applet-picture>header{display:flex;align-items:center;height:24px;padding-left:32px;color:var(--muted);font-size:13px}.applet-picture .ui-input{border:0;border-radius:14px;background:var(--tile-fill)}.applet-picture .ui-button{border:0;border-radius:99px}
+.applet-making{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}.applet-making>.applet-foot{margin-top:auto}.applet-said{margin:0;display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.applet-making>.applet-picture{flex:1;min-height:0;padding:0;border-radius:0;background:none;box-shadow:none}.applet-making>.applet-picture>.applet-foot{display:none}.applet-making>.applet-picture>header{padding:0}.applet-making>.applet-picture>header>.tile-icon{display:none}
+.applet-examples{display:flex;flex-wrap:wrap;gap:8px}.applet-skills{max-height:280px;overflow:auto}.applet-skills>h3{margin:14px 0 4px;color:var(--muted);font-size:13px}
+.applet-edit{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:6px 8px;align-items:center}.applet-edit>:nth-child(n+4){grid-column:1/-1}.applet-pair{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}

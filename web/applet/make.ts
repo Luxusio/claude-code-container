@@ -1,0 +1,102 @@
+import { addWidget, updateWidget } from "../../src/dashboard/domain/index.js";
+import { RequestError, type App, type Panel, type Send } from "../app/contract";
+import { failure } from "../app/failure";
+import { createReading } from "../app/reading";
+import { skillName, type Skill } from "../automation/skills";
+import { askTrust } from "../automation/trust";
+import { homes } from "../home/homes";
+import { button, dialog, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
+import { editApplet, keep, picture } from "./edit";
+import { widgetType, type AppletDraft } from "./model";
+
+/** An app that an agent is still designing. It has its place on 홈 already. */
+export interface Making { project: string; session: string; text: string }
+const examples = ["이번 주에 한 일을 정리해 보고서로 써 줘","브랜치를 고르면 변경을 검토해 줘","오류 로그를 붙여 넣으면 원인을 찾아 줘"];
+
+/** Puts an app at the end of 홈. */
+export const place = (send: Send, settings: object) => homes().save(send,doc => {
+    const next = addWidget(doc,widgetType,[6,3]);
+    return updateWidget(next,next.widgets.at(-1)!.id,{settings});
+});
+/** The skill as an app. What it takes is only known by the hint of its author, so there is one input for all of it. */
+export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string): AppletDraft => ({name:command.slice(0,60),icon:"spark",project,runtime:"claude",work:{skill:{plugin,skill}},
+    inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
+export async function addFromSkill(app: App, skill: Skill, project: string) {
+    const requestId = crypto.randomUUID();
+    await editApplet(app,fromSkill(skill,project),{title:"홈에 앱 추가",action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+        async run(send) { const {id} = await keep(app,send,"appletCreate",{requestId,draft}); await place(send,{applet:id}); }})});
+}
+
+/** Asks what the app should do. One sentence is enough, and a skill that exists needs none. */
+export async function makeApplet(app: App, first = ""): Promise<void> {
+    let projects: {id: string; name: string}[];
+    try { ({projects} = await app.request<{projects: typeof projects}>("projectList")); } catch (error) { return app.failed(error); }
+    if (!projects.length) return app.say("먼저 왼쪽에서 프로젝트를 만드세요. 앱은 프로젝트 안에서 일합니다.");
+    const requestId = crypto.randomUUID();
+    const chosen = await dialog<{skill: Skill; project: string}>("앱 만들기",close => {
+        const problem = h("div"), list = h("div",{class:"applet-skills"}), at = select(projects.map(p => ({value:p.id,label:p.name})),{value:homes().settings().projects?.[0] ?? projects[0].id,onchange:() => void skills()});
+        const go = button("만들기",undefined,{kind:"main",submit:true});
+        const words = textarea({rows:3,max:4000,value:first,label:"어떤 앱을 만들까요?",placeholder:"AI에게 자주 부탁하는 일을 한 문장으로 적으세요.",oninput:() => check()});
+        const check = () => setButton(go,{blocked:words.value.trim() ? "" : "먼저 한 문장으로 적으세요."});
+        check();
+        async function skills() {
+            const project = at.value;
+            list.replaceChildren(loading());
+            try {
+                const {skills} = await app.request<{skills: Skill[]}>("pluginSkills",{project}), usable = skills.filter(s => s.callable);
+                if (at.value !== project) return;
+                list.replaceChildren(...(usable.length ? [h("h3",{},"있는 스킬로 만들기"),...usable.map(s => row({title:skillName(s,skills),detail:s.description,stacked:true,data:{skill:s.plugin + ":" + s.skill},open:() => close({skill:s,project})}))] : []));
+            } catch (error) { const shown = failure(app,error); list.replaceChildren(...(shown ? [shown] : [])); }
+        }
+        void skills();
+        return [h("form",{method:"dialog",class:"ui-stack",async onsubmit(event: SubmitEvent) {
+            event.preventDefault();
+            const text = words.value.trim(), project = at.value;
+            if (!text || go.ariaBusy === "true") return;
+            setButton(go,{busy:true});
+            problem.replaceChildren();
+            try {
+                await app.change({about:"새 앱",done:() => "AI가 앱을 만들고 있습니다. 홈에서 볼 수 있습니다.",async run(send) {
+                    const ask = {requestId,project,text,runtime:"claude"};
+                    let made: {session: string};
+                    try { made = await send("appletSetup",ask); }
+                    catch (error) {
+                        if (!(error instanceof RequestError && error.code === "trust-needed") || !await askTrust(app,send,error)) throw error;
+                        made = await send("appletSetup",ask);
+                    }
+                    await place(send,{making:{project,session:made.session,text}});
+                }});
+                close();
+            } catch (error) {
+                const shown = error instanceof RequestError && error.code === "trust-needed" ? undefined : failure(app,error);
+                if (shown) problem.append(shown);
+            } finally { setButton(go,{busy:false}); }
+        }},words,h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { words.value = e; check(); words.focus(); }))),
+        ...(projects.length > 1 ? [field("프로젝트",at).root] : []),problem,h("div",{class:"ui-actions end"},button("취소",() => close()),go)),list];
+    },{wide:true});
+    if (chosen) await addFromSkill(app,chosen.skill,chosen.project);
+}
+
+interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; draft?: AppletDraft }
+/** The place of an app that is being designed. It then shows the app as it will be, and the user decides. */
+export function mountMaking(root: HTMLElement, app: App, making: Making, {replace,remove}: {replace(send: Send, settings: object): Promise<void>; remove(): void}): Panel {
+    const reading = createReading(app), problem = h("div"), body = h("div",{class:"applet-making"}), {project,session,text} = making, requestId = crypto.randomUUID();
+    const see = () => button("세션 보기",() => app.select({project,session}),{kind:"quiet"});
+    const add = (draft: AppletDraft) => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+        async run(send) { const {id} = await keep(app,send,"appletCreate",{requestId,draft}); await replace(send,{applet:id}); }});
+    root.replaceChildren(h("header",{},h("h2",{},"새 앱")),problem,body);
+    reading.reader<Making,State>({of:() => making,place:problem,events:["applet.changed","delegate.changed","session.ended","inbox.changed"],every:15000,
+        read:(_of,signal) => app.request<State>("appletSetupState",{project,session},signal),
+        draw(s) {
+            if (!s) return body.replaceChildren();
+            const {draft} = s;
+            if (draft) return body.replaceChildren(picture(draft),h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
+                button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",action:"홈에 추가",open:true,save:add})),
+                button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main"})));
+            if (s.state === "running" || s.state === undefined) return body.replaceChildren(h("p",{class:"applet-said"},text),s.waiting ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 앱을 만들고 있습니다"),
+                h("div",{class:"applet-foot"},see()));
+            body.replaceChildren(notice({kind:"state",title:"앱을 만들지 않았습니다",text:s.answer ?? s.reason ?? "AI가 결과를 알리지 않고 끝났습니다."}),
+                h("div",{class:"applet-foot"},see(),button("지우기",remove,{kind:"quiet"}),button("다시 만들기",() => { remove(); void makeApplet(app,text); })));
+        }});
+    return reading.panel({dispose() { root.replaceChildren(); }});
+}

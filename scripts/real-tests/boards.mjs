@@ -29,9 +29,9 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         page.setDefaultTimeout(30000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const part = page.locator(".home-part[data-part=board]"), box = page.locator("dialog[open]"), row = key => page.locator(`.dash-widget .ui-row:has([data-issue="${key}"])`);
+        const part = page.locator(".tile[data-part=issues]"), box = page.locator("dialog[open]"), row = key => page.locator(`.tile .ui-row:has([data-issue="${key}"])`);
         await page.goto(server.url + "#v/home");
-        const make = part.getByRole("button",{name:"이슈 목록 만들기"});
+        const make = part.getByRole("button",{name:"목록 만들기"});
         await make.click();
         await box.getByText("먼저 연결해야").waitFor();
         await box.getByRole("button",{name:"취소"}).click();
@@ -44,7 +44,6 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await shot("board-form");
         assert.equal(await box.locator("select:visible").count(),2,"which issues, and what a press does");
         assert.equal(await box.locator("textarea:visible").count(),0,"no query and no prompt before the user asks for them");
-        await box.getByLabel("홈 가운데에 표시").uncheck();
         await box.getByRole("button",{name:"만들기"}).click();
         await row("AB-1").getByRole("button",{name:"개발 시작"}).waitFor();
         await make.waitFor({state:"detached"});
@@ -69,11 +68,11 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await claude.tool("task_add",{title:"로그인 버튼 고치기",steps:["원인 찾기","고치기","시험하기","기록하기"]});
         const task = async () => (await server.api("taskList",{project})).tasks[0];
         await claude.tool("task_update",{id:(await task()).id,revision:1,finished_steps:["s1","s2"]});
-        await row("AB-1").getByText("진행 중 · 시험하기 · 2/4 단계").waitFor();
+        await row("AB-1").getByText("시험하기 · 2/4 단계").waitFor();
         await shot("board-progress");
         await claude.tool("task_update",{id:(await task()).id,revision:2,state:"blocked",reason:"결정 필요"});
         await row("AB-1").getByText("확인 필요").waitFor();
-        await row("AB-1").getByRole("button",{name:"확인"}).click();
+        await row("AB-1").getByRole("button",{name:"확인",exact:true}).click();
         await page.locator(".item-needs").getByText("결정 필요").waitFor();
         await page.locator(".item-needs").getByRole("button",{name:"세션 열기"}).click();
         await page.locator(".xterm:visible").first().waitFor();
@@ -87,6 +86,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         console.log("PASS a title that looks like options and commands is only text");
 
         await claude.tool("task_update",{id:(await task()).id,revision:3,finished_steps:["s3","s4"],state:"done",result:"고쳤습니다"});
+        await page.locator(".tile .board summary").click();
         await row("AB-1").getByText("완료 · 4/4 단계 · 고쳤습니다").waitFor();
         assert.equal(await row("AB-1").getByRole("button",{name:"다시 시작"}).count(),0,"its session is still open");
         await claude.stop();
@@ -95,6 +95,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await server.end("SIGTERM");
         server = await serve();
         await page.goto(server.url + "#v/home");
+        await page.locator(".tile .board summary").click();
         await row("AB-1").getByText("완료 · 4/4 단계").waitFor();
         await row("AB-1").getByRole("button",{name:"다시 시작"}).click();
         await box.getByRole("button",{name:"다시 시작"}).click();
@@ -102,12 +103,13 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await row("AB-1").getByText("진행 중").waitFor();
         console.log("PASS finished work stays known after a restart, and only an own button starts it again");
 
-        await page.getByRole("button",{name:"목록 설정"}).click();
+        await page.locator('.tile[data-part^="widget:"]').getByRole("button",{name:"목록 메뉴"}).click();
+        await page.getByRole("menuitem",{name:"목록 설정"}).click();
         await box.getByLabel("보여 줄 이슈").selectOption("own");
         await box.getByLabel("JQL").fill("broken");
         await shot("board-settings");
         await box.getByRole("button",{name:"저장"}).click();
-        await page.locator(".dash-widget").getByText(/JQL|broken/).first().waitFor();
+        await page.locator(".tile").getByText(/JQL|broken/).first().waitFor();
         await shot("board-wrong");
         console.log("PASS a query of the user is taken, and what the service says about it is shown");
         assert.deepEqual(stored("title-was-run").filter(f => f.includes("/board/")),[]);
