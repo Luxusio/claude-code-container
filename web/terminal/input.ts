@@ -185,8 +185,9 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
 const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
 
-/** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */
+/** A path as terminals insert it for a dropped file. Programs that attach images recognise it.
+ *  On Windows a backslash separates folders, and a path cannot contain the quotes that hold it together. */
 export const droppedPath = (path: string, bracketed: boolean) => {
-    const text = path.replace(/[\s'"\\$`!&;()<>|*?[\]{}#~]/g,"\\$&") + " ";
+    const text = (/^(?:[a-z]:|\\)\\/i.test(path) ? (/^[\w:\\.-]+$/.test(path) ? path : '"' + path + '"') : path.replace(/[\s'"\\$`!&;()<>|*?[\]{}#~]/g,"\\$&")) + " ";
     return bracketed ? "\x1b[200~" + text + "\x1b[201~" : text;
 };

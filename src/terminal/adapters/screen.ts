@@ -1,10 +1,13 @@
 import { createRequire } from "node:module";
+import { release } from "node:os";
 import type { IBuffer } from "@xterm/headless";
 import type { Screen, TerminalSize } from "../domain/screen.js";
 
 /** Rows above the screen. The output that is kept as it was gives the page far more. */
 const scrollback = 1000;
 const load = createRequire(import.meta.url);
+/** Set on Windows. See `TerminalHost.console`. */
+export const consoleBuild = process.platform === "win32" ? Number(release().split(".")[2]) || undefined : undefined;
 
 /** What @xterm/headless knows and its public interface does not tell. src/__tests__/terminal-picture.test.ts compares the result. */
 interface Inner {
@@ -20,7 +23,8 @@ export function headlessScreen(size: TerminalSize, plainLines: boolean): Screen 
     const {Terminal} = load("@xterm/headless") as typeof import("@xterm/headless");
     const {SerializeAddon} = load("@xterm/addon-serialize") as typeof import("@xterm/addon-serialize");
     const {Unicode11Addon} = load("@xterm/addon-unicode11") as typeof import("@xterm/addon-unicode11");
-    const term = new Terminal({...size,scrollback,convertEol:plainLines,allowProposedApi:true}), serializer = new SerializeAddon();
+    const term = new Terminal({...size,scrollback,convertEol:plainLines,allowProposedApi:true,
+        ...(consoleBuild && !plainLines ? {windowsPty:{backend:"conpty" as const,buildNumber:consoleBuild}} : {})}), serializer = new SerializeAddon();
     term.loadAddon(serializer);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";

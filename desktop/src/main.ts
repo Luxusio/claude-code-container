@@ -1,16 +1,20 @@
 import { app, BrowserWindow, dialog, nativeTheme, screen, session, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { userEnvironment, type Environment } from "./environment.js";
 import { chrome, joinTitleBar } from "./chrome.js";
 import { tell as show, unseen } from "./dialogs.js";
 import { applicationMenu, contextMenu } from "./menu.js";
-import { bundled } from "./program.js";
+import { runtime } from "./program.js";
 import { published, request, StartError, userServer, type Address, type Session, type State } from "./server.js";
 
 const name = "CCC";
-const {node,server} = bundled(process.resourcesPath);
+const files = runtime(process.resourcesPath,join(process.env.LOCALAPPDATA || join(homedir(),"AppData","Local"),"CCC","runtime"));
+let programs: ReturnType<typeof files.ready> | undefined;
+/** A copy that failed, for example on a full disk, is tried again with the next start of a server. */
+const ready = () => programs ??= files.ready().catch(error => { programs = undefined; throw error; });
 const data = (file: string) => join(app.getPath("userData"),file);
 const log = () => data("server.log");
 
@@ -18,7 +22,7 @@ let own: ReturnType<typeof userServer>;
 let window: BrowserWindow | undefined;
 let address: Address | undefined;
 let environment: Promise<Environment> | undefined;
-let quitting = false, asking = false;
+let quitting = false, asking = false, again = false;
 
 const tell = (options: Electron.MessageBoxOptions) => show(window && !window.isDestroyed() ? window : undefined,options);
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ""; } };
@@ -26,19 +30,20 @@ const isPage = (url: string) => address !== undefined && originOf(url) === origi
 
 /** Asked once for each start of a server, because the user may have changed the shell files. */
 async function shellEnvironment() {
-    const {env,failed} = await userEnvironment(node);
+    const {env,failed} = await userEnvironment((await ready()).node);
     if (failed) void tell({type:"warning",message:"터미널 설정을 읽지 못했습니다",
         detail:"claude, codex, docker를 찾지 못할 수 있습니다. 셸 설정을 확인한 뒤 CCC를 다시 여세요.\n\n" + failed,buttons:["확인"]});
     return env;
 }
 
-let finding: Promise<void> | undefined;
+let finding: Promise<void> | undefined, tidied = false;
 /** Finds or starts the server and shows its page. A page that is open finds a new server on the same port by itself, and
  *  loading it again would lose what was typed. */
 const connect = () => finding ??= (async () => {
     for (;;) try {
         const found = await own.find(() => environment ??= shellEnvironment());
         address = found;
+        if (!tidied) { tidied = true; void own.state(found).then(({sessions}) => sessions.length ? undefined : files.tidy()).catch(() => undefined); }
         if (window && !window.isDestroyed() && !isPage(window.webContents.getURL())) await window.loadURL(found.url);
         return;
     } catch (error) {
@@ -134,6 +139,7 @@ function closeWindow() {
 }
 function leave() {
     quitting = true;
+    if (again) app.relaunch();
     app.exit(0);
 }
 
@@ -165,7 +171,9 @@ async function quit() {
             if (response === 1) return;
             end = response === 2;
         }
+        again = false;
         if (!await closeWindow()) return;
+        if (!at) own.giveUp();
         if (at && state && (end || !state.sessions.length)) {
             if (end) {
                 const left = await endSessions(at,state.sessions);
@@ -184,13 +192,20 @@ app.setName(name);
 if (unseen) app.setActivationPolicy?.("accessory");
 if (!app.requestSingleInstanceLock()) app.exit(0);
 else {
-    app.on("second-instance",openWindow);
+    // Its window is gone already, but it waits for the server to end. The user wants CCC to be open.
+    app.on("second-instance",() => { if ((asking || quitting) && !window) again = true; else openWindow(); });
     app.on("before-quit",event => { if (!quitting) { event.preventDefault(); void quit(); } });
     // On macOS an app stays without a window. On Windows closing it is leaving, and only a cancelled one opens it again.
     app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
     app.on("activate",openWindow);
     void app.whenReady().then(() => {
-        own = userServer({node,server,log:log(),note:data("server-id")});
+        own = userServer({programs:ready,release:app.getVersion(),log:log(),note:data("server-id"),
+            mayReplace:async running => await tell({type:"question",message:"이전 버전의 CCC 서버가 실행 중입니다",
+                detail:"실행 중인 버전은 " + running + ", 이 앱은 " + app.getVersion() + "입니다. 새 버전으로 바꿔도 열려 있는 세션은 계속 실행됩니다.",
+                buttons:["새 버전으로 바꾸기","이번에는 그대로 사용"],defaultId:0,cancelId:1}) === 0,
+            kept:(running,why) => void tell({type:"warning",message:"이전 버전 " + running + "으로 계속합니다",
+                detail:why === "sessions" ? "실행 중인 세션은 새 버전에서 이어갈 수 없습니다. 세션을 모두 끝내고 CCC를 종료한 뒤 다시 여세요."
+                    : "새 버전이 시작할 수 있는지 확인하지 못했습니다. 세션을 끝내고 CCC를 종료한 뒤 다시 여세요.",buttons:["확인"]})});
         const allowed = new Set(["notifications","clipboard-read","clipboard-sanitized-write"]);
         session.defaultSession.setPermissionRequestHandler((_page,permission,answer,{requestingUrl}) => answer(allowed.has(permission) && isPage(requestingUrl)));
         session.defaultSession.setPermissionCheckHandler((_page,permission,origin) => allowed.has(permission) && isPage(origin));

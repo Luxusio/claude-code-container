@@ -1,8 +1,54 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFile, mkdir, readdir, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-/** What the app brings along: a complete CCC installation and the Node.js that runs it. Both are ordinary files, because
- *  CCC starts further programs from them and terminals go on using them after the app has ended. */
-export const bundled = (resources: string) => ({
-    node:join(resources,"runtime",process.platform === "win32" ? "node.exe" : "bin/node"),
-    server:join(resources,"runtime","ccc","dist","system","composition","server-process.js"),
+const windows = process.platform === "win32";
+/** Where the Node.js and the installation of CCC are in a folder made by build/build.mjs. */
+const programs = (folder: string) => ({
+    node:join(folder,windows ? "node.exe" : "bin/node"),
+    server:join(folder,"ccc","dist","system","composition","server-process.js"),
 });
+export type Programs = ReturnType<typeof programs>;
+
+/** Copies with several files at a time. A virus scanner looks at each of these thousands, one after the other that takes long. */
+async function copy(from: string, to: string) {
+    const files: string[] = [], folders = [""];
+    for (const folder of folders) {
+        await mkdir(join(to,folder),{recursive:true});
+        for (const entry of await readdir(join(from,folder),{withFileTypes:true})) (entry.isDirectory() ? folders : files).push(join(folder,entry.name));
+    }
+    await Promise.all(Array.from({length:16},async () => { for (let file; (file = files.pop()) !== undefined;) await copyFile(join(from,file),join(to,file)); }));
+}
+
+/** The programs that run server and terminals. They go on after the app has ended.
+ *  On macOS they are ordinary files in the app. On Windows the user moves, replaces or deletes the folder of the app while they
+ *  run, so they get a copy in a place that belongs to CCC, one for every build. `build` is a file with the name of the build. */
+export function runtime(resources: string, copies: string) {
+    const own = join(resources,"runtime");
+    let name: string | undefined;
+    try { name = readFileSync(join(own,"build"),"utf8").trim(); } catch { /* not built by build.mjs */ }
+    const place = windows && name ? join(copies,name) : own;
+    return {
+        async ready(): Promise<Programs> {
+            if (place !== own && !existsSync(place)) {
+                const part = place + ".part";
+                await rm(part,{recursive:true,force:true,maxRetries:5});
+                await copy(own,part);
+                // Complete or not there at all. A virus scanner may still hold one of the files.
+                for (let tries = 0;; tries++) try { await rename(part,place); break; }
+                catch (error) { if (tries === 20) throw error; await new Promise(next => setTimeout(next,250)); }
+            }
+            return programs(place);
+        },
+        /** Removes the copies of other builds. Call it only while no session runs: its hooks may be in one of them. */
+        async tidy() {
+            if (place === own) return;
+            for (const other of readdirSync(copies)) if (join(copies,other) !== place) try {
+                const folder = join(copies,other);
+                // Windows does not delete a program that runs. Then all of it stays.
+                await unlink(programs(folder).node).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+                await rm(folder,{recursive:true,force:true,maxRetries:3});
+            } catch { /* the next start tries again */ }
+        },
+    };
+}

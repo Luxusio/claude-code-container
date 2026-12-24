@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
@@ -9,7 +9,7 @@ import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 import { heldVariable } from "../domain/held.js";
-import { headlessScreen } from "./screen.js";
+import { consoleBuild, headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
 
 const graceMs = 1000;
@@ -18,6 +18,8 @@ const cleaningMs = 4000;
 /** One loader, so that the helper is changed in the same library that opens the terminals. */
 const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
+/** STATUS_CONTROL_C_EXIT: what Windows says of a program that Ctrl+C ended. Other systems say 130. */
+const interruptedStatus = 0xC000013A;
 
 type Fork = (...args: unknown[]) => { fd: number };
 /** Every terminal device that this process has open. */
@@ -81,6 +83,16 @@ function keepDarwinHelper(directory: string) {
     };
     runnable(); // A problem is noticed here and not when a terminal opens.
     module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
+}
+
+/** To end a terminal, node-pty 1.1.0 for Windows asks a further program which processes use its console. That program opens
+ *  a visible console window, and if it does not answer, node-pty ends whatever has the number of the shell five seconds
+ *  later. Closing the console already ends every process in it, and `hangUp` looks after the shell. So nobody asks. */
+function closeWithoutHelper() {
+    if (!windows) return;
+    const {WindowsPtyAgent} = load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: {_getConsoleProcessList(): Promise<number[]>}}};
+    if (typeof WindowsPtyAgent.prototype._getConsoleProcessList !== "function") throw new Error("This node-pty ends its terminals in another way.");
+    WindowsPtyAgent.prototype._getConsoleProcessList = () => Promise.resolve([]);
 }
 
 /** `unknown`: something is there, but it did not take the signal, for example a job that was started with sudo. */
@@ -171,7 +183,8 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
 /** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
-    const {spawn} = load("node-pty") as typeof import("node-pty");
+    closeWithoutHelper();
+    const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
     function start({file,args,cwd,env}: Command, size: TerminalSize) {
         // `ccc` in it finds a terminal that every window can show already.
         try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
@@ -182,6 +195,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     }
     return {
         id:randomUUID,
+        ...(consoleBuild ? {console:consoleBuild} : {}),
         now:Date.now,
         changed,
         requests:usedRequests(() => {
@@ -193,16 +207,18 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
                 throw new TerminalError("invalid","The working folder has moved. Reconnect it to the project.");
             if (command.mode === "pipe") return pipe(command,data,exit);
-            const pty = start(command,{cols,rows});
+            // Without the program that reads the console, Windows would wait for it forever, and with it this process and every terminal.
+            if (windows && !existsSync(reader)) throw new TerminalError("restart-needed","The files of this terminal owner are gone.");
+            const pty = start(command,{cols,rows}), started = readStableProcessStart(pty.pid) ?? undefined;
             let ended = false;
             const stream = pty.onData(data);
             pty.onExit(({exitCode,signal:ending}) => {
                 ended = true;
                 stream.dispose();
-                exit(ending ? 128 + ending : exitCode);
+                exit(ending ? 128 + ending : windows && exitCode >>> 0 === interruptedStatus ? 130 : exitCode);
             });
             return {
-                pid:pty.pid, started:readStableProcessStart(pty.pid) ?? undefined,
+                pid:pty.pid, started,
                 write:text => pty.write(text),
                 resize:(width,height) => pty.resize(width,height),
                 pause:() => pty.pause(),
@@ -211,7 +227,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                     const cleaning = clean(command);
                     const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
                         // Closing the console there does not always report the end of its process.
-                        () => ended || windows && probeDeviceRuntimeProcessLiveness(pty.pid) === "exited");
+                        () => ended || windows && survivor({pid:pty.pid,started}) === "gone");
                     return await cleaning && done;
                 },
             };

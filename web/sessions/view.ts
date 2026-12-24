@@ -80,7 +80,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
         const wanted = choice(s.id);
-        return wanted ? wanted === "talk" : talk.listens(s.id);
+        // What the user is typing right now stays in front of them.
+        return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id);
     }
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
@@ -143,13 +144,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else {
             const isTalk = showsTalk(s);
+            // Only what is on screen can take the focus.
+            for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
             talk.show(talks(s) ? s : undefined,isTalk,chosen);
             surface.show(isTalk ? undefined : s,chosen);
-            for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
             offer(isTalk ? {session:s.id,other:"terminal"} : talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
         }
     }
-    const off = store.on(draw), offChoice = watchChoice(draw);
+    const off = store.on(draw), offChoice = watchChoice(() => { shown = undefined; draw(); });
     return {
         setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },

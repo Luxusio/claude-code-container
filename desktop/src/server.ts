@@ -1,15 +1,22 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Environment } from "./environment.js";
+import type { Programs } from "./program.js";
 
 export interface Address { id: string; port: number; key: string; url: string; release: string; identity: {pid: number} }
 export interface Session { project: string; id: string; title: string; projectName: string }
 export interface State { sessions: Session[]; login: string }
 export interface Options {
-    node: string; server: string;
+    programs(): Promise<Programs>;
+    /** Version of this app. */
+    release: string;
+    /** Asked before a server of an earlier version is replaced that this app did not start. */
+    mayReplace(running: string): Promise<boolean>;
+    /** An earlier version has to go on. */
+    kept(running: string, why: "sessions" | "failed"): void;
     /** Errors of the server that this app starts. */
     log: string;
     /** Remembers which server an earlier run of this app started and left running. */
@@ -47,8 +54,17 @@ export const request = <T>({url}: Address, action: string, params: object = {}) 
 
 export class StartError extends Error { constructor(message: string, readonly log: string) { super(message); } }
 
-export function userServer({node,server,log,note}: Options) {
+/** Whether version `a` is later than `b`. */
+export function later(a: string, b: string) {
+    const [left,right] = [a,b].map(version => version.split(/[.+-]/).slice(0,3).map(Number));
+    const at = left.findIndex((part,i) => part !== right[i]);
+    return at >= 0 && left[at] > right[at];
+}
+
+export function userServer({programs,release,mayReplace,kept,log,note}: Options) {
     let child: ChildProcess | undefined, own: string | undefined;
+    /** The server that stays although it is an earlier one. Nobody is asked twice. */
+    let refused: string | undefined;
     try { own = readFileSync(note,"utf8"); } catch { /* none */ }
     function remember(id: string | undefined) {
         if (own === id) return;
@@ -58,7 +74,34 @@ export function userServer({node,server,log,note}: Options) {
     }
     const running = () => child !== undefined && child.exitCode === null && child.signalCode === null;
 
-    function start(env: Environment) {
+    /** Whether this version can go on with the terminals and the data of the one that runs. It answers with its own code. */
+    async function fits(env: Environment) {
+        const {node,server} = await programs();
+        const answer = await new Promise<{owner?: string; state?: string}>(done => {
+            execFile(node,[server,"check"],{cwd:homedir(),env,timeout:60000,windowsHide:true},(error,out) => {
+                try { done(error ? {} : JSON.parse(out.trim().split("\n").pop() ?? "") as object); } catch { done({}); }
+            });
+        });
+        if (answer.owner === "incompatible") return "sessions";
+        return answer.state === "readable" && ["reachable","absent"].includes(answer.owner ?? "") ? undefined : "failed";
+    }
+    /** True once the server of an earlier version has ended. Its terminals belong to a process of their own and go on. */
+    async function replaced(present: Address, env: () => Promise<Environment>) {
+        if (!later(release,present.release) || refused === present.id) return false;
+        refused = present.id;
+        if (present.id !== own && !await mayReplace(present.release)) return false;
+        const why = await fits(await env());
+        if (why) { kept(present.release,why); return false; }
+        await stop(present);
+        return !lives(present.identity.pid);
+    }
+    async function stop(address: Address) {
+        await request(address,"systemStop");
+        for (let waited = 0; waited < 10000 && lives(address.identity.pid); waited += 100) await pause(100);
+        remember(undefined);
+    }
+    async function start(env: Environment) {
+        const {node,server} = await programs();
         mkdirSync(dirname(log),{recursive:true});
         const errors = openSync(log,"a",0o600), before = statSync(log).size;
         // A group of its own: ending this app must not end the server while sessions run.
@@ -72,11 +115,11 @@ export function userServer({node,server,log,note}: Options) {
         /** The server of this user. Starts one if none runs. `serve` itself decides whether one runs and never replaces it. */
         async find(env: () => Promise<Environment>): Promise<Address> {
             const present = published();
-            if (present && await answers(present)) {
+            if (present && await answers(present) && !await replaced(present,env)) {
                 if (present.id !== own && !running()) remember(undefined);
                 return present;
             }
-            const errors = start(await env()), started = child!;
+            const errors = await start(await env()), started = child!;
             // macOS and virus scanners examine new programs when they run first.
             for (const patience = Date.now() + 120000; Date.now() < patience; await pause(150)) {
                 const ended = !running(), address = published();
@@ -102,11 +145,9 @@ export function userServer({node,server,log,note}: Options) {
         state:(address: Address) => request<State>(address,"systemState"),
         /** Only a server that this app started is stopped with it, unless the user wants it to run from login on. */
         mayStop:(address: Address, state: State) => address.id === own && state.login !== "on",
-        async stop(address: Address) {
-            await request(address,"systemStop");
-            for (let waited = 0; waited < 10000 && lives(address.identity.pid); waited += 100) await pause(100);
-            remember(undefined);
-        },
+        stop,
+        /** Ends a server that is still starting. Nobody uses it yet, and later nobody would know that it is of this app. */
+        giveUp() { if (running() && published()?.identity.pid !== child!.pid) child!.kill(); },
     };
 }
 export type UserServer = ReturnType<typeof userServer>;

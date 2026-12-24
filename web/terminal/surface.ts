@@ -76,6 +76,8 @@ export function createSurface(app: App) {
             draw();
             if (focus && visible) view?.focus();
         },
+        /** Whether the user is in the middle of a line in this session. */
+        typing:(id: string) => session?.id === id && held() && view!.typing(),
         setVisible(next: boolean) {
             visible = next;
             if (next && session) attach(session);

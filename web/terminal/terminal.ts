@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
+import { isLetter, windows } from "../app/keys";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
@@ -18,7 +19,9 @@ interface Output { data: string; cursor: number; gap: boolean; missing?: {from: 
     /** Gives an empty terminal what it looked like before `data`. */
     picture?: Size & {output: string; above: number};
     /** Sizes that the program printed for, each from a place in `data` on, and the end of the output now. An earlier owner tells neither. */
-    sizes?: (Size & {at: number})[]; end?: number; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
+    sizes?: (Size & {at: number})[]; end?: number;
+    /** Build of the Windows whose console the program runs in. That console repaints the screen itself when the size changes. */
+    console?: number; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
 export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
     /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
     answered: boolean;
@@ -61,7 +64,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
-    let asked = 0, asking = false;
+    let asked = 0, asking = false, unsent = false;
     /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, started = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -102,6 +105,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             return;
         }
         if (status.note) tell({note:undefined});
+        // Enter hands a line over, Ctrl+C and Ctrl+U drop it.
+        unsent = !/[\r\x03\x15]$/.test(data);
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
@@ -118,6 +123,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const text = pastedText(content.text);
         if (text) term.paste(text);
     },true);
+    /** Ctrl+C copies what is selected and otherwise reaches the program, as in other terminals of Windows. Ctrl+V pastes.
+     *  The browser does both if xterm leaves the key alone. */
+    function edits(event: KeyboardEvent) {
+        if (!windows || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false;
+        if (isLetter(event,"v")) return true;
+        if (!isLetter(event,"c") || !term.hasSelection()) return false;
+        // The next Ctrl+C is meant for the program again.
+        if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => term.clearSelection(),0); },{once:true});
+        return true;
+    }
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
@@ -130,7 +145,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
     root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
     // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘.
-    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta"));
+    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta") && !edits(event));
     // For any other key xterm sends the syllable at once.
     root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
     // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.
@@ -227,7 +242,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else input.revoke(mark);
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
-            const {picture,sizes = [],end} = output;
+            const {picture,sizes = [],end,console:build} = output;
+            if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (end !== undefined && (output.gap || !started)) goal = end;
             started = true;
             if (!sizes.length && !status.owner) sized(output);
@@ -308,6 +324,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         setVisible(next: boolean) { visible = next; wake(); },
         wake,
         focus() { if (opened) term.focus(); },
+        /** A line was begun here and not handed over. */
+        typing: () => unsent && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;

@@ -16,6 +16,7 @@ import type { Switch } from "../home/switch";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
+import { isLetter, mac } from "./keys";
 import { runtimes, sessionState } from "./labels";
 import { load, setPage } from "./page";
 import { placeOf } from "./where";
@@ -323,13 +324,11 @@ type Finder = typeof import("./commands");
 let finder: Finder | undefined;
 /** Not part of the first screen, but there before the user can work in a session. */
 const loadFinder = () => load(() => import("./commands")).then(m => finder = m);
-/** With a Korean layout some systems name the letter on the key instead of K. */
-const isK = (event: KeyboardEvent) => event.key.toLowerCase() === "k" || event.code === "KeyK" && (event.key.charCodeAt(0) > 127 || event.key === "Process");
 document.addEventListener("keydown",event => {
     if (document.querySelector("dialog[open]")) return;
     const typing = (event.target as Element).closest?.(".term-screen,.cm-editor");
-    // Shells and editors use Ctrl+K themselves. The command key is free there too.
-    if ((event.metaKey || event.ctrlKey && !typing) && !event.altKey && !event.shiftKey && isK(event)) {
+    // Shells and editors use Ctrl+K themselves. The command key is free there too. Without one, Ctrl+Shift+P opens the list from everywhere.
+    if (!event.altKey && (event.shiftKey ? !mac && event.ctrlKey && isLetter(event,"p") : (event.metaKey || event.ctrlKey && !typing) && isLetter(event,"k"))) {
         event.preventDefault();
         event.stopPropagation();
         const back = document.activeElement;

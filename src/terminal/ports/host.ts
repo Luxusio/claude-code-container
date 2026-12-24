@@ -34,6 +34,8 @@ export interface Shell {
 }
 
 export interface TerminalHost {
+    /** Build of Windows if its console stands between the programs and CCC. It repaints the screen itself when the size changes. */
+    console?: number;
     id(): string;
     now(): number;
     open(command: Command, size: TerminalSize, data: (chunk: string) => void, exit: (code?: number) => void): Shell;

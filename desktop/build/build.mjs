@@ -4,7 +4,7 @@
 import { build } from "esbuild-wasm";
 import { packager } from "@electron/packager";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -76,6 +76,8 @@ for (const target of targets) {
     rmSync(join(work,target),{recursive:true,force:true});
     cpSync(await nodeProgram(target),runtime,{recursive:true});
     cpSync(ccc,join(runtime,"ccc"),{recursive:true});
+    // On Windows the app copies this folder under this name, see src/program.ts.
+    writeFileSync(join(runtime,"build"),version + "-" + randomUUID().slice(0,8));
     // Its sources and the libraries of other systems are of no use here.
     const pty = join(runtime,"ccc/node_modules/node-pty");
     for (const name of readdirSync(pty)) if (!["lib","prebuilds","package.json","LICENSE"].includes(name)) rmSync(join(pty,name),{recursive:true});

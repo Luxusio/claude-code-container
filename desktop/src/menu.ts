@@ -1,7 +1,7 @@
 import { Menu, shell, clipboard, type BrowserWindow, type MenuItemConstructorOptions } from "electron";
 
 /** Without a menu macOS has no Cmd+C and Cmd+V. On Windows there is none, because its keys, such as Ctrl+C, Ctrl+R and
- *  Ctrl+W, belong to the terminal, and Chromium copies and pastes by itself. */
+ *  Ctrl+W, belong to the terminal. The page lets Chromium copy and paste where the user expects it. */
 export function applicationMenu(name: string, act: {quit(): void; open(): void; server(): void; log(): void}) {
     if (process.platform !== "darwin") return void Menu.setApplicationMenu(null);
     const line = {type:"separator"} as const;

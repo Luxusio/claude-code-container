@@ -195,8 +195,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             }, code => {
                 s.replay.close();
                 // Its cleanup may still be running. The end is reported once. The code would only tell that the user ended it.
-                if (s.ending) return;
-                if (code !== undefined) s.record.exitCode = code;
+                // Windows tells the end of the process a moment after its console was closed.
+                if (s.ending || s.record.state === "exited") return;
+                if (code !== undefined && s.record.state === "running") s.record.exitCode = code;
                 s.shell = undefined;
                 // Ending the owner is not the user ending the session.
                 markEnded(s.record,disposed ? "lost" : "exited");
@@ -229,7 +230,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             }
             const {data, cursor, gap, missing, sizes, end, caughtUp} = snapshot, picture = await snapshot.picture;
             const owner = s.owner === client;
-            return {data, cursor, gap:gap || s.outputLost === true, ...(missing ? {missing} : {}), ...(picture ? {picture} : {}), sizes, end, owner, exited:!s.shell && caughtUp, state:s.record.state,
+            return {data, cursor, gap:gap || s.outputLost === true, ...(missing ? {missing} : {}), ...(picture ? {picture} : {}), sizes, end, ...(host.console !== undefined && s.record.mode !== "pipe" ? {console:host.console} : {}), owner, exited:!s.shell && caughtUp, state:s.record.state,
                 cols:s.record.cols, rows:s.record.rows, ...(owner ? {lease:s.lease, sequence:s.sequence} : {})};
         },
         /** Resolves when the process ends or the wait elapses, without reading output. */

@@ -1,0 +1,43 @@
+// Real cmd.exe in a real console of Windows.
+import { createRequire } from "node:module";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
+import type { Command, Shell } from "../terminal/ports/host.js";
+import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
+
+const load = createRequire(import.meta.url);
+let home: string;
+beforeEach(() => { home = temporaryHome(); });
+afterEach(() => { vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:200}); });
+
+const environment = () => Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
+function open(args: string[], ended: (code?: number) => void = () => undefined): Shell {
+    const state = join(home,"state");
+    mkdirSync(state,{recursive:true});
+    const command: Command = {file:process.env.ComSpec ?? "cmd.exe",args,cwd:home,env:environment(),mode:"pty"};
+    return nativeTerminalHost(() => undefined,state).open(command,{cols:80,rows:24},() => undefined,ended);
+}
+
+it.runIf(process.platform === "win32")("ends a session with its programs, without a further program that would show a window", async () => {
+    const fork = vi.spyOn(load("node:child_process") as typeof import("node:child_process"),"fork"), kill = vi.spyOn(process,"kill");
+    const script = join(home,"child.cjs"), note = join(home,"pid");
+    writeFileSync(script,`require("fs").writeFileSync(${JSON.stringify(note)},String(process.pid)); setInterval(() => {},1000);`);
+    const shell = open(["/d","/k",process.execPath,script]);
+    const child = await vi.waitFor(() => { const pid = Number(readFileSync(note,"utf8")); expect(pid).toBeGreaterThan(0); return pid; },{timeout:20000});
+    expect(await shell.kill()).toBe(true);
+    expect(await gone(child,10000)).toBe(true);
+    expect(alive(shell.pid)).toBe(false);
+    kill.mockClear();
+    // node-pty would end whatever has the number of the shell now.
+    await new Promise(done => setTimeout(done,5500));
+    expect(kill.mock.calls.filter(([,signal]) => signal !== 0)).toEqual([]);
+    expect(fork).not.toHaveBeenCalled();
+},60000);
+
+it.runIf(process.platform === "win32")("tells an end by Ctrl+C like other systems", async () => {
+    const ended = vi.fn();
+    open(["/d","/c","exit","-1073741510"],ended);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(130),{timeout:20000});
+},30000);

@@ -26,7 +26,7 @@ export interface OwnerReplies {
     opened: {owner:string; opened:boolean; session?:TerminalSummary};
     read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;
         cols:number; rows:number; lease?:number; sequence?:number;
-        picture?:Picture; sizes?:(TerminalSize & {at:number})[]; end?:number};
+        picture?:Picture; sizes?:(TerminalSize & {at:number})[]; end?:number; console?:number};
     settled: {state:TerminalState; exitCode?:number};
     claim: {lease:number};
     fence: {lease?:number; arrived?:boolean};
