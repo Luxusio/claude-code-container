@@ -2,7 +2,7 @@ import { ownerContext, runOwnerContext } from "./mutation-lock-context.mjs";
 import { randomUUID } from "crypto";
 import { createStateFilePublication } from "../application/state-file-publication.mjs";
 import { createSharedMutationLock } from "../application/shared-mutation-lock.mjs";
-import { chmodSync, closeSync, constants as fsConstants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "fs";
+import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "fs";
 import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -239,6 +239,16 @@ function moveMalformedLock(file, _token, validateDirectories = () => {}) {
     return removeLockArchive(file, moved, null, validateDirectories);
 }
 
+/** The new name of a file survives a power cut only once its folder is on the disk. The content is there already, so a file system
+ *  that cannot do this changes nothing about what was written. Windows has no such call.
+ *  @param {string} path */
+function flushDirectory(path) {
+    if (process.platform === "win32") return;
+    try {
+        const descriptor = openSync(path, fsConstants.O_RDONLY);
+        try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+    } catch { /* the earlier or the new complete file is there after a power cut */ }
+}
 /** @typedef {{path:string,output:number|null}} AtomicStage */
 /** @param {unknown} error @returns {string|undefined} */
 function nativeErrorCode(error) {
@@ -255,7 +265,8 @@ const publicationPorts = {
     temporaryFacts: (file, entry, fence) => { assertStateDirectoriesUnchanged(fence); const stats = lstatSync(join(dirname(file), entry)); return { ordinary: stats.isFile(), linked: stats.isSymbolicLink(), mtimeMs: stats.mtimeMs }; },
     removeTemporary: (file, entry, fence) => { assertStateDirectoriesUnchanged(fence); rmSync(join(dirname(file), entry), { force: true }); assertStateDirectoriesUnchanged(fence); return undefined; },
     alive: processIsAlive,
-    writeStage: (stage, value) => { writeFileSync(stage.path, typeof value === "string" ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength), { flag: "wx", mode: 0o600 }); return undefined; },
+    writeStage: (stage, value) => { writeFileSync(stage.path, typeof value === "string" ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength), { flag: "wx", mode: 0o600, flush: true }); return undefined; },
+    settleDirectory: file => { flushDirectory(dirname(file)); return undefined; },
     renameAttempt: (source, destination) => { renameSync(source, destination); return undefined; },
     removeStage: stage => { rmSync(stage.path, { force: true }); return undefined; },
     chmodTarget: file => { chmodSync(file, 0o600); return undefined; },
@@ -269,7 +280,7 @@ const publicationPorts = {
                 read: () => readSync(input, buffer, 0, buffer.length, null),
                 write: (offset, length) => writeSync(descriptor, buffer, offset, length),
                 permissions: () => { fchmodSync(descriptor, 0o600); return undefined; },
-                close: () => { closeSync(descriptor); stage.output = null; return undefined; },
+                close: () => { fsyncSync(descriptor); closeSync(descriptor); stage.output = null; return undefined; },
             };
         },
     })),

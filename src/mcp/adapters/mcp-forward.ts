@@ -72,12 +72,12 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             return {binding: codexConfigFile, existingText};
         },
         publishCodexProfile: (file, text) => {
-            try { writeFileSync(file, text, {mode: 0o600}); }
+            try { writeFileSync(file, text, {mode: 0o600, flush: true}); }
             catch (error) { throw codexConfigAccessError("write", file, error); }
             return undefined;
         },
         publishClaudeProfile: (file, text) => {
-            writeFileSync(file, text, {mode: 0o600});
+            writeFileSync(file, text, {mode: 0o600, flush: true});
             return undefined;
         },
     };

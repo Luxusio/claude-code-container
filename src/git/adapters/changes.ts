@@ -342,7 +342,7 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
             await mkdir(dirname(full),{recursive:true});
             const next = join(dirname(full),"." + basename(full).slice(0,100) + ".ccc-" + randomUUID());
             // A complete new file replaces the old one, so an interruption never leaves half of it.
-            try { await writeFile(next,request.content ?? "",{flag:"wx",mode:stat ? stat.mode & 0o777 : 0o644}); await rename(next,full); }
+            try { await writeFile(next,request.content ?? "",{flag:"wx",mode:stat ? stat.mode & 0o777 : 0o644,flush:true}); await rename(next,full); }
             finally { await rm(next,{force:true}); }
         }
         await update();

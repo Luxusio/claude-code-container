@@ -58,7 +58,7 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
             if (!on) return rmSync(file(),{force:true});
             const next = file() + "." + process.pid;
             mkdirSync(folder(),{recursive:true,mode:0o700});
-            writeFileSync(next,launchAgent(entry,environment),{mode:0o600});
+            writeFileSync(next,launchAgent(entry,environment),{mode:0o600,flush:true});
             renameSync(next,file());
             // Undoes an earlier `launchctl disable`. If that fails, state() still reports it.
             await run("enable",domain + "/" + label).catch(() => undefined);

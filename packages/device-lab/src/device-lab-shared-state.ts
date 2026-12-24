@@ -4,7 +4,7 @@ import { createStateFilePublication } from "../providers/application/state-file-
 import { createSharedMutationLock } from "../providers/application/shared-mutation-lock.mjs";
 import type { StateFilePublicationPorts } from "../providers/ports/state-file-publication.mjs";
 import type { LockReadObservation, SharedMutationLockPorts } from "../providers/ports/shared-mutation-lock.mjs";
-import { chmodSync, closeSync, constants as fsConstants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "fs";
+import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "fs";
 import type { Stats } from "fs";
 import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
@@ -246,6 +246,15 @@ function moveMalformedLock(file: string, _token: string, validateDirectories: ()
     return removeLockArchive(file, moved, null, validateDirectories);
 }
 
+/** The new name of a file survives a power cut only once its folder is on the disk. The content is there already, so a file system
+ *  that cannot do this changes nothing about what was written. Windows has no such call. */
+function flushDirectory(path: string): void {
+    if (process.platform === "win32") return;
+    try {
+        const descriptor = openSync(path, fsConstants.O_RDONLY);
+        try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+    } catch { /* the earlier or the new complete file is there after a power cut */ }
+}
 type AtomicStage = { path: string; output: number | null };
 function nativeErrorCode(error: unknown): string | undefined {
     return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
@@ -260,7 +269,8 @@ const publicationPorts: StateFilePublicationPorts<DirectoryIdentity[], AtomicSta
     temporaryFacts: (file, entry) => { const stats = lstatSync(resolve(dirname(file), entry)); return { ordinary: stats.isFile(), linked: stats.isSymbolicLink(), mtimeMs: stats.mtimeMs }; },
     removeTemporary: (file, entry) => { rmSync(resolve(dirname(file), entry), { force: true }); return undefined; },
     alive: processIsAlive,
-    writeStage: (stage, value) => { writeFileSync(stage.path, typeof value === "string" ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength), { flag: "wx", mode: 0o600 }); return undefined; },
+    writeStage: (stage, value) => { writeFileSync(stage.path, typeof value === "string" ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength), { flag: "wx", mode: 0o600, flush: true }); return undefined; },
+    settleDirectory: file => { flushDirectory(dirname(file)); return undefined; },
     renameAttempt: (source, destination) => { renameSync(source, destination); return undefined; },
     removeStage: stage => { rmSync(stage.path, { force: true }); return undefined; },
     chmodTarget: file => { chmodSync(file, 0o600); return undefined; },
@@ -273,7 +283,7 @@ const publicationPorts: StateFilePublicationPorts<DirectoryIdentity[], AtomicSta
                 read: () => readSync(input, buffer, 0, buffer.length, null),
                 write: (offset, length) => writeSync(descriptor, buffer, offset, length),
                 permissions: () => { fchmodSync(descriptor, 0o600); return undefined; },
-                close: () => { closeSync(descriptor); stage.output = null; return undefined; },
+                close: () => { fsyncSync(descriptor); closeSync(descriptor); stage.output = null; return undefined; },
             };
         },
     })),

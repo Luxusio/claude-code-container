@@ -93,7 +93,7 @@ const cccConfig = createCccConfig({
         // JSON serialization may change a builtin export; retain this call's writer.
         return ((writeFileSync: typeof import("fs").writeFileSync) =>
             (path: string, data: string | undefined, options: { readonly mode: number }): undefined => {
-                writeFileSync(path, data as string, options);
+                writeFileSync(path, data as string, {...options, flush: true});
                 return undefined;
             })(writeFileSync);
     },

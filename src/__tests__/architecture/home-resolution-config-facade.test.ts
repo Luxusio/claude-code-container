@@ -63,7 +63,7 @@ describe("actual home facade private native filesystem", () => {
     it("writes pretty bytes with actual PID and native modes", () => {
         facade.updateCccConfig(config => { config.synthetic = "value"; }); const file = join(home(), "config.json"), temp = `${file}.${process.pid}.tmp`;
         expect(native.readFileSync(file, "utf8")).toBe('{\n  "synthetic": "value"\n}'); expect(native.existsSync(temp)).toBe(false); expect(facade.readCccConfig()).toEqual({ synthetic: "value" });
-        expect(state.trace.find(([name]) => name === "writeFileSync")).toEqual(["writeFileSync", temp, '{\n  "synthetic": "value"\n}', { mode: 0o600 }]);
+        expect(state.trace.find(([name]) => name === "writeFileSync")).toEqual(["writeFileSync", temp, '{\n  "synthetic": "value"\n}', { mode: 0o600, flush: true }]);
         if (process.platform !== "win32") { expect(native.statSync(home()).mode & 0o777).toBe(0o700); expect(native.statSync(file).mode & 0o777).toBe(0o600); }
     });
     it.each(["broken", "[]", "null"])("invalid native config %s is preserved", text => {
