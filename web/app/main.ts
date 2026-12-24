@@ -232,9 +232,9 @@ function drawStart(shown: boolean) {
 }
 function draw() {
     const view = store.view(), asked = "page" in view ? view.page : undefined;
-    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived || p.loose && store.listed(p.id) === "read" && !store.sessions(p.id).length), fresh = location.hash.length < 2;
+    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived || p.loose && store.listed(p.id) === "read" && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
-    const starting = empty && asked === "home" && (!attention || fresh && !store.visits());
+    const starting = empty && asked === "home" && (!attention || fresh);
     const opening = fresh && !empty && asked === "home";
     drawStart(starting);
     if (opening && known) openLast();

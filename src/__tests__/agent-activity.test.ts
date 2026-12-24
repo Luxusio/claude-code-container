@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { hookCommand } from "../agent/adapters/hook-command.js";
@@ -154,6 +154,25 @@ it("runs the hooks with a Node.js that is still there, untouched by the options 
         rmSync(installs,{recursive:true});
         expect(await run(hookCommand(folder,join(root,"gone/node"))("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + ":/usr/bin:/bin"})).toEqual({out:"",code:0});
         expect(state(id)).toBe("working");
+    } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it("asks about the step that waits, not about the same command that ran before", async () => {
+    const {host,url,id,key} = await openClaude(), root = temporaryHome(), file = join(root,"talk.jsonl"), tool_input = {command:"npm test"};
+    const line = (content: object) => JSON.stringify({message:{content:[content]}}) + "\n", step = (use: string) => line({type:"tool_use",id:use,name:"Bash",input:tool_input});
+    const command = claudeHooks(url).PermissionRequest.find(waits)!.hooks[0].command, uses = () => host.asks.read(id).map(a => a.use);
+    try {
+        writeFileSync(file,step("first") + line({type:"tool_result",tool_use_id:"first",content:"ok"}));
+        const asked = run(command,{hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input,transcript_path:file},{CCC_AGENT_URL:url,CCC_AGENT_KEY:key});
+        // Claude writes the step only after it has started the hook.
+        await new Promise(done => setTimeout(done,400));
+        appendFileSync(file,step("second"));
+        await vi.waitFor(() => { expect(uses()).toEqual(["second"]); },{timeout:15000,interval:20});
+        host.asks.settle(id,ask => ask.use === "first");
+        expect(uses()).toEqual(["second"]);
+        host.asks.settle(id,ask => ask.use === "second");
+        expect(await asked).toEqual({out:"",code:0});
+        expect(uses()).toEqual([]);
     } finally { rmSync(root,{recursive:true,force:true}); }
 });
 

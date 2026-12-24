@@ -71,8 +71,10 @@ export function createStore(connection: Connection, events: Events, failed: (err
     let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
     let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
+    /** Nobody has said yet what to look at. This is not the same as 홈, although both have its view. */
+    const isFresh = () => location.hash.length < 2;
     function changed() {
-        const now = JSON.stringify([projects,[...sessions],[...reads],view,loaded,visits,home]);
+        const now = JSON.stringify([isFresh(),projects,[...sessions],[...reads],view,loaded,visits,home]);
         if (now === last) return;
         last = now;
         for (const listener of [...listeners]) listener();
@@ -147,6 +149,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         ready: () => loaded,
         view: () => view,
+        isFresh,
         /** Counts choices of the user. Choosing the same session again moves the focus there. */
         visits: () => visits,
         projects: () => projects,
@@ -167,9 +170,11 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         show(next: View) {
             visits++;
-            if (format(next) === format(view)) return changed();
             view = next;
-            history.pushState(null,"",format(view));
+            // The address is what counts: after it changes, the event for that comes only later.
+            // Going back to an empty one would only choose a place again.
+            if (isFresh()) history.replaceState(null,"",format(view));
+            else if (format(parse(location.hash)) !== format(view)) history.pushState(null,"",format(view));
             changed();
         },
         add(session: Session) {

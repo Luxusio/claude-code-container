@@ -84,7 +84,8 @@ sandbox(async t => {
     await button("마지막 저장 취소").click();
     await panel.getByText("저장을 취소했습니다.",{exact:false}).waitFor();
     assert.equal(git("rev-parse","HEAD"),before);
-    assert.equal(git("diff","--cached","--name-only"),"");
+    // It says so once the commit is gone, and unstages after that.
+    await until(() => git("diff","--cached","--name-only") === "","nothing is staged");
     assert.equal(await box.inputValue(),"배송 기간과 가격 수정");
     await until(async () => (await names()).length === 3,"three files once more");
 

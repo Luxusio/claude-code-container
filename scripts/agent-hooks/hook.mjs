@@ -152,10 +152,15 @@ const all = {
                 left -= text.length;
             }
         }
-        try { data.use = step(e) ?? ""; } catch { /* The page then shows the question without its place in the conversation. */ }
+        // Claude writes the step into the conversation at about the same time. Without it the page shows the question, but cannot tell when it was
+        // answered in the terminal. So this looks again before every attempt.
+        const find = () => { try { data.use ??= step(e); } catch { /* No conversation to read yet. */ } };
+        find();
+        for (let i = 0; i < 10 && !data.use; i++) { await pause(100); find(); }
         let decision;
         while (!decision) {
             if (isLeft()) return;
+            find();
             let answer;
             try { answer = await ask("/asking",data,30); }
             catch (error) {
@@ -171,7 +176,7 @@ const all = {
             : {behavior:"allow",...(asks ? {updatedInput:{...given,...(answers && Object.keys(answers).length ? {answers} : {})}} : {})}}});
     },
 };
-/** The step of the conversation that asks, from the end of its file. */
+/** The step of the conversation that asks, from the end of its file. The same command can have run before, so a step that has its result is another one. */
 function step({transcript_path:path,tool_name:tool,tool_input:given}) {
     const file = openSync(path,"r");
     let lines;
@@ -179,10 +184,13 @@ function step({transcript_path:path,tool_name:tool,tool_input:given}) {
         const {size} = fstatSync(file), from = Math.max(0,size - 4_000_000), part = Buffer.alloc(size - from);
         lines = part.toString("utf8",0,readSync(file,part,0,part.length,from)).split("\n");
     } finally { closeSync(file); }
+    const over = new Set();
     for (const line of lines.reverse()) {
         let content;
         try { ({message:{content}} = JSON.parse(line)); } catch { continue; }
-        const found = Array.isArray(content) && content.find(p => p.type === "tool_use" && p.name === tool && isDeepStrictEqual(p.input,given));
+        if (!Array.isArray(content)) continue;
+        for (const p of content) if (p.type === "tool_result") over.add(p.tool_use_id);
+        const found = content.find(p => p.type === "tool_use" && p.name === tool && !over.has(p.id) && isDeepStrictEqual(p.input,given));
         if (found) return found.id;
     }
 }

@@ -23,6 +23,8 @@ export function createAsks(now: () => number) {
             const all = sessions.get(session) ?? new Map<string,Open>(), one: Open = all.get(ask.id) ?? {ask,at:now(),heard:now(),holding:0};
             sessions.set(session,all);
             all.set(ask.id,one);
+            // The conversation may have had the step only after the first look.
+            if (ask.use) one.ask.use = ask.use;
             one.holding++;
             if (!one.decision && !one.over && !signal.aborted) await new Promise<void>(done => {
                 one.wake = done;

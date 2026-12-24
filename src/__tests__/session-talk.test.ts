@@ -199,6 +199,13 @@ describe("what a CLI asks", () => {
         expect(await waiting).toEqual({over:true});
         expect(() => { asks.answer("s","a",{allow:true}); }).toThrow();
     });
+    it("learns its step later, because the conversation had it only then", async () => {
+        const asks = createAsks(() => 1000), first = new AbortController(), early = asks.wait("s",{...ask,use:undefined},first.signal);
+        first.abort(); await early;
+        const waiting = asks.wait("s",{...ask,use:"t1"},new AbortController().signal);
+        asks.settle("s",a => a.use === "t1");
+        expect(await waiting).toEqual({over:true});
+    });
     it("takes no empty answer to a question", () => {
         const asks = createAsks(() => 1000); void asks.wait("s",choice,new AbortController().signal);
         expect(() => { asks.answer("s","b",{allow:true}); }).toThrow();

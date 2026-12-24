@@ -400,7 +400,10 @@ while (fs.existsSync(process.env.HOME + '/fake-ios-startup-pause')) await new Pr
 const { readProcessIdentity } = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'packages/device-lab/providers/state/process-identity.mjs')).href)});
 const identity = readProcessIdentity(process.pid);
 publishAllocation({schema: 1, kind: 'allocation', token, allocationId, pid: process.pid, port, identity});
-fs.writeFileSync(process.env.HOME + '/fake-ios-appium-' + process.pid + '.pid', JSON.stringify({token, pid: process.pid, identity, port, log, stalePath, home: process.env.HOME}));
+// The tests read it as soon as it exists, so it appears with its content.
+const marker = process.env.HOME + '/fake-ios-appium-' + process.pid + '.pid';
+fs.writeFileSync(marker + '.new', JSON.stringify({token, pid: process.pid, identity, port, log, stalePath, home: process.env.HOME}));
+fs.renameSync(marker + '.new', marker);
 let sessionCounter = 0;
 let sessionId = null;
 function send(res, status, payload) {
