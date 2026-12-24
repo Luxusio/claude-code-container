@@ -371,7 +371,8 @@ bridge_main() {
 
     # Reuse an existing X server, including one started by the previous bridge.
     if [ ! -S "/tmp/.X11-unix/X${DISPLAY_N#:}" ]; then
-        Xvfb "$DISPLAY_N" -screen 0 1024x768x24 -nolisten tcp 9>&- >/dev/null 2>&1 &
+        # The abstract socket belongs to the network, which containers can share. The file socket does not.
+        Xvfb "$DISPLAY_N" -screen 0 1024x768x24 -nolisten tcp -nolisten local 9>&- >/dev/null 2>&1 &
         for ((i=0; i<20; i++)); do
             [ -S "/tmp/.X11-unix/X${DISPLAY_N#:}" ] && break
             sleep 0.1

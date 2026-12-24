@@ -10,6 +10,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
             operations.push({ kind: "bind", source, destination, ...(readonly ? { readonly } : {}) });
         };
         const env = (key: string, value: string) => { operations.push({ kind: "env", key, value }); };
+        if (opts.isolatedNetwork) env("CCC_LIVE_WEB", "1");
         const tmpfs = (destination: string) => {
             operations.push({ kind: "tmpfs", destination, mode: 0o711, noexec: true, nosuid: true, nodev: true });
         };
@@ -65,7 +66,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         if (opts.deviceLabMountIdentity) operations.push({ kind: "label", key: ports.readDeviceLabMountIdentityLabel(), value: opts.deviceLabMountIdentity });
         return {
             containerName: opts.containerName, hostname: opts.containerName.slice(0, 63),
-            imageName: opts.imageName, network: "host", init: true, seccomp: "unconfined",
+            imageName: opts.imageName, network: opts.isolatedNetwork ?? "host", init: true, seccomp: "unconfined",
             capabilities: ["NET_ADMIN"], operations,
         };
     }

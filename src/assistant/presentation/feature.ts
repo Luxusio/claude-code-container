@@ -18,7 +18,7 @@ const facts = new Set(["task.changed","agent.activity","session.ended","session.
 
 /** The conversation of the user with their main agent, and the session that answers there. */
 export const createAssistantFeature: FeatureFactory = context => {
-    const {services,events,report} = context, engine = claudeEngine(context,instructions);
+    const {services,events,report} = context, engine = claudeEngine(context,instructions(!!services.automations));
     async function work(places: Place[]) {
         const found = new Map<string,SessionWork>();
         await Promise.all([...new Set(places.map(p => p.project))].map(async project => {

@@ -3,6 +3,7 @@ import { homedir } from "os";
 import { dirname, join } from "path";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
+import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
 /** Observe existence now; defer the native read to the application fallback. */
@@ -30,6 +31,11 @@ function codexConfigAccessError(action: "create" | "read" | "write", file: strin
     return new Error(`Unable to ${action} Codex config at ${file}: ${reason}.${hint}`);
 }
 
+// A container with a network of its own says so to its first process. Only there the browser of the
+// agent also gets a DevTools port, so that a person can watch and use the same page. On the host
+// network other programs could reach that port. Codex does not pass the variable on, so read it there.
+const START_CHROME_DEVTOOLS = `if tr '\\0' '\\n' < /proc/1/environ | grep -qx '${LIVE_WEB_VARIABLE}=1'; then set -- "$@" --chromeArg=--remote-debugging-port=0; fi; exec npx -y chrome-devtools-mcp "$@"`;
+
 export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string, string> {
     return {
         resolveClaudeProfile: profile => getClaudeJsonFile(profile),
@@ -39,7 +45,7 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             chromeDevtools: {
                 command: "mise",
                 args: [
-                    "--no-config", "exec", "node@24", "--", "npx", "-y", "chrome-devtools-mcp",
+                    "--no-config", "exec", "node@24", "--", "sh", "-c", START_CHROME_DEVTOOLS, "chrome-devtools-mcp",
                     "--headless", "--isolated",
                     "--executablePath=/usr/bin/chromium",
                     "--chromeArg=--no-sandbox",

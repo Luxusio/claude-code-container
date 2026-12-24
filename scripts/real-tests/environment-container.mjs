@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { dockerFront } from "./docker-front.mjs";
 
 const {section} = createRequire(import.meta.url)("./web-support.cjs");
 
@@ -39,40 +40,7 @@ for (const path of [bin,root]) mkdirSync(path);
 writeFileSync(log,""); writeFileSync(socket,""); writeFileSync(current,image);
 const volumes = Object.fromEntries(["mise-cache","codex-packages"].map(kind => ["ccc-" + kind + "-v1-desktop-1000-1000",run + "-" + kind]));
 for (const name of Object.values(volumes)) docker("volume","create","--label","ccc.environment.test=" + run,name);
-writeFileSync(join(bin,"docker"),`#!${process.execPath}
-const {spawnSync,spawn}=require("node:child_process"),fs=require("node:fs");
-const volumes=${JSON.stringify(volumes)},agent="/run/host-services/ssh-auth.sock",socket=${JSON.stringify(socket)};
-const original=process.argv.slice(2);
-let at=0; while(original[at]?.startsWith("-")) at+=original[at].includes("=")||original[at]==="--version"?1:2;
-const verb=original[at];
-fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(original.slice(at,at+3))+"\\n");
-if(verb==="container"&&fs.existsSync(${JSON.stringify(join(home,"silent"))})){console.error("Cannot connect to the Docker daemon");process.exit(1);}
-if(["pull","build","tag","push"].includes(verb)||verb==="image"&&original[at+1]!=="inspect"||verb==="volume"&&original[at+1]==="rm"){console.error("refused in this test: "+verb);process.exit(95);}
-const args=original.map(a=>{
- if(a==="ccc"&&["inspect","image"].includes(verb)) return fs.readFileSync(${JSON.stringify(current)},"utf8");
- for(const [name,own] of Object.entries(volumes)) if(a===name||a.startsWith(name+":")) return own+a.slice(name.length);
- return a.startsWith(agent+":")?socket+a.slice(agent.length):a;
-});
-if(verb==="run") args.splice(at+1,0,"--pull=never","--label","ccc.environment.test=${run}");
-const env={...process.env,DOCKER_HOST:process.env.DOCKER_HOST};
-if(verb==="wait"||verb==="exec"){const c=spawn(${JSON.stringify(realDocker)},args,{stdio:"inherit",env});for(const s of ["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>c.kill(s));c.on("close",code=>process.exit(code??1));}
-else{
- const r=spawnSync(${JSON.stringify(realDocker)},args,{stdio:["inherit","pipe","inherit"],env,maxBuffer:64*1024*1024});
- let out=r.stdout;
- if(args.includes("inspect")) try{
-  const value=JSON.parse(out.toString());
-  for(const row of [value].flat()){
-   for(const m of row.Mounts||[]){
-    for(const [name,own] of Object.entries(volumes)) if(m.Type==="volume"&&m.Name===own){m.Name=name;m.Source=m.Source.replace(own,name);}
-    if(m.Source.endsWith(socket)) m.Source=agent;
-   }
-   if(row.HostConfig?.Binds) row.HostConfig.Binds=row.HostConfig.Binds.map(b=>{for(const [name,own] of Object.entries(volumes)) if(b.startsWith(own+":")) return name+b.slice(own.length);return b.startsWith(socket+":")?agent+b.slice(socket.length):b;});
-  }
-  out=JSON.stringify(value);
- }catch{}
- process.stdout.write(out);process.exitCode=r.status??1;
-}
-`,{mode:0o755});
+dockerFront(bin,{docker:realDocker,image:current,volumes,socket,label:"ccc.environment.test=" + run,log,silent:join(home,"silent")});
 // Every way to run code from this file leaves a trace at a fixed place in the container.
 writeFileSync(join(root,"mise.toml"),`[hooks]\nenter = "touch /tmp/mise-ran-hook"\n[env]\n_.source = "./leak.sh"\nX = "{{exec(command='touch /tmp/mise-ran-exec; echo x')}}"\n`);
 writeFileSync(join(root,"leak.sh"),"touch /tmp/mise-ran-source\n");
@@ -225,7 +193,7 @@ try {
     // `mise exec` starts CLIs such as Codex and trusts by itself. An agent of the page must not get there.
     const agent = await ended(session(["sh","-c","pwd; " + mise + " exec node@24 -- node --version; bash -lc 'uv --version'"],container));
     assert.equal(agent.code,0,agent.text);
-    assert.match(agent.text,/v22\./);
+    assert.match(agent.text,/v24\./);
     assert.match(agent.text,/not trusted, so this session ignores them/);
     untouched("after an agent session");
     inside(mise,"trust","-y");

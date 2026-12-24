@@ -1,4 +1,4 @@
-import { parseRuntimeOverride, type RuntimeName } from "../domain/container-runtime.js";
+import { ContainerEngineUnavailableError, parseRuntimeOverride, type RuntimeName } from "../domain/container-runtime.js";
 import type { ContainerRuntimeSelectionPorts } from "../ports/container-runtime-selection.js";
 
 export function createContainerRuntimeSelector(
@@ -27,7 +27,7 @@ export function createContainerRuntimeSelector(
         if (ports.isRuntimeAvailable("podman")) return "podman";
         if (ports.isRuntimeAvailable("docker")) return "docker";
 
-        throw new Error(
+        throw new ContainerEngineUnavailableError(
             "No container runtime found. Install podman or docker and ensure the CLI is on PATH.",
         );
     };

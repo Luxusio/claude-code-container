@@ -1,5 +1,7 @@
 # Automation: event, condition, steps
 
+A server offers automations only if it was started with `CCC_AUTOMATION=1` (`src/server/composition/features.ts`, for the page `web/app/offered.ts`).
+
 A rule is one JSON document. The form and the code view edit the same document, and a `code` step keeps its source as written. Types: [rule.ts](../../src/automation/domain/rule.ts), [run.ts](../../src/automation/domain/run.ts).
 
 ## Rules

@@ -147,8 +147,8 @@ setup_host_gitconfig() {
 }
 
 start_proxy_daemon() {
-    # --network host means every ccc container shares one host netns and one
-    # loopback. If another ccc container already brought the proxy up, our
+    # Containers on the host network share one host netns and one loopback (see
+    # doc/container/REQ__container-isolation.md for which ones do). If another ccc container already brought the proxy up, our
     # extra fork would EADDRINUSE and die silently. Detect and skip.
     if is_proxy_listening; then
         log "proxy already listening on ${PROXY_PORT} — skipping daemon (shared host netns)"

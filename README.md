@@ -482,9 +482,11 @@ server restarts: open pages reconnect by themselves, and running the command aga
 | Projects and sessions | Start, watch, type, continue a conversation, fork it. One window types, others watch; **입력권 가져오기** takes over. [Details](doc/ui/REQ__session-tools.md) |
 | Git and repositories | History, partial staging, branches, merge, rebase, conflicts, worktrees, and a separate working copy per task. [Git](doc/git/GUIDE__git-panel.md), [working copies](doc/repository/GUIDE__working-copies.md) |
 | 홈, 세션 관계 | What waits for your answer, what runs, what comes next and your own widgets on one page, and who delegated to whom. [Details](doc/dashboard/GUIDE__screens-and-inbox.md) |
-| 자동화 | Optional rules that start work on a schedule or an event. [Details](doc/automation/GUIDE__automation-engine.md) |
-| 연동 | Optional: Jira, GitHub and GitLab. [Details](doc/integration/GUIDE__integrations.md) |
 | 계정 및 설정 | Profiles, accounts and usage, containers, plugins, the server |
+
+[Automations](doc/automation/GUIDE__automation-engine.md) and the [connections](doc/integration/GUIDE__integrations.md) to Jira, GitHub
+and GitLab are not finished and switched off. `CCC_AUTOMATION=1 ccc agent serve` starts the server with them. Without it nothing starts by
+itself, and what was saved with them stays.
 
 ### What runs where
 

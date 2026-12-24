@@ -5,7 +5,8 @@ import { RequestError, type App, type Panel, type PanelModule, type Scope, type 
 import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
-import { containerActions, containerStates, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
+import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
+import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode } from "./words";
 
@@ -16,39 +17,12 @@ interface List {
     standard: Choice; project: Choice | null; effective: Required<Choice>;
 }
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
-interface Container { state: ContainerState; reason?: string; id?: string; outdated?: boolean; socket?: boolean; kept?: boolean }
-interface Affected { key: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
-interface Review { container: Container; sessions: Affected[]; files?: {total: number; moved: boolean; groups: {path: string; count: number}[]} | null }
 interface State extends Review { operation: Operation | null; mise: string | null; newSocket: boolean }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
 interface Project { id: string; name: string; loose?: true; checkouts: {id: string; path: string; state: string}[] }
-interface Consent { container?: string; accepted: string[]; requestId: string }
-type Ending = "stop" | "replace";
 
 const places: Record<string,string> = {docker:"Docker 컨테이너",local:"이 컴퓨터"};
-const tools: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
-const conversations = {kept:"진행 중인 작업은 끊기고 대화 기록은 남습니다",lost:"다시 이어서 열 수 없습니다",unknown:"이어서 열 수 있는지 알 수 없습니다"};
-const unsure = (error: unknown) => error instanceof RequestError && ["unsure","defect"].includes(error.kind);
-
-const named = (place: string, profile = "default") => place + " · 프로필 " + profile;
-/** What stopping or replacing ends. Names and paths come from outside and are only ever set as text. */
-function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
-    const lines = (items: string[]) => h("ul",{},...items.map(text => h("li",{},text)));
-    const ends = sessions.map(s => [s.title ?? tools[s.tool ?? ""] ?? s.tool ?? "알 수 없는 세션",s.from === "page" ? "웹" : "터미널",
-        conversations[s.conversation]].join(" · "));
-    const about = purpose === "stop" ? [h("p",{},"컨테이너 안의 파일은 남습니다. 다시 시작하면 그대로 쓸 수 있습니다.")] : [
-        ...(!files ? [notice({kind:"state",text:"사라질 임시 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다."})]
-            : files.total ? [h("div",{},h("strong",{},"사라지는 임시 파일 " + files.total + "개"),
-                lines(files.groups.map(g => g.path + " · " + g.count + "개")))]
-                : files.moved ? [] : [h("p",{},"사라지는 임시 파일이 없습니다.")]),
-        ...(files?.moved ? [h("p",{},"Antigravity 대화 기록과 작업 파일은 먼저 ~/.gemini/ccc-kept로 옮깁니다. "
-            + "파일은 남지만 새 컨테이너에서 대화를 이어가거나 그대로 쓸 수는 없습니다. "
-            + "세션의 홈 폴더(~)와 ~/.gemini에 있는 로그인과 숨김 파일, 옮기지 못한 파일은 컨테이너와 함께 사라집니다.")] : []),
-        h("p",{},"프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.")];
-    return [ends.length ? h("div",{},h("strong",{},"끝나는 세션 " + ends.length + "개"),lines(ends)) : h("p",{},"실행 중인 CCC 세션이 없습니다."),
-        ...about,h("p",{class:"ui-quiet"},"CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.")];
-}
 
 function placeMeaning() {
     const text = h("p",{class:"ui-quiet"}), limits = details("CCC가 제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
@@ -245,7 +219,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
-        if (operation && (operation.state === "failed" || operation.state === "unconfirmed")) {
+        // The state of the container says that it has to be replaced, and the button stands there.
+        const told = operation?.code === "replace-needed" && (now?.outdated || now?.socket);
+        if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
             const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
             const said = notice(ended,{check:load,...(again ? {next:{label:"교체 내용 확인",run:() => ask("replace")}} : {})});
@@ -297,7 +273,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return remaining.value()?.find(l => l.name === item.name && l.container.state === "running");
         };
         const {state} = item.container, isKnown = state === "running";
-        const stop = () => button("중지",() => void confirmEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,remaining),
+        const stop = () => button("중지",() => void askEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,remaining),
             {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
         const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-" + item.name}});
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
@@ -351,31 +327,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         read:async (_all,signal) => (await app.request<{containers: Left[]}>("environmentLeft",{},signal)).containers,
         draw:(left = []) => drawLeft(left)});
 
-    /** Shows what ends and carries it out. If something changed meanwhile, the user sees that and decides again.
-     *  After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function confirmEnd(signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
-        look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) {
-        const box = h("div",{class:"env-review"}), check = here(async () => { await reader.refresh(); },at);
-        const label = () => (shown.sessions.length ? "세션을 끝내고 " : "") + containerActions[purpose];
-        let main: (state: {label: string}) => void = () => undefined;
-        const show = () => { box.replaceChildren(...reviewed(purpose,shown)); main({label:label()}); };
-        show();
-        // What the user is reading stays. The server compares again before it acts.
-        const title = purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?";
-        await reader.during(() => form({signal,title,action:label(),danger:true,
-            body:[h("p",{},h("strong",{},name)),box],
-            opened(set) { main = set; },
-            failed(error) { const about = explain(error); return about && notice(about); },
-            async submit() {
-                try { await send({container:shown.container.id,accepted:shown.sessions.map(s => s.key),requestId:crypto.randomUUID()}); }
-                catch (error) {
-                    if (unsure(error)) return app.failed(error,{check});
-                    const now = error instanceof RequestError && error.code === "changed" ? await look() : undefined;
-                    if (now) { shown = now; show(); }
-                    throw error;
-                }
-            }}));
-    }
+    const askEnd = (signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
+        look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
+        reader.during(() => confirmEnd(app,{signal,purpose,name,shown,send,look,check:here(async () => { await reader.refresh(); },at)}));
     async function ask(purpose: Ending, at = target()): Promise<void> {
         const look = () => app.request<Review>("environmentReview",{...at,purpose});
         // Docker can take a moment. The question must not open over another container or another page.
@@ -393,7 +347,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             done:() => (purpose === "stop" ? "중지" : "교체") + "를 시작했습니다.",
             run:request => request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent})});
         // Not awaited: the button that opened the question is not busy while the user reads.
-        void confirmEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
+        void askEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
     async function start() {
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);

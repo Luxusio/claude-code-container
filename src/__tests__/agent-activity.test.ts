@@ -282,3 +282,17 @@ it("asks for the first line of a prompt once, and only if a name is missing", as
     await says("SECRET SECOND PROMPT");
     expect(lines).toEqual(["가".repeat(200)]);
 });
+
+it("shows a CLI that asks something before its first prompt as waiting, until it begins", async () => {
+    const {host,url,state,states} = await serve(), {id,key} = host.open("claude",undefined,"local",undefined,{},{origin:"user",starting:true});
+    const plain = host.open("claude");
+    expect([host.registry.isStarting(id),host.registry.isStarting(plain.id)]).toEqual([true,false]);
+    host.registry.held(id);
+    host.registry.held(plain.id);
+    expect([state(id),state(plain.id),states()]).toEqual(["waiting",undefined,["waiting"]]);
+    await claude(url,key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt:"x"});
+    expect(state(id)).toBe("working");
+    // What is noticed too late changes nothing.
+    host.registry.held(id);
+    expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
+});

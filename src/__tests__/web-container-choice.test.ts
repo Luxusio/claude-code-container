@@ -18,7 +18,7 @@ async function preparing() {
     });
     const request = async () => ({ready:false,reason:"none"});
     const change = createChange({allow:async () => false,send:send as never,failed,say:vi.fn(),tell:vi.fn(),projectName:id => "project " + id});
-    const container = createContainer({request,change,open:vi.fn()} as unknown as App,() => ({project,checkout:"c",profile:"default"}),
+    const container = createContainer({request,change,open:vi.fn()} as unknown as App,"app",() => ({project,checkout:"c",profile:"default"}),
         () => ({project}),{changed:vi.fn(),local:vi.fn()});
     const start = async () => {
         container.show(true);
@@ -54,7 +54,7 @@ it.each([
 });
 
 it.each([["engine-missing",true],["engine-unavailable",true],["engine-unsupported",false]])("offers an agent where one can get Docker to work: %s",async (code,offered) => {
-    const container = createContainer({request:async () => ({ready:false,reason:"unavailable",code}),change:vi.fn(),open:vi.fn()} as unknown as App,
+    const container = createContainer({request:async () => ({ready:false,reason:"unavailable",code}),change:vi.fn(),open:vi.fn()} as unknown as App,"app",
         () => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn(),local:vi.fn()});
     container.show(true);
     await settle();

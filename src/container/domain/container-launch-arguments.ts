@@ -54,6 +54,8 @@ export interface ContainerLaunchOptions<Identity> {
     proxyEnabled?: boolean;
     /** The runtime keeps containers in a VM (Docker Desktop, podman machine), independent of the proxy opt-out. */
     containerHostRemote?: boolean;
+    /** Network that gives the container its own ports and displays; the host network when absent. */
+    isolatedNetwork?: string;
 }
 
 export type ContainerLaunchOperation =
@@ -73,7 +75,7 @@ export interface ContainerLaunchPlan {
     containerName: string;
     hostname: string;
     imageName: string;
-    network: "host";
+    network: string;
     init: true;
     seccomp: "unconfined";
     capabilities: string[];

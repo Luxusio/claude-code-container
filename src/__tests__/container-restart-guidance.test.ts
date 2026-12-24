@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProjectError } from "../project/domain/registry.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
+import { createContainerRuntimeSelector } from "../runtime/application/container-runtime-selection.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
 
 const roots: string[] = [];
@@ -59,6 +60,14 @@ describe("container restart guidance", () => {
         expect(message).not.toContain("--force");
         expect(message).not.toContain("\n    at ");
         expect(message).not.toContain("[cause]");
+    });
+
+    it("tells without a stack that no container runtime can be used", () => {
+        const select = createContainerRuntimeSelector({getExplicitOverride:() => null, getEnvironmentOverride:() => undefined, isRuntimeAvailable:() => false});
+        let error: unknown;
+        try { select(); } catch (thrown) { error = thrown; }
+        expect(formatContainerStartupError(error)).toBe("[ccc] No container runtime found. Install podman or docker and ensure the CLI is on PATH.");
+        expect(formatContainerStartupError(error, true)).toBe(error);
     });
 
     it("names the command that removes a container with host Docker access, what is lost, and the way to keep it", () => {

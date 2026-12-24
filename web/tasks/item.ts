@@ -20,14 +20,14 @@ const mostFiles = 8;
 
 /** One piece of work: what the agent wrote down about it, what it needs from the user and where it goes on. */
 export function mountItem(root: HTMLElement, app: App, back: () => void): Panel & {show(id: string | undefined): void} {
-    const reading = createReading(app), problem = h("div"), asks = h("div"), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
+    const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, visible = false, life = new AbortController(), notices = 0, sending = false;
     const field = textarea({rows:1,max:8192,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
     const write = h("div",{class:"item-write"},h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},button("작업 목록",back,{kind:"quiet",icon:"back"}),options),title,meta,problem,
-        h("div",{class:"item-body"},needs,asks,body),write),h("aside",{class:"item-side"},steps,ways,log)));
+        h("div",{class:"item-body"},needs,asks,live,body),write),h("aside",{class:"item-side"},steps,ways,log)));
 
     const found = reading.reader<string,Known>({of:() => id,place:problem,events:["task.changed","session.*","agent.*","inbox.changed","git.*","board.changed"],every:30000,
         async read(id,signal) {
@@ -43,6 +43,17 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             return {task,origin,session,...(home && !home.loose ? {project:home.name} : {}),...(status?.changes ? {files:{project,checkout:checkout!,paths:status.changes.map(c => c.path)}} : {})};
         },
         draw});
+    // Asking means a program in the container, so not with every event of a session.
+    const screens = reading.reader<{project: string; session: string},{screens: {title: string; address: string}[]}>({of() {
+        const {task:t,session} = found.value() ?? {};
+        return t?.session && session && sessionState(session).life === "running" ? {project:t.project,session:t.session} : undefined;
+    },place:h("div"),events:["session.*"],every:30000,read:(of,signal) => app.request("liveList",of,signal),draw(now) {
+        const first = now?.screens[0], t = found.value()?.task;
+        live.hidden = !first || !t?.session;
+        if (first && t?.session) live.replaceChildren(h("div",{},h("strong",{class:"ui-clip"},first.title ? "‘" + first.title + "’ 화면이 켜져 있습니다" : "앱 화면이 켜져 있습니다"),
+            h("p",{class:"ui-quiet"},"AI가 쓰는 것과 같은 화면입니다" + (now.screens.length > 1 ? `. 그 밖에 ${now.screens.length - 1}개` : ""))),
+            button("직접 눌러 보기",() => app.open("live",{project:t.project,session:t.session}),{kind:"main"}));
+    }});
     const actions = taskActions(app,found);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session ?? "",
         names:() => ({title:"답을 기다립니다",detail:""}),count(number) { notices = number; drawNeeds(); }});

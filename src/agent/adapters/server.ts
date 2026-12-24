@@ -53,7 +53,7 @@ const savedState = z.object({
         /** Missing for the agents of an earlier version, which report none. */
         assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
             at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),wrong:z.number().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
-        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),turn:z.enum(["given","user","other"]).optional()})).max(256),
+        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),turn:z.enum(["given","user","other"]).optional(),starting:z.boolean().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),

@@ -31,6 +31,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
             .flatMap(s => "createdAt" in s ? [{id:s.id,session:s.id,request:s.id,text:s.title,at:s.createdAt}] : []);
     }
     async function repeated(project: string, entry: string, same: string[]) {
+        if (!services.automations) return {};
         try {
             const due = assistant.repeated(entry,same,await own(project,same));
             return due ? {repeated:hint(due)} : {};
@@ -84,7 +85,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         assistant.noted({project,session},"asked",text,"work:" + message_id);
         return answer({state:"sent",...(assistant.wakes(session) ? {} : {waits:true}),...await repeated(project,"work:" + message_id,same_as)});
     });
-    server.registerTool("offer_automation",{
+    if (services.automations) server.registerTool("offer_automation",{
         description:"Offer the user to make an automation of work that they keep asking for. Only with the ID that CCC gave you in `repeated`. They see it with buttons below your answer, and if they accept, that is your next prompt. "
             + "Do not repeat the offer in your answer, and create nothing yet.",
         inputSchema:{repeated:z.uuid(),request:line(repeatLimits.wish).describe("The wish in one or two sentences, in the language of the user and as they would say it: when it starts, what is done where, and what they get. For example: 매주 월요일 아침 9시에 shop-api의 의존성을 점검하고 결과를 알려 줘.")},

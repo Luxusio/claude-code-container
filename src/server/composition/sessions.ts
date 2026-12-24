@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Prompt } from "../../agent/adapters/native.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
-import { active, isProvider, type Provider } from "../../agent/domain/session.js";
+import { active, hasChannel, isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { openTerminal, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
@@ -212,7 +212,7 @@ export function createSessions(ports: SessionPorts) {
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */
     function register({request,refs,hold}: Start, {coordinator,watch}: HostedProject, runtime: Provider) {
         const {parent,environment,requestId,origin,forkOf,prompt} = request, {registry} = coordinator;
-        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(prompt && origin !== "user" ? {given:true} : {}),...(forkOf ? {forkOf} : {})}), {id} = opened;
+        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(prompt && origin !== "user" ? {given:true} : {}),...(prompt && prompt.mode !== "job" && hasChannel(runtime) ? {starting:true} : {}),...(forkOf ? {forkOf} : {})}), {id} = opened;
         hold.take({
             // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
             unclear:() => registry.doubt(id),

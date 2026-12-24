@@ -22,7 +22,7 @@ export const createDashboardFeature: FeatureFactory = context => {
     const pluginViews = (place: "panel" | "widget") => (services.plugins?.views() ?? []).filter(v => v.place.includes(place));
     function widgets(): (WidgetInfo & {plugin?: string; available: boolean})[] {
         // Offered only if the feature behind it can answer.
-        const needs: Record<string,unknown> = {"ccc.issues":services.contributions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs};
+        const needs: Record<string,unknown> = {"ccc.issues":services.issues && services.contributions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs};
         const own = builtinWidgets.map(w => ({...w,available:!(w.id in needs) || Boolean(needs[w.id])}));
         const added = pluginViews("widget").map(({plugin,id,title}): WidgetInfo & {plugin: string; available: boolean} =>
             ({id:plugin + "/" + id,title,minimum:[3,2],settings:[],source:{view:id},plugin,available:true}));

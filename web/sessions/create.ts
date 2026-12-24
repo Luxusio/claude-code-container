@@ -155,7 +155,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const usualTool = defaultTool === "agy" ? "antigravity" : defaultTool, base = {tool:usualTool,...usual};
     const toolOptions = [...[...agents,"shell"].map(id => [id,runtimes[id]]).map(([value,label]) => ({value,label,logo:value})),...more(extended.runtimes).map(o => ({...o,logo:"plugin"}))];
     const names = new Map(toolOptions.map(o => [o.value,o.label]));
-    const last = like ? {} : lastChoice(base), known = (value?: string) => value !== undefined && names.has(value) ? value : undefined;
+    const last = like ? {} : lastChoice(project.id,base), known = (value?: string) => value !== undefined && names.has(value) ? value : undefined;
     const runtime = choice("도구",toolOptions,{name:"runtime",value:like?.refs.runtime ?? known(last.runtime) ?? usualTool});
     /** The tool the user wants. Until the user has named one, a tool that is not installed gives way to one that is. */
     let tool = runtime.value, named = !!like;
@@ -187,7 +187,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const target = () => ({project:project.id,checkout:checkout.value,profile:profile.value});
     /** For another panel. The usual profile is no choice of the user, and that panel finds it by itself. */
     const place = () => ({project:project.id,checkout:checkout.value,...(wanted.profile === usual.profile ? {} : {profile:wanted.profile})});
-    const container = createContainer(app,target,place,{
+    const container = createContainer(app,project.name,target,place,{
         changed({state,label,instead,trouble}) {
             [...environment.options].find(o => o.value === "docker")!.textContent = "Docker 컨테이너" + (label && " (" + label + ")");
             if (open && state === "blocked") {
@@ -314,7 +314,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
                 environment:environment.value,runtime:runtime.value,profile:profile.value,...(account ? {account} : {})});
             try {
                 session = await (asked = start());
-                rememberChoice(base,{runtime:tool,place:{...wanted}});
+                rememberChoice(project.id,base,{runtime:tool,place:{...wanted}});
             }
             catch (error) {
                 if (!undecided(error)) {

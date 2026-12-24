@@ -1,5 +1,6 @@
 import "./panel.css";
 import type { App, Panel, PanelModule, Send } from "../app/contract";
+import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { dot } from "../ui/atoms/badge";
@@ -112,8 +113,8 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             n.state === "unconfirmed" && button("다시 보내기",() => again(n),{busy}),
             n.project && n.session && button("세션 열기",() => app.select({project:n.project,session:n.session}),{kind:brief ? "quiet" : "plain"}),
             n.checkout && open && button("변경 열기",() => app.open("git",{project:n.project,checkout:n.checkout})),
-            n.feature === "integration" && open && button("연동 설정 열기",() => app.open("integrations")),
-            n.feature === "automation" && button("자동화 열기",() => app.open("automation")),
+            n.feature === "integration" && open && hasAutomation() && button("연동 설정 열기",() => app.open("integrations")),
+            n.feature === "automation" && hasAutomation() && button("자동화 열기",() => app.open("automation")),
             !brief && n.feature === "agent" && ["completed","failed","unknown"].includes(n.kind) && button("결과 보기",showResult),
             n.attention && !n.answerable && n.state !== "unconfirmed" && button("확인",() => act(n.id,n.title,send => send("inboxRead",{ids:[n.id]})),{busy}),
             (n.answerable && !(brief && n.reply) || n.state === "unconfirmed") && button("답변하지 않고 닫기",() => dismiss(n),{kind:"quiet",busy}),

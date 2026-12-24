@@ -1,6 +1,7 @@
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
+import type { Review } from "../environments/end";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
 import { button, h, leaveDialog } from "../ui";
@@ -12,13 +13,14 @@ const working: Record<string,string> = {prepare:"컨테이너를 준비하는 �
 export const said = new Error("The state of the container says why.");
 
 /** Tells whether a session could start in Docker now, and prepares the container on the way to a start.
- *  `target` is the container, `place` leads to it with only what the user chose.
+ *  `name` is the project, `target` the container, `place` leads to it with only what the user chose.
  *  `local` chooses the way that needs nothing. The start itself checks again. */
-export function createContainer(app: App, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
+export function createContainer(app: App, name: string, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
     tell: {changed(state: Container): void; local(): void}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
+    let asking: AbortController | undefined;
     let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
@@ -44,16 +46,31 @@ export function createContainer(app: App, target: () => {project: string; checko
         tell.changed(next);
     }
     const repair = repairs(app);
+    /** The same question as in the execution environments. The choices of the new session stay behind it. */
+    async function replace() {
+        const at = target(), mine = turn, {signal} = asking = new AbortController(), review = () => app.request<Review>("environmentReview",{...at,purpose:"replace"});
+        const [{confirmEnd,named},shown] = await Promise.all([import("../environments/end"),review()]);
+        if (mine !== turn) return;
+        const about = named(name,at.profile);
+        // Not awaited: the button that opened the question is not busy while the user reads.
+        void confirmEnd(app,{signal,purpose:"replace",name:about,shown,look:review,check:() => Promise.resolve(look()),
+            send:consent => app.change({about:about + " 컨테이너",of:{project:at.project},shown:() => mine === turn,done:() => "교체를 시작했습니다.",
+                run:send => send("environmentReplace",{...at,...consent})})}).then(agreed => { if (agreed && mine === turn) follow(); });
+    }
     /** Without Docker itself there is nothing to do in the execution environments, but an agent may get it to work. */
     function refuse(next: Container, engine?: string) {
         const environments = engine === undefined ? [offer("실행 환경 열기","environments",settings)] : !repairable(engine) ? []
             : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(target().project); })];
         show(next,offer("다시 확인","check",look),...environments,instead());
     }
+    /** The container is of an earlier version or has other settings. Only the user may replace it. */
+    const outdated = (next: Container) => { show(next,offer("컨테이너 교체","replace",() => replace().catch((error: unknown) => { refuse(refusal(error)); })),
+        offer("다시 확인","check",look),instead()); };
     /** Forgets answers that are on their way, and the start that waits for them. */
     function leave() {
         clearTimeout(timer);
         turn++;
+        asking?.abort();
         waiting?.failed(said);
         waiting = undefined;
     }
@@ -82,6 +99,7 @@ export function createContainer(app: App, target: () => {project: string; checko
         void ask(app.request<Ready>("environmentReady",{...target(),environment:"docker"}),answer => {
             const next = containerOf(answer);
             if (next.state === "working") return follow();
+            if (next.state === "blocked" && answer.reason === "replace-needed") return outdated(next);
             if (next.state === "blocked") return refuse(next,answer.reason === "unavailable" ? answer.code ?? "engine-unavailable" : undefined);
             show(next);
         });
@@ -107,7 +125,8 @@ export function createContainer(app: App, target: () => {project: string; checko
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
                 show({state:"working",label:"준비 중",text},instead());
                 timer = setTimeout(follow,1000);
-            } else if (operation?.action === "prepare" && operation.state !== "done")
+            } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
+            else if (operation?.action === "prepare" && operation.state !== "done")
                 refuse({...unusable(problems[operation.code ?? ""] ?? problems["prepare-failed"]),label:"준비 필요"});
             else look();
         });

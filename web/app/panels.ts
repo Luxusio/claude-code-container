@@ -1,7 +1,8 @@
 import type { PanelEntry } from "./contract";
+import { hasAutomation } from "./offered";
 
 /** Loaded only when first shown. */
-export const panels: PanelEntry[] = [
+const all: PanelEntry[] = [
     {id:"git",title:"변경",place:"right",entry:"session",load:() => import("../git/panel")},
     {id:"repositories",title:"저장소",place:"right",entry:"session",load:() => import("../repositories/panel")},
     {id:"home",title:"홈",place:"center",entry:"page",load:() => import("../home/panel")},
@@ -12,12 +13,14 @@ export const panels: PanelEntry[] = [
     {id:"accounts",title:"계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"plugins",title:"플러그인",place:"settings",entry:"settings",load:() => import("../plugins/panel")},
     {id:"integrations",title:"연동",place:"settings",entry:"settings",load:() => import("../integrations/panel")},
+    {id:"live",title:"앱 화면",place:"right",entry:"session",load:() => import("../live/panel")},
     {id:"messages",title:"메시지",place:"right",entry:"session",load:() => import("../messages/panel")},
     {id:"graph",title:"세션 관계",place:"right",entry:"session",overview:true,load:() => import("../graph/panel")},
     {id:"environments",title:"실행 환경",place:"settings",entry:"settings",advanced:true,load:() => import("../environments/panel")},
     {id:"system",title:"서버",place:"settings",entry:"settings",advanced:true,load:() => import("../system/panel")},
     {id:"settings-file",title:"설정 파일",place:"settings",entry:"settings",advanced:true,load:() => import("../dashboard/review")},
 ];
+export const panels = all.filter(({id}) => hasAutomation() || id !== "automation" && id !== "integrations");
 
 /** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.
  *  `src/__tests__/web-theme.test.ts` says when one has to leave the list. */

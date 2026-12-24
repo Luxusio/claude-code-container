@@ -41,6 +41,7 @@ import { createNativeContainerImagePreparation } from "./container/composition/c
 import type { ImageTagOutcome } from "./container/ports/container-image-preparation.js";
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
+import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError, hostSocketAllowed } from "./container-restart-guidance.js";
 import {
@@ -350,6 +351,8 @@ export interface DockerRunArgsOptions {
     proxyEnabled?: boolean;
     /** The runtime keeps containers in a VM (Docker Desktop, podman machine), independent of the proxy opt-out. */
     containerHostRemote?: boolean;
+    /** Network that gives the container its own ports and displays; the host network when absent. */
+    isolatedNetwork?: string;
 }
 
 export interface LabRunnerRunConfig {
@@ -875,7 +878,7 @@ export function ensureDockerRunning(): void {
 
     console.error(`Error: ${result.runtime} is not running.`);
     console.error(CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new Error(`${result.runtime} is not running.`);
+    throw new ContainerEngineUnavailableError(`${result.runtime} is not running.`);
 }
 
 export function isContainerRunning(
@@ -2061,6 +2064,11 @@ function startProjectContainerLocked(
         createCli: cli,
         prepareRunArgs: () => {
             beforeMutation();
+            // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
+            // heuristics get it wrong (exotic VPN/networking setups, mirrored
+            // mode we failed to recognize, etc). Without the proxy only the host
+            // network can reach host services on localhost, so it also keeps that.
+            const proxyEnabled = (process.platform !== "linux" || isContainerHostRemote()) && process.env.CCC_DISABLE_PROXY !== "1";
             const runArgs = buildDockerRunArgs({
                 containerName,
                 fullPath,
@@ -2083,10 +2091,8 @@ function startProjectContainerLocked(
                 deviceLabOwnerId: currentDeviceLabOwnerId,
                 deviceLabOwnerAuthFile: currentDeviceLabOwnerAuthFile,
                 deviceLabMountIdentity: preparedDeviceLabSources.contractIdentity,
-                // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
-                // heuristics get it wrong (exotic VPN/networking setups, mirrored
-                // mode we failed to recognize, etc).
-                proxyEnabled: (process.platform !== "linux" || isContainerHostRemote()) && process.env.CCC_DISABLE_PROXY !== "1",
+                proxyEnabled,
+                isolatedNetwork: proxyEnabled && getRuntimeInfo().runtime === "docker" ? ensureIsolatedNetwork(runtimeSpawnSync) : undefined,
                 containerHostRemote: process.platform !== "linux" || isContainerHostRemote(),
             });
             creation = beginRuntimeBindCreation(bindGuard, getRuntimeInvocation());

@@ -333,7 +333,7 @@ describe("buildMcpConfig", () => {
         buildMcpConfig();
         const codexConfig = getWrittenCodexConfig();
         expect(codexConfig).toContain(
-            'args = ["--no-config", "exec", "node@24", "--", "npx", "-y", "chrome-devtools-mcp"',
+            'args = ["--no-config", "exec", "node@24", "--", "sh", "-c", "if tr',
         );
         expect(codexConfig).toContain(
             'args = ["--no-config", "exec", "node@24", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"]',

@@ -1,0 +1,10 @@
+/** One screen of the agent that a person can watch and use. Title and address come from the app: untrusted text. */
+export interface LiveScreen { id: string; kind: string; title: string; address: string; session: string }
+/** Why there is nothing to look at. `local`: the session runs without a container. `older`: its container cannot show screens yet. */
+export type NoScreens = "local" | "older";
+/** What the page gets, in this order. A picture is base64 and covers one area of the screen. */
+export type LiveItem = {number: number} & ({event: Record<string,unknown> & {type: string}} | {picture: Record<string,unknown> & {data: string}});
+
+/** The screens that belong to a session: its own browsers, and what the whole container shares. */
+export const screensOf = (screens: LiveScreen[], session: string) =>
+    screens.filter(s => (!s.session || s.session === session) && s.address !== "about:blank").map(({session:_,...shown}) => shown);

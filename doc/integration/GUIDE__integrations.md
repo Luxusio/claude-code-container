@@ -1,6 +1,6 @@
 # Integrations: Jira, GitHub, GitLab
 
-Optional. Without a connection nothing is polled and projects, sessions and Git work as usual. Settings are in the page under 연동.
+Only with `CCC_AUTOMATION=1`, like the automations. Without a connection nothing is polled and projects, sessions and Git work as usual. Settings are in the page under 연동.
 
 ## Rules
 

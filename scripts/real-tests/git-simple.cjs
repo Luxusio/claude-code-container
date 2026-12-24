@@ -41,6 +41,14 @@ sandbox(async t => {
     await rows.filter({hasText:"안내문.md"}).click();
     await panel.getByText("제주는 하루 더 걸립니다.").waitFor();
     await shot("simple");
+    // The message is written with the change in view, as long as the window has room for the files as well.
+    const place = async at => (await panel.locator(at).boundingBox())?.height ?? 0, message = panel.locator(".git-commit textarea");
+    assert.equal(await message.isVisible(),true,"nowhere to write the message while a change is open");
+    const heights = {files:await place(".git-work .git-list"),lines:await place(".git-diff"),box:await place(".git-commit")};
+    assert(heights.files > 90 && heights.lines > 200,JSON.stringify(heights));
+    await page.setViewportSize({width:1440,height:640});
+    assert.equal(await message.isVisible(),false);
+    await page.setViewportSize({width:1440,height:900});
     // Beside the history no word of Git is on the screen, except the one way to it.
     const text = (await panel.innerText()).replace("Git 전체 보기","");
     assert.doesNotMatch(text,/스테이징|커밋|Push|Pull|Fetch|[Ss]tash|브랜치|rebase|HEAD|Git/,text);

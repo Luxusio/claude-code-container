@@ -27,7 +27,7 @@ import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
 import { delegation } from "./delegation.js";
-import { features as factories } from "./features.js";
+import { offered, withAutomation } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
@@ -77,7 +77,7 @@ async function become(entry: string, folder?: string) {
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
-    const page = await startPage({address:savedAddress()});
+    const page = await startPage({address:savedAddress(),automation:withAutomation()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
@@ -89,7 +89,7 @@ async function become(entry: string, folder?: string) {
         },
         holdFolder:sessions.holdFolder,
     };
-    const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
+    const features: Feature[] = [createPageFeature(),createFileFeature,...offered()].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     async function changed() {
