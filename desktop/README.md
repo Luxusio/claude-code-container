@@ -7,6 +7,7 @@ npm ci && npm ci --prefix desktop     # once; also run node desktop/node_modules
 node desktop/build/build.mjs          # out/CCC-darwin-arm64/CCC.app
 node desktop/build/build.mjs darwin-arm64 win32-x64 --built   # several targets; --built skips building CCC itself
 node desktop/test/app.mjs             # macOS, shows no window
+node desktop/test/windows.mjs         # Windows, shows no window
 ```
 
 ## Why Electron
@@ -53,7 +54,7 @@ Not tested: the permission questions of macOS for Documents, Desktop and Downloa
 
 ### Windows
 
-The package can be built on a Mac and has never been started. What the code of CCC says:
+`test/windows.mjs` opened it on Windows 11 (x64) on 2026-12-24: page, room of the window buttons, `cmd.exe` with Korean, quitting with a session that goes on, opening it again, ending it. What else the code of CCC says:
 
 | | |
 | --- | --- |

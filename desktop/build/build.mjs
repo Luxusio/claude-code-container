@@ -15,6 +15,8 @@ const node = {version:"24.24.0",files:{
     "win32-x64":["win-x64.zip","97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"],
     "win32-arm64":["win-arm64.zip","e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f"],
 }};
+// The tar of macOS and Windows reads and writes zip files too. Git for Windows brings another one, which does not and can come first in PATH.
+const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows","System32","tar.exe") : "tar";
 const json = path => JSON.parse(readFileSync(path,"utf8"));
 const npm = (...args) => execFileSync("npm",args,{cwd:root,encoding:"utf8",maxBuffer:1 << 27,stdio:["ignore","pipe","inherit"],shell:process.platform === "win32"});
 const wanted = process.argv.slice(2).filter(a => !a.startsWith("--"));
@@ -50,8 +52,7 @@ async function nodeProgram(target) {
     const unpacked = folder + ".part", inside = join(unpacked,file.replace(/\.(tar\.gz|zip)$/,""));
     rmSync(unpacked,{recursive:true,force:true});
     mkdirSync(unpacked);
-    // The tar of macOS and Windows reads zip files too.
-    execFileSync("tar",["-xf",archive,"-C",unpacked]);
+    execFileSync(tar,["-xf",archive,"-C",unpacked]);
     const windows = target.startsWith("win32"), kept = join(unpacked,"kept"), program = windows ? "node.exe" : "bin/node";
     cpSync(join(inside,program),join(kept,program));
     cpSync(join(inside,"LICENSE"),join(kept,"LICENSE-node"));
@@ -95,7 +96,7 @@ for (const target of targets) {
     } else {
         const archive = join(out,`CCC-${version}-${target}.zip`);
         rmSync(archive,{force:true});
-        execFileSync("tar",["-a","-cf",archive,"-C",dirname(folder),relative(out,folder)]);
+        execFileSync(tar,["-a","-cf",archive,"-C",dirname(folder),relative(out,folder)]);
         console.log(archive);
     }
 }
