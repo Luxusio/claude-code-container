@@ -1,3 +1,4 @@
+import { systemFolders } from "./helpers/programs.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -128,8 +129,8 @@ it.skipIf(process.platform === "win32")("lets a test find and link a program who
         fs.symlinkSync(${JSON.stringify(join(programs,"tool"))},link);
         const target = fs.readlinkSync(link);
         fs.rmSync(own,{recursive:true});
-        tell([target,process.env.PATH.endsWith(${JSON.stringify(programs + ":/usr/bin:/bin")}),refused(() => fs.symlinkSync("/tmp/x",${JSON.stringify(join(programs,"link"))})),
-            refused(() => fs.linkSync(${JSON.stringify(join(programs,"tool"))},"/nonexistent/x"))]);`,{PATH:programs + ":/usr/bin:/bin"}))
+        tell([target,process.env.PATH.endsWith(${JSON.stringify(programs + systemFolders)}),refused(() => fs.symlinkSync("/tmp/x",${JSON.stringify(join(programs,"link"))})),
+            refused(() => fs.linkSync(${JSON.stringify(join(programs,"tool"))},"/nonexistent/x"))]);`,{PATH:programs + systemFolders}))
         .toEqual([join(programs,"tool"),true,"REAL_HOME","REAL_HOME"]);
 });
 it.skipIf(process.platform === "win32")("lets code look for a program in a folder of PATH, but not read, change or look below it", () => {

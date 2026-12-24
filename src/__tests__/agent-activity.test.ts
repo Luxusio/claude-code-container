@@ -1,4 +1,5 @@
 // The real hook commands of both CLIs against a real coordinator. The CLIs themselves are not used.
+import { systemFolders } from "./helpers/programs.js";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -150,7 +151,7 @@ it.skipIf(process.platform === "win32")("runs the hooks with a Node.js that is s
         expect(state(id)).toBe("waiting");
         // Node.js was updated while the session runs.
         rmSync(installs,{recursive:true});
-        expect(await run(unixHooks(folder,join(root,"gone/node")).line("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + ":/usr/bin:/bin"})).toEqual({out:"",code:0});
+        expect(await run(unixHooks(folder,join(root,"gone/node")).line("activity"),event("PostToolUse"),{...env,PATH:dirname(process.execPath) + systemFolders})).toEqual({out:"",code:0});
         expect(state(id)).toBe("working");
     } finally { rmSync(root,{recursive:true,force:true}); }
 });

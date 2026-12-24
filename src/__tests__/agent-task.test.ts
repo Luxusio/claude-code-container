@@ -1,3 +1,4 @@
+import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -60,7 +61,7 @@ beforeEach(() => {
     conversations = new Map();
     offered.clear();
     vi.stubEnv("HOME",home);
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     for (const folder of ["bin","app"]) mkdirSync(join(home,folder),{recursive:true});
     writeFileSync(join(home,"bin/claude"),"#!" + process.execPath + "\n" + standIn,{mode:0o755});

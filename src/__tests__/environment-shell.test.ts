@@ -1,5 +1,6 @@
 // Who stops a container that the page did not prepare. Claims, guardians, clean-up and the processes that hold them
 // are real and run from the sources. A script stands for docker, and `session` for a `ccc` command around its CLI.
+import { systemFolders } from "./helpers/programs.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +29,7 @@ beforeEach(() => {
     vi.stubEnv("CCC_CODEX_ACCOUNTS","");
     vi.stubEnv("CCC_RUNTIME","docker");
     vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     // The processes of this test, and those that they start, run from the TypeScript sources.
     vi.stubEnv("NODE_OPTIONS","--import=" + import.meta.resolve("tsx"));
     const labels = {"ccc.managed":"true","ccc.project.path":root,"ccc.project.mount-identity":bindMountSourceIdentityDigest(captureBindMountSourceIdentity(root))};

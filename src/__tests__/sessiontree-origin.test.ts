@@ -1,5 +1,6 @@
 // Who asked for a session, copies of conversations and pins, from the request down to what the terminal owner is asked for.
 // Real sessions, delegation, coordinator and names. The terminal owner, the CLIs and the conversations are stand-ins: no process is started.
+import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -62,7 +63,7 @@ beforeEach(() => {
     home = temporaryHome(); open = []; asked = []; earlier = false; talks.clear();
     vi.stubEnv("HOME",home);
     vi.stubEnv("SHELL","/bin/sh");
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     for (const folder of ["bin","app"]) mkdirSync(join(home,folder));
     for (const name of ["claude","codex","agy"]) {

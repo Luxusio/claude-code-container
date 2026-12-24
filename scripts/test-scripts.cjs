@@ -20,11 +20,20 @@ if (process.platform === "win32" && !process.env.CCC_TEST_SH?.endsWith("off")) {
         process.env.CCC_TEST_SH = folder ? resolve(folder, "..", "..", "..", "usr", "bin", "sh.exe") : "sh.exe";
     }
     fs.writeFileSync = (file, data, options) => {
-        writeFileSync(file, data, options);
+        const shell = typeof data === "string" && /^#!\S*sh\s/.test(data);
+        // A shell reads a backslash as a mark for the next character. Windows takes both kinds of slash.
+        writeFileSync(file, shell ? data.replace(/\b[A-Za-z]:\\[^\s"'`;|&<>()]*/g, path => path.replaceAll("\\", "/")) : data, options);
         if (typeof file !== "string" || extname(file) || !(typeof data === "string" || Buffer.isBuffer(data)) || data.length < 3 || data.slice(0, 2).toString() !== "#!") return;
         // Git runs its hooks itself.
         if (/[\\/]hooks$/.test(dirname(file))) return;
         try { copyFileSync(made(), file + ".exe"); } catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; /* It runs, and is the same for every script. */ }
+    };
+    const { rmSync } = fs;
+    fs.rmSync = (file, options) => {
+        // A child that was just ended keeps its folder for a moment.
+        rmSync(file, options?.recursive ? { maxRetries: 10, retryDelay: 100, ...options } : options);
+        // A program that a test removes is gone.
+        if (typeof file === "string" && !extname(file)) try { if (fs.statSync(file + ".exe").size === fs.statSync(launcher).size) rmSync(file + ".exe"); } catch { /* it had none */ }
     };
     require("node:module").syncBuiltinESMExports();
 }

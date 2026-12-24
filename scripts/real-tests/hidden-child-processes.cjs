@@ -2,6 +2,7 @@
 
 const childProcess = require("node:child_process");
 const { syncBuiltinESMExports } = require("node:module");
+const { promisify } = require("node:util");
 const marker = Symbol.for("ccc.windowsHiddenChildProcesses");
 
 function installHiddenWindowsChildProcesses(target = childProcess, platform = process.platform) {
@@ -56,6 +57,17 @@ function installHiddenWindowsChildProcesses(target = childProcess, platform = pr
             ? fork.call(this, modulePath, args, hidden(options))
             : fork.call(this, modulePath, [], hidden(args));
     };
+    // util.promisify gives { stdout, stderr } for these two only if they say so, like the originals.
+    for (const name of ["exec", "execFile"]) {
+        const run = target[name];
+        Object.defineProperty(run, promisify.custom, { value: (...args) => {
+            let child;
+            const promise = new Promise((done, fail) => {
+                child = run.call(target, ...args, (error, stdout, stderr) => error ? fail(Object.assign(error, { stdout, stderr })) : done({ stdout, stderr }));
+            });
+            return Object.assign(promise, { child });
+        } });
+    }
     Object.defineProperty(target, marker, { value: true });
     if (target === childProcess) syncBuiltinESMExports();
     return true;

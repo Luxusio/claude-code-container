@@ -1,3 +1,4 @@
+import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +42,7 @@ function standin() {
     mkdirSync(join(home,"bin"),{recursive:true});
     writeFileSync(file,"#!/bin/sh\necho '{\"Name\":\"default\",\"Endpoints\":{\"docker\":{\"Host\":\"unix:///nonexistent\"}}}'");
     chmodSync(file,0o755);
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
     return {file,invocation:captureNativeRuntimeInvocation("docker")};
 }

@@ -88,7 +88,7 @@ export default defineConfig({
             ],
         } : { include }),
         globals: true,
-        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-scripts.cjs', './scripts/test-home-guard.cjs', './scripts/test-waits.mjs'],
+        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-home-guard.cjs', './scripts/test-scripts.cjs', './scripts/test-waits.mjs'],
         maxWorkers,
         // These only end a test that hangs. On a busy computer tests that start dozens of programs took more than 45 seconds without any fault.
         testTimeout: 180000,

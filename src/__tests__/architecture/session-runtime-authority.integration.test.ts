@@ -1,3 +1,4 @@
+import { systemFolders } from "../helpers/programs.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -221,7 +222,7 @@ if (!mode.startsWith('recover') && mode !== 'query') {
 }
 if (mode !== 'recover-late' && mode !== 'recover-race') {
     writeFileSync(${JSON.stringify(alias)}, ${JSON.stringify(endpointB)});
-    process.env.PATH = ${JSON.stringify(binB + ":" + dirname(process.execPath) + ":/usr/bin:/bin")};
+    process.env.PATH = ${JSON.stringify(binB + ":" + dirname(process.execPath) + systemFolders)};
     process.env.DOCKER_CONTEXT = 'redefined';
     process.env.DOCKER_HOST = ${JSON.stringify(endpointB)};
     process.env.DOCKER_CONFIG = ${JSON.stringify(join(root, "config-b"))};
@@ -398,7 +399,7 @@ process.on('message', async message => {
         if (!mode.startsWith("recover") && mode !== "query") writeFileSync(alias, options.endpoint ?? endpointA);
         const child = spawn(process.execPath, [ownerScript, mode], {
             cwd: root,
-            env: { HOME: home, USERPROFILE: home, PATH: binA + ":" + dirname(process.execPath) + ":/usr/bin:/bin" + (options.extraPath ? ":" + options.extraPath : ""),
+            env: { HOME: home, USERPROFILE: home, PATH: binA + ":" + dirname(process.execPath) + systemFolders + (options.extraPath ? ":" + options.extraPath : ""),
                 DOCKER_CONTEXT: "mutable", DOCKER_CONFIG: join(root, "config-a"),
                 TMPDIR: root, TMP: root, TEMP: root, CCC_DEVICE_BROKER_AUTO_START: "0",
                 ...(mode === "older-ack-failed" || mode === "guardian-race" || mode === "recover-race" || mode.startsWith("delayed-") ? {NODE_OPTIONS: "--require " + JSON.stringify(ipcFaultPreload)} : {}) },

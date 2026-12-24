@@ -1,3 +1,4 @@
+import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ const install = () => { for (const name of ["codex","agy"]) writeFileSync(join(h
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     for (const folder of ["bin","app/sub","lib"]) mkdirSync(join(home,folder),{recursive:true});
     install();

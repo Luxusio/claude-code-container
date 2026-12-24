@@ -1,3 +1,4 @@
+import { systemFolders } from "./helpers/programs.js";
 import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
@@ -195,7 +196,7 @@ exec /bin/sh -c "$script" "$7" "$8"
 `);
     chmodSync(cli,0o755);
     const {captureNativeRuntimeInvocation} = await import("../container-runtime.js");
-    vi.stubEnv("PATH",home + ":/usr/bin:/bin"); vi.stubEnv("CCC_RUNTIME","docker");
+    vi.stubEnv("PATH",home + systemFolders); vi.stubEnv("CCC_RUNTIME","docker");
     const deliver = pastedImage(projects,sessions as never,() => ({invocation:captureNativeRuntimeInvocation("docker"),containerId:"a".repeat(64),cwd:"/project"}) as PreparedDocker);
     const path = (r: {body: unknown}) => (r.body as {path: string}).path;
 

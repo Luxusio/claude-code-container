@@ -1,4 +1,5 @@
 // What became of a start whose answer was lost. Real owner processes and shells in a temporary HOME, unless a stand-in is named.
+import { systemFolders } from "./helpers/programs.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -117,7 +118,7 @@ local("prints only the reason of a refused agent command", () => {
     writeFileSync(join(bin,"docker"),"#!/bin/sh\nexit 1\n",{mode:0o755});
     execFileSync("git",["init","-q",folder]);
     const {stderr,status} = spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),entry,"agent","spawn","claude","task"],
-        {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + ":/usr/bin:/bin",DOCKER_HOST:"unix:///nonexistent"}});
+        {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + systemFolders,DOCKER_HOST:"unix:///nonexistent"}});
     expect(status).toBe(1);
     expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
 });

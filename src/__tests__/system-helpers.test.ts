@@ -1,5 +1,6 @@
 // Programs that a running server starts after its installed files were replaced.
 // scripts/real-tests/system-install.mjs replaces them for real.
+import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -193,7 +194,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
     mkdirSync(join(home,"app"));
     mkdirSync(join(home,"bin"));
     writeFileSync(join(home,"bin/claude"),"#!/bin/sh\n",{mode:0o755});
-    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     const projects = nativeProjects(), {id} = projects.open(join(home,"app")).project, agents = coordinator(() => () => {});
     let code: "restart-needed" | "unconfirmed" = "restart-needed";
     const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : method === "opened" ? "owner-unresponsive" : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
