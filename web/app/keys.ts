@@ -1,3 +1,8 @@
+/** Which keys the person has in front of them. The page is used on the computer of its server, or through the browser of another one. */
+export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** The name of a shortcut as the keyboard of the person has it. */
+export const shortcut = (key: string) => mac ? "⌘ " + key : "Ctrl+" + key;
+
 /** Arrow keys, Home and End among a list of buttons. True if the key was used. */
 export function moveFocus(event: KeyboardEvent, items: HTMLElement[]) {
     const at = items.indexOf(document.activeElement as HTMLElement), last = items.length - 1;

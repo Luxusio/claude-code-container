@@ -1,4 +1,5 @@
 import type { CommitDetail, FileChange } from "../../src/git/domain/model";
+import { mac } from "../app/keys";
 import { button, h, iconButton, select } from "../ui";
 import type { Choice } from "./choices";
 import { codeSign, pathLine } from "./files";
@@ -84,7 +85,7 @@ export class Detail {
                 this.close();
                 this.git.history.graph.body.focus();
             }));
-        this.box.replaceChildren(...(c ? this.about(d,c) : [h("p",{class:"ui-quiet"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
+        this.box.replaceChildren(...(c ? this.about(d,c) : [h("p",{class:"ui-quiet"},(mac ? "⌘를" : "Ctrl을") + " 누르고 선택한 두 커밋을 비교합니다.")]));
         this.files.reset(d.files.length);
         // The list may be lower now.
         this.git.history.graph.reveal();

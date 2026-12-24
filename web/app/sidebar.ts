@@ -1,6 +1,7 @@
 import { h, icon, iconButton } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
+import { shortcut } from "./keys";
 import { found } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
@@ -20,7 +21,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},title:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
     const account = h("div",{class:"account-nav"},settings);
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
-    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
+    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
     const open = new Set<string>();
     let drawn = "";

@@ -1,3 +1,5 @@
+import { mac } from "../app/keys";
+
 /** What the program beside the screen understands (`doc/device-lab/GUIDE__live-screen.md`). */
 export type LiveInput = {type: string} & Record<string,unknown>;
 interface Ports {
@@ -10,7 +12,6 @@ interface Ports {
 const buttons = ["left","middle","right"], notch = 100, slop = 8;
 /** These belong to the app. With the command key everything else stays with the browser of the person. */
 const commands = new Set(["a","b","c","i","u","x","y","z","Enter","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Backspace"]);
-const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Turns what a person does on `surface` into input for the app. `field` has the focus, so that the keyboard of the person composes letters such as Korean. */
 export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {send,at,picks}: Ports) {
