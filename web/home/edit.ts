@@ -1,6 +1,7 @@
 import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import { keepPut } from "../app/dom";
+import { hasAutomation } from "../app/offered";
 import { createGrid, issuesConnected } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import type { Catalog } from "../dashboard/widgets";
@@ -53,7 +54,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         } catch (error) { app.failed(error); }
     }
     /** What the home settings place, and not the user's hand: the middle, and the place to write below it. */
-    const center = () => mainList(doc) !== undefined ? "board" : now().main === "work" ? "work" : "assistant";
+    const center = () => hasAutomation() && mainList(doc) !== undefined ? "board" : now().main === "work" ? "work" : "assistant";
     const fixed = (id: string) => id === "assistant" || id === center() && id !== "board";
     async function settings(id: string) {
         const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog);

@@ -38,7 +38,7 @@ export function reply(res: ServerResponse, status: number, value: unknown) {
 export const maxRequest = 20 * 1024 * 1024;
 
 /** One loopback address with a private path that is new at every start. Serves the page, its files and its requests, nothing else. */
-export async function startPage(options: {address?: PageAddress; assets?: Assets} = {}) {
+export async function startPage(options: {address?: PageAddress; assets?: Assets; automation?: boolean} = {}) {
     const assets = options.assets ?? builtAssets();
     const instance = randomUUID(), path = "/" + randomBytes(24).toString("hex");
     const key = options.address?.key ?? randomBytes(32).toString("hex");
@@ -68,7 +68,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
             const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
             if (url === path && !req.headers.origin) {
-                const text = pageHtml(key,nonce,assets.build,assets.integrity);
+                const text = pageHtml(key,nonce,assets.build,assets.integrity,options.automation);
                 if (encoding) res.setHeader("Content-Encoding",encoding);
                 return void res.writeHead(200,html).end(packed(text,encoding));
             }

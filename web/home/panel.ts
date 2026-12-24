@@ -2,6 +2,7 @@ import "./panel.css";
 import type { App, Panel, PanelEntry, PanelModule } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { createHost, type Host } from "../app/host";
+import { hasAutomation } from "../app/offered";
 import { load } from "../app/page";
 import { mountAssistant } from "../assistant/panel";
 import type { Catalog } from "../dashboard/widgets";
@@ -45,11 +46,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
                     key:() => JSON.stringify([homes.key(),inTalk(),[...covered.stage]]),
                 })};
             }},
-        {id:"reviews",title:"리뷰 요청",load:async () => ({mount:(root,app) => mountReviews(root,app,sessions => cover("reviews",sessions))})},
+        ...(hasAutomation() ? [{id:"reviews",title:"리뷰 요청",load:async () => ({mount:(root: HTMLElement,app: App) => mountReviews(root,app,sessions => cover("reviews",sessions))})}] : []),
         {id:"work",title:"진행 중",load:async () => ({mount:(root,app) => mountWork(root,app,() => new Set([...covered.stage,...covered.reviews]))})},
         {id:"todo",title:"내 할 일",load:async () => ({mount:mountTodo})},
         {id:"board",title:"내 위젯",load:async () => ({mount:(root,app,scope) => board = mountBoard(root,app,scope,(_doc,known) => { catalog = known ?? catalog; layout(); })})},
-        {id:"plan",title:"자동화",load:async () => ({mount:mountPlan})},
+        ...(hasAutomation() ? [{id:"plan",title:"자동화",load:async () => ({mount:mountPlan})}] : []),
     ];
     const made = parts.map(({id,title,heading,load}) => {
         const place = h("div"), element = h("section",{class:"home-part",data:{part:id}},heading,place);
@@ -87,7 +88,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     /** Puts every part where the home wants it. What the user types or scrolls in a part survives, because the part only moves. */
     function layout() {
         if (editing) return;
-        const home = homes.current(), doc = home?.builtin ? undefined : home?.doc, settings = homes.settings(), entry = mainList(doc), center = middle(settings,entry);
+        const home = homes.current(), doc = home?.builtin ? undefined : home?.doc, settings = homes.settings(), entry = hasAutomation() ? mainList(doc) : undefined, center = middle(settings,entry);
         const aside = center !== "assistant" && !talking, away = center !== "assistant" && settings.hidden.includes("assistant");
         inTalk = () => !aside && !away;
         drawStage(entry);

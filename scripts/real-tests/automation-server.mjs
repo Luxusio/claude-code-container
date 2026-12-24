@@ -65,7 +65,7 @@ async function sandbox(name, run) {
     const home = realpathSync(mkdtempSync("/tmp/ccc-a-"));
     const children = new Set(), bin = join(home,"bin"), root = join(home,"work/app");
     mkdirSync(bin); mkdirSync(root,{recursive:true});
-    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",SECRET_FOR_TEST:"do-not-leak"};
+    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:"1",CCC_DEVICE_BROKER_AUTO_START:"0",SECRET_FOR_TEST:"do-not-leak"};
     const start = (...args) => { const child = spawn(process.execPath,args,{cwd:root,env,stdio:["ignore","pipe","pipe"]}); children.add(child); child.text = "";
         for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { child.text += chunk; }); return child; };
     async function serve() {

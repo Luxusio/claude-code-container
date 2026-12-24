@@ -1,5 +1,6 @@
 import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, Scope } from "../app/contract";
+import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
 import type { Grid } from "../dashboard/grid";
 import type { Catalog } from "../dashboard/widgets";
@@ -12,6 +13,8 @@ import { mainList } from "./order";
 /** What draws them comes only if there are some. */
 const drawing = () => import("../dashboard/live");
 
+/** Widgets that show or start automations. A saved one stays in the document. */
+const unfinished: ReadonlySet<string> = new Set(["ccc.issues","ccc.action","ccc.automationRuns"]);
 /** Leads to the first list of issues. Afterwards the list itself is there. */
 export const invite = (app: App) => [h("header",{},h("h2",{},"이슈"),
     button("이슈 목록 만들기",async () => (await import("../boards/form")).editBoard(app),{kind:"quiet",icon:"plus"})),
@@ -37,8 +40,8 @@ export function mount(root: HTMLElement, app: App, scope: Scope, arrange: (doc: 
         draw(now) {
             arrange(now?.doc,now?.catalog);
             // The list in the middle stands there, and asks for the first one by itself.
-            const main = mainList(now?.doc), rest = now?.doc && {...now.doc,widgets:now.doc.widgets.filter(w => w !== main)};
-            first.hidden = !now || main !== undefined || !!now.doc?.widgets.some(w => w.type === "ccc.issues");
+            const main = mainList(now?.doc), rest = now?.doc && {...now.doc,widgets:now.doc.widgets.filter(w => w !== main && (hasAutomation() || !unfinished.has(w.type)))};
+            first.hidden = !hasAutomation() || !now || main !== undefined || !!now.doc?.widgets.some(w => w.type === "ccc.issues");
             root.toggleAttribute("data-none",first.hidden && !rest?.widgets.length);
             if (!now?.catalog || !rest?.widgets.length) {
                 grid?.dispose();

@@ -1,6 +1,7 @@
 import type { Wait } from "../../src/automation/domain/run.js";
 import type { App, Panel } from "../app/contract";
 import { nameOf, runtimes, sessionState, workTexts, type Helper, type ShownSession, type Work } from "../app/labels";
+import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
 import { archived, relations, treeRows, waits, type TreeSession } from "../app/tree";
 import { runText, runTone } from "../automation/parts/run";
@@ -65,7 +66,7 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
 }
 export async function readJobs(app: App, signal: AbortSignal) {
     const [{rows},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]}>("dashboardQuery",{query:"running"},signal),
-        app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal),app.request<{tasks: TaskRow[]}>("taskList",{},signal),
+        hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request<{tasks: TaskRow[]}>("taskList",{},signal),
         app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
     return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
 }

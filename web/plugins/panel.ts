@@ -1,6 +1,7 @@
 import "./panel.css";
 import { RequestError, type App, type Panel, type PanelModule } from "../app/contract";
 import { explain } from "../app/errors";
+import { hasAutomation } from "../app/offered";
 import {
     badge, button, checkbox, details, empty, field, form, h, input, loading, notice, row, select, setButton, timeText, type Child, type Tone,
 } from "../ui";
@@ -258,7 +259,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             e.omitted.length > 0 && h("p",{class:"ui-quiet"},"개인 파일이라 사본에서 제외: " + e.omitted.join(", ") + ". 비밀 값은 비밀 설정으로 저장하세요."),
             !waiting && e.doubtful.length > 0 && h("p",{class:"ui-quiet"},"비밀 값이 없는지 확인할 파일: " + e.doubtful.join(", ")),
             offers && h("p",{class:"ui-quiet"},offers),
-            state === "running" && !!current?.automations.length && button("준비된 자동화 보기",() => app.open("automation",{create:true}),{kind:"quiet"}),
+            state === "running" && hasAutomation() && !!current?.automations.length && button("준비된 자동화 보기",() => app.open("automation",{create:true}),{kind:"quiet"}),
             current && isPerProject(current) && !isNew && usedIn(e,off),
             e.settings.length > 0 && settings(id,e.settings),
             actions(e,off,reading),
@@ -312,7 +313,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         for (const b of builtin) if (b.settings.length) add(b.id,b,() => builtinCard(b));
         const ids = new Set([...plugins,...builtin].map(({id}) => id));
         for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
-        if (!plugins.length) wanted.unshift(empty("스킬, 도구, 화면, 자동화 단계를 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
+        if (!plugins.length) wanted.unshift(empty((hasAutomation() ? "스킬, 도구, 화면, 자동화 단계를" : "스킬, 도구, 화면을") + " 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
         // First out, then in: otherwise a card that stays would be moved, and lose the focus.
         for (const child of [...cardList.childNodes]) if (!wanted.includes(child)) child.remove();
         for (const [i,element] of wanted.entries()) if (cardList.childNodes[i] !== element) cardList.insertBefore(element,cardList.childNodes[i] ?? null);

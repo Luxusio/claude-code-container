@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { failure } from "../app/failure";
+import { hasAutomation } from "../app/offered";
 import type { Catalog } from "../dashboard/widgets";
 import { checkbox, field, form, h, input, select } from "../ui";
 import { homes as shared } from "./homes";
@@ -9,8 +10,9 @@ type Chosen = Pick<Settings,"main" | "projects"> & {title: string};
 
 async function ask(app: App, now: Chosen, lists: {id: string; title: string}[], {title,action,submit}: {title: string; action: string; submit(chosen: Chosen): Promise<unknown>}) {
     const {projects} = await app.request<{projects: Catalog["projects"]}>("dashboardCatalog"), picked = new Set(now.projects);
-    const name = input({value:now.title,max:100}), main = select([{value:"assistant",label:"메인 에이전트와 대화"},{value:"issues",label:lists.length > 1 ? "이슈 목록: " + lists[0].title : "이슈 목록"},
-        ...lists.slice(1).map(l => ({value:"widget:" + l.id,label:"이슈 목록: " + l.title})),{value:"work",label:"진행 중인 일"}],{value:"widget:" + lists[0]?.id === now.main ? "issues" : now.main});
+    const name = input({value:now.title,max:100}), issues = hasAutomation() ? [{value:"issues",label:lists.length > 1 ? "이슈 목록: " + lists[0].title : "이슈 목록"},...lists.slice(1).map(l => ({value:"widget:" + l.id,label:"이슈 목록: " + l.title}))] : [];
+    const places = [{value:"assistant",label:"메인 에이전트와 대화"},...issues,{value:"work",label:"진행 중인 일"}], chosen = "widget:" + lists[0]?.id === now.main ? "issues" : now.main;
+    const main = select(places,{value:places.some(p => p.value === chosen) ? chosen : "assistant"});
     name.required = true;
     const which = select([{value:"all",label:"모든 프로젝트"},{value:"some",label:"고른 프로젝트"}],{value:picked.size ? "some" : "all",onchange:draw});
     const problem = h("small",{class:"ui-problem",attrs:{role:"status"}});

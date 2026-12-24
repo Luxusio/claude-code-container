@@ -74,7 +74,9 @@ async function sandbox(run, extra = {}) {
     mkdirSync(bin);
     // Without CCC_PROFILE the quota bar asks for the login of this Mac. That lookup ignores HOME, so it would
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...extra};
+    const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
+        // The checks cover automations too. With CCC_AUTOMATION=0 they run as released, without them.
+        CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",...extra};
     const servers = new Set(), browsers = new Set();
     const problems = [], followed = new WeakSet();
     const leveled = new WeakSet();

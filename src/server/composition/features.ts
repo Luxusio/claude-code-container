@@ -19,3 +19,7 @@ import type { FeatureFactory } from "../presentation/feature.js";
 export const features: FeatureFactory[] = [createPluginFeature,createInboxFeature,createTaskFeature,createAccountFeature,createRepositoryFeature,
     createGitFeature,createAutomationFeature,createIntegrationFeature,createBoardFeature,createAssistantFeature,createDashboardFeature,
     createEnvironmentFeature,createLiveFeature,createMessageFeature,createSystemFeature];
+/** Automations and the connected services with their issues are still being made. Without `CCC_AUTOMATION=1` the server does not create them:
+ *  nothing starts by itself, no tool or page offers them, and what they saved stays as it is. */
+export const withAutomation = () => process.env.CCC_AUTOMATION === "1";
+export const offered = () => features.filter(f => withAutomation() || f !== createAutomationFeature && f !== createIntegrationFeature);

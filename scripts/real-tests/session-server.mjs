@@ -26,7 +26,7 @@ async function sandbox(name, run) {
     const bin = join(home,"bin");
     mkdirSync(bin);
     // System programs only: a test must never reach a provider CLI installed on this computer.
-    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0"};
+    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_DEVICE_BROKER_AUTO_START:"0"};
     const folder = path => { mkdirSync(join(home,path),{recursive:true}); return join(home,path); };
     /** Resolves with the printed address, and whether the process stays as the server. */
     async function serve(cwd,extra = {}) {

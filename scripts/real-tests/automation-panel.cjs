@@ -23,7 +23,7 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
 (async () => {
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), root = join(home,"app");
     mkdirSync(root);
-    const server = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:root,env:{HOME:home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0"}});
+    const server = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:root,env:{HOME:home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:"1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0"}});
     let browser, web;
     try {
         const url = await new Promise((done,fail) => { setTimeout(() => fail(Error("no server")),15000).unref(); server.stdout.on("data",c => { const m = /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(String(c)); if (m) done(m[0]); }); });
