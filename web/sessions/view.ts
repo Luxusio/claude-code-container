@@ -18,6 +18,8 @@ import { pathBack } from "./parts/work";
 import { createPast } from "./past";
 import { reopens, reopenSession } from "./stop";
 import { createWork } from "./work";
+import { createTalk } from "../talk/view";
+import { choose, choice, offer, watchChoice } from "../talk/choice";
 import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
@@ -80,26 +82,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const surface = createSurface(app);
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
-    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app), taskPlace = h("div");
-    const terminal = h("div",{class:"term"},path,bar,taskPlace,work.root,body,...surface.nodes);
+    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app);
+    const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
+    const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.root,...surface.nodes);
+    const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
+    /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows. */
+    function showsTalk(s: Session) {
+        if (!talks(s)) return false;
+        const wanted = choice(s.id);
+        return wanted ? wanted === "talk" : talk.listens(s.id);
+    }
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
 
-    let tasks: ReturnType<typeof import("../tasks/line").createTaskLine> | undefined, asked = false, gone = false;
-    /** The line about the tasks of an agent. A shell has none, so its screen does not load this. */
-    function showTasks(s?: Session) {
-        const at = s && s.source === "ccc" && s.refs.runtime !== "shell" ? {project:s.project,session:s.id} : undefined;
-        if (tasks) return tasks.show(at);
-        if (!at || asked) return;
-        asked = true;
-        load(() => import("../tasks/line")).then(({createTaskLine}) => {
-            if (gone) return;
-            tasks = createTaskLine(app);
-            taskPlace.append(tasks.root);
-            tasks.setVisible(visible);
-            draw();
-        }).catch(app.failed);
-    }
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
@@ -129,6 +124,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         visit = store.visits();
         terminal.hidden = !scope.session;
         project.hidden = !!scope.session;
+        if (!scope.session || !s) { talk.show(undefined,false); offer(undefined); }
         if (!scope.session) {
             surface.show(undefined);
             const onScreen = (id: string) => scope.project === id && !scope.session;
@@ -140,7 +136,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             path.hidden = true;
             work.show();
-            showTasks();
             bar.hidden = true;
             body.hidden = false;
             body.replaceChildren(empty(absent[store.listed(scope.project)]));
@@ -149,18 +144,26 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
-        showTasks(s);
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
+            talk.show(undefined,false);
+            offer(undefined);
             surface.show(undefined);
             if (changed) body.replaceChildren(empty(sessionState(s).text,{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
-        } else surface.show(s,chosen);
+        } else {
+            const isTalk = showsTalk(s);
+            talk.show(talks(s) ? s : undefined,isTalk,chosen);
+            surface.show(isTalk ? undefined : s,chosen);
+            for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
+            offer(isTalk ? {session:s.id,other:"terminal"} : talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
+        }
     }
-    const off = store.on(draw);
+    const off = store.on(draw), offChoice = watchChoice(draw);
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); tasks?.setVisible(next); if (next) draw(); },
+        setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { gone = true; off(); work.dispose(); past.dispose(); tasks?.dispose(); surface.dispose(); },
+        dirty:talk.dirty,
+        dispose() { off(); offChoice(); talk.dispose(); work.dispose(); past.dispose(); surface.dispose(); },
     };
 };

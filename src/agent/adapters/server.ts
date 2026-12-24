@@ -11,6 +11,8 @@ import { commitRule, firstTime, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
+import { createAsks } from "../application/asks.js";
+import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
 import { agentTools, send } from "./rpc.js";
@@ -39,6 +41,9 @@ function windowName(minutes: number | undefined) {
     if (minutes === 7 * 24 * 60) return "주간";
     return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
 }
+const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),
+    choices:z.array(z.object({question:z.string().min(1).max(4000),header:z.string().max(200).optional(),many:z.boolean().optional(),
+        options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
@@ -65,6 +70,8 @@ export type SavedCoordinator = z.infer<typeof savedState>;
 export const parseCoordinator = (value: unknown): SavedCoordinator => savedState.parse(value);
 export interface Continuity {
     saved?: SavedCoordinator;
+    /** What the user wrote to sessions and their CLIs do not have yet. */
+    said?: SaidStore;
     /** Throws if the state could not be stored. */
     save(state: SavedCoordinator): void;
     /** Told once per failure of `save`, which is then tried again. */
@@ -136,6 +143,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const askedLimits = new Map<string, number>();
     /** Linked CLIs that wait for a message. */
     const links = new Map<string, () => void>();
+    const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said);
+    /** What CLIs ask the user in their terminals and here. */
+    const asks = createAsks(Date.now);
     /** Prompts that CCC sent through the link, and whether the user wrote them. */
     const sent = new Map<string, Map<string, boolean>>();
     function noted(id: string, order: unknown) {
@@ -229,6 +239,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         registry.close(id, end);
         askedLimits.delete(id);
         sent.delete(id);
+        said.forget(id);
+        asks.forget(id);
         revoke(id);
         external.delete(id);
         save();
@@ -247,13 +259,22 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
         for (;;) {
-            if (!busy && !signal.aborted && registry.list(id).some(s => s.id === id && s.queued)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            // The words of the user go before what other sessions sent.
+            const own = signal.aborted ? undefined : said.asked(id, busy);
+            // Between two turns nothing is asked.
+            if (!busy) asks.settle(id, () => true);
+            if (own) return own;
+            // A session that the user opened answers other sessions only when the user goes on with it.
+            if (!busy && !signal.aborted && registry.list().some(s => s.id === id && s.queued && s.origin === "automation")) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
             if (signal.aborted) return {op: "none"};
+            let woken = () => { /* set below */ };
             await new Promise<void>(done => {
+                woken = done;
                 links.set(id, done);
                 signal.addEventListener("abort", () => done(), {once: true});
             });
-            links.delete(id);
+            // The CLI may have asked again already, and that question must stay awake.
+            if (links.get(id) === woken) links.delete(id);
             // It asks again when its turn is over.
             if (busy) return {op: "none"};
         }
@@ -308,6 +329,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
                 if (await main?.is(caller)) return reply(noted(caller, await main!.link(path, caller, data, signal)) ?? {});
                 if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
+                if (path === "entered" || path === "refused") said[path](caller, z.array(z.string()).max(64).parse(data?.ids));
                 reply({});
                 // What waits comes with its next question.
                 return links.get(caller)?.();
@@ -335,6 +357,15 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true));
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
+            }
+            if (caller && req.url === "/asking") {
+                const ask = asking.parse(data), gone = new AbortController();
+                let answered = false;
+                res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => { asks.gone(caller, ask.id); }); });
+                const answer = await asks.wait(caller, ask, AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]));
+                if (gone.signal.aborted) return;
+                answered = true;
+                return reply(answer);
             }
             if (caller && req.url === "/stopping") {
                 const waiting = typeof data?.waiting === "string" ? data.waiting : undefined;
@@ -434,7 +465,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         server.close();
         server.closeAllConnections();
     }
-    return {server, admin, registry, external: () => Array.from(external), close, save,
+    return {server, admin, registry, /** What the user writes to a session outside of its terminal. */ said, asks, external: () => Array.from(external), close, save,
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
         /** Identity for a terminal that this server starts itself. */

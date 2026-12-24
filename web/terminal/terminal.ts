@@ -110,7 +110,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",Array.from(event.clipboardData?.files ?? []));
         event.preventDefault();
         event.stopPropagation();
-        if (!status.owner || status.state !== "running") return tell({note:notNow("입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다.")});
+        if (!status.owner || status.state !== "running") return tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")});
         if ("images" in content) {
             for (const image of content.images) input.push(image);
             return;

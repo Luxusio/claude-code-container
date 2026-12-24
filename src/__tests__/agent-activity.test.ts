@@ -30,6 +30,8 @@ async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
     const states = () => facts.flatMap(f => f.kind === "activity" ? [f.state] : []);
     return {host,url,state,states,facts,jobs};
 }
+/** This one waits until the user answers, and is followed in the real CLI. */
+const waits = (group: Group) => group.hooks.some(({command}) => command.includes("/asking"));
 const claudeHooks = (url: string) => {
     const args = nativeArguments("claude",url);
     return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>;
@@ -41,7 +43,7 @@ const run = (command: string, input: unknown, env: Record<string,string>) => new
 /** What Claude Code does with an event: every hook whose matcher fits gets it on its standard input, all of them at the same time. */
 async function claude(url: string, key: string, event: Event) {
     const groups = (claudeHooks(url)[event.hook_event_name] ?? [])
-        .filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
+        .filter(group => !waits(group)).filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
     const ended = await Promise.all(groups.flatMap(g => g.hooks).map(({command}) => run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
     for (const {out,code} of ended) expect([out,code]).toEqual(["",0]);
 }
@@ -102,7 +104,7 @@ it("sends event names only, in the background, and gives up without a word", asy
     const seen: unknown[] = [];
     const {host,url} = await serve();
     const {key} = host.open("claude"), hooks = claudeHooks(url);
-    for (const [event,groups] of Object.entries(hooks)) for (const {command,async,timeout} of groups.at(-1)!.hooks) {
+    for (const [event,groups] of Object.entries(hooks)) for (const {command,async,timeout} of groups.filter(g => !waits(g)).at(-1)!.hooks) {
         if (event.startsWith("Subagent")) continue;
         // Claude Code ignores `async` for an interrupt.
         expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);

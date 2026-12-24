@@ -9,6 +9,7 @@ import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
 import * as checkouts from "../integration/adapters/checkout.js";
+import * as talkNames from "../talk/adapters/find.js";
 import * as repositoryGit from "../repository/adapters/git.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
@@ -430,6 +431,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
             deleteBranch:async () => expect(await nativeGit.deleteBranch(common,"made",main)).toBe(true),
             registeredWork:() => { rmSync(copy,{recursive:true}); return nativeGit.registeredWork(common,copy); },
         },
+        talkNames:{projectFiles:async () => expect(await talkNames.projectFiles()(box.root)).not.toEqual([])},
         checkouts:{
             describeCheckout:async () => expect(await checkouts.describeCheckout(box.root)).toMatchObject({branch:"main"}),
             mergeTarget:() => checkouts.mergeTarget(box.root,"main"),
@@ -463,7 +465,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
         },
     };
     expect(Object.keys(repositoryGit)).toEqual(["nativeGit"]);
-    const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),extensionSource:Object.keys(extensionSource)};
+    const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),talkNames:Object.keys(talkNames),extensionSource:Object.keys(extensionSource)};
     for (const [area,names] of Object.entries(present)) {
         expect(Object.keys(uses[area]).sort(),area).toEqual(names.sort());
         for (const [use,work] of Object.entries(uses[area])) {
@@ -480,7 +482,7 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
+        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts","talk/adapters/find.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

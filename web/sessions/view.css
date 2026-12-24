@@ -6,5 +6,5 @@
 .checkout>div{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
 .checkout code{overflow-wrap:anywhere}
 .overview>.ui-button{margin-top:12px}
-.session-info{flex:1}.session-id{margin:0;padding:0 16px}
+.session-info{flex:1}.term>.behind{display:none}.session-id{margin:0;padding:0 16px}
 .term [hidden]{display:none!important}

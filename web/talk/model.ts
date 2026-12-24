@@ -1,0 +1,48 @@
+import type { Reach, Said } from "../../src/agent/application/said.js";
+import type { Ask } from "../../src/agent/application/asks.js";
+import { finder, type TalkEntry } from "../../src/talk/domain/entry.js";
+
+export type { Said, TalkEntry };
+/** `entries` is missing if the page has them already. */
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: Ask[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+type Step = TalkEntry & {kind: "step"};
+/** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
+export type Part = Exclude<TalkEntry,Step> | {kind: "steps"; id: string; at: number; steps: Step[]};
+export function parts(entries: readonly TalkEntry[]): Part[] {
+    const out: Part[] = [];
+    for (const e of entries) {
+        const last = out.at(-1);
+        if (e.kind !== "step") out.push(e);
+        else if (last?.kind === "steps") last.steps.push(e);
+        else out.push({kind:"steps",id:"steps:" + e.id,at:e.at,steps:[e]});
+    }
+    return out;
+}
+
+const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
+    [/^(Bash|shell|exec|exec_command|local_shell|write_stdin)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
+    [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"]];
+export const verbOf = (tool: string) => verbs.find(([names]) => names.test(tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+/** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
+export function summary(steps: readonly Step[]) {
+    const counts = new Map<string,number>();
+    for (const {tool} of steps) counts.set(verbOf(tool),(counts.get(verbOf(tool)) ?? 0) + 1);
+    return [...counts].map(([verb,count]) => count > 1 ? verb + " " + count : verb).join(" · ");
+}
+
+/** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
+export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string }
+/** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
+export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries">): (Own & {state: Reach | "sending" | "failed"})[] {
+    // The conversation can have it before its CLI says so.
+    const has = finder(now.entries ?? []);
+    const mine = [...own], known = new Set(mine.map(o => o.id)), out: ReturnType<typeof pending> = [];
+    for (const o of mine) {
+        const said = now.said.find(s => s.id === o.id);
+        if (!said && now.entered.includes(o.id) || has(o.text,o.at)) continue;
+        out.push({...o,state:o.failed !== undefined ? "failed" : said ? said.reach : o.sent ? "unsure" : "sending"});
+    }
+    // Written in another window.
+    for (const s of now.said) if (!known.has(s.id) && !(s.reach !== "waiting" && has(s.text,s.at))) out.push({id:s.id,text:s.text,at:s.at,sent:true,state:s.reach});
+    return out.sort((a,b) => a.at - b.at);
+}

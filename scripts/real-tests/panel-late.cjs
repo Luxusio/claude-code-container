@@ -195,7 +195,7 @@ sandbox(async t => {
             await held.arrived;
             await select("two");
             held.release("cut");
-            await told("‘" + title + "’ 세션의 입력권");
+            await told("‘" + title + "’ 세션에 입력하기");
             await shot("claim");
         },
         "a conversation that stays closed says why, also in the other project": async () => {

@@ -139,6 +139,7 @@ const setTitle = attend(app,store,sidebar.account);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
+let task: ReturnType<typeof import("./screen").createTaskPlace> | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 /** Plugins are on per project, so another project has other panels. */
@@ -184,7 +185,8 @@ function loadDock() {
             return s ? screen.sessionMenu(app,s) : [];
         }});
         bar.plugins(external);
-        header.append(bar.root);
+        bar.root.prepend(screen.createTalkToggle());
+        header.append((task ??= screen.createTaskPlace(app)).root,bar.root);
         if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
         const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });
         // The saved arrangement comes before the first drawing. Without it the default is used.
@@ -265,6 +267,7 @@ function draw() {
     dockRoot.hidden = !usable;
     if (toolbar) toolbar.root.hidden = !usable;
     toolbar?.session(!!session);
+    task?.show(session,usable && !document.hidden);
     toolbar?.related(!!session && !!project && relations(store.sessions(project.id)).related(session));
     if (usable && "project" in view && (session || !view.session)) remember(view);
     pageRoot.hidden = page === undefined;

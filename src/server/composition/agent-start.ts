@@ -1,4 +1,5 @@
-import { claudeLink } from "../../agent/adapters/claude-link.js";
+import { claudeLink, codexLink, linkedCodex } from "../../agent/adapters/claude-link.js";
+import { attachedInContainer, attachmentFolder } from "../../talk/adapters/attachments.js";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { longestAssigned } from "../../agent/domain/assignment.js";
@@ -6,7 +7,7 @@ import { maximumPrompt } from "../../agent/domain/message.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
-import { preparedContainerVariable } from "../../environment/domain/environment.js";
+import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
@@ -84,13 +85,15 @@ interface AgentCommand {
     /** Skills of plugins, as this CLI takes them. */
     skills?: readonly string[];
     main?: string;
+    /** A folder of files that the user attached. */
+    readable?: string;
     entry: string;
     account?: AccountAssignment;
     container?: string;
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],skills = [],main,entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container} = request;
     if (main !== undefined && (environment !== "local" || provider !== "claude")) throw new ServerError("unsupported","The main agent runs as Claude on this computer.");
     if (prompt) checkPrompt(provider,prompt);
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
@@ -102,15 +105,17 @@ export function agentCommand(request: AgentCommand): Command {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,conversation});
-        return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
+        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation});
+        const direct = {file:executable(name,env),args};
+        return {...(provider === "codex" && mode === "pty" ? linkedCodex(direct.file,args) : direct),cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
-    const command = containerAgent(entry,provider,port,key,task,prompt,{plugins,skills,conversation});
+    const command = containerAgent(entry,provider,port,key,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);
     // A key of the host environment would silently replace the chosen account.
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
-    return {...command,cwd,mode,env:{...login,...command.env,...joined}};
+    const linked: Record<string,string> = provider === "codex" && mode === "pty" ? {[linkedCodexVariable]:codexLink(profile)} : {};
+    return {...command,cwd,mode,env:{...login,...command.env,...joined,...linked}};
 }
 
 interface AgentStartPorts {
@@ -181,8 +186,10 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         const skills = provider === "antigravity" || main !== undefined ? [] : await ports.plugins?.()?.skills(work.project,session,{provider,environment:docker ? "docker" : "local",profile}) ?? [];
         if (skills.length) hold.take({never:() => ports.plugins?.()?.release(session)});
-        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),plugins,main,
-            skills:provider === "claude" && !docker && work.linked ? [...skills,claudeLink()] : skills,
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,
+            folders:others.map(o => o.cwd),plugins,main,
+            ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
+            skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
             entry:ports.entry,account,container:prepared});
     }
     return {refs,begin};

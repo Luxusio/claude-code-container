@@ -6,6 +6,7 @@ import { failed } from "../../failure/adapters/incidents.js";
 import { answerOf, CccError } from "../../failure/domain/index.js";
 import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
 import type { PageAddress } from "../adapters/address.js";
+import { maxFileBytes } from "../../talk/adapters/attachments.js";
 import { maxImageBytes } from "../adapters/images.js";
 import { assetPath, linkHtml, pageHtml } from "./page.js";
 import { startViews } from "./views.js";
@@ -14,6 +15,8 @@ export interface PageRoutes {
     /** Requests of the page. Refusals are answers too, so this does not throw. */
     api(request: unknown): Promise<{status: number; body: unknown}>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
+    /** Any file that the user gives to the agent of a session. */
+    file?(project: string, session: string, name: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
     /** `/control` and `/hooks/...`: programs of this computer. A browser always sends an Origin and is refused before. */
     outside?(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }
@@ -92,6 +95,18 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
                 return reply(res,413,answerOf(new CccError("image-large","Images can have up to 20 MB.")));
             }
             const {status,body} = await routes.image(image[0],image[1],await received(req,maxImageBytes));
+            return reply(res,status,body);
+        }
+        const file = url.startsWith(path + "/file/") ? url.slice(path.length + 6).split("/") : undefined;
+        if (file) {
+            let name: string | undefined;
+            try { name = decodeURIComponent(file[2] ?? ""); } catch { /* no name */ }
+            if (!routes.file || file.length !== 3 || !name || name.length > 1024 || req.headers["content-type"] !== "application/octet-stream") return void res.writeHead(403).end();
+            if (Number(req.headers["content-length"]) > maxFileBytes) {
+                req.resume();
+                return reply(res,413,answerOf(new CccError("attachment-large","Files can have up to 30 MB.")));
+            }
+            const {status,body} = await routes.file(file[0],file[1],name,await received(req,maxFileBytes));
             return reply(res,status,body);
         }
         if (!isJson) return void res.writeHead(403).end();

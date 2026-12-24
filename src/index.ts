@@ -5,8 +5,8 @@ import { isAgentAction } from "./agent/domain/actions.js";
 import { checkForgettable, forgetProfile, remembersProfile } from "./account/adapters/forget.js";
 import { isNamedTool, namedProfile } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
-import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
-import { preparedContainerVariable } from "./environment/domain/environment.js";
+import { linkedCodexPorts, preparedContainerPorts } from "./environment/composition/prepared-container.js";
+import { linkedCodexVariable, preparedContainerVariable } from "./environment/domain/environment.js";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
 import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
@@ -357,6 +357,8 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
     // The CCC server starts agents only in the container that the user prepared.
     const prepared = process.env[preparedContainerVariable];
     delete process.env[preparedContainerVariable];
+    const link = process.env[linkedCodexVariable];
+    delete process.env[linkedCodexVariable];
     const tool = options.tool?.name, named = !prepared && isNamedTool(tool) ? namedProfile(tool, process.env) : undefined;
     if (named) {
         if (named.choose) throw new Error("CCC does not choose between accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc " + tool).join(" or "));
@@ -370,7 +372,8 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
     const own = profile ?? DEFAULT_PROFILE_NAME;
     if (earlierLogins().includes(own) && !returnEarlierLogin(own) && tool === "codex")
         console.error("[ccc] An earlier version of CCC is still renewing the Codex login of this profile. If Codex asks for a login, start it again in a moment.");
-    const command = prepared ? createContainerExec(preparedContainerPorts(containerExecPorts, prepared)) : containerExec;
+    const ports = link && tool === "codex" ? linkedCodexPorts(containerExecPorts, link) : containerExecPorts;
+    const command = prepared ? createContainerExec(preparedContainerPorts(ports, prepared)) : ports === containerExecPorts ? containerExec : createContainerExec(ports);
     const status = await runWithNativeRuntimeInvocation(invocation, () => command.exec(projectPath, cmd, options, profile));
     process.exit(status);
 }

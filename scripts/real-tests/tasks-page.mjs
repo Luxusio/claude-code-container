@@ -51,11 +51,18 @@ await sandbox(async ({serve}) => {
         await page.goto(server.url + "#v/home");
         await page.locator(".home-part[data-part=work]").getByRole("button",{name:"작업 모두 보기"}).click();
         await list.waitFor();
-        // One line above the session leads to its task.
+        // The task stands in the heading beside the name of the session and leads to its page.
         await page.locator(`.tree [data-key="s:${claude.id}"]`).click();
         const line = page.locator(".task-line:not([hidden])");
         await line.getByText("1/4 단계 · 다음: 고치기").waitFor();
         await shot("tasks-session");
+        for (const width of [900,390]) {
+            await page.setViewportSize({width,height:800});
+            await page.waitForTimeout(500);
+            assert.ok(await page.evaluate(() => { const tools = document.querySelector(".tools").getBoundingClientRect(); return tools.right <= innerWidth && document.querySelector(".task-line").getBoundingClientRect().right <= tools.left; }),"the heading fits into " + width);
+            await shot("tasks-session-" + width);
+        }
+        await page.setViewportSize({width:1440,height:1000});
         await page.locator(`.tree [data-key="s:${codex.id}"]`).click();
         await line.waitFor({state:"detached"});
         await page.locator(`.tree [data-key="s:${claude.id}"]`).click();

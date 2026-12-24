@@ -45,7 +45,7 @@ await sandbox(async ({serve,home,root}) => {
         await page.goto(server.url + `#p/${project}/${agent.id}`);
         const panel = page.locator('[data-panel="git"]'), graph = panel.locator(".git-graph"), rows = graph.locator(".git-row"), files = panel.locator(".git-chosen .git-list .git-row");
         const button = name => panel.getByRole("button",{name,exact:true}), code = panel.locator(".git-code"), review = panel.locator(".git-review");
-        await page.getByRole("button",{name:"입력권 가져오기"}).click();
+        await page.getByRole("button",{name:"여기서 입력하기"}).click();
         await page.locator('[data-tool="git"]').click();
 
         // The history comes first. Nothing else is in view, also not the form for saving.

@@ -1,6 +1,15 @@
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { projectToolsTrusted } from "../adapters/mise.js";
 
+/** Codex of a session of the page starts through a program of CCC. Everything else about its start stays as it is. */
+export function linkedCodexPorts<Prepared extends {command: string[]}>(native: ContainerExecPorts<Prepared>, link: string): ContainerExecPorts<Prepared> {
+    return {...native,prepareCodexCommand(prepared) {
+        const result = native.prepareCodexCommand(prepared);
+        if (result.ok) prepared.command = ["node",link,...prepared.command];
+        return result;
+    }};
+}
+
 /** Agents of the page join the container that the user prepared. They never replace one,
  *  and mise reads the files of the project only if the user trusted them in this container. */
 export function preparedContainerPorts<Prepared>(native: ContainerExecPorts<Prepared>, expected: string | undefined, trusted = projectToolsTrusted): ContainerExecPorts<Prepared> {
