@@ -88,6 +88,25 @@ afterAll(() => {
     rmSync(gitFixtureHome, { recursive: true, force: true });
 });
 
+/** Runs `.git/after-checkout` of a repository after each forced checkout, as another program that works there at that moment. */
+const startProgram = childProcess.spawnSync;
+beforeAll(() => {
+    childProcess.spawnSync = ((command: string, args: string[], options: { cwd?: string }) => {
+        const result = startProgram(command, args, options);
+        if (command !== "git" || gitArguments(args).slice(0, 2).join(" ") !== "checkout --force") return result;
+        const common = startProgram("git", ["rev-parse", "--git-common-dir"], { cwd: options.cwd, encoding: "utf-8" }).stdout.trim();
+        const program = resolve(options.cwd ?? ".", common, "after-checkout");
+        if (!existsSync(program)) return result;
+        const { status } = startProgram("sh", [program], { cwd: options.cwd, stdio: "pipe" });
+        return { ...result, status: result.status || status };
+    }) as typeof startProgram;
+    syncBuiltinESMExports();
+});
+afterAll(() => {
+    childProcess.spawnSync = startProgram;
+    syncBuiltinESMExports();
+});
+
 /** Helper: create a real git repo with an initial commit */
 function initRepo(repoPath: string): void {
     mkdirSync(repoPath, { recursive: true });
@@ -105,8 +124,8 @@ function initRepo(repoPath: string): void {
     git("commit", "-m", "init");
 }
 
-function installFailingCheckoutHook(repoPath: string): void {
-    const hook = join(repoPath, ".git", "hooks", "post-checkout");
+function failCheckouts(repoPath: string): void {
+    const hook = join(repoPath, ".git", "after-checkout");
     writeFileSync(hook, "#!/bin/sh\nexit 1\n");
     chmodSync(hook, 0o755);
 }
@@ -129,7 +148,7 @@ function withGitMetadataMutation<T>(
         wrapper,
         [
             "#!/bin/sh",
-            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 4",
             "case \" $* \" in",
             "  *\" worktree list \"*)",
             "    if [ ! -e \"$CCC_TEST_GIT_MUTATION_MARKER\" ]"
@@ -198,7 +217,7 @@ function withGitIndexSwap<T>(
         wrapper,
         [
             "#!/bin/sh",
-            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 4",
             "if [ \"$1 $2 $3\" = \"ls-files --stage -z\" ]"
             + " && [ ! -e \"$CCC_TEST_GIT_MUTATION_MARKER\" ]; then",
             "  cp \"$CCC_TEST_GIT_INDEX_TARGET\" \"$CCC_TEST_GIT_INDEX_BACKUP\"",
@@ -1060,7 +1079,7 @@ describe("createWorkspace", () => {
     it("rolls back a side-effecting failed multi-repo worktree add", () => {
         const repoPath = join(sourceDir, "repo-a");
         initRepo(repoPath);
-        installFailingCheckoutHook(repoPath);
+        failCheckouts(repoPath);
 
         expect(() => createWorkspace(sourceDir, "hook-failure"))
             .toThrow("Failed to create worktree for repo-a");
@@ -1089,7 +1108,7 @@ describe("createWorkspace", () => {
             cwd: firstRepo,
             stdio: "pipe",
         });
-        const hook = join(failingRepo, ".git", "hooks", "post-checkout");
+        const hook = join(failingRepo, ".git", "after-checkout");
         writeFileSync(
             hook,
             [
@@ -1268,7 +1287,7 @@ describe("createWorkspace", () => {
             ["config", "--local", "--add", "branch.remote-rollback.merge", "refs/heads/old"],
             { cwd: repoInSource, stdio: "pipe" },
         );
-        const hook = join(repoInSource, ".git", "hooks", "post-checkout");
+        const hook = join(repoInSource, ".git", "after-checkout");
         writeFileSync(
             hook,
             [
@@ -3736,7 +3755,7 @@ describe("createWorkspace (unified mode)", () => {
                 "const { spawnSync } = require('child_process');",
                 `const git = ${JSON.stringify(realGit)};`,
                 `const links = ${JSON.stringify(preserved)};`,
-                "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 4 : 2);",
+                "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 6 : 2);",
                 "const result = spawnSync(git, args, { stdio: 'inherit' });",
                 "if (result.status === 0 && args[0] === 'worktree' && args[1] === 'repair') {",
                 "  const common = spawnSync(git, ['rev-parse', '--git-common-dir'], { encoding: 'utf8' });",
@@ -3861,7 +3880,7 @@ describe("createWorkspace (unified mode)", () => {
             "const fs = require('fs');",
             "const path = require('path');",
             "const { spawnSync } = require('child_process');",
-            "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 4 : 2);",
+            "const args = process.argv.slice(process.argv[3] === 'core.fsmonitor=false' ? 6 : 2);",
             `const git = ${JSON.stringify(realGit)};`,
             `const mutation = ${JSON.stringify(mutation)};`,
             "if (args[0] === 'worktree' && args[1] === 'remove' && path.basename(args[2]) === 'nested') {",
@@ -5042,7 +5061,7 @@ describe("repairWorkspace", () => {
 
     it("rolls back a side-effecting failed unified worktree add", () => {
         initRepo(tmpDir);
-        installFailingCheckoutHook(tmpDir);
+        failCheckouts(tmpDir);
 
         expect(() => createWorkspace(tmpDir, "hook-failure"))
             .toThrow("Failed to create worktree");
@@ -5069,7 +5088,7 @@ describe("repairWorkspace", () => {
             stdio: "pipe",
         });
         renameSync(unrelated, movedUnrelated);
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             [
@@ -5114,7 +5133,7 @@ describe("repairWorkspace", () => {
             encoding: "utf-8",
         }).stdout.trim();
         spawnSync("git", ["reset", "--hard", original], { cwd: tmpDir, stdio: "pipe" });
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             `#!/bin/sh\ngit update-ref refs/heads/hook-race ${alternate}\nexit 1\n`,
@@ -5158,7 +5177,7 @@ describe("repairWorkspace", () => {
             encoding: "utf-8",
         }).stdout.trim();
         spawnSync("git", ["reset", "--hard", original], { cwd: tmpDir, stdio: "pipe" });
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             `#!/bin/sh\ngit update-ref refs/heads/hook-success-race ${alternate}\nexit 0\n`,
@@ -5189,7 +5208,7 @@ describe("repairWorkspace", () => {
 
     it("preserves branch tracking config changed during failed checkout", () => {
         initRepo(tmpDir);
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             [
@@ -5230,7 +5249,7 @@ describe("repairWorkspace", () => {
             cwd: tmpDir,
             stdio: "pipe",
         });
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             "#!/bin/sh\ngit symbolic-ref HEAD refs/heads/same-oid-alternate\nexit 0\n",
@@ -5276,7 +5295,7 @@ describe("repairWorkspace", () => {
         writeFileSync(join(foreign, "marker.txt"), "preserve");
         const workspace = getWorkspacePath(tmpDir, "replacement-race");
         const movedWorkspace = `${workspace}.moved`;
-        const hook = join(tmpDir, ".git", "hooks", "post-checkout");
+        const hook = join(tmpDir, ".git", "after-checkout");
         writeFileSync(
             hook,
             [
@@ -5312,7 +5331,7 @@ describe("repairWorkspace", () => {
         initRepo(tmpDir);
         const failingRepo = join(tmpDir, "nested-hook");
         initRepo(failingRepo);
-        installFailingCheckoutHook(failingRepo);
+        failCheckouts(failingRepo);
         const branch = "repair-hook-failure";
         const wsPath = getWorkspacePath(tmpDir, branch);
         const rootResult = spawnSync(
@@ -6372,7 +6391,7 @@ describe("isValidWorktree", () => {
         }).stdout.trim();
         writeFileSync(wrapper, [
             "#!/bin/sh",
-            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 4",
             "if [ \"$1\" = worktree ] && [ \"$2\" = list ] && [ \"$4\" = -z ]; then",
             "  printf 'ref: refs/heads/%s\\n' \"$CCC_TEST_REPLACEMENT\" > \"$CCC_TEST_HEAD\"",
             "fi",
@@ -6425,7 +6444,7 @@ describe("isValidWorktree", () => {
         }).stdout.trim();
         writeFileSync(wrapper, [
             "#!/bin/sh",
-            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 4",
             "if [ \"$1\" = symbolic-ref ] && [ ! -e \"$CCC_TEST_MARKER\" ]; then",
             "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
             "  status=$?",
@@ -6692,7 +6711,7 @@ describe("isValidWorktree", () => {
             }).stdout.trim();
             writeFileSync(wrapper, [
                 "#!/bin/sh",
-                "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+                "[ \"$2\" = core.fsmonitor=false ] && shift 4",
                 "if [ \"$1\" = worktree ] && [ \"$2\" = add ]; then",
                 "  \"$CCC_TEST_REAL_GIT\" \"$@\" || exit $?",
                 "  exit 1",
@@ -6786,7 +6805,7 @@ describe("isValidWorktree", () => {
             }).stdout.trim();
             writeFileSync(wrapper, [
                 "#!/bin/sh",
-                "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+                "[ \"$2\" = core.fsmonitor=false ] && shift 4",
                 "if [ \"$1\" = read-tree ]; then",
                 "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
                 "  status=$?",
@@ -6860,7 +6879,7 @@ describe("isValidWorktree", () => {
         const managementRoot = join(tmpDir, ".git", "worktrees");
         writeFileSync(wrapper, [
             "#!/bin/sh",
-            "[ \"$2\" = core.fsmonitor=false ] && shift 2",
+            "[ \"$2\" = core.fsmonitor=false ] && shift 4",
             "if [ \"$1\" = read-tree ]; then",
             "  \"$CCC_TEST_REAL_GIT\" \"$@\"",
             "  status=$?",

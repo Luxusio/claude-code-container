@@ -487,7 +487,9 @@ it("knows every file that starts Git or uses the part that does",() => {
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
         .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts",
             // Makes a repository in the empty folder of a new project.
-            "server/presentation/api.ts","talk/adapters/find.ts"]);
+            "server/presentation/api.ts","talk/adapters/find.ts",
+            // Uses only the rule about commands.
+            "worktree.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

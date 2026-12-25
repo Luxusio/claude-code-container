@@ -626,6 +626,9 @@ ccc @feature rm            # Remove workspace
 
 Each workspace has its own container and can run simultaneously.
 
+`ccc @branch` runs no Git hooks. Filters that only the repository's own settings name run once you have allowed them in
+the Git panel; filters from your own Git settings, such as Git LFS, always run.
+
 ## SSH
 
 SSH keys and agent are auto-mounted from host. No setup required.

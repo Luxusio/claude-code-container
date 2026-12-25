@@ -45,8 +45,11 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     if ("common" in link && existsSync(join(link.common,"config"))) try { text(join(link.common,"config"),sizeLimit); }
     catch { throw new ServerError("not-readable","저장소의 설정 파일을 읽을 수 없습니다."); }
     const {code,out,truncated} = await read({cwd},["config","--list","--show-scope","--null"],{codes:[0,1,128]});
-    if (code === 128 || truncated) return undefined;
-    const parts = out.toString("utf8").split("\0"), user = new Set<string>(), own: Setting[] = [];
+    return code === 128 || truncated ? undefined : settingsFrom(out.toString("utf8"));
+}
+/** From what `git config --list --show-scope --null` prints. */
+export function settingsFrom(listed: string): Settings {
+    const parts = listed.split("\0"), user = new Set<string>(), own: Setting[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
         const entry = parts[i + 1], end = entry.indexOf("\n");
         const [key,value] = end < 0 ? [entry,"true"] : [entry.slice(0,end),entry.slice(end + 1)];
@@ -152,6 +155,11 @@ function without(own: Setting[], refused: Setting[]) {
         .map(key => key.startsWith("lfs.") ? "lfs." : key.slice(0,key.lastIndexOf(".") + 1));
     // `refused` has the names as they are shown.
     return own.filter(([key]) => !keys.has(openKey(key)) && !sections.some(section => openKey(key).startsWith(section)));
+}
+/** The filters of the repository, by name, of which Git may not see everything. */
+export function refusedFilters(own: Setting[], refused: Setting[]) {
+    const kept = new Set(without(own,refused));
+    return [...new Set(own.filter(setting => !kept.has(setting) && /^filter\..*\./s.test(setting[0])).map(([key]) => key.slice(7,key.lastIndexOf("."))))];
 }
 /** The filters of this folder that the user has allowed, as they are in this moment. */
 export async function allowedFilters(cwd: string, common: string): Promise<Setting[]> {
