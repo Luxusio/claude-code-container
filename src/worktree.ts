@@ -89,6 +89,12 @@ function refusedSubmoduleFilters(root: string, common: string, prefix = ""): str
     return trackedGitlinkPaths(root, false).flatMap((name) => {
         const path = join(root, name);
         if (!existsSync(join(path, ".git"))) return [];
+        // Git does not enter one whose link leads nowhere, as in a workspace that was moved aside to be removed.
+        const populated = startProgram("git", [...NEVER_STARTED, "rev-parse", "--resolve-git-dir", join(path, ".git")], {
+            cwd: root, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8",
+        });
+        if (populated.error) throw populated.error;
+        if (populated.status !== 0) return [];
         const { own, refused } = observeRepositorySettings(path, sanitizedGitRepositoryEnvironment(), common, `${prefix}${name}: `);
         return [...refusedFilters(own, refused), ...refusedSubmoduleFilters(path, common, `${prefix}${name}/`)];
     });
