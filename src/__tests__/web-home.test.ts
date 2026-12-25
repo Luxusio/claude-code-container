@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { setPage, type Page } from "../../web/app/page.js";
+import { homes as shared } from "../../web/home/homes.js";
 import type { TaskRow } from "../../web/tasks/words.js";
 import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
@@ -96,4 +98,18 @@ it("keeps the order and the sizes of the user, and what is put away can come bac
     expect([hiddenTiles(less),none.widgets.map(w => w.id)]).toEqual([["widget:a","todo"],["a"]]);
     expect(at(tilesOf(none,standard,size))).not.toContain("todo:large");
     expect([fitting("small",widgetKind("ccc.sessionGraph")),fitting("large",widgetKind("ccc.usage")),widgetKind("constructor").icon]).toEqual(["large","large","plugin"]);
+});
+
+it("removes only the home that was chosen, also if another window removed it and another home is shown by now", async () => {
+    const home = (id: string, revision: number) => ({id,revision,builtin:false,doc:{schemaVersion:1,id,title:id,columns:12,widgets:[]}});
+    let items = [home("x",3),home("y",7)];
+    setPage({app:{request:async () => ({items,selected:"x"}),onEvents() { /* read by hand */ }},store:{home:() => ({id:"x",elsewhere:[]}),setHome() { /* not looked at */ }}} as unknown as Page);
+    const homes = shared(), send = vi.fn(async () => undefined);
+    await homes.load();
+    const chosen = homes.current()!;
+    items = [home("y",7)];
+    await homes.load();
+    expect(homes.current()?.id).toBe("y");
+    await homes.remove(send as never,chosen);
+    expect(send.mock.calls).toEqual([["dashboardRemove",{kind:"dashboard",id:"x",base:3}]]);
 });

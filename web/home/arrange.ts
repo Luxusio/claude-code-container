@@ -106,7 +106,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
         const name = chosen.doc.title ?? chosen.id;
         if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return;
         try {
-            await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send)});
+            await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send,chosen)});
             await finish(false);
         } catch (error) { app.failed(error); }
     }

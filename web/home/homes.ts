@@ -77,10 +77,9 @@ function createHomes(app: App) {
             wanted = doc.id;
             await load();
         },
-        async remove(send: Send) {
-            const home = current();
-            if (!home || home.builtin) return;
-            await send("dashboardRemove",{kind:"dashboard",id:home.id,base:home.revision});
+        /** Exactly the home the user was asked about, as it was then. The one that is shown may be another by now. */
+        async remove(send: Send, {id,revision}: Pick<Home,"id" | "revision">) {
+            await send("dashboardRemove",{kind:"dashboard",id,base:revision});
             await load();
         },
         /** 홈 says how it is arranged. If it is not on screen yet, it begins when it comes. */
