@@ -317,6 +317,35 @@ describe("unified removal operation", () => {
             expect(registrations).toBe(force ? 1 : 0);
         }
     });
+    it.each(["observed", "failed"] as const)("vetoes a quarantined nested worktree on %s ignored content, but not under force", kind => {
+        for (const force of [false, true]) {
+            const f = fixture([a]);
+            const nested = Symbol("nested quarantine");
+            const ports: typeof f.ports = {
+                ...f.ports,
+                inspectNestedStatus: (destination, mode) => {
+                    expect([destination, mode]).toEqual([nested, "ignored"]);
+                    return kind === "failed"
+                        ? { kind, readDetail: () => "" }
+                        : { kind, readContent: () => "!! .env" };
+                },
+                captureRegistration: () => Symbol("registration"),
+                removeRegisteredRoot: () => {
+                },
+                removeRegisteredNested: (_r, _s, _d, _i, _reg, _force, _si, _guard, veto) => veto?.(nested),
+                relayEntryError: (n, _d, e) => `${n}: ${(e as Error).message}`
+            };
+            expect(createUnifiedWorkspaceRemoval(ports)({ ...request, options: { force } }, f.directory)).toEqual(force ? {
+                removed: ["a", "source"],
+                errors: []
+            } : {
+                removed: [],
+                errors: [kind === "failed"
+                    ? "a: unable to inspect ignored nested worktree content"
+                    : "a: nested worktree contains ignored files, use --force to delete it"]
+            });
+        }
+    });
     it("reads tracked entry name before lazy failure detail, retaining thrown operand identity", () => {
         const f = fixture([a]);
         const order: string[] = [];

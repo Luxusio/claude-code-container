@@ -28,14 +28,14 @@ export interface UnifiedRemovalPorts<D, S extends object | symbol, F, R, Q> {
     readonly metadataKind: (destination: string) => GitMetadataKind;
     readonly unreachableRecordedPath: (error: unknown) => string | null;
     readonly isTrackedGitlink: (request: UnifiedRemovalRequest, repositories: WorkspaceEntry[], entry: WorkspaceEntry) => boolean;
-    readonly inspectNestedStatus: (destination: string) => RemovalStatus;
+    readonly inspectNestedStatus: (destination: string | Q, mode: "ordinary" | "ignored") => RemovalStatus;
     readonly worktreeMatches: (source: string, destination: string) => boolean;
     readonly pathContent: (destination: string) => PathContent;
     readonly unmanagedPathRefusal: (destination: string, content: PathContent) => string;
     readonly unreadablePathRefusal: (destination: string) => string;
     readonly captureDirectoryIdentity: (destination: string) => D;
     readonly captureRegistration: (request: UnifiedRemovalRequest, source: string, destination: string, identity: D) => R;
-    readonly removeRegisteredNested: (request: UnifiedRemovalRequest, source: string, destination: string, identity: D, registration: R, force: boolean, sourceIdentity: S, guard: () => void) => void;
+    readonly removeRegisteredNested: (request: UnifiedRemovalRequest, source: string, destination: string, identity: D, registration: R, force: boolean, sourceIdentity: S, guard: () => void, veto: ((nested: Q) => void) | undefined) => void;
     readonly relayEntryError: (name: string, destination: string, error: unknown) => string;
     readonly assertRootOwnership: (request: UnifiedRemovalRequest) => void;
     readonly inspectRootBranch: (request: UnifiedRemovalRequest) => BranchObservation;

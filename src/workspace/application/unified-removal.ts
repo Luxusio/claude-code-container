@@ -144,7 +144,7 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
                         path: nestedPath,
                     },
                 )) {
-                const nestedStatus = ports.inspectNestedStatus(nestedPath);
+                const nestedStatus = ports.inspectNestedStatus(nestedPath, "ordinary");
                 if (nestedStatus.kind === "failed") {
                     errors.push(
                         `${entry.name}: ${
@@ -159,6 +159,20 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
                     errors.push(
                         `${entry.name}: tracked submodule contains modified or untracked files, use --force to delete it`,
                     );
+                } else if (request.options?.force !== true) {
+                    const ignoredStatus = ports.inspectNestedStatus(nestedPath, "ignored");
+                    if (ignoredStatus.kind === "failed") {
+                        errors.push(
+                            `${entry.name}: ${
+                                ignoredStatus.readDetail()
+                                || "unable to inspect ignored tracked submodule content"
+                            }`,
+                        );
+                    } else if (ignoredStatus.readContent()) {
+                        errors.push(
+                            `${entry.name}: tracked submodule contains ignored files, use --force to delete it`,
+                        );
+                    }
                 }
                 continue;
             }
@@ -213,6 +227,22 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
                     request.options?.force === true,
                     sourceIdentity,
                     operationGuard,
+                    request.options?.force === true
+                        ? undefined
+                        : (quarantinedPath) => {
+                            const ignoredStatus = ports.inspectNestedStatus(quarantinedPath, "ignored");
+                            if (ignoredStatus.kind === "failed") {
+                                throw new Error(
+                                    ignoredStatus.readDetail()
+                                    || "unable to inspect ignored nested worktree content",
+                                );
+                            }
+                            if (ignoredStatus.readContent()) {
+                                throw new Error(
+                                    "nested worktree contains ignored files, use --force to delete it",
+                                );
+                            }
+                        },
                 );
                 operationGuard();
                 removed.push(entry.name);

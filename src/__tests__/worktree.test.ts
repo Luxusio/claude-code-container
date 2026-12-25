@@ -8027,6 +8027,30 @@ describe("removeWorkspace (unified mode)", () => {
         expect(existsSync(wsResult.workspacePath)).toBe(false);
     });
 
+    it("preserves ignored files of nested worktrees unless removal is forced", () => {
+        initRepo(tmpDir);
+        const nested = join(tmpDir, "frontend");
+        initRepo(nested);
+        writeFileSync(join(nested, ".gitignore"), ".env\nnode_modules/\n");
+        spawnSync("git", ["add", ".gitignore"], { cwd: nested, stdio: "pipe" });
+        spawnSync("git", ["commit", "-m", "ignore env"], { cwd: nested, stdio: "pipe" });
+        const workspace = createWorkspace(tmpDir, "nested-ignored").workspacePath;
+        const ignoredFile = join(workspace, "frontend", ".env");
+        writeFileSync(ignoredFile, "SECRET=1");
+
+        const refused = removeWorkspace(tmpDir, "nested-ignored");
+        expect(refused.errors).toEqual([
+            "frontend: nested worktree contains ignored files, use --force to delete it",
+        ]);
+        expect(refused.removed).toEqual([]);
+        expect(readFileSync(ignoredFile, "utf-8")).toBe("SECRET=1");
+        expect(isValidWorktree(join(workspace, "frontend"), nested)).toBe(true);
+
+        const forced = removeWorkspace(tmpDir, "nested-ignored", { force: true });
+        expect(forced.errors).toEqual([]);
+        expect(existsSync(workspace)).toBe(false);
+    });
+
     it("preserves dirty legacy submodule checkouts unless removal is forced", () => {
         initRepo(join(tmpDir, "repo-a"));
         initWithSubmodules(tmpDir);
@@ -8066,6 +8090,16 @@ describe("removeWorkspace (unified mode)", () => {
             .toContain("tracked submodule contains modified or untracked files");
         expect(readFileSync(dirtyFile, "utf-8")).toBe("preserve");
         expect(existsSync(workspace)).toBe(true);
+
+        const exclude = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], {
+            cwd: join(workspace, "repo-a"), encoding: "utf-8", stdio: "pipe",
+        }).stdout.trim();
+        mkdirSync(dirname(exclude), { recursive: true });
+        writeFileSync(exclude, "precious.txt\n");
+        expect(removeWorkspace(tmpDir, "legacy-submodule").errors).toEqual([
+            "repo-a: tracked submodule contains ignored files, use --force to delete it",
+        ]);
+        expect(readFileSync(dirtyFile, "utf-8")).toBe("preserve");
 
         const forced = removeWorkspace(
             tmpDir,

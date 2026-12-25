@@ -7153,13 +7153,22 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     isTrackedGitlink: (request, repositories, entry) => isNestedTrackedGitlink(
         request.destinationPath, repositories, entry,
     ),
-    inspectNestedStatus: (destination) => {
-        const status = spawnSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
+    inspectNestedStatus: (destination, mode) => {
+        const status = spawnSync("git", [
+            "status",
+            "--porcelain=v1",
+            // Whole ignored folders are named once, so a dependency tree does not outgrow the output buffer.
+            ...(mode === "ignored" ? ["--ignored", "--untracked-files=normal"] : ["--untracked-files=all"]),
+        ], {
             cwd: destination, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         });
         return status.error || status.status !== 0
             ? { kind: "failed", readDetail: () => (status.stderr ?? "").trim() || status.error?.message || "" }
-            : { kind: "observed", readContent: () => (status.stdout ?? "").trim() };
+            : {
+                kind: "observed",
+                readContent: () => (status.stdout ?? "").split("\n")
+                    .filter(line => mode === "ordinary" || line.startsWith("!! ")).join("\n").trim(),
+            };
     },
     worktreeMatches: (source, destination) => isValidWorktree(destination, source),
     pathContent,
@@ -7170,9 +7179,9 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     captureRegistration: (request, source, destination, identity) => captureExistingWorktreeRegistrationFence(
         source, destination, request.branch, identity,
     ),
-    removeRegisteredNested: (request, source, destination, identity, registration, force, sourceIdentity, guard) => removeRegisteredWorktree(
+    removeRegisteredNested: (request, source, destination, identity, registration, force, sourceIdentity, guard, veto) => removeRegisteredWorktree(
         source, destination, identity, force, dirname(request.destinationPath), registration,
-        pinnedNestedRepositoryEnvironment(sourceIdentity), guard,
+        pinnedNestedRepositoryEnvironment(sourceIdentity), guard, veto,
     ),
     relayEntryError: relayNestedRemovalError,
     assertRootOwnership: (request) => assertWorkspaceRootOwnership(request.destinationPath, request.repositoryPath),
