@@ -161,6 +161,7 @@ describe('scanVersionFiles', () => {
     writeFileSync(join(testDir, 'subdir', 'go.mod'), 'module test\n\ngo 1.21')
     const results = scanVersionFiles(testDir)
     expect(results.has(join('subdir', 'go.mod'))).toBe(true)
+    expect(Object.fromEntries(detectMiseTools(results))).toEqual({ go: '1.21' })
   })
 
   it('skips node_modules directory', () => {

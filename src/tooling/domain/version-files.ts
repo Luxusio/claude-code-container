@@ -97,12 +97,15 @@ export interface VersionHint {
     source: string;
 }
 
+// The paths are those of the system that was scanned: Windows separates them with "\\".
+const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+
 // Extract version hints from scanned files
 export function extractVersionHints(files: Map<string, string>): VersionHint[] {
     const hints: VersionHint[] = [];
 
     files.forEach((content, path) => {
-        const filename = path.split("/").pop() || path;
+        const filename = fileName(path);
 
         // Plain version files (direct content)
         if (filename === ".nvmrc" || filename === ".node-version") {
@@ -246,7 +249,7 @@ export function detectMiseTools(files: Map<string, string>): Map<string, string>
         const version = miseVersion(tool, hint.version);
         if (version && MISE_TOOLS.has(tool) && !tools.has(tool)) tools.set(tool, version);
     }
-    const names = new Set([...files.keys()].map(path => path.split("/").pop()));
+    const names = new Set([...files.keys()].map(fileName));
     for (const {tool, version, files: shownBy} of DEFAULT_TOOLS) {
         if (!tools.has(tool) && shownBy.some(name => names.has(name))) tools.set(tool, version);
     }

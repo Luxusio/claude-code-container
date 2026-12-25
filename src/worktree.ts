@@ -90,8 +90,9 @@ function refusedSubmoduleFilters(root: string, common: string, prefix = ""): str
         const path = join(root, name);
         if (!existsSync(join(path, ".git"))) return [];
         // Git does not enter one whose link leads nowhere, as in a workspace that was moved aside to be removed.
-        const populated = startProgram("git", [...NEVER_STARTED, "rev-parse", "--resolve-git-dir", join(path, ".git")], {
-            cwd: root, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8",
+        // Asked from inside: Git for Windows follows a relative link from the wrong folder when the path has a backslash.
+        const populated = startProgram("git", [...NEVER_STARTED, "rev-parse", "--resolve-git-dir", ".git"], {
+            cwd: path, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8",
         });
         if (populated.error) throw populated.error;
         if (populated.status !== 0) return [];

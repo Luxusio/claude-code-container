@@ -538,10 +538,6 @@ describe("version domain", () => {
         ]).toEqual(before);
         expect(extractVersionHints(new Map([
             [
-                "sub\\.nvmrc",
-                "22"
-            ],
-            [
                 ".python-version",
                 " \r\n"
             ],
@@ -573,6 +569,9 @@ describe("version domain", () => {
                 source: "go.mod"
             }
         ]);
+    });
+    it.each(["sub/.nvmrc", "sub\\.nvmrc"])("recognises the file name in %s", path => {
+        expect(extractVersionHints(new Map([[path, "22"]]))).toEqual([{ tool: "node", version: "22", source: path }]);
     });
     it("retains truthy non-string JSON oddities and individual JSON catches", () => {
         for (const value of [

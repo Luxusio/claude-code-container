@@ -62,6 +62,37 @@ it("starts no filter that a repository inside names when it becomes a submodule"
     expect(ran()).toEqual([]);
 });
 
+it("starts no filter that a submodule in the workspace names when the workspace is removed", () => {
+    const origin = join(box.home,"origin");
+    box.git("init","-q",origin);
+    writeFileSync(join(origin,"a.txt"),"plain\n");
+    writeFileSync(join(origin,".gitattributes"),"a.txt filter=x\n");
+    box.git("-C",origin,"add","-A");
+    box.git("-C",origin,"commit","-qm","origin");
+    createWorkspace(box.root,"side");
+    const workspace = getWorkspacePath(box.root,"side"), submodule = join(workspace,"lib");
+    // It came after the workspace, so CCC could not link it to the source.
+    box.git("-c","protocol.file.allow=always","submodule","add",origin,"lib");
+    box.git("commit","-qm","lib");
+    box.git("-C",workspace,"merge","-q",box.git("rev-parse","HEAD").trim());
+    box.git("-C",workspace,"-c","protocol.file.allow=always","submodule","update","--init");
+    box.git("-C",submodule,"config","filter.x.clean",trap("clean"));
+    // Git compares a file with a new time through the filter.
+    writeFileSync(join(submodule,"a.txt"),"plain\n");
+    expect(removeWorkspace(box.root,"side").errors).toEqual([]);
+    expect(existsSync(workspace)).toBe(false);
+    expect(ran()).toEqual([]);
+});
+
+it("removes one workspace after the other", () => {
+    const branches = ["one","two","three"];
+    for (const branch of branches) createWorkspace(box.root,branch);
+    for (const branch of branches) {
+        expect(removeWorkspace(box.root,branch).errors).toEqual([]);
+        expect(existsSync(getWorkspacePath(box.root,branch))).toBe(false);
+    }
+});
+
 it("runs a filter from the settings of the user", () => {
     box.git("config","--global","filter.x.smudge",trap("smudge"));
     box.git("config","--global","filter.x.required","true");

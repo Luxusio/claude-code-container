@@ -245,6 +245,8 @@ export function viewOf({directory,common}: {directory: string; common: string}, 
         mkdirSync(place,{recursive:true,mode:0o700});
         fillPlace(place,common,writeSettings(kept,place,cwd));
     }
+    // After it has removed a working tree Git tries to remove the folder of all of them. Windows then removes the link to it, even if others are left.
+    for (const name of links) if (!existsSync(join(place,name))) symlinkSync(join(common,name),join(place,name),"junction");
     views.set(place,now);
     return {GIT_DIR:directory,GIT_COMMON_DIR:place,GIT_WORK_TREE:cwd};
 }
