@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createUnifiedWorkspaceRemoval } from "../../workspace/application/unified-removal.js";
 import type { UnifiedRemovalPorts, UnifiedRemovalRequest } from "../../workspace/ports/unified-removal.js";
 import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
-export const names = ["scanSource", "destinationPath", "pathExists", "captureSourceIdentity", "captureDestinationFence", "assertWorkspaceIdentity", "assertSourceIdentity", "assertDestinationFence", "metadataExists", "metadataKind", "unreachableRecordedPath", "isTrackedGitlink", "inspectNestedStatus", "worktreeMatches", "pathContent", "unmanagedPathRefusal", "unreadablePathRefusal", "captureDirectoryIdentity", "captureRegistration", "removeRegisteredNested", "relayEntryError", "assertRootOwnership", "inspectRootBranch", "inspectRootStatus", "workspaceName", "sourceName", "removeRegisteredRoot"] as const;
+export const names = ["scanSource", "destinationPath", "pathExists", "captureSourceIdentity", "captureDestinationFence", "assertWorkspaceIdentity", "assertSourceIdentity", "assertDestinationFence", "metadataExists", "metadataKind", "unreachableRecordedPath", "isTrackedGitlink", "inspectNestedStatus", "worktreeMatches", "pathContent", "unmanagedPathRefusal", "unreadablePathRefusal", "captureDirectoryIdentity", "captureRegistration", "removeRegisteredNested", "relayEntryError", "assertRootOwnership", "inspectRootBranch", "inspectRootStatus", "inspectSubmoduleCommits", "workspaceName", "sourceName", "removeRegisteredRoot"] as const;
 const request: UnifiedRemovalRequest = {
     repositoryPath: "source",
     destinationPath: "workspace",
@@ -89,6 +89,10 @@ function fixture(entries: WorkspaceEntry[] = [a, b]) {
                 readContent: () => ""
             };
         },
+        inspectSubmoduleCommits: () => ({
+            kind: "observed",
+            readContent: () => ""
+        }),
         workspaceName: () => "workspace",
         sourceName: () => "source",
         removeRegisteredRoot: (_r, d, reg, veto) => {
@@ -115,7 +119,7 @@ function caught(fn: () => unknown): unknown {
     throw new Error("Expected throw");
 }
 describe("unified removal operation", () => {
-    it("requires all 27 callable ports without effects", () => {
+    it("requires all 28 callable ports without effects", () => {
         const f = fixture();
         createUnifiedWorkspaceRemoval(f.ports);
         for (const n of names)
@@ -344,6 +348,20 @@ describe("unified removal operation", () => {
                     ? "a: unable to inspect ignored nested worktree content"
                     : "a: nested worktree contains ignored files, use --force to delete it"]
             });
+        }
+    });
+    it("refuses for commits of submodules, or if nobody knows, before anything is removed, and force does not ask", () => {
+        for (const [status, error] of [
+            [{ kind: "observed", readContent: () => "lib" }, "submodules contain commits that exist nowhere else (lib), push them or use --force to delete them"],
+            [{ kind: "failed", readDetail: () => "" }, "unable to inspect submodule commits"],
+        ] as const) {
+            const f = fixture([a]);
+            const ports = { ...f.ports, inspectSubmoduleCommits: () => status, removeRegisteredNested: () => { f.trace.push("nested"); } };
+            const remove = createUnifiedWorkspaceRemoval(ports);
+            expect(remove(request, f.directory)).toEqual({ removed: [], errors: [error] });
+            expect(f.trace).not.toContain("nested");
+            const forced = { ...ports, captureRegistration: () => Symbol(), removeRegisteredRoot: () => {} };
+            expect(createUnifiedWorkspaceRemoval(forced)({ ...request, options: { force: true } }, f.directory).errors).toEqual([]);
         }
     });
     it("reads tracked entry name before lazy failure detail, retaining thrown operand identity", () => {

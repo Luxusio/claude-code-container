@@ -7125,6 +7125,80 @@ export function removeWorkspace(sourcePath: string, branch: string, opts?: { for
     }
 }
 
+/** The Git directories of submodules below a `modules` folder, also of those inside other submodules. */
+function submoduleGitDirectories(root: string): string[] {
+    if (!existsSync(root)) return [];
+    return readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) => {
+        const path = join(root, name);
+        return existsSync(join(path, "HEAD")) && existsSync(join(path, "objects"))
+            ? [path, ...submoduleGitDirectories(join(path, "modules"))]
+            : submoduleGitDirectories(path);
+    });
+}
+
+function runInGitDirectory(gitDirectory: string, args: string[], input?: string) {
+    // Its settings name the folder of the submodule, and Git stops if that is gone.
+    return spawnSync("git", [`--git-dir=${gitDirectory}`, `--work-tree=${gitDirectory}`, ...args], {
+        cwd: gitDirectory, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8", input,
+        maxBuffer: 256 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"],
+    });
+}
+
+function readInGitDirectory(gitDirectory: string, args: string[], input?: string): string {
+    const result = runInGitDirectory(gitDirectory, args, input);
+    if (result.error || result.status !== 0) {
+        throw new Error((result.stderr ?? "").trim() || result.error?.message || "git failed");
+    }
+    return (result.stdout ?? "").trim();
+}
+
+/** Those of the commits that this repository has, with everything that belongs to them. */
+function commitsKeptIn(gitDirectory: string, commits: string[]): string[] {
+    const present = readInGitDirectory(
+        gitDirectory, ["rev-list", "--no-walk", "--ignore-missing", "--stdin"], `${commits.join("\n")}\n`,
+    );
+    if (!present) return [];
+    const complete = runInGitDirectory(
+        gitDirectory,
+        ["rev-list", "--objects", "--quiet", "--missing=allow-promisor", "--stdin", "--not", "--all"],
+        `${present}\n`,
+    );
+    return !complete.error && complete.status === 0 ? present.split("\n") : [];
+}
+
+/** Submodules whose branches, stash, HEAD or earlier positions lead to commits that are gone with this worktree. */
+function submodulesWithOwnCommits(workspacePath: string): string[] {
+    const [directory, common] = ["--git-dir", "--git-common-dir"].map((option) => {
+        const result = spawnSync("git", ["rev-parse", option], {
+            cwd: workspacePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        });
+        if (result.error || result.status !== 0) {
+            throw new Error((result.stderr ?? "").trim() || result.error?.message || "git failed");
+        }
+        return observedRealpath(resolve(workspacePath, (result.stdout ?? "").trim()));
+    });
+    const modules = join(directory, "modules");
+    const registrations = join(common, "worktrees");
+    const staying = [
+        common,
+        ...(existsSync(registrations) ? readdirSync(registrations) : []).map((name) => join(registrations, name)),
+    ].filter((path) => path !== directory);
+    return submoduleGitDirectories(modules).filter((gitDirectory) => {
+        // Only entries of a reflog may be missing. A ref that cannot be read fails here.
+        readInGitDirectory(gitDirectory, ["rev-list", "--max-count=1", "--all", "--"]);
+        let own = readInGitDirectory(gitDirectory, [
+            "rev-list", "--ignore-missing", "--all", "--reflog", "--not", "--remotes", "--glob=refs/prefetch", "--",
+        ]).split("\n").filter(Boolean);
+        for (const place of staying) {
+            const counterpart = join(place, relative(directory, gitDirectory));
+            if (own.length === 0 || !existsSync(join(counterpart, "HEAD"))) continue;
+            const kept = new Set(commitsKeptIn(counterpart, own));
+            own = own.filter((commit) => !kept.has(commit));
+        }
+        return own.length > 0;
+    }).map((gitDirectory) => relative(modules, gitDirectory).split(sep).join("/"));
+}
+
 const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     DirectoryIdentity,
     NestedRepositoryIdentity,
@@ -7209,6 +7283,14 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
         return status.error || status.status !== 0
             ? { kind: "failed", readDetail: () => (status.stderr ?? "").trim() || status.error?.message || "" }
             : { kind: "observed", readContent: () => (status.stdout ?? "").trim() };
+    },
+    inspectSubmoduleCommits: (request) => {
+        try {
+            const names = submodulesWithOwnCommits(request.destinationPath).map(terminalSafe).join(", ");
+            return { kind: "observed", readContent: () => names };
+        } catch (error) {
+            return { kind: "failed", readDetail: () => `unable to inspect submodule commits: ${(error as Error).message}` };
+        }
     },
     workspaceName: (request) => basename(request.destinationPath),
     sourceName: (request) => basename(request.repositoryPath),

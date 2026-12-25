@@ -7,7 +7,7 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B 
 type RequiredKeys<T> = {
     [K in keyof T]-?: {} extends Pick<T, K> ? never : K;
 }[keyof T];
-type Names = "scanSource" | "destinationPath" | "pathExists" | "captureSourceIdentity" | "captureDestinationFence" | "assertWorkspaceIdentity" | "assertSourceIdentity" | "assertDestinationFence" | "metadataExists" | "metadataKind" | "unreachableRecordedPath" | "isTrackedGitlink" | "inspectNestedStatus" | "worktreeMatches" | "pathContent" | "unmanagedPathRefusal" | "unreadablePathRefusal" | "captureDirectoryIdentity" | "captureRegistration" | "removeRegisteredNested" | "relayEntryError" | "assertRootOwnership" | "inspectRootBranch" | "inspectRootStatus" | "workspaceName" | "sourceName" | "removeRegisteredRoot";
+type Names = "scanSource" | "destinationPath" | "pathExists" | "captureSourceIdentity" | "captureDestinationFence" | "assertWorkspaceIdentity" | "assertSourceIdentity" | "assertDestinationFence" | "metadataExists" | "metadataKind" | "unreachableRecordedPath" | "isTrackedGitlink" | "inspectNestedStatus" | "worktreeMatches" | "pathContent" | "unmanagedPathRefusal" | "unreadablePathRefusal" | "captureDirectoryIdentity" | "captureRegistration" | "removeRegisteredNested" | "relayEntryError" | "assertRootOwnership" | "inspectRootBranch" | "inspectRootStatus" | "inspectSubmoduleCommits" | "workspaceName" | "sourceName" | "removeRegisteredRoot";
 function contracts(ports: UnifiedRemovalPorts<number, symbol, boolean, string, bigint>, request: UnifiedRemovalRequest, result: RemoveResult) {
     const remove = createUnifiedWorkspaceRemoval(ports);
     const proof: [
@@ -71,7 +71,7 @@ function contracts(ports: UnifiedRemovalPorts<number, symbol, boolean, string, b
     void target;
     // @ts-expect-error Request fields are readonly.
     request.options = undefined;
-    for (const name of ["scanSource", "destinationPath", "pathExists", "captureSourceIdentity", "captureDestinationFence", "assertWorkspaceIdentity", "assertSourceIdentity", "assertDestinationFence", "metadataExists", "metadataKind", "unreachableRecordedPath", "isTrackedGitlink", "inspectNestedStatus", "worktreeMatches", "pathContent", "unmanagedPathRefusal", "unreadablePathRefusal", "captureDirectoryIdentity", "captureRegistration", "removeRegisteredNested", "relayEntryError", "assertRootOwnership", "inspectRootBranch", "inspectRootStatus", "workspaceName", "sourceName", "removeRegisteredRoot"] as const) {
+    for (const name of ["scanSource", "destinationPath", "pathExists", "captureSourceIdentity", "captureDestinationFence", "assertWorkspaceIdentity", "assertSourceIdentity", "assertDestinationFence", "metadataExists", "metadataKind", "unreachableRecordedPath", "isTrackedGitlink", "inspectNestedStatus", "worktreeMatches", "pathContent", "unmanagedPathRefusal", "unreadablePathRefusal", "captureDirectoryIdentity", "captureRegistration", "removeRegisteredNested", "relayEntryError", "assertRootOwnership", "inspectRootBranch", "inspectRootStatus", "inspectSubmoduleCommits", "workspaceName", "sourceName", "removeRegisteredRoot"] as const) {
         // @ts-expect-error Every port is readonly.
         ports[name] = ports[name];
     }
