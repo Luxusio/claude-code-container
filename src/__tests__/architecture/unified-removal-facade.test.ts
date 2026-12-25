@@ -18,7 +18,7 @@ vi.mock("../../workspace/application/unified-removal.js", async () => {
     const wrapped: typeof actual.createUnifiedWorkspaceRemoval = ports => {
         const remove = actual.createUnifiedWorkspaceRemoval({
             ...ports,
-            removeRegisteredNested(request, source, destination, identity, registration, force, sourceIdentity, guard) {
+            removeRegisteredNested(request, source, destination, identity, registration, force, sourceIdentity, guard, veto) {
                 const replacement = interception.replacement;
                 if (replacement) {
                     // This seam runs after both directory and registration capture. The
@@ -38,7 +38,7 @@ vi.mock("../../workspace/application/unified-removal.js", async () => {
                         interception.successorSnapshot = snapshot(path);
                     }
                 }
-                return ports.removeRegisteredNested(request, source, destination, identity, registration, force, sourceIdentity, guard);
+                return ports.removeRegisteredNested(request, source, destination, identity, registration, force, sourceIdentity, guard, veto);
             },
             removeRegisteredRoot(request, identity, registration, veto) {
                 if (interception.lateContent)
