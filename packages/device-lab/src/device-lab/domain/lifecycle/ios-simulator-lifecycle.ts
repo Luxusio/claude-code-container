@@ -2,7 +2,7 @@
 export interface BrokerIosLifecycleRequest {
     ok: true; backend: string; stateKey: string; command: string; deviceId: string;
     force: boolean; dryRun: boolean; headless?: boolean; waitForBoot?: boolean;
-    bootTimeoutMs?: number; create?: Record<string, unknown>;
+    bootTimeoutMs?: number; deleteSimulator?: boolean; create?: Record<string, unknown>;
 }
 /** Settled native facts; command diagnostics remain in the opaque receipt. */
 export interface BrokerIosProviderResult {

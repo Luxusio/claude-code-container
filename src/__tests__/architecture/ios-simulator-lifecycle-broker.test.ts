@@ -124,8 +124,18 @@ describe("iOS authenticated broker lifecycle", () => {
             const before = c.calls.length;
             expect(await c.invoke({ command: "device_stop", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { invoked: true, execution: { mode: "exec" } } } });
             expect(c.calls.length).toBeGreaterThan(before);
-            expect(await c.invoke({ command: "device_delete", deviceId: "ios-broker", confirmDestructive: true })).toMatchObject({ status: 200, payload: { result: { device: null } } });
+            expect(await c.invoke({ command: "device_delete", deviceId: "ios-broker", deleteSimulator: true, confirmDestructive: true })).toMatchObject({ status: 200, payload: { result: { device: null, execution: { mode: "exec" } } } });
+            expect(c.calls.at(-1)).toMatchObject({ command: { args: ["simctl", "delete", "created-udid"] } });
             expect(c.records()).toEqual([]);
+        });
+    });
+    it.each([{}, { deleteSimulator: false }])("deletes only the owner record and keeps the simulator with %j", async options => {
+        await withHttp(async c => {
+            c.write([{ id: "ios-broker", backend: "ios-simulator", status: "stopped", udid: "created-udid", simulatorName: `ccc-${c.ownerId}-broker` }]);
+            expect(await c.invoke({ command: "device_delete", deviceId: "ios-broker", ...options, confirmDestructive: true }))
+                .toMatchObject({ status: 200, payload: { result: { device: null, execution: { mode: "noop" } } } });
+            expect(c.records()).toEqual([]);
+            expect(c.calls.filter(row => row.command.args?.[1] === "delete")).toEqual([]);
         });
     });
     it("uses real owner/simulator guard before boot and real full-record CAS after shutdown", async () => {

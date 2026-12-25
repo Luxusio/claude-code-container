@@ -7421,7 +7421,8 @@ function planBrokerIosCreateCommand(owner: string, parsed: CommandParamSuccess, 
     return nativePreparedCommand(semanticIosCreate(owner, parsed, brokerIosLifecyclePorts(normalized), create));
 }
 function planBrokerIosExistingCommand(owner: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions) {
-    return nativePreparedCommand(semanticIosExisting(owner, parsed, device, brokerIosLifecyclePorts(normalized)));
+    return nativePreparedCommand(semanticIosExisting(owner, parsed, device, brokerIosLifecyclePorts(normalized)),
+        "iOS Simulator delete without deleteSimulator=true deletes only owner broker metadata");
 }
 function planBrokerMacosCreateCommand(owner: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, create = parsed.create || {}) {
     return nativePreparedCommand(semanticMacosCreate(owner, parsed, brokerMacosLifecyclePorts(normalized), create));

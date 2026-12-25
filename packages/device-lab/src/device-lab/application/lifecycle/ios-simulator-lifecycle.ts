@@ -19,6 +19,7 @@ export function planBrokerIosCreateCommand<Effect>(ownerId: string, parsed: Brok
     return {kind: "metadata-only"};
 }
 export function planBrokerIosExistingCommand<Effect>(ownerId: string, parsed: BrokerIosLifecycleRequest, device: unknown, ports: Pick<BrokerIosSimulatorLifecyclePorts<Effect>, "verifyOwnedTarget" | "prepareExisting">): BrokerIosPlannedCommand<Effect> {
+    if (parsed.command === "device_delete" && parsed.deleteSimulator !== true) return {kind: "metadata-only"};
     const owned = ports.verifyOwnedTarget(ownerId,device);
     if (!owned.ok) return {kind: "unavailable", error: owned.error, missing: owned.missing};
     return ports.prepareExisting({parsed, target: owned.target});
