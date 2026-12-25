@@ -10140,7 +10140,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         }
     });
 
-    it("deletes Android broker metadata without avdmanager when deleteAvd is false", async () => {
+    it.each([undefined, false])("deletes Android broker metadata without avdmanager when deleteAvd is %s", async (deleteAvd) => {
         const ownerId = deviceLabOwnerId("/project/broker-android-metadata-delete-test");
         const commandRunner = vi.fn((command) => ({
             mode: command.mode,
@@ -10179,7 +10179,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                         command: "device_delete",
                         deviceId: "android-metadata-only",
                         confirmDestructive: true,
-                        deleteAvd: false,
+                        deleteAvd,
                     },
                 }),
             });

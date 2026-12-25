@@ -39,7 +39,7 @@ export function planBrokerAndroidExisting<Runtime, Effect>(ownerId: string, pars
         return parsed.command === "device_status" ? ports.prepareStatus(runtime, serial) : ports.prepareStop(runtime, serial);
     }
     if (parsed.command === "device_delete") {
-        if (parsed.deleteAvd === false) return {kind: "metadata-only"};
+        if (parsed.deleteAvd !== true) return {kind: "metadata-only"};
         if (!name) return {kind: "unavailable", error: "missing-provider-metadata", missing: ["avdName"]};
         if (!ports.ownedAvdName(name, ownerId)) return {kind: "unavailable", error: "android-avd-name-not-owner-scoped", missing: ["owner-prefixed avdName"]};
         return {kind: "metadata-only"};
@@ -251,7 +251,9 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             kind: "refused", reason: "invalid", error: preparation?.error || "missing-provider-command",
             missing: preparation?.missing || [], plan: plan || null,
         };
-        const deletingArtifacts = parsed.command === "device_delete" && parsed.deleteAvd !== false;
+        const deletingArtifacts = parsed.command === "device_delete" && parsed.deleteAvd === true;
+        // Without the AVD cleanup's liveness proof, dropping the record would orphan a running emulator.
+        if (parsed.command === "device_delete" && !deletingArtifacts && !parsed.force && brokerAndroidField(plan?.device, "status") !== "stopped") return refusal(input, "conflict", "android-avd-active");
         if (deletingArtifacts) {
             const name = brokerAndroidField(plan?.device, "avdName");
             const root = ports.approvedAvdRoot(brokerAndroidField(plan?.device, "avdRoot"));

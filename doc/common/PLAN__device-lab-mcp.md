@@ -880,8 +880,8 @@ Broker contract status:
   emulator starts as detached launches, and reports structured
   missing-metadata/provider failures. Physical Android/iOS stop/delete commands
   are safety no-ops rather than host power/disconnect operations.
-- Android emulator `device_delete` honors `deleteAvd=false` as a metadata-only
-  owner-state delete. When provider commands do need `avdmanager.bat` or another
+- Android emulator `device_delete` is a metadata-only owner-state delete unless
+  `deleteAvd=true`, and refuses a device that is not stopped without `force`. When provider commands do need `avdmanager.bat` or another
   Windows batch file, the host broker invokes it through `cmd.exe /d /s /c`
   because Windows cannot execute `.bat` files directly via Node `spawnSync`.
 - Android emulator `device_create` with `createAvd=true` forces AVD names under

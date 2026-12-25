@@ -330,7 +330,7 @@ export function renderBrokerAndroidLifecycle(outcome: BrokerAndroidLifecycleOutc
                     ...(outcome.auxiliaryCleanup ? { auxiliaryCleanup: outcome.auxiliaryCleanup } : {}) } } };
         case "created":
         case "completed": return { status: 200, payload: { ok: true, result: { ...lifecycleResult(context, redactDevice(outcome.device), outcome.execution, true, outcome.mutatesHost),
-                    ...(context.command === "device_delete" && context.deleteAvd !== false ? { providerCommand: { mode: "noop", provider: "host-broker-state", reason: "Android AVD artifacts are removed by identity-fenced storage cleanup" } } : {}),
+                    ...(context.command === "device_delete" && context.deleteAvd === true ? { providerCommand: { mode: "noop", provider: "host-broker-state", reason: "Android AVD artifacts are removed by identity-fenced storage cleanup" } } : {}),
                     ...(outcome.boot ? { boot: outcome.boot.ok ? { ready: outcome.boot.ready, skipped: outcome.boot.skipped === true, provider: "adb", result: outcome.boot.result ? renderBrokerLifecycleObservation(outcome.boot.result) : null } : { ready: false, skipped: false, provider: "adb", error: androidBootFailure(outcome.boot) } } : {}), ...(outcome.auxiliaryCleanup ? { auxiliaryCleanup: outcome.auxiliaryCleanup } : {}) } } };
     }
 }

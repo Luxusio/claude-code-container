@@ -248,6 +248,18 @@ describe("distinct canonical authenticated broker Android policy", () => {
             expect(f.publications).toEqual([]); expect(f.current()).toBe(original);
         } finally { fresh.resolve({ ok: false, reason: "provider-failed", detail: "fresh inventory unavailable" }); }
     });
+    it.each([undefined, false])("delete with deleteAvd=%s drops only the stopped definition and keeps the AVD", async deleteAvd => {
+        const original = brokerDevice(), f = brokerLifecyclePorts(original);
+        const result = await createBrokerAndroidEmulatorLifecycle(f.ports).delete(f.input("device_delete", { deleteAvd }));
+        expect(result).toMatchObject({ kind: "completed" }); expect(f.trace).not.toContain("remove-avd"); expect(f.current()).toBeUndefined();
+    });
+    it("metadata-only delete refuses a running device unless forced", async () => {
+        const original = { ...brokerDevice(), status: "running" }, f = brokerLifecyclePorts(original), app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "refused", reason: "conflict", error: "android-avd-active" });
+        expect(f.trace).toEqual([]); expect(f.current()).toBe(original);
+        expect(await app.delete(f.input("device_delete", { force: true }))).toMatchObject({ kind: "completed" });
+        expect(f.trace).not.toContain("remove-avd"); expect(f.current()).toBeUndefined();
+    });
     it("AVD delete liveness/root refusals precede destructive provider execution and state removal", async () => {
         const original = brokerDevice(), f = brokerLifecyclePorts(original), app = createBrokerAndroidEmulatorLifecycle(f.ports);
         f.ports.liveAvds = () => ({ ok: true, names: new Set(["ccc-owner-unit"]) });

@@ -7414,8 +7414,8 @@ function planBrokerAndroidCreateCommand(owner: string, parsed: CommandParamSucce
     return nativePreparedCommand(planBrokerAndroidCreate(owner, parsed, brokerAndroidPreparationPorts(normalized), create));
 }
 function planBrokerAndroidExistingCommand(owner: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions) {
-    return nativePreparedCommand(planBrokerAndroidExisting(owner, parsed, device, brokerAndroidPreparationPorts(normalized)), parsed.deleteAvd === false
-        ? "Android emulator deleteAvd=false deletes only owner broker metadata" : "Owner-scoped Android AVD artifacts are removed through identity-fenced storage cleanup");
+    return nativePreparedCommand(planBrokerAndroidExisting(owner, parsed, device, brokerAndroidPreparationPorts(normalized)), parsed.deleteAvd === true
+        ? "Owner-scoped Android AVD artifacts are removed through identity-fenced storage cleanup" : "Android emulator deleteAvd=false deletes only owner broker metadata");
 }
 function planBrokerIosCreateCommand(owner: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, create = parsed.create || {}) {
     return nativePreparedCommand(semanticIosCreate(owner, parsed, brokerIosLifecyclePorts(normalized), create));
