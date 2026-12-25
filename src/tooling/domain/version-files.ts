@@ -132,7 +132,7 @@ export function extractVersionHints(files: Map<string, string>): VersionHint[] {
 
         // .tool-versions (asdf/mise format)
         if (filename === ".tool-versions") {
-            content.split("\n").forEach(line => {
+            content.split(/\r?\n/).forEach(line => {
                 const match = line.match(/^(\w+)\s+(.+)$/);
                 if (match) hints.push({tool: match[1], version: match[2].trim(), source: path});
             });
@@ -143,8 +143,8 @@ export function extractVersionHints(files: Map<string, string>): VersionHint[] {
             try {
                 const pkg = JSON.parse(content);
                 if (pkg.engines?.node) {
-                    const v = pkg.engines.node.replace(/[^\d.]/g, "").split(".")[0];
-                    if (v) hints.push({tool: "node", version: v, source: path});
+                    const v = pkg.engines.node.match(/\d+/);
+                    if (v) hints.push({tool: "node", version: v[0], source: path});
                 }
             } catch { /* ignore */ }
         }
@@ -205,3 +205,54 @@ export function extractVersionHints(files: Map<string, string>): VersionHint[] {
     });
 }
 
+
+const MISE_TOOLS = new Set(["node", "java", "python", "go", "rust", "ruby", "php", "deno", "bun", "terraform", "kotlin", "elixir", "zig", "dotnet"]);
+
+// asdf names of the same tools
+const ASDF_NAMES = new Map([["nodejs", "node"], ["golang", "go"]]);
+
+// Used when a project file shows the tool but no file names its version
+const DEFAULT_TOOLS: {tool: string; version: string; files: string[]}[] = [
+    {tool: "node", version: "24", files: ["package.json"]},
+    {tool: "python", version: "3.12", files: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]},
+    {tool: "java", version: "temurin-21", files: ["pom.xml", "build.gradle", "build.gradle.kts"]},
+    {tool: "go", version: "1.23", files: ["go.mod"]},
+    {tool: "rust", version: "1.83", files: ["Cargo.toml"]},
+];
+
+// A version as mise names it, or undefined. mise runs templates in its config, so nothing but a plain version may pass.
+function miseVersion(tool: string, value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    let version = value.trim().split(/\s+/)[0];
+    if (tool === "node") {
+        if (version === "lts/*") version = "lts";
+        else if (version === "node" || version === "stable") version = "latest";
+    }
+    if (tool === "java") {
+        // .java-version may name the vendor itself; SDKMAN and "1.8" style versions become temurin-<major>.
+        version = version.replace(/^temurin-(?=[a-z])/, "");
+        const major = version.match(/^(?:(?:temurin-)?1\.)?(\d+)/);
+        if (major) version = `temurin-${major[1]}`;
+    }
+    if (/^(?:latest|lts|lts\/[a-z]+|stable|beta|nightly)$/.test(version)) return version;
+    return /^[A-Za-z0-9][\w.+-]*$/.test(version) && /\d/.test(version) ? version : undefined;
+}
+
+// Tools and versions for mise.toml
+export function detectMiseTools(files: Map<string, string>): Map<string, string> {
+    const tools = new Map<string, string>();
+    for (const hint of extractVersionHints(files)) {
+        const tool = ASDF_NAMES.get(hint.tool) ?? hint.tool;
+        const version = miseVersion(tool, hint.version);
+        if (version && MISE_TOOLS.has(tool) && !tools.has(tool)) tools.set(tool, version);
+    }
+    const names = new Set([...files.keys()].map(path => path.split("/").pop()));
+    for (const {tool, version, files: shownBy} of DEFAULT_TOOLS) {
+        if (!tools.has(tool) && shownBy.some(name => names.has(name))) tools.set(tool, version);
+    }
+    return tools;
+}
+
+export function formatMiseConfig(tools: Map<string, string>): string {
+    return "[tools]\n" + [...tools].map(([tool, version]) => `${tool} = "${version}"\n`).join("");
+}

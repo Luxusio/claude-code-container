@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { matchesPattern, scanVersionFiles, formatScannedFiles, extractVersionHints, formatVersionHints, VersionHint } from '../scanner.js'
+import { matchesPattern, scanVersionFiles, extractVersionHints, detectMiseTools, formatMiseConfig } from '../scanner.js'
 import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -22,34 +22,6 @@ describe('matchesPattern', () => {
     expect(matchesPattern('random.txt')).toBe(false)
     expect(matchesPattern('app.js')).toBe(false)
     expect(matchesPattern('main.go')).toBe(false)
-  })
-})
-
-describe('formatScannedFiles', () => {
-  it('returns message for empty map', () => {
-    const result = formatScannedFiles(new Map())
-    expect(result).toBe('No version files found in project.')
-  })
-
-  it('formats files correctly', () => {
-    const files = new Map([
-      ['package.json', '{"name": "test"}'],
-      ['.nvmrc', '18']
-    ])
-    const result = formatScannedFiles(files)
-    expect(result).toContain('Detected version files')
-    expect(result).toContain('=== package.json ===')
-    expect(result).toContain('{"name": "test"}')
-    expect(result).toContain('=== .nvmrc ===')
-    expect(result).toContain('18')
-  })
-
-  it('truncates long files', () => {
-    const longContent = 'x'.repeat(3000)
-    const files = new Map([['long.txt', longContent]])
-    const result = formatScannedFiles(files)
-    expect(result).toContain('truncated')
-    expect(result.length).toBeLessThan(longContent.length)
   })
 })
 
@@ -102,21 +74,54 @@ describe('extractVersionHints', () => {
   })
 })
 
-describe('formatVersionHints', () => {
-  it('returns empty string for no hints', () => {
-    expect(formatVersionHints([])).toBe('')
+describe('detectMiseTools', () => {
+  const detect = (files: Record<string, string>) => Object.fromEntries(detectMiseTools(new Map(Object.entries(files))))
+
+  it('uses named versions before the defaults', () => {
+    expect(detect({ 'package.json': '{"engines":{"node":"^18 || ^20"}}', 'go.mod': 'module x', 'Cargo.toml': 'rust-version = "1.75"' }))
+      .toEqual({ node: '18', rust: '1.75', go: '1.23' })
   })
 
-  it('formats hints correctly', () => {
-    const hints: VersionHint[] = [
-      { tool: 'node', version: '18', source: '.nvmrc' },
-      { tool: 'python', version: '3.12', source: '.python-version' }
-    ]
-    const result = formatVersionHints(hints)
-    expect(result).toContain('Pre-extracted versions')
-    expect(result).toContain('node = "18"')
-    expect(result).toContain('python = "3.12"')
-    expect(result).toContain('from .nvmrc')
+  it('uses the default version of a tool that only a project file shows', () => {
+    expect(detect({ 'package.json': '{}', 'api/requirements.txt': '', 'pom.xml': '' }))
+      .toEqual({ node: '24', python: '3.12', java: 'temurin-21' })
+    expect(detect({ Makefile: '', '.npmrc': '' })).toEqual({})
+  })
+
+  it('reads asdf names, comments and CRLF, and leaves out tools it does not know', () => {
+    expect(detect({ '.tool-versions': 'nodejs 20.11.0 # web\r\ngolang 1.22.1\r\npython 3.12 3.11\r\nunknown 1.0\r\n' }))
+      .toEqual({ node: '20.11.0', go: '1.22.1', python: '3.12' })
+  })
+
+  it.each([['lts/*', 'lts'], ['lts/iron', 'lts/iron'], ['v22.1.0', '22.1.0'], ['node', 'latest']])('writes .nvmrc %s as %s', (text, version) => {
+    expect(detect({ '.nvmrc': text })).toEqual({ node: version })
+  })
+
+  it.each([
+    ['.java-version', '17', 'temurin-17'],
+    ['.java-version', '1.8', 'temurin-8'],
+    ['.java-version', 'zulu-17', 'zulu-17'],
+    ['.sdkmanrc', 'java=17.0.9-tem', 'temurin-17'],
+    ['.tool-versions', 'java temurin-21.0.1+12.0.LTS', 'temurin-21.0.1+12.0.LTS'],
+  ])('writes java from %s %s as %s', (file, text, version) => {
+    expect(detect({ [file]: text })).toEqual({ java: version })
+  })
+
+  it.each([
+    '{{exec(command="id")}}1', '1"\n[env]\nA="1', 'path:/tmp/1', '../1', '-1', 'myenv',
+  ])('never takes %j as a version', text => {
+    expect(detect({ '.ruby-version': text })).toEqual({})
+    expect(detect({ 'global.json': JSON.stringify({ sdk: { version: text } }) })).toEqual({})
+  })
+
+  it('ignores a version that is not text', () => {
+    expect(detect({ 'global.json': '{"sdk":{"version":8}}' })).toEqual({})
+  })
+})
+
+describe('formatMiseConfig', () => {
+  it('writes one line per tool', () => {
+    expect(formatMiseConfig(new Map([['node', '20'], ['java', 'temurin-17']]))).toBe('[tools]\nnode = "20"\njava = "temurin-17"\n')
   })
 })
 

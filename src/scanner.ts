@@ -4,9 +4,8 @@ import {COMMON_IGNORE_DIRS} from "./utils.js";
 import {createVersionScanIgnoredDirectories} from "./tooling/domain/version-files.js";
 import {createVersionFileScanner} from "./tooling/application/version-file-scanning.js";
 
-export {matchesPattern, extractVersionHints} from "./tooling/domain/version-files.js";
+export {matchesPattern, extractVersionHints, detectMiseTools, formatMiseConfig} from "./tooling/domain/version-files.js";
 export type {VersionHint} from "./tooling/domain/version-files.js";
-export {formatScannedFiles, formatVersionHints} from "./tooling/presentation/tool-version-context.js";
 
 const scanVersionFilesWithPorts = createVersionFileScanner({
     listDirectoryEntries: directory => readdirSync(directory, {withFileTypes: true}),

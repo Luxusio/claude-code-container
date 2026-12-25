@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createVersionFileScanner } from "../../tooling/application/version-file-scanning.js";
 import { createVersionScanIgnoredDirectories, extractVersionHints, matchesPattern } from "../../tooling/domain/version-files.js";
-import { formatScannedFiles, formatVersionHints } from "../../tooling/presentation/tool-version-context.js";
 import type { VersionScanEntry, VersionFileScanningPorts } from "../../tooling/ports/version-file-scanning.js";
 const request = {
     baseDirectory: "root",
@@ -353,7 +352,7 @@ describe("version discovery through explicit synchronous observations", () => {
         ]);
     });
 });
-describe("version domain and exact prompt bytes", () => {
+describe("version domain", () => {
     it.each([
         "package.json .nvmrc .node-version volta.json .volta.json package-lock.json yarn.lock .yarnrc.yml .npmrc pnpm-lock.yaml deno.json deno.jsonc import_map.json bunfig.toml",
         "pom.xml build.gradle build.gradle.kts gradle.properties gradle-wrapper.properties .java-version .sdkmanrc system.properties settings.gradle.kts settings.gradle build.sbt .scala-version build.properties project.clj deps.edn shadow-cljs.edn",
@@ -498,7 +497,7 @@ describe("version domain and exact prompt bytes", () => {
             }
         ]);
     });
-    it("keeps regex limitations, first-tool order, CRLF and input immutability", () => {
+    it("keeps first-tool order with CRLF and LF, and input immutability", () => {
         const files = new Map([
             [
                 ".tool-versions",
@@ -520,19 +519,9 @@ describe("version domain and exact prompt bytes", () => {
         const before = [
             ...files
         ];
-        expect(extractVersionHints(files)).toEqual([
-            {
-                tool: "node",
-                version: "22",
-                source: ".tool-versions"
-            }
-        ]);
-        expect([
-            ...files
-        ]).toEqual(before);
         const lfFiles = new Map(files);
         lfFiles.set(".tool-versions", files.get(".tool-versions")!.replace(/\r\n/g, "\n"));
-        expect(extractVersionHints(lfFiles)).toEqual([
+        for (const input of [files, lfFiles]) expect(extractVersionHints(input)).toEqual([
             {
                 tool: "node",
                 version: "20",
@@ -638,40 +627,5 @@ describe("version domain and exact prompt bytes", () => {
                     content
                 ]
             ]))).toEqual([]);
-    });
-    it("formats exact ordered bytes and truncates JavaScript code units at 2000", () => {
-        expect(formatScannedFiles(new Map())).toBe("No version files found in project.");
-        const content = "x".repeat(1999) + "😀";
-        const files = new Map([
-            [
-                "b",
-                "y".repeat(2000)
-            ],
-            [
-                "a",
-                content
-            ]
-        ]);
-        expect(formatScannedFiles(files)).toBe(`Detected version files:\n\n=== b ===\n${"y".repeat(2000)}\n\n=== a ===\n${content.slice(0, 2000)}\n... (truncated, use Read tool for full content)\n\n`);
-        const hints = [
-            {
-                tool: "python",
-                version: "3.12",
-                source: "b"
-            },
-            {
-                tool: "node",
-                version: "22",
-                source: "a"
-            }
-        ];
-        expect(formatVersionHints(hints)).toBe('Pre-extracted versions:\n  python = "3.12" (from b)\n  node = "22" (from a)\n\n');
-        expect(formatVersionHints([])).toBe("");
-        expect([
-            ...files.keys()
-        ]).toEqual([
-            "b",
-            "a"
-        ]);
     });
 });

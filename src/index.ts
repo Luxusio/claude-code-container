@@ -25,10 +25,9 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
-    formatScannedFiles,
     scanVersionFiles,
-    extractVersionHints,
-    formatVersionHints,
+    detectMiseTools,
+    formatMiseConfig,
 } from "./scanner.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
@@ -194,43 +193,11 @@ const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 # node = "24"
 `;
 
-// Detect project tools using Claude CLI and write mise.toml
-function runProjectToolDetection(projectPath: string, miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
-    const hints = extractVersionHints(scannedFiles);
-    const hintsText = formatVersionHints(hints);
-    const filesContext = formatScannedFiles(scannedFiles);
-
-    console.log(
-        `Found ${scannedFiles.size} version file(s), ${hints.length} version hint(s). Analyzing with Claude...`,
-    );
-
-    const promptText = `${hintsText}${filesContext}
-
-Task: Write "${miseConfigPath}" using Write tool.
-
-Rules:
-- Use pre-extracted versions above when available
-- DO NOT output text, explanation, or markdown
-- DO NOT add comments to the file
-- DO NOT invent tools not found above
-- Allowed tools: node, java, python, go, rust, ruby, php, deno, bun, terraform, kotlin, elixir, zig, dotnet
-- Java format: "temurin-17" or "temurin-21"
-- Defaults (only if unclear): node="24", python="3.12", java="temurin-21", go="1.23", rust="1.83"
-
-Format:
-[tools]
-<tool> = "<version>"
-
-If no tools:
-${DEFAULT_MISE_CONFIG_CONTENT}`;
-
-    spawnSync("claude", ["-p", promptText, "--allowedTools", "Read,Write"], {
-        encoding: "utf-8",
-        cwd: projectPath,
-        timeout: 60000,
-        stdio: "inherit",
-    });
-
+// Write mise.toml from the versions the project files name. Their text never leaves this process.
+function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
+    const tools = detectMiseTools(scannedFiles);
+    console.log(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
+    if (tools.size > 0) writeFileSync(miseConfigPath, formatMiseConfig(tools));
     return undefined;
 }
 
@@ -288,7 +255,7 @@ const miseConfigSetup = createMiseConfigSetup({
         if (answer === "" || answer === "y" || answer === "yes") return "create";
         return answer === "n" || answer === "no" ? "remember-skip" : "skip-once";
     },
-    runToolDetection: runProjectToolDetection,
+    runToolDetection: (_projectPath, configPath, files) => runProjectToolDetection(configPath, files),
     writeDefaultConfig: path => {
         writeFileSync(path, DEFAULT_MISE_CONFIG_CONTENT);
         return undefined;

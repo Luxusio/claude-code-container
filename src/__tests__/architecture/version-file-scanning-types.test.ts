@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createVersionFileScanner } from "../../tooling/application/version-file-scanning.js";
 import type { VersionScanEntry, VersionFileScanningPorts, VersionFileScanRequest } from "../../tooling/ports/version-file-scanning.js";
-import { matchesPattern, scanVersionFiles, extractVersionHints, formatScannedFiles, formatVersionHints, type VersionHint } from "../../scanner.js";
+import { matchesPattern, scanVersionFiles, extractVersionHints, detectMiseTools, formatMiseConfig, type VersionHint } from "../../scanner.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequest, entry: VersionScanEntry) {
     const scan = createVersionFileScanner(ports, new Set<string>());
@@ -12,8 +12,8 @@ function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequ
         Equal<ReturnType<typeof scanVersionFiles>, Map<string, string>>,
         Equal<ReturnType<typeof extractVersionHints>, VersionHint[]>,
         Equal<ReturnType<typeof matchesPattern>, boolean>,
-        Equal<ReturnType<typeof formatScannedFiles>, string>,
-        Equal<ReturnType<typeof formatVersionHints>, string>,
+        Equal<ReturnType<typeof detectMiseTools>, Map<string, string>>,
+        Equal<ReturnType<typeof formatMiseConfig>, string>,
         Equal<ReturnType<typeof ports.listDirectoryEntries>, readonly VersionScanEntry[]>,
         Equal<ReturnType<typeof ports.observeFileByteSize>, number>,
         Equal<ReturnType<typeof ports.readVersionFileText>, string>,
