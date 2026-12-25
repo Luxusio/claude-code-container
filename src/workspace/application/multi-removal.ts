@@ -10,7 +10,7 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
     for (const name of [
         "scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity",
         "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity",
-        "captureRegistration", "removeRegisteredEntry", "scanWorkspace",
+        "captureRegistration", "repositoryRefusal", "removeRegisteredEntry", "scanWorkspace",
         "copiedEntryDiffers", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames",
         "quarantineWorkspace", "relayEntryError",
     ] as const) {
@@ -25,7 +25,16 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
 
         const sourceEntries = ports.scanSource(request);
 
-        // Before anything is deleted: nothing else has the edits that somebody made in these files.
+        // Everything is checked before anything is deleted, so that a refusal leaves the workspace whole.
+        for (const entry of sourceEntries) {
+            if (!entry.isGitRepo) continue;
+            const wsEntryPath = ports.destinationPath(request, entry.name);
+            if (!ports.pathExists(wsEntryPath)) continue;
+            const refusal = ports.repositoryRefusal(request, entry.path, wsEntryPath);
+            if (refusal !== null) errors.push(`${entry.name}: ${refusal}`);
+        }
+
+        // Nothing else has the edits that somebody made in these files.
         const copiedEntries = sourceEntries.filter((entry) => !entry.isGitRepo);
         if (copiedEntries.length > 0 && request.options?.force !== true) {
             for (const entry of copiedEntries) {
@@ -35,8 +44,17 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
                     errors.push(`${entry.name}: differs from ${entry.path}. Copy what you want to keep, or use -f to delete it.`);
                 }
             }
-            if (errors.length > 0) return { removed, errors };
         }
+
+        // Nor what somebody added beside the repositories.
+        const sourceNames = new Set(sourceEntries.map(({ name }) => name));
+        const added = ports.remainingNames(request).filter((name) => !sourceNames.has(name));
+        if (added.length > 0 && request.options?.force !== true) {
+            for (const name of added) {
+                errors.push(`${name}: is not in ${request.repositoryPath}. Copy what you want to keep, or use -f to delete it.`);
+            }
+        }
+        if (errors.length > 0) return { removed, errors };
 
         for (const entry of sourceEntries) {
             const wsEntryPath = ports.destinationPath(request, entry.name);

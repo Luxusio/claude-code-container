@@ -9,7 +9,7 @@ vi.mock("../../workspace/application/multi-removal.js", async () => {
     const actual = await vi.importActual<typeof import("../../workspace/application/multi-removal.js")>("../../workspace/application/multi-removal.js");
     const wrapped: typeof actual.createMultiWorkspaceRemoval = ports => {
         const operation = actual.createMultiWorkspaceRemoval({ ...ports, remainingNames(request) {
-            if (interception.refuseFinalScan) {
+            if (interception.refuseFinalScan && !existsSync(join(request.destinationPath, "alpha"))) {
                 const foreign = join(request.destinationPath, "stray"); init(foreign);
             }
             return ports.remainingNames(request);
@@ -18,7 +18,8 @@ vi.mock("../../workspace/application/multi-removal.js", async () => {
     };
     return { ...actual, createMultiWorkspaceRemoval: wrapped };
 });
-import { createWorkspace, getWorkspacePath, removeWorkspace } from "../../worktree.js";
+import { assertRemovableWorkspace } from "../../workspace/application/cli-removal.js";
+import { assertWorkspaceBranch, assertWorkspaceReady, createWorkspace, getWorkspacePath, removeWorkspace } from "../../worktree.js";
 function git(repository: string, ...args: string[]): string {
     const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 120000, windowsHide: true });
     expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0); return result.stdout.trim();
@@ -57,11 +58,41 @@ describe("multi removal facade retains native ownership", () => {
     });
     it("keeps dirty registered worktrees until force is explicitly true", () => {
         const branch = "dirty"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); writeFileSync(join(destination, "alpha", "tracked.txt"), "dirty\n");
-        const refused = removeWorkspace(source, branch); expect(refused.errors.length).toBeGreaterThan(0); expect(refused.removed).toEqual(["beta", "plain.txt"]); expect(readFileSync(join(destination, "alpha", "tracked.txt"), "utf8")).toBe("dirty\n");
-        expect(existsSync(join(destination, "beta"))).toBe(false); expect(existsSync(join(destination, "plain.txt"))).toBe(false);
-        const callsBeforeRetry = interception.calls.length;
-        expect(() => removeWorkspace(source, branch, { force: true })).toThrow(/not owned by its source repository/);
-        expect(interception.calls).toHaveLength(callsBeforeRetry); expect(readFileSync(join(destination, "alpha", "tracked.txt"), "utf8")).toBe("dirty\n");
+        const refused = removeWorkspace(source, branch); expect(refused).toEqual({ removed: [], errors: ["alpha: contains modified or untracked files, use --force to delete it"] });
+        for (const name of ["alpha", "beta", "plain.txt"]) expect(existsSync(join(destination, name))).toBe(true);
+        expect(readFileSync(join(destination, "alpha", "tracked.txt"), "utf8")).toBe("dirty\n");
+        expect(() => assertWorkspaceReady(destination, spawnSync, source)).not.toThrow();
+        expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it("removes nothing while a file was added at the top of the workspace", () => {
+        const branch = "notes"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); writeFileSync(join(destination, "notes.md"), "mine\n");
+        const refused = removeWorkspace(source, branch); expect(refused.removed).toEqual([]); expect(refused.errors).toEqual([expect.stringMatching(/^notes\.md: is not in /)]);
+        expect(existsSync(join(destination, "alpha"))).toBe(true);
+        expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it.each([false, true])("removes nothing while one worktree is locked, with force %s", force => {
+        const branch = "locked"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch);
+        git(join(source, "beta"), "worktree", "lock", join(destination, "beta"));
+        const refused = removeWorkspace(source, branch, { force }); expect(refused.removed).toEqual([]); expect(refused.errors).toEqual([expect.stringMatching(/^beta: worktree is locked/)]);
+        expect(existsSync(join(destination, "alpha"))).toBe(true);
+        git(join(source, "beta"), "worktree", "unlock", join(destination, "beta")); expect(removeWorkspace(source, branch).errors).toEqual([]);
+    });
+    it("removes nothing without force while one repository has a submodule, as Git would refuse it", () => {
+        const beta = join(source, "beta");
+        const branch = "submodule"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch);
+        init(join(destination, "beta", "module")); git(join(destination, "beta"), "update-index", "--add", "--cacheinfo", `160000,${git(join(destination, "beta", "module"), "rev-parse", "HEAD")},module`); git(join(destination, "beta"), "commit", "-m", "module");
+        expect(spawnSync("git", ["worktree", "remove", join(destination, "beta")], { cwd: beta, encoding: "utf8" }).stderr).toContain("submodules");
+        expect(removeWorkspace(source, branch)).toEqual({ removed: [], errors: ["beta: contains submodules, use --force to delete it"] });
+        expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it.each([["one repository", ["alpha"]], ["every repository", ["alpha", "beta"]]])("finishes a removal that stopped after %s, and says what is missing when it is opened", (_title, gone) => {
+        const branch = "halfway"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch);
+        for (const name of gone) git(join(source, name), "worktree", "remove", join(destination, name));
+        writeFileSync(join(destination, "notes.md"), "mine\n");
+        expect(() => assertWorkspaceReady(destination, spawnSync, source)).toThrow(/^Workspace repository 'alpha' is missing: [^]*worktree add [^]*ccc rm @<branch>/);
+        expect(() => assertRemovableWorkspace(destination, branch, source, (path, name, from, options) => { assertWorkspaceBranch(path, name, spawnSync, from, options); return undefined; })).not.toThrow();
+        expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
+        expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
     });
     it("force removes a complete dirty workspace through native registered removal", () => {
         const branch = "dirty-force"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); writeFileSync(join(destination, "alpha", "tracked.txt"), "dirty\n");

@@ -450,7 +450,7 @@ describe("actual CLI workspace removal composition", () => {
             "unlock", "stdout:  removed: nested", "stdout:Workspace removed.", "stranded",
         ]);
         expect(fixture.removalClaims).toHaveBeenCalledExactlyOnceWith(getProjectId(fixture.workspace));
-        expect(fixture.removalOwnership).toHaveBeenCalledExactlyOnceWith(fixture.workspace, "feature", expect.any(Function), fixture.project, { allowTrackedGitlinks: true });
+        expect(fixture.removalOwnership).toHaveBeenCalledExactlyOnceWith(fixture.workspace, "feature", expect.any(Function), fixture.project, { allowTrackedGitlinks: true, allowMissingRepositories: true });
         expect(fixture.removalIdentity.mock.calls).toEqual([["base", fixture.workspace], ["base--p--work", fixture.workspace]]);
         expect(fixture.removalWorkspace).toHaveBeenCalledExactlyOnceWith(fixture.project, "feature", { force: false });
         expect(fixture.removalStranded).toHaveBeenCalledExactlyOnceWith(fixture.project, "feature");

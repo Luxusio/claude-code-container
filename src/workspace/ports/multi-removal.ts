@@ -18,6 +18,8 @@ export interface MultiRemovalPorts<WorkspaceIdentity, EntryIdentity, Registratio
     readonly captureRegistration: (
         request: MultiRemovalRequest, source: string, destination: string, identity: EntryIdentity,
     ) => Registration;
+    /** Why this repository cannot be removed as requested, or null. Asked for every repository before the first is removed. */
+    readonly repositoryRefusal: (request: MultiRemovalRequest, source: string, destination: string) => string | null;
     readonly removeRegisteredEntry: (
         request: MultiRemovalRequest, source: string, destination: string,
         identity: EntryIdentity, receipt: Registration, force: boolean,

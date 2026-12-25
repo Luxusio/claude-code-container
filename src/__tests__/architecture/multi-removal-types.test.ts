@@ -6,7 +6,7 @@ import type { RemoveResult as LegacyResult } from "../../worktree.js";
 import { removeWorkspace } from "../../worktree.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type RequiredKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? never : K }[keyof T];
-type Names = "scanSource" | "destinationPath" | "pathExists" | "assertWorkspaceIdentity" | "worktreeMatches" | "unmanagedPathRefusal" | "captureWorktreeIdentity" | "captureRegistration" | "removeRegisteredEntry" | "scanWorkspace" | "copiedEntryDiffers" | "captureCopiedIdentity" | "quarantineCopiedEntry" | "remainingNames" | "quarantineWorkspace" | "relayEntryError";
+type Names = "scanSource" | "destinationPath" | "pathExists" | "assertWorkspaceIdentity" | "worktreeMatches" | "unmanagedPathRefusal" | "captureWorktreeIdentity" | "captureRegistration" | "repositoryRefusal" | "removeRegisteredEntry" | "scanWorkspace" | "copiedEntryDiffers" | "captureCopiedIdentity" | "quarantineCopiedEntry" | "remainingNames" | "quarantineWorkspace" | "relayEntryError";
 function contracts(ports: MultiRemovalPorts<number, boolean, symbol>, request: MultiRemovalRequest, result: RemoveResult) {
     const remove = createMultiWorkspaceRemoval(ports);
     const proof: [Equal<LegacyResult, RemoveResult>, Equal<ReturnType<typeof remove>, RemoveResult>, Equal<ReturnType<typeof removeWorkspace>, RemoveResult>, Equal<Parameters<typeof remove>, [request: MultiRemovalRequest, identity: number]>, Equal<RequiredKeys<typeof ports>, Names>, Equal<keyof typeof ports, Names>, Equal<RequiredKeys<MultiRemovalRequest>, "repositoryPath" | "destinationPath" | "branch" | "options">] = [true, true, true, true, true, true, true];
@@ -26,7 +26,7 @@ function contracts(ports: MultiRemovalPorts<number, boolean, symbol>, request: M
     createMultiWorkspaceRemoval<number, boolean, symbol>({ ...ports, captureRegistration: async () => Symbol() });
     // @ts-expect-error Request is readonly.
     request.options = undefined;
-    for (const name of ["scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity", "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity", "captureRegistration", "removeRegisteredEntry", "scanWorkspace", "copiedEntryDiffers", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames", "quarantineWorkspace", "relayEntryError"] as const) {
+    for (const name of ["scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity", "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity", "captureRegistration", "repositoryRefusal", "removeRegisteredEntry", "scanWorkspace", "copiedEntryDiffers", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames", "quarantineWorkspace", "relayEntryError"] as const) {
         // @ts-expect-error Every semantic port is readonly.
         ports[name] = ports[name];
     }
@@ -38,7 +38,7 @@ describe("multi removal public type parity", () => {
     it("accepts falsy opaque identities without application interpretation", () => {
         const ports: MultiRemovalPorts<number, boolean, number> = {
             scanSource: () => [{ name: "repo", path: "source/repo", isGitRepo: true }], destinationPath: () => "destination/repo", pathExists: path => path !== "destination", assertWorkspaceIdentity: (_r, identity) => { expect(identity).toBe(0); }, worktreeMatches: () => true, unmanagedPathRefusal: () => "refused", captureWorktreeIdentity: () => false,
-            captureRegistration: (_r, _s, _d, identity) => { expect(identity).toBe(false); return 0; }, removeRegisteredEntry: (_r, _s, _d, identity, receipt) => { expect(identity).toBe(false); expect(receipt).toBe(0); }, scanWorkspace: () => [], copiedEntryDiffers: () => false, captureCopiedIdentity: () => false, quarantineCopiedEntry: () => {}, remainingNames: () => [], quarantineWorkspace: () => {}, relayEntryError: () => "error",
+            captureRegistration: (_r, _s, _d, identity) => { expect(identity).toBe(false); return 0; }, repositoryRefusal: () => null, removeRegisteredEntry: (_r, _s, _d, identity, receipt) => { expect(identity).toBe(false); expect(receipt).toBe(0); }, scanWorkspace: () => [], copiedEntryDiffers: () => false, captureCopiedIdentity: () => false, quarantineCopiedEntry: () => {}, remainingNames: () => [], quarantineWorkspace: () => {}, relayEntryError: () => "error",
         };
         expect(createMultiWorkspaceRemoval(ports)({ repositoryPath: "source", destinationPath: "destination", branch: "topic", options: undefined }, 0)).toEqual({ removed: ["repo"], errors: [] });
     });

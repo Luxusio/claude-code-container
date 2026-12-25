@@ -175,8 +175,12 @@ export function assertRemovableWorkspace(
     // This does not widen what is deletable: `allowTrackedGitlinks` admits only gitlinks the
     // workspace's own index tracks, so a genuinely foreign repository at that path still
     // refuses under both flags.
+    //
+    // A repository that is no longer in the workspace has nothing left to delete, so a removal
+    // that stopped halfway can be finished.
     assertWorkspaceBranch(workspacePath, branch, sourcePath, {
         allowTrackedGitlinks: true,
+        allowMissingRepositories: true,
     });
 }
 

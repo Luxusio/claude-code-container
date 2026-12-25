@@ -70,7 +70,7 @@ function contracts(ports: WorkspaceCliRemovalPorts) {
     // @ts-expect-error Runtime command selection stays in native composition.
     createWorkspaceRemoval({ ...ports, selectRuntimeCli: () => () => "docker" });
     // @ts-expect-error Ownership admission is literally true.
-    ports.selectOwnershipAssertion()("workspace", "branch", "source", { allowTrackedGitlinks: false });
+    ports.selectOwnershipAssertion()("workspace", "branch", "source", { allowTrackedGitlinks: false, allowMissingRepositories: true });
     // @ts-expect-error Force keeps its public boolean signature.
     operation({ sourcePath: "source", branch: "branch", force: "truthy" });
     // @ts-expect-error Callers cannot inject an unrelated lock identity.

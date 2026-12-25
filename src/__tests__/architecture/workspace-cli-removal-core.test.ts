@@ -112,7 +112,7 @@ describe("workspace CLI removal inward policy", () => {
     it("retains the strict ownership admission option", () => {
         const assertion = vi.fn((): undefined => undefined);
         core.assertRemovableWorkspace("workspace", "branch", "source", assertion);
-        expect(assertion).toHaveBeenCalledExactlyOnceWith("workspace", "branch", "source", { allowTrackedGitlinks: true });
+        expect(assertion).toHaveBeenCalledExactlyOnceWith("workspace", "branch", "source", { allowTrackedGitlinks: true, allowMissingRepositories: true });
     });
 });
 
@@ -123,7 +123,7 @@ function removalFixture() {
     let locked = false;
     const effect = (name: string): undefined => { expect(locked).toBe(true); trace.push(name); };
     const claims = vi.fn(() => { effect("claims"); return [] as string[]; });
-    const ownership = vi.fn((_path: string, _branch: string, _source: string, _options: { allowTrackedGitlinks: true }) => effect("ownership"));
+    const ownership = vi.fn((_path: string, _branch: string, _source: string, _options: { allowTrackedGitlinks: true; allowMissingRepositories: true }) => effect("ownership"));
     const readiness = vi.fn(() => effect("ready"));
     const identity = { containerId: "captured-id", running: true };
     const inspect = vi.fn((_name: string, _workspace: string) => { effect("identity"); return identity as typeof identity | null; });
@@ -177,7 +177,7 @@ describe("complete workspace removal application", () => {
             { kind: "removed" },
         ]);
         expect(f.trace).toEqual(["path", "project", "lock", "claims", "ownership", "ready", "event:started", "list", "identity", "workspace", "stop:captured-id", "remove:captured-id", "event:containers-removed", "unlock", "event:result", "event:removed", "stranded"]);
-        expect(f.ownership).toHaveBeenCalledExactlyOnceWith("workspace", "branch", "source", { allowTrackedGitlinks: true });
+        expect(f.ownership).toHaveBeenCalledExactlyOnceWith("workspace", "branch", "source", { allowTrackedGitlinks: true, allowMissingRepositories: true });
         expect(f.inspect).toHaveBeenCalledExactlyOnceWith("base", "workspace");
         expect(f.removeWorkspace).toHaveBeenCalledExactlyOnceWith("source", "branch", { force: false });
         expect(f.locked()).toBe(false);
@@ -310,7 +310,7 @@ describe("complete workspace removal application", () => {
             expect(observedClaims).toHaveBeenCalledExactlyOnceWith(workspaceA);
             expect(claims.get(workspaceB)).toBe(activeB);
             expect(activeB).toEqual(["active-B-session"]);
-            expect(ownership).toHaveBeenCalledExactlyOnceWith(workspaceA, "branch", sourceA, { allowTrackedGitlinks: true });
+            expect(ownership).toHaveBeenCalledExactlyOnceWith(workspaceA, "branch", sourceA, { allowTrackedGitlinks: true, allowMissingRepositories: true });
             expect(inspect).toHaveBeenCalledExactlyOnceWith("container-A", workspaceA);
             expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith(sourceA, "branch", { force: false });
             expect(stranded).toHaveBeenCalledExactlyOnceWith(sourceA, "branch");

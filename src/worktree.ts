@@ -1098,7 +1098,7 @@ export function assertWorkspaceBranch(
     expectedBranch: string,
     runner: typeof spawnSync = spawnSync,
     sourcePath?: string,
-    options: { allowTrackedGitlinks?: boolean } = {},
+    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean } = {},
 ): void {
     if (!existsSync(workspacePath)) {
         throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`);
@@ -1113,7 +1113,7 @@ export function assertWorkspaceBranch(
             options,
         ),
     );
-    if (repositories.length === 0) {
+    if (repositories.length === 0 && !options.allowMissingRepositories) {
         throw new Error(`Unable to verify workspace branch '${expectedBranch}': no worktree repositories found.`);
     }
     for (const repository of repositories) {
@@ -1316,6 +1316,7 @@ function trackedGitlinkPaths(
                 ? pinnedNestedRepositoryEnvironment(identity)
                 : process.env,
             encoding: "utf-8",
+            maxBuffer: Number.POSITIVE_INFINITY,
             stdio: ["pipe", "pipe", "pipe"],
         },
     );
@@ -1966,7 +1967,7 @@ export function hasGitMetadata(repositoryPath: string): boolean {
 function assertWorkspaceOwnership(
     workspacePath: string,
     sourcePath: string,
-    options: { allowTrackedGitlinks?: boolean } = {},
+    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean } = {},
 ): void {
     const resolvedSource = resolve(sourcePath);
     if (hasGitMetadata(resolvedSource)) {
@@ -1989,6 +1990,8 @@ function assertWorkspaceOwnership(
         for (const source of sourceRepositoryEntries) {
             const destinationGit = join(workspacePath, source.name, ".git");
             if (!pathExistsStrict(destinationGit)
+                && !(options.allowMissingRepositories
+                    && !pathExistsStrict(join(workspacePath, source.name)))
                 && !(options.allowTrackedGitlinks && isNestedTrackedGitlink(
                     resolvedSource,
                     sourceRepositoryEntries,
@@ -2045,6 +2048,14 @@ function assertWorkspaceOwnership(
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
+        if (!pathExistsStrict(destination)) {
+            if (options.allowMissingRepositories) continue;
+            throw new Error(
+                `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
+                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${pasteableArgument(destination)} <branch>`
+                + "\nTo delete the rest of the workspace: ccc rm @<branch>",
+            );
+        }
         if (!isValidWorktree(destination, source.path)) {
             throw new Error(`Workspace repository '${source.name}' is not owned by its source repository.`);
         }
@@ -7076,7 +7087,8 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
     workspacePath: (sourcePath, branch) => getWorkspacePath(sourcePath, branch),
     destinationExists: path => existsSync(path),
     assertRequestedBranch: (destinationPath, branch, sourcePath) => assertWorkspaceBranch(
-        destinationPath, branch, spawnSync, sourcePath, { allowTrackedGitlinks: true },
+        destinationPath, branch, spawnSync, sourcePath,
+        { allowTrackedGitlinks: true, allowMissingRepositories: true },
     ),
     observeUnreachableRepositories: (destinationPath, unreachable) => {
         scanUnifiedNestedRepositories(destinationPath, {
@@ -7215,6 +7227,32 @@ function isSameContent(first: string, second: string): boolean {
     }
 }
 
+/** What `git worktree remove` would refuse for, asked without starting the removal. */
+function worktreeRemovalRefusal(source: string, destination: string, force: boolean): string | null {
+    const gitDirectory = stableGitLinkSnapshot(join(destination, ".git")).resolvedGitDirectory;
+    if (pathExistsStrict(join(gitDirectory, "locked"))) {
+        return `worktree is locked. Unlock it first: git -C ${pasteableArgument(source)} worktree unlock ${pasteableArgument(destination)}`;
+    }
+    if (force) return null;
+    const identity = captureNestedRepositoryIdentity(destination);
+    const status = spawnSync("git", [
+        "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none",
+    ], {
+        cwd: identity.directory.realpath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        maxBuffer: Number.POSITIVE_INFINITY,
+        env: pinnedNestedRepositoryEnvironment(identity),
+    });
+    if (status.error || status.status !== 0) {
+        return (status.stderr ?? "").trim() || status.error?.message || "unable to inspect worktree status";
+    }
+    if (status.stdout.trim()) return "contains modified or untracked files, use --force to delete it";
+    if (pathExistsStrict(join(gitDirectory, "modules"))
+        || trackedGitlinkPaths(destination, true).some((name) => pathExistsStrict(join(destination, name, ".git")))) {
+        return "contains submodules, use --force to delete it";
+    }
+    return null;
+}
+
 const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
     DirectoryIdentity, DirectoryIdentity, WorktreeRegistrationFence
 >({
@@ -7230,6 +7268,9 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
         destination,
         request.branch,
         identity,
+    ),
+    repositoryRefusal: (request, source, destination) => worktreeRemovalRefusal(
+        source, destination, request.options?.force === true,
     ),
     removeRegisteredEntry: (request, source, destination, identity, receipt, force) => removeRegisteredWorktree(
         source,

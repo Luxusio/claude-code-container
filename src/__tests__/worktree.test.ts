@@ -3371,9 +3371,10 @@ describe("removeWorkspace", () => {
 
         // Without force: should report remaining files as error
         const result = removeWorkspace(sourceDir, "stray-test");
-        expect(result.errors.some((e) => /not empty/.test(e))).toBe(true);
-        // Directory should still exist
-        expect(existsSync(wsResult.workspacePath)).toBe(true);
+        expect(result.errors.some((e) => /^stray\.log: is not in /.test(e))).toBe(true);
+        // Nothing was removed
+        expect(result.removed).toEqual([]);
+        expect(existsSync(join(wsResult.workspacePath, "repo-a", ".git"))).toBe(true);
     });
 
     it("force-removes workspace with extra files", () => {
