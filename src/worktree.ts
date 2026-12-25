@@ -7250,7 +7250,19 @@ function worktreeRemovalRefusal(source: string, destination: string, force: bool
         || trackedGitlinkPaths(destination, true).some((name) => pathExistsStrict(join(destination, name, ".git")))) {
         return "contains submodules, use --force to delete it";
     }
-    return null;
+    return ignoredContentRefusal(destination);
+}
+
+/** Git deletes ignored files together with a worktree and does not ask for --force, so this has to be asked before. */
+function ignoredContentRefusal(worktreePath: string): string | null {
+    const status = withSanitizedGitRepositoryEnvironment(() => spawnSync(
+        "git", ["status", "--porcelain=v1", "--ignored", "--untracked-files=normal"],
+        { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: Number.POSITIVE_INFINITY },
+    ));
+    if (status.error || status.status !== 0) {
+        return (status.stderr ?? "").trim() || status.error?.message || "unable to inspect ignored worktree content";
+    }
+    return /^!! /m.test(status.stdout) ? "worktree contains ignored files, use --force to delete it" : null;
 }
 
 const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
@@ -7279,6 +7291,12 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
         force,
         dirname(request.destinationPath),
         receipt,
+        undefined,
+        undefined,
+        force ? undefined : (quarantinedPath) => {
+            const refusal = ignoredContentRefusal(quarantinedPath);
+            if (refusal !== null) throw new Error(refusal);
+        },
     ),
     scanWorkspace: (request) => scanDirectory(request.destinationPath, { strict: true }),
     copiedEntryDiffers: (source, destination) => !isSameContent(source, destination),

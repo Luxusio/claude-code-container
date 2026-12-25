@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
-const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false }));
+const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false, beforeRegistration: undefined as (() => void) | undefined }));
 vi.mock("../../workspace/application/multi-removal.js", async () => {
     const actual = await vi.importActual<typeof import("../../workspace/application/multi-removal.js")>("../../workspace/application/multi-removal.js");
     const wrapped: typeof actual.createMultiWorkspaceRemoval = ports => {
-        const operation = actual.createMultiWorkspaceRemoval({ ...ports, remainingNames(request) {
+        const operation = actual.createMultiWorkspaceRemoval({ ...ports, captureRegistration(...args) { interception.beforeRegistration?.(); interception.beforeRegistration = undefined; return ports.captureRegistration(...args); }, remainingNames(request) {
             if (interception.refuseFinalScan && !existsSync(join(request.destinationPath, "alpha"))) {
                 const foreign = join(request.destinationPath, "stray"); init(foreign);
             }
@@ -34,7 +34,7 @@ describe("multi removal facade retains native ownership", () => {
         root = mkdtempSync(join(tmpdir(), "ccc-multi-removal-")); const home = join(root, "home"); mkdirSync(home);
         vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home); vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "gitconfig")); vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
         source = join(root, "source"); mkdirSync(source); init(join(source, "alpha")); init(join(source, "beta")); writeFileSync(join(source, "plain.txt"), "plain\n");
-        interception.calls.length = 0; interception.refuseFinalScan = false;
+        interception.calls.length = 0; interception.refuseFinalScan = false; interception.beforeRegistration = undefined;
     });
     afterEach(() => { interception.refuseFinalScan = false; rmSync(root, { recursive: true, force: true }); vi.unstubAllEnvs(); });
     it("composes actual native removal with original options and preserves source files/config/refs", () => {
@@ -93,6 +93,18 @@ describe("multi removal facade retains native ownership", () => {
         expect(() => assertRemovableWorkspace(destination, branch, source, (path, name, from, options) => { assertWorkspaceBranch(path, name, spawnSync, from, options); return undefined; })).not.toThrow();
         expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it("keeps every repository while one has only ignored files, until force", () => {
+        const branch = "ignored"; writeFileSync(join(source, "beta", ".gitignore"), ".env\n"); git(join(source, "beta"), "add", ".gitignore"); git(join(source, "beta"), "commit", "-m", "ignore");
+        createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); const env = join(destination, "beta", ".env"); writeFileSync(env, "secret\n");
+        expect(removeWorkspace(source, branch)).toEqual({ removed: [], errors: ["beta: worktree contains ignored files, use --force to delete it"] });
+        expect(readFileSync(env, "utf8")).toBe("secret\n"); expect(existsSync(join(destination, "alpha", "tracked.txt"))).toBe(true);
+        expect(removeWorkspace(source, branch, { force: true })).toEqual({ removed: ["alpha", "beta", "plain.txt"], errors: [] }); expect(existsSync(destination)).toBe(false);
+    });
+    it("keeps ignored files that appear after the first check", () => {
+        const branch = "late-ignored"; writeFileSync(join(source, "alpha", ".gitignore"), ".env\n"); git(join(source, "alpha"), "add", ".gitignore"); git(join(source, "alpha"), "commit", "-m", "ignore");
+        createWorkspace(source, branch); const env = join(getWorkspacePath(source, branch), "alpha", ".env"); interception.beforeRegistration = () => writeFileSync(env, "secret\n");
+        expect(removeWorkspace(source, branch).errors).toEqual(["alpha: worktree contains ignored files, use --force to delete it"]); expect(readFileSync(env, "utf8")).toBe("secret\n");
     });
     it("force removes a complete dirty workspace through native registered removal", () => {
         const branch = "dirty-force"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); writeFileSync(join(destination, "alpha", "tracked.txt"), "dirty\n");
