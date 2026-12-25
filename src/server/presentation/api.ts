@@ -126,7 +126,8 @@ export function sessionApi(ports: {
         return events.since(after);
     }
     const unused = async (project: string) => !(await sessions.list(project)).sessions.length
-        && !projects.list(true).find(p => p.id === project)?.checkouts.some(c => sessions.isStarting?.(project,c.id));
+        && !projects.list(true).find(p => p.id === project)?.checkouts.some(c => sessions.isStarting?.(project,c.id))
+        && !features.some(f => f.needs?.(project));
     const added = new Map(features.flatMap(f => Object.entries(f.actions ?? {})));
     const kinds = requestKinds(features);
     for (const name of added.keys()) if (Object.hasOwn(schemas,name)) throw new Error("Duplicate request: " + name);
@@ -181,7 +182,7 @@ export function sessionApi(ports: {
         async sessionReopen({project,id}) { await closing?.reopen(project,id); },
         async sessionForget(input) {
             const value = await sessions.remove(input);
-            // Its files stay. Without a session nothing on the page leads there, so nobody has to ask for it any more.
+            // Its files stay. Without a session and open work of a feature nothing on the page leads there, so nobody has to ask for it any more.
             if (projects.list().some(p => p.id === input.project && p.loose) && await unused(input.project)) await published(projects.archive(input.project,true));
             return value;
         },

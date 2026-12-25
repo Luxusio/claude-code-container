@@ -130,6 +130,7 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             if (gone.pieces) images.keep(project,new Set(store(project).read().flatMap(t => imagesOf(t.pieces))));
             changed(project,gone);
         },
+        hasOpen:(project: string) => store(project).read().some(isOpen),
         briefing:(project: string, session: string, first: boolean) => briefing(store(project).read().filter(t => isOpen(t) && t.session === session),first),
     };
 }

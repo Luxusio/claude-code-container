@@ -45,6 +45,9 @@ export const createTaskFeature: FeatureFactory = context => {
     /** Without the history, which `taskRead` has. */
     const listed = ({log,request,asked,pieces,...task}: ShownTask, project: string) => ({...task,project});
     return {
+        needs(project) {
+            try { return tasks.hasOpen(project); } catch (error) { report(error); return true; }
+        },
         actions:{
             /** Of one project, or of all that are not archived. */
             taskList:reading(z.strictObject({project:project.optional()}),async ({project}) => {

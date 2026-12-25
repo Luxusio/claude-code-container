@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjects } from "../project/application/projects.js";
 import { nativeFolders } from "../project/adapters/folders.js";
 import { nativeProjectStore } from "../project/adapters/store.js";
+import { createEvents } from "../server/application/events.js";
+import { sessionApi } from "../server/presentation/api.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+import { createTaskFeature } from "../task/presentation/feature.js";
 
 vi.mock("node:os",async original => ({...await original<typeof import("node:os")>(),homedir:vi.fn()}));
 
@@ -32,6 +36,45 @@ describe("the folder of a session without a project",() => {
         writeFileSync(join(first.checkouts[0].path,"a.txt"),"1");
         rmSync(third.checkouts[0].path,{recursive:true});
         expect(projects.untouched().map(p => p.id)).toEqual([second.id]);
+    });
+    describe("with tasks",() => {
+        const requestId = "10000000-0000-4000-8000-000000000001", session = "20000000-0000-4000-8000-000000000001";
+        /** The real requests and tasks. Only the sessions are a stand-in. */
+        function server() {
+            const projects = open(), running = new Map<string,string>(), report = vi.fn();
+            const sessions = {list:async (project: string) => ({sessions:running.has(project) ? [{id:running.get(project),source:"ccc",state:"exited",refs:{}}] : []}),
+                remove:async ({project}: {project: string}) => { running.delete(project); return {}; }};
+            const context = {projects,sessions,events:createEvents(Date.now,vi.fn()),services:{},report} as unknown as FeatureContext;
+            const api = sessionApi({...context,features:[createTaskFeature(context)],changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
+            return {projects,running,report,async ask(action: string, params: object = {}) {
+                const {status,body} = await api({action,...params});
+                expect(status,JSON.stringify(body)).toBe(200);
+                return body as Record<string,any>;
+            }};
+        }
+        it("is neither given again nor archived with its last session while one is open",async () => {
+            const {ask,running} = server(), {id:project} = await ask("projectLoose");
+            const {task} = await ask("taskAdd",{project,title:"장보기",requestId});
+            const next = await ask("projectLoose");
+            expect(next.id).not.toBe(project);
+            running.set(project,session);
+            await ask("sessionForget",{project,id:session});
+            expect((await ask("taskList")).tasks).toMatchObject([{id:task.id,project}]);
+            await ask("taskChange",{project,id:task.id,revision:task.revision,state:"done"});
+            running.set(project,session);
+            await ask("sessionForget",{project,id:session});
+            expect((await ask("projectList")).projects.map((p: {id: string}) => p.id)).toEqual([next.id]);
+        });
+        it("is kept if its tasks cannot be read, and the session is still removed",async () => {
+            const {ask,running,report} = server(), {id:project} = await ask("projectLoose");
+            await ask("taskAdd",{project,title:"장보기",requestId});
+            writeFileSync(join(home,".ccc","server","tasks",project + ".json"),"{");
+            running.set(project,session);
+            await ask("sessionForget",{project,id:session});
+            expect(running.size).toBe(0);
+            expect(report).toHaveBeenCalled();
+            expect((await ask("projectList")).projects).toMatchObject([{id:project}]);
+        });
     });
     it("becomes a project with the same sessions once the user opens the folder",() => {
         const projects = open(), {id,checkouts:[{path}]} = projects.loose();

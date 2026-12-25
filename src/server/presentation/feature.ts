@@ -83,6 +83,9 @@ export interface Feature {
      *  If this cannot be found out, refuse too, unless the folder stays: what is only taken off a list must not depend on that.
      *  A folder may have been moved: recognise what is yours by its connections and earlier paths too, not only by its present path. */
     beforeDisconnect?(folder: LeavingFolder, folderStays: boolean): Promise<void>;
+    /** The user still finds something open of this feature in the project, with or without a session. A project that CCC made for a
+     *  session is then neither given again nor archived with its last session. True if this cannot be found out. */
+    needs?(project: string): boolean;
     /** Called once all features exist. Recover saved work here. */
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */
