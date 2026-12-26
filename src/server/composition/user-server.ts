@@ -35,6 +35,7 @@ import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
 import { restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
+import { preparedContainer } from "../adapters/containers.js";
 import { runningCommands } from "../adapters/other-terminals.js";
 import { createSessions } from "./sessions.js";
 
@@ -74,8 +75,9 @@ async function become(entry: string, folder?: string) {
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
-    const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report});
+    const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer});
     const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+        archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
@@ -92,6 +94,13 @@ async function become(entry: string, folder?: string) {
         holdFolder:sessions.holdFolder,
     };
     const features: Feature[] = [createPageFeature(),createFileFeature,...offered()].map(create => create(context));
+    // Somebody archived it while it ran. Its CLI can be told only now.
+    events.subscribe(({type,project,session}) => {
+        if (type !== "session.ended" || !project || !session || closing) return;
+        void sessions.list(project).then(async ({sessions:all}) => {
+            if (all.some(s => s.id === session && s.source === "ccc" && s.completed)) await sessions.archiveOf(project,session,true);
+        }).catch(report);
+    });
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     async function changed() {

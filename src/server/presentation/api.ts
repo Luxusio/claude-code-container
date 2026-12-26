@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { failed, type Attempt } from "../../failure/adapters/incidents.js";
+import { failed, noted, type Attempt } from "../../failure/adapters/incidents.js";
 import type { Registry } from "../../agent/application/registry.js";
 import { browseFolders } from "../../project/adapters/browse.js";
 import { revealFolder } from "../../project/adapters/folders.js";
@@ -12,6 +12,7 @@ import { change } from "../../git/adapters/process.js";
 import type { Events } from "../application/events.js";
 import type { SessionClosing } from "../composition/closing.js";
 import type { Sessions } from "../composition/sessions.js";
+import { conversationId, talkRuntimes } from "../../agent/domain/conversation.js";
 import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
@@ -23,6 +24,7 @@ const named = {...project,session:z.uuid()};
 const holder = {...session,client:z.uuid()};
 /** `<plugin>/<id>` of an installed plugin. */
 const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
+const conversation = z.string().regex(conversationId);
 const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
@@ -44,8 +46,10 @@ const schemas = {
     conversationList:z.strictObject(project),
     /** The same for all folders that are no project. */
     conversationElsewhere:z.strictObject({}),
+    /** Its own CLI does the same, where that has a way. */
+    conversationArchive:z.strictObject({runtime:z.enum(talkRuntimes),environment:z.enum(["local","docker"]),profile:z.string().max(64),conversation,archived:z.boolean()}),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell",...talkRuntimes]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:conversation.optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
@@ -99,7 +103,7 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 export function sessionApi(ports: {
     projects: Projects;
     owner: OwnerClient;
-    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold" | "isStarting">>;
+    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder" | "archiveOf"> & Partial<Pick<Sessions,"hold" | "isStarting" | "archiveOf">>;
     events: Events;
     closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
@@ -167,6 +171,7 @@ export function sessionApi(ports: {
         sessionList:({project}) => sessions.list(project),
         conversationList:({project}) => { known(project); return sessions.past(project); },
         conversationElsewhere:() => sessions.pastElsewhere(),
+        conversationArchive:({runtime,environment,profile,conversation,archived}) => sessions.archiveTalk({runtime,environment,profile},conversation,archived),
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
@@ -196,7 +201,14 @@ export function sessionApi(ports: {
             const value = await callAboutListed(owner,"complete",input);
             // Confirming it twice is not a second completion.
             if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
-            return value;
+            // The session is archived in any case. The answer says what became of its conversation.
+            const conversation = await sessions.archiveOf?.(project,session,completed).then(done => done && (done.inTool ? "tool" : "ccc"),error => {
+                // Its files are gone, so there is nothing left to archive.
+                if (error instanceof ServerError && error.code === "conversation-gone") return undefined;
+                if (!(error instanceof ServerError)) noted("Archiving a conversation",error);
+                return "refused" as const;
+            });
+            return conversation ? {...value,conversation} : value;
         },
         async sessionSeen({project,session}) {
             const agents = ports.agents?.(project);

@@ -27,7 +27,7 @@ A `ccc` that is no session, for example one that an earlier version started, is 
 
 ## Conversations from before
 
-The page of a project lists under "지난 대화" what Claude and Codex kept for its folders: on this computer (`~/.claude`, `~/.codex`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME` of the server) and in every profile for the container. One click continues it in a new session.
+The page of a project lists under "지난 대화" what Claude, Codex, Gemini, Antigravity and OpenCode kept for its folders: on this computer (`~/.claude`, `~/.codex`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME` of the server) and in every profile for the container. One click continues it in a new session.
 
 - `src/agent/adapters/past.ts` reads the files when the page is open and keeps nothing but what it found in memory. It never writes to them.
 - Nothing has to be imported. Conversations of folders that are no project stand on the left under "다른 폴더의 대화" (`conversationElsewhere`, `web/sessions/elsewhere.ts`), by folder and read again every minute while the page is visible. Going on with one makes its folder a project. Folders that are gone are left out.
@@ -38,10 +38,24 @@ The page of a project lists under "지난 대화" what Claude and Codex kept for
 - `sessionStart` with `conversation` looks for the ID in the files of that folder, tool and profile again, and refuses with `conversation-gone`, or with `conversation-open` while another session or another program has it.
 - `open` in the answer: its own CLI has it open now, also outside of CCC (`src/agent/adapters/past-open.ts`). Claude records its processes in `sessions/<pid>.json`, compared with the start of the process, and Codex locks `thread-writer-locks/<id>.lock`. Both are only checked on Windows, and not for a CLI inside a container.
 - If a `ccc` of another terminal runs the same tool in the same place, the page asks first. It cannot know which conversation that one shows.
-- Codex compresses files that it has not written to for some days (`.jsonl.zst`), and continues a long conversation in further files that name it before the `_`. Both are read. A file in which nobody has written a prompt is no conversation. Archived ones stay away.
+- Codex compresses files that it has not written to for some days (`.jsonl.zst`), and continues a long conversation in further files that name it before the `_`. Both are read. A file in which nobody has written a prompt is no conversation.
 - Limits: 200 conversations per folder, only those started in the connected folder itself. The first look goes through the beginning of every file, after that only through what is new or has changed. With 11,000 files on Windows the first took 2 to 5 seconds and the next 0.1.
-- Antigravity, Gemini and OpenCode are not read: their files have no documented form.
-- The form of the files of Claude and Codex is not documented either. It was read from them on 2026-12-23 and 2026-12-26. A file of another form is left out.
+- `src/agent/adapters/past-tools.ts` reads the other tools. Containers use the same folder of these as this computer, so the path of a conversation tells where it was held. A profile with settings of its own has its own `.gemini`.
+  - Gemini: `~/.gemini/tmp/<project>/chats/session-*.jsonl` (earlier `.json`). `.project_root` beside it names the folder.
+  - Antigravity: `conversation_summaries.db` in `~/.gemini/antigravity-cli` and, for the desktop app, in `~/.gemini/antigravity`. Those of the app carry `app`: no command opens them, so the page sends the user to the app.
+  - OpenCode: `~/.local/share/opencode/opencode*.db`, tables `session_v2` and, of earlier versions, `session`.
+- Gemini and OpenCode open only with a conversation from before. They are terminals without messages between agents.
+- The form of all these files is not documented. That of Claude, Codex and the Antigravity app was read from real files on 2026-12-23 and 2026-12-26. That of Gemini and OpenCode comes from their published source, and none of the three CLIs `gemini`, `agy` and `opencode` was run. A file of another form is left out.
+
+### Archiving a conversation
+
+- A conversation is archived with its button ("보관"), and a session with that of the session. Archived ones stand apart under "보관한 대화", from where they come back. Going on with one brings it back first.
+- CCC never writes to the files of a CLI. It asks the CLI itself (`src/server/adapters/tool-archive.ts`): `codex archive` and `codex unarchive`, and `opencode api PATCH /api/session/<id>` for conversations of its second version. For one of a container it asks there, if the container of that folder runs.
+- Where the CLI has no command, is not installed or its container does not run, only the lists of CCC change. This is so for Claude, Gemini and Antigravity. Claude offers it only in its own list of sessions and in the Agent SDK, which CCC does not contain. Such a conversation comes back by itself when somebody writes in it again.
+- What the user archives in the tool itself shows here: `archived_sessions` of Codex, `archived.json` of Claude (until a later prompt), `annotations/*.pbtxt` of the Antigravity app and `time_archived` of OpenCode. Gemini has no archive.
+- Codex gets `CODEX_HOME` with the command. On Windows it finds its folder without looking at `USERPROFILE`, so a trial with another home would otherwise reach the real one.
+- `~/.ccc/server/sessions/archived-talks.json` keeps what was archived or restored in CCC: tool, ID, time, and whether the tool did it too. No names.
+- A session that is archived while it runs keeps its conversation until it ends. An ended session follows its tool whenever the conversations are read, which happens every minute while the page is visible. Sessions that were archived before CCC did this stay as they were.
 
 ## Closing
 

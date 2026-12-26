@@ -6,6 +6,7 @@ import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { longestAssigned } from "../../agent/domain/assignment.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
+import type { TalkRuntime } from "../../agent/domain/conversation.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
@@ -54,8 +55,31 @@ export function checkAgentFolder(root: string, cwd: string) {
  *  `fork`: opens a copy. As the documentation of both CLIs describes it; no real CLI was run to check it. */
 function resumeArguments(provider: Provider, id: string, fork: boolean) {
     if (fork) return provider === "claude" ? ["--resume",id,"--fork-session"] : ["fork",id];
-    if (!runtimeFacts[provider].reportsConversation) return ["--continue"];
-    return [provider === "claude" ? "--resume" : "resume",id];
+    if (!id && !runtimeFacts[provider].reportsConversation) return ["--continue"];
+    return resuming[provider](id);
+}
+/** How each CLI opens one of its conversations, as its documentation or its own source says it. */
+const resuming: Record<TalkRuntime,(id: string) => string[]> = {
+    claude:id => ["--resume",id],
+    codex:id => ["resume",id],
+    gemini:id => ["--resume",id],
+    antigravity:id => ["--conversation",id],
+    opencode:id => ["--session",id],
+};
+/** CLIs that CCC opens only with a conversation they have. They exchange no messages with others. */
+export type ToolRuntime = Exclude<TalkRuntime,Provider>;
+export const isTool = (runtime: string): runtime is ToolRuntime => runtime === "gemini" || runtime === "opencode";
+export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry" | "container">, runtime: ToolRuntime, id: string,
+    {environment,profile,root,cwd}: {environment: string; profile: string; root: string; cwd: string}): Promise<Command> {
+    const env = terminalEnvironment(cwd), words = resuming[runtime](id);
+    if (environment === "local") {
+        const {file,args} = program(runtime,env);
+        return {file,args:[...args,...words],cwd,mode:"pty",env};
+    }
+    checkAgentFolder(root,cwd);
+    await requireHelper("session");
+    const prepared = await agentContainer(cwd,profile,container);
+    return {file:process.execPath,args:[...process.execArgv,entry,runtime,...words],cwd,mode:"pty",env:{...withProfile(env,profile),[preparedContainerVariable]:prepared}};
 }
 
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */

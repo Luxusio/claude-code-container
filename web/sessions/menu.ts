@@ -7,14 +7,17 @@ import { forkBlocked, forkSession } from "./fork";
 import { renameProject, renameSession } from "./name";
 import { closes, closeSession, reopens, reopenSession, stopLabel, stopSession } from "./stop";
 import { archived } from "../app/tree";
+import { toolName } from "./parts/state";
 
-const archiving = "완료한 세션으로 표시하고 지난 세션으로 옮깁니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. "
+const archiving = "완료한 세션으로 표시하고 지난 세션으로 옮깁니다. 실행 중이면 계속 실행됩니다. 도구가 보관 기능을 열어 두었으면 그 도구의 대화도 보관합니다. 세션 기록은 프로젝트마다 16개까지입니다. "
     + "가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. "
     + "실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.";
 
 async function complete(app: App, s: Session, completed: boolean) {
-    const of = {project:s.project,session:s.id}, done = () => completed ? "완료로 표시했습니다." : "다시 목록에 표시했습니다.";
-    try { await app.change({about:"‘" + s.title + "’ 세션",of,done,run:send => send("sessionComplete",{project:s.project,id:s.id,completed})}); }
+    const of = {project:s.project,session:s.id}, tool = toolName(s.refs.runtime);
+    const more = {tool:" " + tool + "의 대화에도 반영했습니다.",ccc:"",refused:" " + tool + "의 대화에는 반영하지 못했습니다."};
+    const done = ({conversation}: {conversation?: keyof typeof more}) => (completed ? "보관했습니다." : "다시 목록에 표시했습니다.") + (conversation ? more[conversation] : "");
+    try { await app.change({about:"‘" + s.title + "’ 세션",of,done,run:send => send<{conversation?: keyof typeof more}>("sessionComplete",{project:s.project,id:s.id,completed})}); }
     catch (error) { app.failed(error); }
     await page().store.loadSessions(s.project);
 }

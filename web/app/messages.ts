@@ -6,6 +6,7 @@ import { common, steps, titlesByCode, type Next } from "./errors";
 Object.assign(common,{
     "trust-needed":"이 프로젝트에서 자동화를 허용해야 합니다. 프로젝트 화면에서 허용하세요.",
     "conversation-gone":"이 대화는 이전 버전의 CCC가 컨테이너 안에 보관해 이어갈 수 없습니다. 새 세션을 여세요.",
+    "archive-refused":"이 도구가 요청을 받아들이지 않아 바꾸지 못했습니다. 그 대화가 다른 곳에서 열려 있으면 닫고 다시 시도하세요.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
