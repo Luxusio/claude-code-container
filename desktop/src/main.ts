@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { userEnvironment, type Environment } from "./environment.js";
 import { chrome, joinTitleBar } from "./chrome.js";
 import { tell as show, unseen } from "./dialogs.js";
 import { applicationMenu, contextMenu, zoom } from "./menu.js";
 import { runtime } from "./program.js";
-import { published, request, StartError, userServer, type Address, type Session, type State } from "./server.js";
+import { prepareRemoval, removal } from "./removal.js";
+import { published, request, retireTerminals, StartError, userServer, type Address, type Session, type State } from "./server.js";
 
 const name = "CCC";
 const files = runtime(process.resourcesPath,join(process.env.LOCALAPPDATA || join(homedir(),"AppData","Local"),"CCC","runtime"));
@@ -192,28 +194,54 @@ async function quit() {
     } finally { asking = false; }
 }
 
+/** For the uninstaller, which runs the app without a window. `--silent`: nobody is there to answer. */
+async function remove() {
+    let at: Address | undefined;
+    const code = await prepareRemoval({inUse:files.inUse,pause,
+        state:async () => own.state(at = await own.find(() => shellEnvironment())),
+        ask:process.argv.includes("--silent") ? undefined : async sessions => await tell({type:"warning",message:"실행 중인 세션이 " + sessions.length + "개 있습니다",
+            detail:named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다. 프로젝트 파일과 대화 기록은 지우지 않습니다.",
+            buttons:["세션을 끝내고 제거","취소"],defaultId:1,cancelId:1}) === 0,
+        end:sessions => endSessions(at!,sessions),
+        stop:async () => { await own.stop(at!); await retireTerminals(); }}).catch(() => removal.busy);
+    app.exit(code);
+}
+
 app.setName(name);
+// The shortcut that the installer makes carries the same one. Windows joins notices and the button in the taskbar by it.
+if (process.platform === "win32") app.setAppUserModelId("com.github.luxusio.ccc");
+const removing = process.argv.includes("--remove"), closing = process.argv.includes("--quit");
 if (unseen) app.setActivationPolicy?.("accessory");
-if (!app.requestSingleInstanceLock()) app.exit(0);
+// The app that is open hears of `--quit` through the attempt to get the lock.
+if (!app.requestSingleInstanceLock()) app.exit(removing ? removal.busy : 0);
+else if (closing) app.exit(0);
 else {
     // Its window is gone already, but it waits for the server to end. The user wants CCC to be open.
-    app.on("second-instance",() => { if ((asking || quitting) && !window) again = true; else openWindow(); });
+    app.on("second-instance",(_event,args) => {
+        if (removing) return;
+        // The installer waits for the end of this app. Its questions have to be seen.
+        if (args.includes("--quit")) { if (window) openWindow(); app.quit(); }
+        else if ((asking || quitting) && !window) again = true;
+        else openWindow();
+    });
     app.on("before-quit",event => { if (!quitting) { event.preventDefault(); void quit(); } });
     // On macOS an app stays without a window. On Windows closing it is leaving, and only a cancelled one opens it again.
-    app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
+    if (!removing) app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
     app.on("activate",openWindow);
     void app.whenReady().then(() => {
         own = userServer({programs:ready,release:app.getVersion(),log:log(),note:data("server-id"),
-            mayReplace:async running => await tell({type:"question",message:"이전 버전의 CCC 서버가 실행 중입니다",
+            // Whatever version runs, removing CCC only needs it to end the sessions.
+            mayReplace:async running => !removing && await tell({type:"question",message:"이전 버전의 CCC 서버가 실행 중입니다",
                 detail:"실행 중인 버전은 " + running + ", 이 앱은 " + app.getVersion() + "입니다. 새 버전으로 바꿔도 열려 있는 세션은 계속 실행됩니다.",
                 buttons:["새 버전으로 바꾸기","이번에는 그대로 사용"],defaultId:0,cancelId:1}) === 0,
-            kept:(running,why) => void tell({type:"warning",message:"이전 버전 " + running + "으로 계속합니다",
+            kept:(running,why) => void (removing || tell({type:"warning",message:"이전 버전 " + running + "으로 계속합니다",
                 detail:why === "sessions" ? "실행 중인 세션은 새 버전에서 이어갈 수 없습니다. 세션을 모두 끝내고 CCC를 종료한 뒤 다시 여세요."
-                    : "새 버전이 시작할 수 있는지 확인하지 못했습니다. 세션을 끝내고 CCC를 종료한 뒤 다시 여세요.",buttons:["확인"]})});
+                    : "새 버전이 시작할 수 있는지 확인하지 못했습니다. 세션을 끝내고 CCC를 종료한 뒤 다시 여세요.",buttons:["확인"]}))});
         const allowed = new Set(["notifications","clipboard-read","clipboard-sanitized-write"]);
         session.defaultSession.setPermissionRequestHandler((_page,permission,answer,{requestingUrl}) => answer(allowed.has(permission) && isPage(requestingUrl)));
         session.defaultSession.setPermissionCheckHandler((_page,permission,origin) => allowed.has(permission) && isPage(origin));
         applicationMenu(name,{quit:() => app.quit(),open:openWindow,server:() => { openWindow(); void connect(); },log:() => shell.showItemInFolder(log())});
+        if (removing) return remove();
         openWindow();
         setInterval(() => void watch(),3000);
     });

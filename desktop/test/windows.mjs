@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { debug, freePort, until } from "./control.mjs";
 
 const built = join(dirname(import.meta.dirname),"out/CCC-win32-" + process.arch), shots = process.argv[2];
 const home = realpathSync.native(mkdtempSync(join(tmpdir(),"cccd-"))), project = join(home,"가게 shop"), roaming = join(home,"AppData","Roaming"), local = join(home,"AppData","Local");
@@ -19,29 +19,7 @@ const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } cat
 const server = () => json(join(home,".ccc/server/state/server.json"));
 const owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
 const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
-async function until(what, look, limit = 30000) {
-    for (const end = Date.now() + limit; Date.now() < end; await pause(100)) { const found = await look(); if (found) return found; }
-    throw new Error("Not within " + limit / 1000 + " s: " + what);
-}
-const freePort = () => new Promise(done => { const s = createServer().listen(0,"127.0.0.1",() => { const {port} = s.address(); s.close(() => done(port)); }); });
 const step = text => console.log(text);
-async function debug(url) {
-    const socket = new WebSocket(url), waiting = new Map();
-    let last = 0;
-    await new Promise((done,fail) => { socket.onopen = done; socket.onerror = () => fail(new Error("no debugger")); });
-    socket.onmessage = ({data}) => { const {id,result,error} = JSON.parse(data); waiting.get(id)?.(error ? {error} : {result}); };
-    socket.onclose = () => { for (const done of waiting.values()) done({error:{message:"closed"}}); };
-    const send = async (method,params = {}) => {
-        const {result,error} = await new Promise(done => { setTimeout(done,20000,{error:{message:"no answer"}}).unref(); waiting.set(++last,done); socket.send(JSON.stringify({id:last,method,params})); });
-        if (error) throw new Error(method + ": " + error.message);
-        return result;
-    };
-    return {send,close:() => socket.close(),async run(expression) {
-        const {result,exceptionDetails} = await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
-        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-        return result.value;
-    }};
-}
 const pids = new Set();
 async function open(answers = []) {
     const pagePort = await freePort(), mainPort = await freePort(), from = Date.now();

@@ -8,6 +8,7 @@ node desktop/build/build.mjs          # out/CCC-darwin-arm64/CCC.app
 node desktop/build/build.mjs darwin-arm64 win32-x64 --built   # several targets; --built skips building CCC itself
 node desktop/test/app.mjs             # macOS, shows no window
 node desktop/test/windows.mjs         # Windows, shows no window
+node desktop/test/installer.mjs       # Windows, installs, updates and removes in a temporary home
 ```
 
 ## Why Electron
@@ -30,6 +31,7 @@ The app carries an official Node.js of its own (`nodeProgram` in `build/build.mj
 | `src/server.ts` | Finds the server through `~/.ccc/server/state/server.json` and `hello`, or starts `server-process.js serve` of the app. That program decides itself whether a server runs, so there are never two. |
 | `src/chrome.ts` | The window buttons lie in the top row of the page. The app adds a small style to its own window, so a browser shows the page as always. |
 | `src/main.ts` | Window, quitting, a server that ended. |
+| `src/removal.ts` | What has to end before CCC can be removed from Windows. |
 
 | Event | Sessions | Server |
 | --- | --- | --- |
@@ -61,11 +63,25 @@ Not tested: the permission questions of macOS for Documents, Desktop and Downloa
 | Expected to work | Window, server, page, shell sessions (`cmd.exe` through ConPTY, the library is included), Docker through `docker.exe` |
 | Expected to work | Claude, Codex and Antigravity on this computer, also as npm installs them, with their activity, messages and limits. Checked with stand-ins on a Mac only: `src/__tests__/windows-agents.test.ts` |
 | Not supported yet | Start at login |
-| Unsigned | SmartScreen warns at the first start |
+| Unsigned | SmartScreen warns at the first start of the installer. Smart App Control and the rules of a company can refuse it. |
+
+#### Installer
+
+On Windows `build.mjs` also makes `out/CCC-Setup-<version>-x64.exe` from `build/installer.nsi`. It loads NSIS (fixed checksum) by itself. The compression takes some minutes.
+
+| | |
+| --- | --- |
+| Rights | Of the user, no administrator |
+| Program | `%LOCALAPPDATA%\CCC\app`, with a shortcut in the Start menu and an entry in the installed apps. `%LOCALAPPDATA%\Programs\ccc` belongs to the `ccc` command and stays untouched. |
+| Update | The same installer. The new files lie complete beside the old ones before those are replaced. An open CCC is asked to quit, sessions may go on. The new version takes the server over at its next start. |
+| Removal | Asks before it ends running sessions. Removes program, runtime and `%APPDATA%\CCC`, never `~/.ccc`. |
+| `/S` | Without a window, also for `uninstall.exe`. Changes nothing and returns 2 if a question would be needed. |
+
+CCC does not look for new versions by itself yet.
 
 First check on a Windows PC, in this order. It needs Node.js for nothing, and Claude Code or Codex only from step 4 on.
 
-1. Copy `CCC-<version>-win32-x64.zip`, unpack it into a folder of its own and start `CCC.exe`. SmartScreen warns, because it is not signed.
+1. Run `CCC-Setup-<version>-x64.exe`, or unpack `CCC-<version>-win32-x64.zip` into a folder of its own and start `CCC.exe`. SmartScreen warns, because it is not signed.
 2. The page appears in the window, and its top line has room for the buttons of Windows.
 3. A shell session opens, takes Korean input and ends.
 4. A Claude and a Codex session start, show their activity (working, ready) and take a message from the page.

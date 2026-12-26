@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -39,6 +39,14 @@ export function runtime(resources: string, copies: string) {
                 catch (error) { if (tries === 20) throw error; await new Promise(next => setTimeout(next,250)); }
             }
             return programs(place);
+        },
+        /** Whether a program of one of the copies runs. Windows refuses to open such a file for writing. */
+        inUse() {
+            if (!windows || !existsSync(copies)) return false;
+            return readdirSync(copies).some(name => {
+                try { closeSync(openSync(programs(join(copies,name)).node,"r+")); return false; }
+                catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+            });
         },
         /** Removes the copies of other builds. Call it only while no session runs: its hooks may be in one of them. */
         async tidy() {
