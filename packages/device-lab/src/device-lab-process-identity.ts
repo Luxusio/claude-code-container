@@ -293,11 +293,20 @@ async function linuxProcessIdentityAsync(pid: number, remainingMs?: () => number
     }
 }
 
+/** Of this process itself. Windows never runs another program in its place, so one look is enough for as long as it lives.
+ *  Every look starts a PowerShell, and whoever waits for a lock would pay for it out of that time. */
+let ownOnWindows: DeviceRuntimeProcessIdentity | undefined;
+const isOwnOnWindows = (pid: number) => pid === process.pid && process.platform === "win32";
+function keepOwn(current: DeviceRuntimeProcessIdentity | null): DeviceRuntimeProcessIdentity | null {
+    if (current && isOwnOnWindows(current.pid) && current.commandHash !== unreadable) ownOnWindows = { ...current };
+    return current;
+}
+
 function readNativeDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessIdentityOptions): DeviceRuntimeProcessIdentity | null {
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return null;
     const platform = options.platform || process.platform;
     return platform === "linux" ? linuxProcessIdentity(pid, options.remainingMs)
-        : platform === "win32" ? windowsProcessIdentity(pid, options.remainingMs)
+        : platform === "win32" ? ownOnWindows && isOwnOnWindows(pid) ? { ...ownOnWindows } : keepOwn(windowsProcessIdentity(pid, options.remainingMs))
             : psProcessIdentity(pid, platform, options.remainingMs);
 }
 
@@ -309,7 +318,7 @@ export function readDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessI
 async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options: ProcessIdentityAsyncOptions): Promise<DeviceRuntimeProcessIdentity | null> {
     const platform = options.platform || process.platform;
     return platform === "linux" ? linuxProcessIdentityAsync(pid, options.remainingMs)
-        : platform === "win32" ? windowsProcessIdentityAsync(pid, options.remainingMs)
+        : platform === "win32" ? ownOnWindows && isOwnOnWindows(pid) ? { ...ownOnWindows } : keepOwn(await windowsProcessIdentityAsync(pid, options.remainingMs))
             : psProcessIdentityAsync(pid, platform, options.remainingMs);
 }
 

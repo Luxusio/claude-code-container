@@ -163,10 +163,19 @@ async function psProcessIdentityAsync(pid, remainingMs) {
     return processIdentity(pid, startToken ? `ps:${startToken}` : null, commandLine || null);
 }
 
+// Of this process itself. Windows never runs another program in its place, so one look is enough for as long as it lives.
+// Every look starts a PowerShell, and whoever waits for a lock would pay for it out of that time.
+let ownOnWindows;
+const isOwnOnWindows = pid => pid === process.pid && process.platform === "win32";
+function keepOwn(current) {
+    if (current && isOwnOnWindows(current.pid)) ownOnWindows = { ...current };
+    return current;
+}
+
 function readNativeProcessIdentity(pid, remainingMs) {
     if (!validPid(pid) || !(remainingMs() >= 1)) return null;
     if (process.platform === "linux") return linuxProcessIdentity(pid, remainingMs);
-    if (process.platform === "win32") return windowsProcessIdentity(pid, remainingMs);
+    if (process.platform === "win32") return ownOnWindows && isOwnOnWindows(pid) ? { ...ownOnWindows } : keepOwn(windowsProcessIdentity(pid, remainingMs));
     return psProcessIdentity(pid, remainingMs);
 }
 
@@ -250,7 +259,7 @@ export function readProcessIdentity(pid, options = {}) {
 export async function readProcessIdentityAsync(pid, options = {}) {
     const remainingMs = captureRemainingMs(10_000, options);
     if (!validPid(pid) || !(remainingMs() >= 1)) return null;
-    const identity = process.platform === "win32" ? await windowsProcessIdentityAsync(pid, remainingMs)
+    const identity = process.platform === "win32" ? ownOnWindows && isOwnOnWindows(pid) ? { ...ownOnWindows } : keepOwn(await windowsProcessIdentityAsync(pid, remainingMs))
         : process.platform === "linux" ? linuxProcessIdentity(pid, remainingMs)
             : await psProcessIdentityAsync(pid, remainingMs);
     return identity && remainingMs() >= 1 ? identity : null;

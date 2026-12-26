@@ -334,6 +334,23 @@ describe("native process identity remaining allowance", () => {
         expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [5000] : [5000, 5000]);
     });
 
+    it.runIf(process.platform === "win32").each([
+        ["the server", readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync],
+        ["the provider", readProcessIdentity, readProcessIdentityAsync],
+    ] as const)("looks at its own process once, whoever asks for a lock later (%s)", async (_name, sync, async) => {
+        const first = sync(process.pid)!, before = { ...first };
+        expect(first).toMatchObject({ pid: process.pid, startToken: expect.stringMatching(/^windows:/) });
+        const started = [vi.spyOn(childProcess, "spawnSync"), vi.spyOn(childProcess, "execFile")];
+        first.startToken = "changed by a caller";
+        expect(sync(process.pid)).toEqual(before);
+        expect(await async(process.pid)).toEqual(before);
+        for (const spy of started) expect(spy).not.toHaveBeenCalled();
+        // Another process is looked at every time: its number can belong to a new one.
+        sync(process.ppid);
+        sync(process.ppid);
+        expect(started[0]).toHaveBeenCalledTimes(2);
+    });
+
     it("shares the Windows allowance across successive token and identity observations", () => {
         let remaining = 120.9;
         const spawn = mockIdentityProbes("win32", () => { remaining = 42.8; });

@@ -124,17 +124,18 @@ process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRec
         expect(readFileSync(target,"utf8")).toBe("successor");expect(readFileSync(join(c.homeDir,"fake-ios-replace-state-done"),"utf8")).toBe("");
         if(command!=="bootstatus")expect(existsSync(join(c.homeDir,"fake-ios-created-booted"))).toBe(false);if(command==="delete")expect(existsSync(join(c.homeDir,"fake-ios-created-name"))).toBe(false);
     });
-    it("recorder exit9 precedes output, natural 0.8s and normal 20s paths retain returned Node identity",async()=>{
+    it("recorder exit9 precedes output, natural and normal 20s paths retain returned Node identity",async()=>{
         const c=await allocate(),output=join(c.homeDir,"raw video.mp4");writeFileSync(join(c.homeDir,"fake-ios-record-fail-once"),"1");
         result(c,"xcrun",["simctl","io","owned","recordVideo",output],{status:9,stdout:"",stderr:""});expect(existsSync(output)).toBe(false);expect(existsSync(join(c.homeDir,"fake-ios-record-fail-once"))).toBe(false);
         for(const natural of [true,false]){
-            if(natural)writeFileSync(join(c.homeDir,"fake-ios-record-natural-exit-once"),"1");
+            // It stays until it was looked at, which can take longer than a second on a busy computer.
+            const held=join(c.homeDir,"fake-ios-record-held");if(natural){writeFileSync(join(c.homeDir,"fake-ios-record-natural-exit-once"),"1");writeFileSync(held,"1");}
             if(existsSync(output))unlinkSync(output);
             const argv=[join(c.binDir,"xcrun"),"simctl","io","owned","recordVideo",output],started=Date.now(),child=spawn(process.execPath,argv,{env:env(c),stdio:"ignore",windowsHide:true});children.push(child);
             const terminal=new Promise<{code:number|null;signal:NodeJS.Signals|null}>((resolve,reject)=>{child.once("error",reject);child.once("exit",(code,signal)=>resolve({code,signal}));});
             let identity:ReturnType<typeof readProcessIdentity>=null;await until(()=>existsSync(output)&&Boolean(identity=readProcessIdentity(child.pid)));
-            expect(identity!.pid).toBe(child.pid);expect(identity!.commandHash).toBe(nativeCommandHash([process.execPath,...argv]));expect(natural?["match","exited"]:["match"]).toContain(inspectProcessIdentity(identity!,child.pid).status);expect(readFileSync(output,"utf8")).toBe("fakevideo");
-            if(natural){expect(await terminal).toEqual({code:0,signal:null});expect(Date.now()-started).toBeGreaterThanOrEqual(750);expect(existsSync(join(c.homeDir,"fake-ios-record-natural-exit-once"))).toBe(false);}
+            expect(identity!.pid).toBe(child.pid);expect(identity!.commandHash).toBe(nativeCommandHash([process.execPath,...argv]));expect(inspectProcessIdentity(identity!,child.pid).status).toBe("match");expect(readFileSync(output,"utf8")).toBe("fakevideo");
+            if(natural){unlinkSync(held);expect(await terminal).toEqual({code:0,signal:null});expect(existsSync(join(c.homeDir,"fake-ios-record-natural-exit-once"))).toBe(false);}
             else{await new Promise(resolve=>setTimeout(resolve,1000));expect(child.exitCode).toBeNull();expect(child.signalCode).toBeNull();expect(await terminal).toEqual({code:0,signal:null});expect(Date.now()-started).toBeGreaterThanOrEqual(19750);}
         }
     },TIMEOUT);

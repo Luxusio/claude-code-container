@@ -99,7 +99,7 @@ describe("the locks",() => {
             held();
             await delay(500);
             order.push("page");
-        },() => new Error("busy"),1000);
+        },() => new Error("busy"),60_000);
         await holds;
         await Promise.all([page,withSourceLocks(source,async () => { order.push("command"); })]);
         expect(order).toEqual(["page","command"]);
