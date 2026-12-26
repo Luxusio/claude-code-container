@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { windowsTicks } from "../agent/adapters/past-open.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { locksDir } from "../home-layout.js";
 import { createProfile } from "../profile.js";
@@ -70,6 +72,7 @@ function codex(at: number, prompt: string, {folder = join(home,".codex"),cwd = r
         {type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:prompt}]}}],at);
     return id;
 }
+const elsewhere = () => sessions.pastElsewhere();
 const list = async () => (await sessions.past(project)).talks;
 const start = (extra: Partial<StartSession>) => sessions.start({project,checkout,environment:"local",runtime:"claude",origin:"user",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
 
@@ -94,6 +97,61 @@ it("prefers the name that the CLI gives, and shows none that could hold a secret
     const secret = claude(2,"password: hunter2!"), thread = codex(3,"첫 줄");
     writeFileSync(join(home,".codex/session_index.jsonl"),[["예전",thread],["새 이름",thread]].map(([thread_name,id]) => JSON.stringify({id,thread_name})).join("\n") + "\n{cut");
     expect((await list()).map(t => [t.id,t.title])).toEqual([[thread,"새 이름"],[secret,undefined],[named,"내 이름"]]);
+});
+
+it("reads what Codex has compressed, and takes a conversation in several files as one", async () => {
+    const packed = codex(1,"오래된 대화"), long = codex(2,"긴 대화"), day = (n: number) => join(home,".codex/sessions/2026/12/2" + n);
+    const file = (n: number, id: string) => join(day(n),"rollout-2026-12-21T00-00-00-" + id + ".jsonl");
+    writeFileSync(file(1,packed) + ".zst",zstdCompressSync(readFileSync(file(1,packed))));
+    utimesSync(file(1,packed) + ".zst",1,1);
+    rmSync(file(1,packed));
+    // It names the conversation, but does not begin like one.
+    write(join(day(5),"rollout-2026-12-25T00-00-00-" + long + "_" + randomUUID() + ".jsonl"),[{type:"response_item",payload:{type:"message"}}],9);
+    expect((await list()).map(t => [t.id,t.title,t.at])).toEqual([[long,"긴 대화",9000],[packed,"오래된 대화",1000]]);
+});
+
+it("finds a conversation of the user behind thousands of files of agents, and none that nobody wrote to", async () => {
+    const id = codex(1,"내 대화"), empty = randomUUID(), folder = join(home,".codex/sessions/2026/12/29");
+    for (let n = 0; n < 2100; n++) codex(9,"sub",{meta:{parent_thread_id:randomUUID(),base_instructions:undefined}});
+    const path = join(folder,"rollout-2026-12-29T00-00-00-" + empty + ".jsonl"), begun = {type:"session_meta",payload:{id:empty,cwd:root,source:"vscode"}};
+    write(path,[begun],9);
+    expect((await list()).map(t => t.id)).toEqual([id]);
+    write(path,[begun,{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"첫 글"}]}}],9);
+    expect((await list()).map(t => t.title)).toEqual(["첫 글","내 대화"]);
+},60_000);
+
+it("lists those of folders that are no project, also from a container, until the folder is one", async () => {
+    const other = join(home,"other"); mkdirSync(other);
+    const inside = (path: string) => "/project/" + getProjectId(path), profile = join(home,".ccc/profiles/work/codex");
+    claude(1,"여기 것"); claude(9,"없는 폴더",{cwd:join(home,"gone")});
+    const a = claude(2,"다른 폴더 일",{cwd:other}), b = codex(3,"컨테이너 일",{folder:profile,cwd:inside(other)});
+    codex(4,"모르는 폴더",{folder:profile,cwd:"/project/unknown-0123456789ab"}); codex(5,"등록한 폴더",{folder:profile,cwd:inside(root)});
+    const {folders,unplaced,incomplete} = await elsewhere();
+    expect(folders.map(f => [f.path,f.talks.map(t => [t.id,t.environment,t.profile])])).toEqual([[other,[[b,"docker","work"],[a,"local","default"]]]]);
+    expect([unplaced,incomplete]).toEqual([1,false]);
+    const opened = nativeProjects().open(other);
+    expect((await elsewhere()).folders).toEqual([]);
+    expect((await sessions.past(opened.project.id)).talks.map(t => t.id)).toEqual([b,a]);
+});
+
+it.runIf(process.platform === "win32")("knows a folder in other letter case", async () => {
+    const id = claude(1,"소문자",{cwd:root.toLowerCase()});
+    expect((await list()).map(t => t.id)).toEqual([id]);
+});
+
+it.runIf(process.platform === "win32")("says which one Claude has open now, and does not open it a second time", async () => {
+    const running = claude(1,"열린 대화"), ended = claude(2,"닫힌 대화"), folder = join(home,".claude/sessions"), began = windowsTicks(readStableProcessStart(process.pid));
+    mkdirSync(folder,{recursive:true});
+    for (const [name,sessionId,procStart] of [["1",running,began],["2",ended,"134427470835591385"]]) writeFileSync(join(folder,name + ".json"),JSON.stringify({pid:process.pid,sessionId,procStart}));
+    expect((await list()).map(t => [t.id,t.open])).toEqual([[ended,undefined],[running,true]]);
+    await expect(start({conversation:running})).rejects.toMatchObject({code:"conversation-open"});
+    expect(open).toEqual([]);
+});
+
+it("counts the start of a process as Claude does", () => {
+    expect(windowsTicks("windows:2026-12-26T08:24:43.5591385Z")).toBe("134427470835591385");
+    expect(windowsTicks("utc:Thu Jan  1 00:00:00 1970")).toBeUndefined();
+    expect(windowsTicks(null)).toBeUndefined();
 });
 
 it("continues exactly the chosen one, and only once", async () => {
