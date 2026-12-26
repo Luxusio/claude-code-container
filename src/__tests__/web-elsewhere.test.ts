@@ -7,10 +7,10 @@ import { inPage, standInPage, type StandInElement } from "./helpers/page-element
 // The list of conversations in folders that are no project, and what a click on one asks the server for.
 const talk = (id: string, title: string | undefined, more = {}) => ({id,at:1,title,runtime:"codex",environment:"local",profile:"default",...more});
 const folder = (path: string, ...talks: object[]) => ({path,talks});
-let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], changed: ReturnType<typeof vi.fn>, app: App;
+let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
 beforeEach(() => {
     standInPage();
-    [sent,selected,failed,changed] = [[],[],[],vi.fn()];
+    [sent,selected,failed] = [[],[],[]];
     const send = async (action: string, params: Record<string,unknown> = {}) => {
         if (action === "conversationElsewhere") { if (answer instanceof Error) throw answer; return answer; }
         sent.push([action,params]);
@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 async function shown(query = "") {
-    const list = createElsewhere(app,changed);
+    const list = createElsewhere(app,() => undefined);
     await list.read();
     const rows = () => list.rows(query) as unknown as StandInElement[];
     return {rows,keys:() => rows().map(r => r.dataset.key),press:(key: string) => inPage(rows().find(r => r.dataset.key === key)!).press()};
