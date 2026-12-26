@@ -69,10 +69,10 @@ describe("actual home facade private native filesystem", () => {
     it.each(["broken", "[]", "null"])("invalid native config %s is preserved", text => {
         const file = join(home(), "config.json"); put(file, text); expect(facade.readCccConfig()).toEqual({}); expect(() => facade.updateCccConfig(() => {})).toThrow(`${file} is not a valid JSON object; fix or remove it`); expect(native.readFileSync(file, "utf8")).toBe(text);
     });
-    it("rename failure retains completed temp bytes and original file", () => {
+    it("rename failure keeps the original file and leaves no temporary one", () => {
         const file = join(home(), "config.json"); put(file, '{"old":true}'); state.fail = "renameSync";
         let caught: unknown; try { facade.updateCccConfig(config => { config.new = true; }); } catch (value) { caught = value; }
-        expect(caught).toBe(state.error); expect(native.readFileSync(file, "utf8")).toBe('{"old":true}'); expect(native.readFileSync(`${file}.${process.pid}.tmp`, "utf8")).toBe('{\n  "old": true,\n  "new": true\n}');
+        expect(caught).toBe(state.error); expect(native.readFileSync(file, "utf8")).toBe('{"old":true}'); expect(native.existsSync(`${file}.${process.pid}.tmp`)).toBe(false);
     });
     it("partial native write failure leaves its bytes and does not rescue or rename", () => {
         const file = join(home(), "config.json"), temp = `${file}.${process.pid}.tmp`; put(file, '{"old":true}'); state.partialWrite = true;
