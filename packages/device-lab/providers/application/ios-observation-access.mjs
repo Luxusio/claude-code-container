@@ -92,7 +92,7 @@ export function createIosObservationAccess(ports) {
         if (!device) return { unknown: true };
         const runtimeId = ports.runtimeId();
         const child = reusable ? null : ports.spawnServer(port);
-        const identity = child?.pid ? await ports.waitIdentity(child.pid, 1000) : null;
+        const identity = child?.pid ? await ports.waitIdentity(child.pid, 10_000) : null;
         if (child?.pid && !identity) {
             try { child.abortStartup(); } catch { /* startup child already exited */ }
             return { error: `${label} Appium process identity could not be established on ${serverUrl}` };

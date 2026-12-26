@@ -635,8 +635,9 @@ describe("device broker timed-out process tree cleanup", () => {
         expect(fixture.admission?.[0]).toBe(5);
         const termination = fixture.nativeRequests[1];
         expect(termination.args).toEqual(["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", windowsProcesses.windowsHandleBoundTerminationScript(true)]);
-        expect(termination.timeout).toBe(250);
-        expect(termination.env).toMatchObject({CCC_WINDOWS_TERMINATE_PID: "7001", CCC_WINDOWS_TERMINATE_TIMEOUT_MS: "250",
+        // A quarter of what is left stays for the end of the own child, should the helper take too long.
+        expect(termination.timeout).toBe(188);
+        expect(termination.env).toMatchObject({CCC_WINDOWS_TERMINATE_PID: "7001", CCC_WINDOWS_TERMINATE_TIMEOUT_MS: "188",
             CCC_WINDOWS_TERMINATE_START_TOKEN: "windows:2026-10-02T02:11:08.7160248Z",
             CCC_WINDOWS_TERMINATE_COMMAND_HASH: createHash("sha256").update("node provider.js").digest("hex")});
         expect(fixture.terminatedPids).toEqual([7001]);
@@ -671,7 +672,8 @@ describe("device broker timed-out process tree cleanup", () => {
         expect(fixture.result()).toMatchObject({status: refusal === "exit-before-close" ? 7 : null,
             timedOut: refusal !== "exit-before-close", cleanup: {attempted: false, ok: false, error: "spawned-process-identity-missing"}});
         expect(fixture.signals).toEqual([]);
-        expect(fixture.child.kill).not.toHaveBeenCalled();
+        // No number is trusted then. Only the handle of the own child, which can mean no other process.
+        expect(fixture.child.kill.mock.calls).toEqual(refusal === "exit-before-close" ? [] : [["SIGKILL"]]);
         expect(fixture.timers.size).toBe(0);
     });
 
@@ -710,10 +712,10 @@ describe("device broker timed-out process tree cleanup", () => {
         expect(fixture.nativeRequests[0].timeout).toBe(100 - grantDelayMs);
         expect([...fixture.timers.values()].some(timer => timer.at === 40)).toBe(true);
         fixture.runNextTimer();
-        expect(fixture.nativeRequests[1].timeout).toBe(60);
+        expect(fixture.nativeRequests[1].timeout).toBe(45);
         const termination = fixture.nativeRequests.find(request => request.env?.CCC_WINDOWS_TERMINATE_PID);
-        expect(termination?.timeout).toBe(60);
-        expect(Number(termination?.env?.CCC_WINDOWS_TERMINATE_TIMEOUT_MS)).toBe(60);
+        expect(termination?.timeout).toBe(45);
+        expect(Number(termination?.env?.CCC_WINDOWS_TERMINATE_TIMEOUT_MS)).toBe(45);
         expect(fixture.nativeRequests).toHaveLength(2); // Initial capture plus one atomic qualified helper.
         expect(fixture.terminatedPids).toEqual([7001]);
         expect([...fixture.timers.values()].some(timer => timer.delay === 25)).toBe(true);
@@ -781,7 +783,7 @@ describe("device broker timed-out process tree cleanup", () => {
     it("refuses effects when native helper qualification consumes the completion allowance", async () => {
         const fixture = await generatedRunnerFixture({ admission: [40, 45], identityCostMs: 10, qualificationCostMs: 10 });
         for (let index = 0; index < 5 && !fixture.result(); index += 1) fixture.runNextTimer();
-        expect(fixture.nativeRequests[1].timeout).toBe(5);
+        expect(fixture.nativeRequests[1].timeout).toBe(4);
         expect(fixture.nativeRequests.filter(request => request.env?.CCC_WINDOWS_TERMINATE_PID)).toHaveLength(1);
         expect(fixture.terminatedPids).toEqual([]);
         expect(fixture.signals).toEqual([]);
@@ -793,13 +795,13 @@ describe("device broker timed-out process tree cleanup", () => {
         const fixture = await generatedRunnerFixture({admission: [40, 100], terminationCostMs: 61});
         fixture.runNextTimer();
         expect(fixture.nativeRequests).toHaveLength(2);
-        expect(fixture.nativeRequests[1].timeout).toBe(60);
+        expect(fixture.nativeRequests[1].timeout).toBe(45);
         expect(fixture.terminatedPids).toEqual([7001]); // Native effects alone do not establish timely completion.
         fixture.runNextTimer();
         expect(fixture.result()).toMatchObject({status: null, timedOut: true,
             cleanup: {attempted: true, ok: false, error: "process-termination-timeout"}});
         expect(fixture.signals).toEqual([]);
-        expect(fixture.child.kill).not.toHaveBeenCalled();
+        expect(fixture.child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
     });
 
     it("refuses a late successful native close without losing observed output", async () => {

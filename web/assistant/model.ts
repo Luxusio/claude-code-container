@@ -12,7 +12,7 @@ export interface Conversation extends Page {
 }
 
 export const words = register("assistant",{
-    "runtime-missing":"이 컴퓨터에 Claude Code가 설치되어 있지 않습니다. 설치하고 로그인한 뒤 다시 시도하세요.",
+    "runtime-missing":"이 컴퓨터에 Claude Code 명령이 없습니다. Claude 앱에 들어 있는 것은 그 앱만 쓸 수 있습니다. 새 세션 화면의 안내대로 설치하고 로그인한 뒤 다시 시도하세요.",
     limit:"기다리는 메시지가 너무 많습니다. 메인 에이전트가 답한 뒤 다시 보내세요.",
     changed:"이 질문에는 이미 다른 답을 보냈습니다.",
     "not-found":"이 질문은 더 이상 답할 수 없습니다.",

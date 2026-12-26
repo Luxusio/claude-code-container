@@ -3335,7 +3335,7 @@ function readRequestJson(req: IncomingMessage, limit = DEVICE_BROKER_RPC_BODY_LI
         let total = 0;
         let resolved = false;
         const timer = setTimeout(() => {
-            req.pause();
+            // What still comes is read and dropped. Left unread, it would make the system reset the connection before the answer arrives.
             finish({ ok: false, status: 408, error: "request-body-timeout" });
         }, timeoutMs);
 
@@ -8635,7 +8635,8 @@ function terminateTree(pid, expectedIdentity) {
         // The native helper qualifies the complete saved identity and pins the
         // root handle before taking its descendant snapshot. A separate CIM
         // process here would spend the same captured cleanup allowance twice.
-        const remaining = completionRemainingMs();
+        // It leaves time to end the child itself if PowerShell takes longer than that.
+        const left = completionRemainingMs(), remaining = left - Math.min(150, Math.floor(left / 4));
         if (!remaining) {
             return { attempted: false, ok: false, pid, signal: "SIGKILL", platform: process.platform, error: "spawned-process-identity-unavailable" };
         }
@@ -8702,10 +8703,18 @@ function terminateTree(pid, expectedIdentity) {
     }
 }
 
+// A busy Windows can need more than the allowance to start the helper. The handle of the own child is still held, so it
+// can mean no other process, and it ends at once. What the child started stays unproven, so the cleanup stays a failed one.
+function endOwnChild() {
+    if (process.platform !== "win32" || !child || child.exitCode !== null || child.signalCode !== null) return;
+    try { child.kill("SIGKILL"); } catch { /* It has ended. */ }
+}
+
 function terminateForFailure() {
     cleanupRequested = true;
     if (cleanup || identityPending) return;
     cleanup = terminateTree(child && child.pid, spawnedIdentity);
+    if (!cleanup.ok) endOwnChild();
     if (!cleanup.ok) {
         const detail = cleanup.error ? ": " + cleanup.error : "";
         commandError = boundedText((commandError ? commandError + "; " : "") + "process-tree cleanup failed" + detail);
@@ -9082,9 +9091,10 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
             childHeld: () => Atomics.load(childHeld, 0) === 1,
             remainingMs: () => allowance.remainingMs(allowance.fallbackDeadlineAt),
         });
-        if (fallback.ok || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
+        if ((fallback.ok && !fallback.stale) || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
         // Cancellation can finish qualified Worker cleanup while the parent
-        // observes identity and attempts its own fallback.
+        // observes identity and attempts its own fallback. A child that has ended by then may have been ended by the
+        // Worker, which alone knows whether what it had started ended too.
         while (allowance.remainingMs(allowance.fallbackDeadlineAt)) {
             const state = Atomics.load(control, 0);
             if (state === 1) {
@@ -9094,6 +9104,7 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
                         && published.platform === process.platform && published.signal === "SIGKILL"
                         && (published.attempted === true || (published.attempted === false && published.stale === true))
                         && allowance.remainingMs(allowance.fallbackDeadlineAt)) return published;
+                    if (fallback.stale && published?.ok === false && published.pid === pid) return published;
                 } catch { /* Retain the failed fallback when transport is invalid. */ }
                 return fallback;
             }
@@ -9211,9 +9222,10 @@ export async function defaultProviderCommandRunnerAsync(command: ProviderCommand
                 childHeld: () => Atomics.load(childHeld, 0) === 1,
                 remainingMs: () => allowance.remainingMs(allowance.fallbackDeadlineAt),
             });
-            if (fallback.ok || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
+            if ((fallback.ok && !fallback.stale) || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
             // Worker cancellation can finish its qualified tree cleanup while the
-            // parent awaits identity. Preserve that completed invocation's proof.
+            // parent awaits identity. Preserve that completed invocation's proof. A child that has ended by then may have
+            // been ended by the Worker, which alone knows whether what it had started ended too.
             while (allowance.remainingMs(allowance.fallbackDeadlineAt)) {
                 if (Atomics.load(control, 0) === 1) {
                     try {
@@ -9222,6 +9234,7 @@ export async function defaultProviderCommandRunnerAsync(command: ProviderCommand
                             && published.platform === process.platform && published.signal === "SIGKILL"
                             && (published.attempted === true || (published.attempted === false && published.stale === true))
                             && allowance.remainingMs(allowance.fallbackDeadlineAt)) return published;
+                        if (fallback.stale && published?.ok === false && published.pid === pid) return published;
                     } catch { /* Retain the failed fallback when transport is invalid. */ }
                     return fallback;
                 }

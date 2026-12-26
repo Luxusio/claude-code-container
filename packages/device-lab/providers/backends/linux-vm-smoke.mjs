@@ -150,7 +150,7 @@ export async function runLabMcpSmoke(options = {}) {
             const ownedChild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
             child = ownedChild;
             closed = new Promise((resolve) => { ownedChild.once("close", resolve);ownedChild.once("error", (error) => { childError = error; }); });
-            const identity = await waitForProcessIdentity(ownedChild.pid, 2000);
+            const identity = await waitForProcessIdentity(ownedChild.pid, 10_000);
             if (identity && identity.pid === ownedChild.pid && !childError) runtime = { runtimeId: "owned-smoke-child", pid: identity.pid, processIdentity: identity };
         }
         step("lab-start", () => {
