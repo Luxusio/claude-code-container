@@ -119,7 +119,8 @@ export interface ContainerLifecyclePorts {
     containerStatus(name: string): ContainerExecStatus;
     sessionClaims(prefix: string, currentLockFile: string): string[];
     lockName(path: string): string;
-    prepareDeviceBroker(path: string, profile?: string): Promise<void>;
+    /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
+    prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
     prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: ContainerLifecyclePorts["startContainer"]; initialize(id: string): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;

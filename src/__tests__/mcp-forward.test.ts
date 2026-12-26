@@ -263,6 +263,7 @@ describe("buildMcpConfig", () => {
         expect(codexConfig).not.toContain("[mcp_servers.x11-display]");
         expect(codexConfig).not.toContain('"/opt/ccc/x11-mcp/server.mjs"');
         expect(codexConfig).toContain("[mcp_servers.device-lab]");
+        expect(codexConfig).toContain('env_vars = ["CCC_DEVICE_BROKER_PORT"]');
         expect(codexConfig).toContain('"/opt/ccc/dist/device-lab-mcp/server.mjs"');
         expect(codexConfig).toContain('CCC_DEVICE_BROKER_AUTH_FILE');
         expect(codexConfig).toContain('"/run/ccc-device-broker-auth/owner.json"');

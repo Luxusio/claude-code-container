@@ -245,4 +245,66 @@ describe("host broker endpoint and runtime isolation", () => {
         expect(portProcessResolver).not.toHaveBeenCalled();
         expect(readFileSync(runtimeFile(), "utf8")).toBe(sentinel);
     });
+
+    describe("beside the broker of another CCC", () => {
+        /** The usual port is that of the fixture. Side ports are never probed for real. */
+        async function besideAnother(change: (fixture: { options: HostDeviceBrokerOptions; oldProtocol: () => void }) => void,
+            test: (result: unknown, seen: { spawned: { port: string; env: NodeJS.ProcessEnv }[]; terminateProcess: ReturnType<typeof vi.fn>; port: number }) => Promise<void> | void) {
+            await withBroker(async ({ port, status, options, terminateProcess }) => {
+                delete options.env;
+                const usual = writeRuntime("runtime.json", { name: "ccc-device-broker", managedBy: "ccc-host", pid: process.pid,
+                    port, host: "127.0.0.1", platform: process.platform, startedAt: status.broker.startedAt,
+                    processStartToken: status.broker.process.startToken });
+                const reach = vi.mocked(fetch).getMockImplementation()!;
+                let old = false;
+                vi.mocked(fetch).mockImplementation(async (input, init) => {
+                    const url = new URL(String(input));
+                    if (Number(url.port) !== port) throw new Error("nobody listens there");
+                    const response = await reach(input, init);
+                    if (!old || url.pathname !== "/status") return response;
+                    const body = await response.json();
+                    body.broker.protocolVersion = DEVICE_BROKER_PROTOCOL_VERSION - 1;
+                    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+                });
+                const inspect = options.portProcessResolver!;
+                options.portProcessResolver = (asked, platform) => asked === port ? inspect(asked, platform) : null;
+                const spawned: { port: string; env: NodeJS.ProcessEnv }[] = [];
+                options.spawnImpl = ((_command: string, args: string[], { env }: { env: NodeJS.ProcessEnv }) => {
+                    spawned.push({ port: args.at(-1)!, env });
+                    throw new Error("controlled spawn refusal");
+                }) as any;
+                change({ options, oldProtocol: () => { old = true; } });
+                await test(await ensureHostDeviceBroker(options), { spawned, terminateProcess, port });
+                if (spawned.length > 0) expect(readFileSync(runtimeFile(), "utf8")).toBe(usual);
+            });
+        }
+
+        it("starts its own at a side port when the usual one belongs to another installation", async () => {
+            await besideAnother(({ options }) => {
+                options.cliPath = join(home, "newer-installation", "broker-entry.js");
+                options.sessionsDirectory = join(home, "locks");
+            }, (result, { spawned, terminateProcess }) => {
+                expect(result).toMatchObject({ error: "host-broker-launch-failed", port: 17375 });
+                expect(spawned).toMatchObject([{ port: "17375", env: { CCC_DEVICE_BROKER_PORT: "17375", CCC_DEVICE_BROKER_SESSIONS: join(home, "locks") } }]);
+                expect(terminateProcess).not.toHaveBeenCalled();
+            });
+        });
+
+        it("does not stop an older broker of the same installation while another session is open", async () => {
+            await besideAnother(({ options, oldProtocol }) => { oldProtocol(); options.mayReplace = () => false; },
+                (result, { spawned, terminateProcess }) => {
+                    expect(result).toMatchObject({ port: 17375 });
+                    expect(spawned).toHaveLength(1);
+                    expect(terminateProcess).not.toHaveBeenCalled();
+                });
+        });
+
+        it("uses the usual broker of its own installation as before", async () => {
+            await besideAnother(({ options }) => { options.mayReplace = () => { throw new Error("nothing to replace"); }; },
+                (result, { spawned, port }) => {
+                    expect(result).toMatchObject({ ok: true, reused: true, port });
+                    expect(spawned).toHaveLength(0);
+                });
+        });
+    });
 });

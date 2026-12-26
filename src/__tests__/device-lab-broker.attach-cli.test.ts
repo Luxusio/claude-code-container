@@ -1097,7 +1097,8 @@ describe("device-lab host broker physical attach and CLI", () => {
         const exitCode = await devicesCliAsync(["broker", "status", "--verbose"], "/project/devices-broker-cli-async-test", "work", { ensureHostBroker });
 
         expect(exitCode).toBe(0);
-        expect(ensureHostBroker).toHaveBeenCalledWith({ cwd: "/project/devices-broker-cli-async-test", profile: "work", trustedCliPaths: [join(import.meta.dirname, "..", "..", "dist", "index.js")] });
+        expect(ensureHostBroker).toHaveBeenCalledWith({ cwd: "/project/devices-broker-cli-async-test", profile: "work", trustedCliPaths: [join(import.meta.dirname, "..", "..", "dist", "index.js")],
+            mayReplace: expect.any(Function), sessionsDirectory: expect.stringMatching(/locks$/) });
         expect(log).toHaveBeenCalledWith(expect.stringContaining(`owner: ${deviceLabOwnerId("/project/devices-broker-cli-async-test", "work")}`));
         expect(log).toHaveBeenCalledWith("brokerReady: true");
         expect(log).toHaveBeenCalledWith("brokerReused: true");

@@ -39,7 +39,7 @@ function execFixture() {
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => {},
+        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(false); lifecycleHeld = true;
             try { return await operation(); } finally { lifecycleHeld = false; }

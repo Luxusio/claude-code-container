@@ -131,8 +131,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // Start or get container (with extra mounts for worktree workspaces)
             if (!wasAlreadyRunning) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
-            await ports.prepareDeviceBroker(fullPath, profile).catch((error) => {
+            const brokerPort = await ports.prepareDeviceBroker(fullPath, profile).catch((error) => {
                 ports.report({ kind: "broker-failed", cause: error });
+                return undefined;
             });
             const recreateInsideLifecycleLock = (recreate: () => void, bindGuard: RuntimeBindGuard) => {
                 if (requiresLiveVerification) {
@@ -317,6 +318,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             ];
             if (!environment.hostLangPresent) envEntries.push(["LANG", "en_US.UTF-8"]);
             envEntries.push(["TZ", environment.hostTimezone || environment.observedTimezone || "UTC"]);
+            if (brokerPort !== undefined) envEntries.push(["CCC_DEVICE_BROKER_PORT", String(brokerPort)]);
             if (clipboard.url) {
                 envEntries.push(["CCC_CLIPBOARD_URL", clipboard.url]);
                 if (clipboard.token) envEntries.push(["CCC_CLIPBOARD_TOKEN", clipboard.token]);

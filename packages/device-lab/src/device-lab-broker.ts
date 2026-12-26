@@ -167,10 +167,15 @@ import {
 import { assertHyperVPrivateDeviceRoot, cleanupHyperVDeviceArtifacts, ensureHyperVPrivateDeviceRoot, hyperVDeviceIncarnationId, hyperVDeviceRoot, hyperVPrivateDeviceRoot, readHyperVIncarnationRecord, validHyperVIncarnationId, writeHyperVIncarnationRecord } from "./device-lab/broker/hyper-v/state.js";
 import { decodeHyperVLinuxSeedObservation, hyperVCreateCommand, hyperVCreateCompensationCommand, hyperVCreatePrologueCommand, hyperVDeleteCommand, hyperVGuestProvisionMediaCommand, hyperVLinuxGuiPrepareCommand, hyperVLinuxGuiReadyCommand, hyperVLinuxNetworkFinalizeCommand, hyperVLinuxScpUploadCommand, hyperVLinuxSeedCommand, hyperVLinuxSshExecCommand, hyperVLinuxSshReadyCommand, hyperVReadinessCommand, hyperVRebootCommand, hyperVSnapshotName, hyperVStartCommand, hyperVStatusCommand, hyperVStopCommand, hyperVVmName, parseHyperVCreatePrologueFailure, parseHyperVCreatePrologueObservation, parseHyperVDeleteObservation, parseHyperVReadiness, parseHyperVVmObservation, ownershipMarker } from "./host-control/hyper-v/index.js";
 import { iosSimulatorCreateCommand, iosSimulatorCreatedUdid, iosSimulatorDeleteCommand } from "@ccc/device-lab/device-lab/providers/ios-simulator.js";
+import { endUnusedBroker } from "./device-lab/broker/launch/adapters/unused-broker.js";
 import { DEVICE_LAB_VERSION } from "./version.js";
 
 export const DEVICE_BROKER_DEFAULT_HOST = "127.0.0.1";
 export const DEVICE_BROKER_DEFAULT_PORT = 17373;
+/** Where a CCC runs its own broker while the one at the default port belongs to another CCC. 17374 is the Level 3 one. */
+export const DEVICE_BROKER_SIDE_PORTS: readonly number[] = [17375, 17376, 17377, 17378, 17379, 17380, 17381, 17382];
+/** Folder with the session locks. A broker at a side port ends itself once none of them is held. */
+export const DEVICE_BROKER_SESSIONS_VARIABLE = "CCC_DEVICE_BROKER_SESSIONS";
 export const DEVICE_BROKER_NAME = "ccc-device-broker";
 export const DEVICE_BROKER_RPC_BODY_LIMIT = 64 * 1024;
 export const DEVICE_BROKER_REQUEST_BODY_TIMEOUT_MS = 5000;
@@ -815,6 +820,10 @@ export interface HostDeviceBrokerOptions extends DeviceBrokerOptions {
     processStartTokenReader?: (pid: number, platform: NodeJS.Platform) => string | null;
     terminateProcess?: HostBrokerProcessTerminator;
     enabled?: boolean;
+    /** Whether an older or broken broker may be stopped. Asked only when there is one. Without it, it may. */
+    mayReplace?: () => boolean;
+    /** Folder with the session locks, for a broker that this call starts at a side port. */
+    sessionsDirectory?: string;
 }
 
 export type HostDeviceBrokerOwnerRpcResult = {
@@ -2336,7 +2345,50 @@ async function waitForHostBrokerReady(host: string, port: number, timeoutMs: num
     return { available: false, compatible: false, attempts, selected: null };
 }
 
+/** The side port at which this installation already runs a broker. */
+function ownSideBrokerPort(options: HostDeviceBrokerOptions): number | undefined {
+    const { trustedCliPaths } = normalizeBrokerOptions(options);
+    return DEVICE_BROKER_SIDE_PORTS.find(port => {
+        const runtime = readHostBrokerRuntime(brokerRuntimeFile({ CCC_DEVICE_BROKER_PORT: String(port) }));
+        return runtime?.name === DEVICE_BROKER_NAME && runtime.managedBy === "ccc-host" && runtime.port === port
+            && Array.isArray(runtime.args) && trustedCliPaths.includes(String(runtime.args[0]))
+            && probeDeviceRuntimeProcessLiveness(runtime.pid) !== "exited";
+    });
+}
+
+/**
+ * The broker of this CCC. Another CCC, such as an older version whose session is still open, keeps its own:
+ * if the one at the default port can be neither used nor replaced, this CCC runs its own at a side port.
+ * A port that the caller or the environment names is the only one tried.
+ */
 export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = {}) {
+    const env = { ...process.env, ...(options.env || {}) };
+    if (Number.isInteger(options.port) || configuredDeviceBrokerPort(env) !== undefined) return ensureHostDeviceBrokerAt(options);
+    const at = (port: number) => ensureHostDeviceBrokerAt({
+        ...options,
+        env: {
+            ...options.env,
+            CCC_DEVICE_BROKER_PORT: String(port),
+            ...(options.sessionsDirectory ? { [DEVICE_BROKER_SESSIONS_VARIABLE]: options.sessionsDirectory } : {}),
+        },
+    });
+    const taken = (result: object) => "error" in result && result.error === "host-broker-incompatible";
+    const own = options.enabled === false || env.CCC_DEVICE_BROKER_AUTO_START === "0" ? undefined : ownSideBrokerPort(options);
+    if (own !== undefined) {
+        const result = await at(own);
+        if (!taken(result)) return result;
+    }
+    const usual = await ensureHostDeviceBrokerAt(options);
+    if (!taken(usual)) return usual;
+    for (const port of DEVICE_BROKER_SIDE_PORTS) {
+        if (port === own) continue;
+        const result = await at(port);
+        if (!taken(result)) return result;
+    }
+    return usual;
+}
+
+async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
     const bindHost = options.bindHost || options.host || DEVICE_BROKER_DEFAULT_HOST;
     const initial = normalizeBrokerOptions({ ...options, host: bindHost });
     const env = initial.env;
@@ -2376,9 +2428,23 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     registerDeviceBrokerOwner(normalized.cwd, options.profile);
     deviceBrokerOwnerToken(ownerId);
 
-    const before = await probeHostBrokerHealth(probeHost, port, probeTimeoutMs);
+    let before = await probeHostBrokerHealth(probeHost, port, probeTimeoutMs);
     const prelaunchAttempts: unknown[] = [before];
     const portProcessResolver = options.portProcessResolver || discoverBrokerPortProcess;
+    const listener = before.available ? null : portProcessResolver(port, normalized.platform);
+    if (listener && statusProbeTimeoutMs > probeTimeoutMs) {
+        // A broker that works for another session at this moment answers late. That does not make it broken.
+        before = await probeHostBrokerHealth(probeHost, port, statusProbeTimeoutMs);
+        prelaunchAttempts.push(before);
+    }
+    const replace = (reason: unknown) => {
+        const newer = typeof reason === "object" && (reason as { brokerNewerThanCli?: unknown } | null)?.brokerNewerThanCli === true;
+        if (!newer && options.mayReplace?.() === false) {
+            return { stopped: false, restartable: false, reason: "other-sessions-open", compatibility: reason };
+        }
+        return stopIncompatibleHostBroker(ownerId, port, reason, runtimeFile, normalized.platform, portProcessResolver,
+            normalized.trustedCliPaths, options.terminateProcess);
+    };
     const processIdentityReader = options.processIdentityReader
         || ((pid: number, platform: NodeJS.Platform) => readDeviceRuntimeProcessIdentity(pid, { platform }));
     const processStartTokenReader = options.processStartTokenReader
@@ -2443,7 +2509,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
         const restartReason = compatibility.compatible
             ? { ...(compatibility as Record<string, unknown>), runtimeBindHostMismatch: true, expectedHost: bindHost, runtimeHost: runtime?.host ?? null }
             : compatibility;
-        const stopped = await stopIncompatibleHostBroker(ownerId, port, restartReason, runtimeFile, normalized.platform, portProcessResolver, normalized.trustedCliPaths, options.terminateProcess);
+        const stopped = await replace(restartReason);
         prelaunchAttempts.push(stopped);
         if (!stopped.restartable) {
             return {
@@ -2460,18 +2526,8 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
             };
         }
     } else {
-        const listener = portProcessResolver(port, normalized.platform);
         if (listener) {
-            const stopped = await stopIncompatibleHostBroker(
-                ownerId,
-                port,
-                { ...before, reason: "unhealthy-broker-port-owner" },
-                runtimeFile,
-                normalized.platform,
-                portProcessResolver,
-                normalized.trustedCliPaths,
-                options.terminateProcess,
-            );
+            const stopped = await replace({ ...before, reason: "unhealthy-broker-port-owner" });
             prelaunchAttempts.push(stopped);
             if (!stopped.restartable) {
                 return {
@@ -11622,12 +11678,20 @@ export function startDeviceBrokerServe(
     const profile = typeof profileOrFactory === "string" ? profileOrFactory : undefined;
     const factory = typeof profileOrFactory === "function" ? profileOrFactory : serverFactory;
     const { host, port } = parseBrokerServeArgs(args);
+    const sessions = process.env[DEVICE_BROKER_SESSIONS_VARIABLE];
+    delete process.env[DEVICE_BROKER_SESSIONS_VARIABLE];
     const startedAt = new Date().toISOString();
     const ownerId = deviceBrokerOwnerId(cwd, profile);
     const cliPath = process.argv[1] || fileURLToPath(new URL("./broker-entry.js", import.meta.url));
     const { runtimeFile } = normalizeBrokerOptions({ cwd, profile, host, port, startedAt, cliPath });
     const server = factory({ cwd, profile, host, port, startedAt, cliPath });
     deviceBrokerOwnerToken(ownerId);
+    if (sessions && DEVICE_BROKER_SIDE_PORTS.includes(port)) {
+        endUnusedBroker(server, sessions, () => {
+            if (readHostBrokerRuntime(runtimeFile)?.pid === process.pid) removeHostBrokerRuntime(runtimeFile);
+            process.exit(0);
+        });
+    }
     server.listen(port, host, () => {
         if (!args.includes("--runtime-managed-by-parent")) {
             writeHostBrokerRuntime(runtimeFile, {
@@ -11675,13 +11739,14 @@ export async function deviceBrokerCliAsync(
     args: string[],
     cwd = process.cwd(),
     profile?: string,
-    hooks: { ensureHostBroker?: typeof ensureHostDeviceBroker; trustedCliPaths?: string[] } = {},
+    hooks: { ensureHostBroker?: typeof ensureHostDeviceBroker } & Pick<HostDeviceBrokerOptions, "trustedCliPaths" | "mayReplace" | "sessionsDirectory"> = {},
 ): Promise<number> {
     const command = args[0] || "status";
     if (command !== "status") return deviceBrokerCli(args, cwd, profile);
 
-    const ensure = hooks.ensureHostBroker || ensureHostDeviceBroker;
-    const readiness = await ensure({ cwd, profile, ...(hooks.trustedCliPaths ? { trustedCliPaths: hooks.trustedCliPaths } : {}) });
+    const { ensureHostBroker: ensure = ensureHostDeviceBroker, trustedCliPaths, mayReplace, sessionsDirectory } = hooks;
+    const readiness = await ensure({ cwd, profile, ...(trustedCliPaths ? { trustedCliPaths } : {}),
+        ...(mayReplace ? { mayReplace } : {}), ...(sessionsDirectory ? { sessionsDirectory } : {}) });
     const readinessRecord = readiness as Record<string, unknown>;
     if (!args.includes("--verbose")) {
         if (!readiness.ok) {

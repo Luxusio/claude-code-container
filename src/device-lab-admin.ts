@@ -91,6 +91,7 @@ import {
     HYPER_V_WINDOWS_EVALUATION_LICENSE_URL,
     readHyperVWindowsEvaluationReceipt,
 } from "@ccc/device-lab/device-lab/hyper-v-images.js";
+import { deviceBrokerSharing } from "./device-broker-sharing.js";
 import { inspectHyperVUbuntuImageCache } from "@ccc/device-lab/device-lab/broker/hyper-v/image-store.js";
 import { hyperVLinuxImageBlockers, hyperVLinuxSmokeImageResult } from "@ccc/device-lab/device-lab/hyper-v-linux-image-readiness.js";
 
@@ -1427,7 +1428,7 @@ export async function devicesCliAsync(
 ): Promise<number> {
     const subcommand = args[0] || "status";
     if (subcommand === "broker") {
-        return deviceBrokerCliAsync(args.slice(1), cwd, profile, { ...hooks, trustedCliPaths: [join(packageRoot(), "dist", "index.js")] });
+        return deviceBrokerCliAsync(args.slice(1), cwd, profile, { ...hooks, ...deviceBrokerSharing(), trustedCliPaths: [join(packageRoot(), "dist", "index.js")] });
     }
     if (subcommand === "setup") {
         const parsed = admitDeviceAdminSetupArgs(args);
@@ -1455,7 +1456,7 @@ export async function devicesCliAsync(
             backend: parsed.backend,
             deviceId: parsed.deviceId,
             ...parsed.params,
-        }, { cwd, profile, trustedCliPaths: [join(packageRoot(), "dist", "index.js")], rpcTimeoutMs: 150000 });
+        }, { ...deviceBrokerSharing(), cwd, profile, trustedCliPaths: [join(packageRoot(), "dist", "index.js")], rpcTimeoutMs: 150000 });
         if (!result.ok) {
             console.error(formatSnapshotError(parsed.action, result));
             return 1;
@@ -1485,6 +1486,7 @@ export async function devicesCliAsync(
             dryRun: false,
             ...parsed.params,
         }, {
+            ...deviceBrokerSharing(),
             cwd,
             profile,
             trustedCliPaths: [join(packageRoot(), "dist", "index.js")],

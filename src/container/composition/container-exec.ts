@@ -4,6 +4,7 @@ import { terminalEnvironment } from "../../tooling/domain/terminal-environment.j
 import { basename, resolve } from "path";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { runContainerCommand } from "../../container-command.js";
+import { deviceBrokerSharing } from "../../device-broker-sharing.js";
 import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
@@ -31,7 +32,7 @@ import { ensureCodexHarness } from "../../codex-harness.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "../../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
-import { DEVICE_BROKER_DEFAULT_HOST, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
+import { DEVICE_BROKER_DEFAULT_HOST, DEVICE_BROKER_DEFAULT_PORT, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
 import type { ToolDefinition } from "../../tooling/domain/tool-registry.js";
 import {
     ensureContainerExecSetupAvailable as ensureSetupAvailable,
@@ -167,13 +168,15 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         sessionClaims: getActiveSessionsForContainer,
         lockName: basename,
         async prepareDeviceBroker(path, profile) {
-            const result = await ensureHostDeviceBroker({ cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
+            const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500 });
             if (!("ok" in result) || result.ok !== true) {
                 const detail = "error" in result && result.error ? `${result.error}${"detail" in result && result.detail ? `: ${result.detail}` : ""}` : "unknown error";
                 const diagnostic = "diagnostics" in result && Array.isArray(result.diagnostics) && result.diagnostics.length > 0 ? ` ${result.diagnostics.join("; ")}.` : "";
                 console.warn(`[ccc] WARNING: device broker auto-start failed (${detail}).${diagnostic} Host-backed device MCP tools may be unavailable.`);
+                return undefined;
             }
+            return "port" in result && result.port !== DEVICE_BROKER_DEFAULT_PORT ? result.port : undefined;
         },
         lifecycleLock: withContainerLifecycleLockAsync,
         setupLock: withContainerSetupLockAsync,

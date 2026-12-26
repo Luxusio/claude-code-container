@@ -42,7 +42,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => {},
+        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
@@ -661,6 +661,12 @@ describe("container exec semantic workflow", () => {
         expect(environment.filter(([key]) => key === "CCC_CLIPBOARD_GENERATION")).toHaveLength(1);
         expect(f.events.indexOf("bridge-ready")).toBeLessThan(f.events.indexOf("prepare"));
         expect(f.events.indexOf("bridge-ready")).toBeLessThan(f.events.indexOf("launch"));
+    });
+    it.each([[17375, [["CCC_DEVICE_BROKER_PORT", "17375"]]], [undefined, []]])("tells the session about a device broker at port %s", async (port, expected) => {
+        const f = fixture({running: true});
+        f.ports.prepareDeviceBroker = async () => port;
+        await expect(f.exec("/repo", ["claude"])).resolves.toBe(0);
+        expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment.filter(([key]) => key === "CCC_DEVICE_BROKER_PORT")).toEqual(expected);
     });
     it.each(["codex", "claude"])("does not launch %s after finite first clipboard sync is refused", async tool => {
         const f = fixture({running: true}), failure = new Error("clipboard bridge initial sync was not confirmed");
