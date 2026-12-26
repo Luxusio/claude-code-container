@@ -42,6 +42,8 @@ const schemas = {
     sessionList:z.strictObject(project),
     /** Conversations that the CLIs keep for the folders of a project, and that no listed session has. */
     conversationList:z.strictObject(project),
+    /** The same for all folders that are no project. */
+    conversationElsewhere:z.strictObject({}),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
         runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
@@ -68,7 +70,7 @@ const schemas = {
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationElsewhere","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
@@ -164,6 +166,7 @@ export function sessionApi(ports: {
         },
         sessionList:({project}) => sessions.list(project),
         conversationList:({project}) => { known(project); return sessions.past(project); },
+        conversationElsewhere:() => sessions.pastElsewhere(),
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),

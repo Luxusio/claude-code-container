@@ -30,12 +30,18 @@ A `ccc` that is no session, for example one that an earlier version started, is 
 The page of a project lists under "지난 대화" what Claude and Codex kept for its folders: on this computer (`~/.claude`, `~/.codex`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME` of the server) and in every profile for the container. One click continues it in a new session.
 
 - `src/agent/adapters/past.ts` reads the files when the page is open and keeps nothing but what it found in memory. It never writes to them.
+- Nothing has to be imported. Conversations of folders that are no project stand on the left under "다른 폴더의 대화" (`conversationElsewhere`, `web/sessions/elsewhere.ts`), by folder and read again every minute while the page is visible. Going on with one makes its folder a project. Folders that are gone are left out.
+- A container knows a folder only as `/project/<name>-<hash>`. Its conversations are placed by the folders that are known here, from projects and from the conversations of this computer. How many could not be placed is `unplaced` in the answer. They appear as soon as their folder is a project.
+- Folders are compared by their real path, so another letter case on Windows is the same folder.
 - `conversationList` names tool, place, profile, folder, time and title. The title is that of the CLI, else the first line of the first prompt, and none if that line could hold a secret.
 - Conversations of listed sessions are left out: they go on there. So are those of `claude -p`, `codex exec` and agents inside of Codex.
-- `sessionStart` with `conversation` looks for the ID in the files of that folder, tool and profile again, and refuses with `conversation-gone`, or with `conversation-open` while another session has it.
+- `sessionStart` with `conversation` looks for the ID in the files of that folder, tool and profile again, and refuses with `conversation-gone`, or with `conversation-open` while another session or another program has it.
+- `open` in the answer: its own CLI has it open now, also outside of CCC (`src/agent/adapters/past-open.ts`). Claude records its processes in `sessions/<pid>.json`, compared with the start of the process, and Codex locks `thread-writer-locks/<id>.lock`. Both are only checked on Windows, and not for a CLI inside a container.
 - If a `ccc` of another terminal runs the same tool in the same place, the page asks first. It cannot know which conversation that one shows.
-- Limits: the newest 2,000 files of Codex per profile, 200 conversations per project, only those started in the connected folder itself. Antigravity names no conversations.
-- The form of these files is not documented by either tool. It was read from the files of Claude Code and Codex on 2026-12-23. A file of another form is left out.
+- Codex compresses files that it has not written to for some days (`.jsonl.zst`), and continues a long conversation in further files that name it before the `_`. Both are read. A file in which nobody has written a prompt is no conversation. Archived ones stay away.
+- Limits: 200 conversations per folder, only those started in the connected folder itself. The first look goes through the beginning of every file, after that only through what is new or has changed. With 11,000 files on Windows the first took 2 to 5 seconds and the next 0.1.
+- Antigravity, Gemini and OpenCode are not read: their files have no documented form.
+- The form of the files of Claude and Codex is not documented either. It was read from them on 2026-12-23 and 2026-12-26. A file of another form is left out.
 
 ## Closing
 

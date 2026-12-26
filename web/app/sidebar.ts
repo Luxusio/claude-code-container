@@ -7,6 +7,7 @@ import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import { relations, waits as waiting, workShown, type Row } from "./tree";
 import { renameSession } from "../sessions/name";
+import { createElsewhere } from "../sessions/elsewhere";
 import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
 
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
@@ -23,7 +24,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
-    const open = new Set<string>();
+    const open = new Set<string>(), others = createElsewhere(app,() => draw());
     let drawn = "";
 
     function go(view: Parameters<Store["show"]>[0]) {
@@ -130,7 +131,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function draw() {
         if (pressed) return;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],others.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
@@ -141,12 +142,18 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
         if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
-        tree.append(...recentRows(loose,query));
+        tree.append(...recentRows(loose,query),...others.rows(query));
         mark();
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
-    store.on(draw);
+    store.on(() => {
+        draw();
+        // Before the first list nobody knows which folders are projects.
+        if (store.listed() === "read") others.follow(JSON.stringify(store.projects().flatMap(p => p.checkouts.map(c => c.path))));
+    });
     draw();
+    setInterval(() => void others.read(),others.every);
+    document.addEventListener("visibilitychange",() => void others.read());
     setInterval(() => { if (!document.hidden) tellTimes(tree); },30_000);
     document.addEventListener("visibilitychange",() => tellTimes(tree));
     function attention(count: number) {

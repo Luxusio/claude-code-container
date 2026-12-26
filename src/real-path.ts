@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { toNamespacedPath } from "node:path";
 
 const windows = process.platform === "win32";
@@ -11,6 +12,13 @@ export function realPath(path: string): string {
     const real = realpathSync.native(path);
     // A drive that stands for a network folder keeps its letter, as the user knows it.
     return windows && real.startsWith("\\\\") && !path.startsWith("\\\\") ? capital(realpathSync(path)) : capital(real);
+}
+/** The same without waiting for a slow disk or a network folder. */
+export async function realPathAsync(path: string): Promise<string> {
+    // This one asks the system, as `realpathSync.native` does.
+    const real = await realpath(path);
+    if (!windows) return real;
+    return real.startsWith("\\\\") && !path.startsWith("\\\\") ? realPath(path) : capital(real);
 }
 /** Whether both name the same place without following a link. */
 export const sameSpelling = (a: string, b: string) => windows ? toNamespacedPath(a).toLowerCase() === toNamespacedPath(b).toLowerCase() : a === b;

@@ -209,6 +209,8 @@ export function createSessions(ports: SessionPorts) {
         const found = runtime === "antigravity" || folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
+        // Its CLI says so itself. Two of them would write to one file.
+        if (found.open) throw new ServerError("conversation-open","This conversation is open in another program.");
         talks.keep(id,await terminals(project.id),requestId,hold);
         return {id,about:found.title};
     }
@@ -291,9 +293,12 @@ export function createSessions(ports: SessionPorts) {
         const {sessions} = await list(project), found = await ports.past?.list(project,new Set(talks.of(sessions).values()));
         return found ?? {talks:[],incomplete:false};
     }
+    /** Those of folders that are no project yet. */
+    const pastElsewhere = async () => await ports.past?.elsewhere() ?? {folders:[],unplaced:0,incomplete:false};
     return {
         list,
         past,
+        pastElsewhere,
         remove,
         ...folders,
         async rename(project: string, session: string, title: string) {
