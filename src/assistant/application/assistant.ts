@@ -74,7 +74,9 @@ export function createAssistant(ports: Ports) {
         })().catch(error => {
             opened = 0;
             report(error);
-            add({kind:"system",what:"failed",code:ports.codeOf(error)});
+            // Every start of the server tries again. The same failure is said once, not once for each try.
+            const code = ports.codeOf(error), last = log.entries().at(-1);
+            add({kind:"system",what:"failed",code},last?.kind === "system" && last.what === "failed" && last.code === code ? last.id : undefined);
         }).finally(() => { opening = undefined; });
     }
     function settle() { for (const e of log.entries()) if ("reach" in e && e.reach === "handed") mark(e,e.kind === "user" ? "unsure" : "waiting"); }

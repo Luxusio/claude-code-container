@@ -159,6 +159,18 @@ it("says that the CLI did not start, keeps the message, and tries again when ask
     expect(await handed(a)).toMatchObject({text:"안녕"});
 });
 
+it("says the same failure once, however often the server tries", async () => {
+    refuses.mockImplementation(() => { throw Object.assign(new Error("no claude"),{code:"runtime-missing"}); });
+    const a = start(); a.agree(); a.say(randomUUID(),"안녕");
+    await vi.waitFor(() => expect(talk(a)).toHaveLength(2));
+    const [,{at}] = talk(a);
+    a.resume(); await vi.waitFor(() => expect(talk(a).at(-1)!.at).toBeGreaterThan(at));
+    const next = start(); next.resume(); await vi.waitFor(() => expect(refuses).toHaveBeenCalledTimes(3));
+    expect(talk(next)).toMatchObject([{kind:"user"},{kind:"system",what:"failed",code:"runtime-missing"}]);
+    // Something was said in between.
+    next.say(randomUUID(),"거기 있어?"); await vi.waitFor(() => expect(talk(next)).toHaveLength(4));
+});
+
 it("keeps all lines but a torn one, pages backwards and finds words", () => {
     const log = conversationLog(report);
     for (let i = 0; i < 5; i++) log.put({id:String(i),at:i,kind:"answer",text:"답변 " + i});
