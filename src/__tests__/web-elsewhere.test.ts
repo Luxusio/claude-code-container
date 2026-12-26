@@ -25,7 +25,9 @@ async function shown(query = "") {
     const list = createElsewhere(app,() => undefined);
     await list.read();
     const rows = () => list.rows(query) as unknown as StandInElement[];
-    return {rows,keys:() => rows().map(r => r.dataset.key),press:(key: string) => inPage(rows().find(r => r.dataset.key === key)!).press()};
+    // A conversation stands in a row with its button.
+    const parts = () => rows().flatMap(r => r.dataset.key || !r.children.some(c => (c as StandInElement).dataset?.key) ? [r] : [...r.children] as StandInElement[]);
+    return {rows,button:(key: string) => inPage(parts().find(r => r.dataset.key === key)!).press(),keys:() => parts().map(r => r.dataset.key).filter(k => !k?.startsWith("a:")),press:(key: string) => inPage(parts().find(r => r.dataset.key === key)!).press()};
 }
 
 it("lists the newest folders, opens one at a time, and all when the user asks", async () => {
@@ -54,6 +56,32 @@ it("makes the folder a project and goes on with exactly that conversation there"
     expect(sent[0]).toEqual(["projectOpen",{path:"/w/b"}]);
     expect(sent[1]).toEqual(["sessionStart",expect.objectContaining({project:"p",checkout:"c",runtime:"codex",environment:"docker",profile:"work",conversation:"t"})]);
     expect([selected.at(-1),failed]).toEqual([{project:"p",session:"s"},[]]);
+});
+
+it("keeps archived conversations apart, and archives or restores one with its button", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일"),talk("old","옛 일",{archived:true})),folder("/w/c",talk("older","더 옛 일",{archived:true,at:0}))],unplaced:0,incomplete:false};
+    const {keys,press,button} = await shown();
+    press("o:/w/b");
+    expect(keys()).toEqual([undefined,"o:/w/b","t:t","o:archived"]);
+    press("o:archived");
+    expect(keys().slice(3)).toEqual(["o:archived","t:old","t:older"]);
+    button("a:t");
+    await vi.waitFor(() => { expect(sent).toHaveLength(1); },5000);
+    await new Promise(done => setTimeout(done,20));
+    button("a:old");
+    await vi.waitFor(() => { expect(sent).toHaveLength(2); },5000);
+    const of = {runtime:"codex",environment:"local",profile:"default"};
+    expect([sent,failed]).toEqual([[["conversationArchive",{...of,conversation:"t",archived:true}],["conversationArchive",{...of,conversation:"old",archived:false}]],[]]);
+});
+
+it("makes no project for a conversation that only its app opens", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일",{runtime:"antigravity",app:true}))],unplaced:0,incomplete:false};
+    const {press} = await shown(), asked = vi.fn(async () => true);
+    Object.assign(app,{confirm:asked});
+    press("o:/w/b");
+    press("t:t");
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalledOnce(); },5000);
+    expect([sent,failed]).toEqual([[],[]]);
 });
 
 it("says that something is missing instead of showing nothing", async () => {

@@ -18,11 +18,12 @@ import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { TypedSession } from "../adapters/state.js";
 import type { AccountService, PluginService } from "../presentation/services.js";
-import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
+import { agentProfile, isTool, oneFolder, prepareAgent, profileId, toolCommand, withProfile, type FindContainer, type ToolRuntime } from "./agent-start.js";
 import { typedCommand, typedReferences } from "./typed-session.js";
 import { conversations, forks, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
-import type { PastTalks } from "./past-talks.js";
+import { talkRuntimes, type TalkRuntime } from "../../agent/domain/conversation.js";
+import type { Kept, PastTalks, TalkPlace } from "./past-talks.js";
 import { sessionList, type ElsewherePort } from "./session-list.js";
 import { placeOf, referencesOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labelOf, named } from "./session-title.js";
@@ -35,7 +36,7 @@ export interface StartSession {
     checkouts?: string[];
     /** A name with a slash belongs to a plugin. */
     environment: "local" | "docker" | `${string}/${string}`;
-    runtime: "shell" | Provider | `${string}/${string}`;
+    runtime: "shell" | TalkRuntime | `${string}/${string}`;
     profile?: string;
     /** A connected account. Without it the profile chooses. */
     account?: string;
@@ -91,12 +92,16 @@ export interface SessionPorts {
     lost?(project: string, sessions: string[]): void;
     /** Folders that Git still deletes, also for a server that has ended. */
     foldersBeingRemoved?(): string[];
+    /** Its own CLI archived the conversation of an ended session, or brought it back, and the list says so now. */
+    archived?(project: string, session: string): void;
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
     report?(error: unknown): void;
 }
 
-const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
+const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) || isTool(runtime) ? agentProfile(profile,environment) : profileId(profile);
+const placeOfTalk = (runtime: TalkRuntime, environment: string, profile: string): TalkPlace =>
+    ({runtime,environment:environment === "docker" ? "docker" : "local",profile:environment === "docker" ? profile : "default"});
 const isContributed = (name: string) => name.includes("/");
 
 /** A start whose choices fit together. */
@@ -150,9 +155,10 @@ export function createSessions(ports: SessionPorts) {
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
         // Work of a feature may go on in the conversation of its earlier work.
         const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true;
-        const possible = isProvider(runtime) && says && special === 1 && (!forkOf || forks(runtime));
+        const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
+        if (isTool(runtime) && !conversation) throw new ServerError("unsupported","This runtime opens only with a conversation from before.");
         if (signIn && (environment !== "docker" || request.account))
             throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
         if (parent && !await knows(project,parent))
@@ -198,6 +204,7 @@ export function createSessions(ports: SessionPorts) {
         const resumed = request.conversation !== undefined ? await openPast(start,runtime,request.conversation)
             : earlier === undefined ? undefined : talks.take(request,checkout.id,profile,await terminals(project.id),hold);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
+        if (resumed?.id) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
@@ -205,14 +212,27 @@ export function createSessions(ports: SessionPorts) {
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
     /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
-    async function openPast({request:{environment,requestId},project,checkout,folder,profile,hold}: Start, runtime: Provider, id: string): Promise<Resumed> {
-        const found = runtime === "antigravity" || folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
+    async function openPast({request:{environment,requestId},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
+        const found = folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
+        if (found.app) throw new ServerError("unsupported","Only the app of this conversation opens it.");
         // Its CLI says so itself. Two of them would write to one file.
         if (found.open) throw new ServerError("conversation-open","This conversation is open in another program.");
         talks.keep(id,await terminals(project.id),requestId,hold);
         return {id,about:found.title};
+    }
+    /** A CLI without a place in the coordinator. It is a terminal like any other, and CCC knows which conversation it shows. */
+    async function openTool(start: Start, runtime: ToolRuntime) {
+        const {request:{environment,conversation,account,parent},project,checkout,cwd,profile,others} = start;
+        if (environment !== "local" && environment !== "docker" || account || parent || others.length)
+            throw new ServerError("unsupported","This runtime takes one folder, and no account or parent.");
+        const found = await openPast(start,runtime,conversation!), id = randomUUID();
+        const command = await toolCommand(ports,runtime,found.id,{environment,profile,root:checkout.path,cwd});
+        await ports.past?.wake(placeOfTalk(runtime,environment,profile),found.id);
+        start.hold.take({opened:() => ports.accounts?.()?.conversation?.(id,found.id,{runtime,...(environment === "docker" ? {profile} : {})})});
+        if (found.about) names?.expect(project.id,id,undefined,true);
+        return openIn(start,id,command,labelOf(runtime),found.about);
     }
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */
     function register({request,refs,hold}: Start, {coordinator,watch}: HostedProject, runtime: Provider) {
@@ -250,6 +270,7 @@ export function createSessions(ports: SessionPorts) {
             await check(request,project.id,others.length);
             const {runtime,environment} = request, start = {...place,request,profile,hold,refs:referencesOf(place,{...request,profile})};
             if (isContributed(runtime) || isContributed(environment)) return openContributed(start);
+            if (isTool(runtime)) return openTool(start,runtime);
             return isProvider(runtime) ? openAgent(start,runtime) : openShell(start);
         },ports.report);
     }
@@ -290,12 +311,56 @@ export function createSessions(ports: SessionPorts) {
     }
     /** Those of the listed sessions are continued there. */
     async function past(project: string) {
-        const {sessions} = await list(project), found = await ports.past?.list(project,new Set(talks.of(sessions).values()));
-        return found ?? {talks:[],incomplete:false};
+        if (!ports.past) return {talks:[],incomplete:false};
+        const all = await ports.past.everywhere();
+        await follow(project,all.kept);
+        const {sessions} = await list(project);
+        return ports.past.list(project,all,new Set(talks.of(sessions).values()));
+    }
+    type Shown = Awaited<ReturnType<typeof list>>["sessions"][number];
+    const hasEnded = (s: Shown) => s.state === "exited" || s.state === "lost";
+    /** Ended sessions of CCC and the conversations they had. One that goes on in another session is left out. */
+    function endedTalks(sessions: Shown[]) {
+        const known = talks.of(sessions), busy = new Set(sessions.filter(s => !hasEnded(s)).map(s => known.get(s.id)));
+        return sessions.flatMap(s => {
+            const id = known.get(s.id), runtime = s.refs.runtime;
+            if (s.source !== "ccc" || !hasEnded(s) || id === undefined || busy.has(id) || !(talkRuntimes as readonly string[]).includes(runtime)) return [];
+            return [{session:s,id,place:placeOfTalk(runtime as TalkRuntime,s.refs.environment,s.refs.profile)}];
+        });
+    }
+    /** What the user did in a CLI itself shows here too. */
+    async function follow(project: string, kept: Kept[]) {
+        try {
+            const byId = new Map(kept.map(k => [k.talk.runtime + " " + k.talk.id,k]));
+            // Several sessions can have shown one conversation, one after the other. All of them follow.
+            const news = new Map<string,boolean | undefined>();
+            for (const {session:s,id,place} of endedTalks((await list(project)).sessions)) {
+                const key = place.runtime + " " + id, found = byId.get(key);
+                if (!found || found.talk.environment !== place.environment || found.talk.profile !== place.profile) continue;
+                if (!news.has(key)) news.set(key,ports.past!.news(found));
+                const completed = news.get(key);
+                if (completed === undefined || completed === s.completed) continue;
+                await owner.call("complete",{project,id:s.id,completed});
+                ports.archived?.(project,s.id);
+            }
+        } catch (error) { ports.report?.(error); } // the conversations are listed all the same
     }
     /** Those of folders that are no project yet. */
-    const pastElsewhere = async () => await ports.past?.elsewhere() ?? {folders:[],unplaced:0,incomplete:false};
+    async function pastElsewhere() {
+        if (!ports.past) return {folders:[],unplaced:0,incomplete:false};
+        const all = await ports.past.everywhere();
+        for (const {id} of projects.list()) await follow(id,all.kept);
+        return ports.past.elsewhere(all);
+    }
+    /** The user archived a session, or took it back, or one that was archived has ended. Its CLI hears of the conversation.
+     *  Undefined: there is none, or it is still in use. */
+    async function archiveOf(project: string, session: string, completed: boolean): Promise<{inTool: boolean} | undefined> {
+        const found = endedTalks((await list(project)).sessions).find(t => t.session.id === session);
+        return found && ports.past?.setArchived(found.place,found.id,completed);
+    }
     return {
+        archiveOf,
+        archiveTalk:(place: TalkPlace, id: string, archived: boolean) => ports.past?.setArchived(place,id,archived),
         list,
         past,
         pastElsewhere,

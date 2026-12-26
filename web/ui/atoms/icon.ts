@@ -16,6 +16,7 @@ const paths: Record<string,string[]> = {
     sidebar:["M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2","M9 4v16"],
     plus:["M12 5v14M5 12h14"],
     undo:["M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4"],
+    archive:["M3 4h18v5H3zM5 9v11h14V9M10 13h4"],
     bell:["M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"],
     edit:["m4 16 12-12 4 4L8 20H4zM14 6l4 4"],
     close:["m6 6 12 12M18 6 6 18"],
