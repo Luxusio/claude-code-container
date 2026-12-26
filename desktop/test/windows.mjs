@@ -123,7 +123,8 @@ try {
     // The user puts the folder somewhere else, as with every update from a zip.
     const moved = join(home,"Programme","CCC");
     mkdirSync(dirname(moved));
-    renameSync(dirname(program),moved);
+    // Windows and its virus scanner let go of the folder a moment after the last program in it has ended.
+    await until("a folder that can be moved",() => { try { renameSync(dirname(program),moved); return true; } catch (error) { if (error.code !== "EPERM" && error.code !== "EBUSY") throw error; return false; } });
     program = join(moved,"CCC.exe");
     app = await open();
     assert.equal(server().id,first.id);
