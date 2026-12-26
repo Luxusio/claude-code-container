@@ -35,10 +35,12 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${__FILEDIR__}\installer.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${__FILEDIR__}\installer.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "$(welcome)"
+!define MUI_FINISHPAGE_TEXT "$(installed)"
 !define MUI_FINISHPAGE_RUN "${APP}\CCC.exe"
-!define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "$(leaves)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -47,9 +49,13 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 !insertmacro MUI_LANGUAGE "English"
+; The usual font of the Korean dialogs is a bitmap font.
+SetFont /LANG=${LANG_KOREAN} "Malgun Gothic" 9
 
-LangString welcome ${LANG_KOREAN} "CCC ${VERSION}을(를) 설치합니다. 관리자 권한은 필요하지 않습니다.$\r$\n$\r$\n이미 설치되어 있으면 이 버전으로 바꿉니다. 프로젝트, 대화, 설정은 그대로 둡니다.$\r$\n$\r$\n계속하려면 [설치]를 누르세요."
+LangString welcome ${LANG_KOREAN} "CCC ${VERSION} 버전을 설치합니다. 관리자 권한은 필요하지 않습니다.$\r$\n$\r$\n이미 설치되어 있으면 이 버전으로 바꿉니다. 프로젝트, 대화, 설정은 그대로 둡니다.$\r$\n$\r$\n계속하려면 [설치]를 누르세요."
 LangString welcome ${LANG_ENGLISH} "This installs CCC ${VERSION}. It needs no administrator rights.$\r$\n$\r$\nA version that is already installed is replaced. Projects, conversations and settings stay.$\r$\n$\r$\nClick Install to continue."
+LangString installed ${LANG_KOREAN} "시작 메뉴에서 CCC를 열 수 있습니다. 처음 열 때는 준비하는 데 시간이 조금 걸립니다."
+LangString installed ${LANG_ENGLISH} "CCC is in the Start menu. The first start takes a little longer."
 LangString leaves ${LANG_KOREAN} "CCC를 이 컴퓨터에서 제거합니다. 프로젝트 파일은 지우지 않습니다. 대화 기록, 계정, 설정이 있는 %USERPROFILE%\.ccc 폴더도 남습니다."
 LangString leaves ${LANG_ENGLISH} "This removes CCC from this computer. Project files are not deleted. The folder %USERPROFILE%\.ccc with conversations, accounts and settings stays too."
 LangString system ${LANG_KOREAN} "CCC에는 64비트 Windows 10 이상이 필요합니다."
@@ -117,7 +123,6 @@ Function .onInit
     Call alone
 FunctionEnd
 Function un.onInit
-    !insertmacro MUI_UNGETLANGUAGE
     Call un.alone
 FunctionEnd
 
