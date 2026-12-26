@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request as http } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -51,6 +52,18 @@ async function answers({id,port,key}: Address) {
 /** A request as the page sends it. */
 export const request = <T>({url}: Address, action: string, params: object = {}) =>
     post(url + "/api",{Origin:new URL(url).origin},{...params,action},20000) as Promise<T>;
+
+/** Lets the owner of the terminals end. Without a session it would stay for half an hour, so that the last output can be read,
+ *  and it refuses while one runs. It publishes its place itself, see src/terminal/adapters/state.ts. */
+export async function retireTerminals() {
+    let owner: {socket: string; key: string};
+    try { owner = JSON.parse(readFileSync(join(homedir(),".ccc","server","pty","owner.json"),"utf8")) as typeof owner; } catch { return; }
+    await new Promise<void>(done => {
+        const sent = http({socketPath:owner.socket,path:"/retire",method:"POST",timeout:5000,headers:{Authorization:"Bearer " + owner.key,"Content-Type":"application/json"}},answer => { answer.resume().on("end",done); });
+        // It may have ended before.
+        sent.on("timeout",() => sent.destroy()).on("error",() => done()).end("{}");
+    });
+}
 
 export class StartError extends Error { constructor(message: string, readonly log: string) { super(message); } }
 
