@@ -1,4 +1,6 @@
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
+import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
+import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import {planBrokerAndroidCreate, planBrokerAndroidExisting} from "./device-lab/application/lifecycle/android-emulator-lifecycle.js";
 import {planBrokerIosCreateCommand as semanticIosCreate, planBrokerIosExistingCommand as semanticIosExisting} from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
@@ -3602,6 +3604,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             return {attempted: receipt.attempted, ok: receipt.ok, ...("stale" in receipt ? {stale: receipt.stale === true} : {}), receipt: new NativeRecordingSignalReceipt(receipt)};
         },
         waitForExit: (pid, timeout) => normalized.usesDefaultCommandRunner ? waitForProcessExit(pid, timeout) : Promise.resolve(true),
+        artifactWhole: path => !isUnfinishedMp4(path), pause: ms => new Promise(done => { setTimeout(done, ms); }),
         timestamp: () => new Date().toISOString(), runtimeId: () => randomBytes(16).toString("hex"),
     });
 }
@@ -3711,6 +3714,7 @@ async function startDetachedProviderCommand(command: ProviderCommand, normalized
             const commandEnv = hiddenProviderCommandEnv(command.env);
             const spawnOptions = hiddenChildProcessOptions({
                 detached: true,
+                windowsVerbatimArguments: invocation.windowsVerbatimArguments,
                 stdio: "ignore" as const,
                 ...(commandEnv ? { env: { ...process.env, ...commandEnv } } : {}),
                 ...(command.cwd ? { cwd: command.cwd } : {}),
@@ -4847,7 +4851,8 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
         };
     const result = await runBudgetedProviderCommand(normalized, command, {
         timeoutMs,
-        outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
+        // The command lines of every process of the computer.
+        outputLimit: 8 * 1024 * 1024,
     });
     if (!commandSucceeded(result) || result.timedOut || result.outputLimitExceeded) {
         return {
@@ -7136,10 +7141,9 @@ function brokerHyperVStopDeleteApplication(normalized: NormalizedBrokerOptions) 
             return true;
         }),
         replayObservation: (connection,owner,journal,media,deadline) => reconcileDeviceLabHyperVOperation(client(connection.executable,deadline,journal.command==="device_delete"?120000:30000),{ownerId:owner,journal,auxiliaryMediaPaths:media}),
-        replayPower: async (connection,owner,journal,action,turnOff,deadline) => {
+        replayPower: async (connection,owner,journal,_action,turnOff,deadline) => {
             const native=client(connection.executable,deadline,journal.command==="device_delete"?120000:30000);
-            if(action==="start")await native.startVM(identity(owner,journal));
-            else await native.stopVM({...identity(owner,journal),mode:turnOff?"turn-off":"shutdown",force:true});
+            await native.stopVM({...identity(owner,journal),mode:turnOff?"turn-off":"shutdown",force:true});
         },
         replayRemoveVm: async (connection,owner,journal,media,deadline) => {
             await client(connection.executable,deadline,120000).removeVM({selector:identity(owner,journal).selector,force:true,guard:{
@@ -7793,11 +7797,6 @@ function executableExists(executable: string) {
     return Boolean(resolveExecutablePath(executable));
 }
 
-function quoteWindowsCommandArg(value: string): string {
-    if (!/[ \t"&|<>^]/.test(value)) return value;
-    return `"${value.replace(/(["^&|<>])/g, "^$1")}"`;
-}
-
 function assertSafeWindowsCommandArguments(values: string[]): void {
     for (const value of values) {
         if (/[\r\n]/.test(value)) throw new Error("windows-command-argument-newline-rejected");
@@ -7838,7 +7837,7 @@ function quoteWindowsProcessArgument(value: string): string {
 
 export function windowsHiddenVbsLauncherScript(executable: string, args: string[]): string {
     assertSafeWindowsCommandArguments([executable, ...args]);
-    const commandLine = [quoteWindowsCommandArg(executable), ...args.map(quoteWindowsCommandArg)].join(" ");
+    const commandLine = [executable, ...args].map(quoteBatchArgument).join(" ");
     const hiddenCommand = `%ComSpec% /d /s /c "${commandLine} >NUL 2>NUL"`;
     return [
         "Set Shell = CreateObject(\"WScript.Shell\")",
@@ -7872,7 +7871,7 @@ export function windowsHiddenVbsLauncherInvocation(command: ProviderCommand): { 
     return { executable: "wscript.exe", args: ["//B", launcherPath], cleanupPath: launcherPath };
 }
 
-function detachedProviderCommandSpawn(command: ProviderCommand): { executable?: string; args: string[]; cleanupPath?: string } {
+function detachedProviderCommandSpawn(command: ProviderCommand): { executable?: string; args: string[]; windowsVerbatimArguments?: boolean; cleanupPath?: string } {
     if (process.platform === "win32" && command.windowsHiddenLauncher) {
         return windowsHiddenVbsLauncherInvocation(command);
     }
@@ -7986,7 +7985,7 @@ export function windowsSandboxMinimizeWatchdogArgs(timeoutMs = DEVICE_BROKER_WIN
     return ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-EncodedCommand", powershellEncodedCommand(script)];
 }
 
-export function providerCommandSpawn(command: ProviderCommand, platform: NodeJS.Platform = process.platform): { executable?: string; args: string[] } {
+export function providerCommandSpawn(command: ProviderCommand, platform: NodeJS.Platform = process.platform): { executable?: string; args: string[]; windowsVerbatimArguments?: boolean } {
     const executable = command.executable;
     const args = platform === "win32"
         && executable
@@ -7999,8 +7998,7 @@ export function providerCommandSpawn(command: ProviderCommand, platform: NodeJS.
     }
     if (platform === "win32" && executable && /\.(bat|cmd)$/i.test(executable)) {
         assertSafeWindowsCommandArguments([executable, ...args]);
-        const commandLine = [quoteWindowsCommandArg(executable), ...args.map(quoteWindowsCommandArg)].join(" ");
-        return { executable: "cmd.exe", args: ["/d", "/s", "/c", commandLine] };
+        return batchInvocation(executable, args);
     }
     return { executable, args };
 }
@@ -8817,6 +8815,7 @@ if (admit()) {
         env: { ...process.env, ...(payload.env || {}) },
         detached: process.platform !== "win32",
         windowsHide: true,
+        windowsVerbatimArguments: payload.windowsVerbatimArguments === true,
         stdio: ["pipe", "pipe", "pipe"],
     };
     if (cancelled() || !commandRemainingMs() || (admission && Atomics.compareExchange(admission, 0, 3, 4) !== 3)) {
@@ -8981,6 +8980,7 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
             try {
                 child = spawn(invocation.executable || command.executable, invocation.args, hiddenChildProcessOptions({
                     detached: true,
+                    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
                     stdio: "ignore" as const,
                     ...(commandEnv ? { env: { ...process.env, ...commandEnv } } : {}),
                     ...(command.cwd ? { cwd: command.cwd } : {}),
@@ -9042,6 +9042,7 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
                 payload: {
                     executable: invocation.executable || command.executable,
                     args: invocation.args,
+                    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
                     input: command.input,
                     cwd: command.cwd,
                     env: commandEnv,
@@ -9290,6 +9291,7 @@ export async function defaultProviderCommandRunnerAsync(command: ProviderCommand
                     payload: {
                         executable: invocation.executable || command.executable,
                         args: invocation.args,
+                        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
                         input: command.input,
                         cwd: command.cwd,
                         env: commandEnv,
@@ -11167,6 +11169,7 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         isLockTimeout: isDeviceOperationLockTimeout,
         lockFailure: (ownerId, backend, deviceId, _error) => ({ kind: "refused", reason: "conflict", error: "device-operation-lock-failed", ownerId, backend, deviceId, detail: "device-operation-lock-failed" }),
         isProcessIdentityCurrent: (identity, pid) => inspectDeviceRuntimeProcessIdentity(identity, pid).status === "match",
+        serverEnded: appium => { const {processIdentity, serverPid} = appium && typeof appium === "object" ? appium as Record<string, unknown> : {}; return ["exited", "mismatch"].includes(observeStoredBrokerProcess(processIdentity, Number(serverPid)).status); },
         verifyListener: (appium, remainingMs) => { const receipt = verifyBrokerOwnedAppiumListener(appium, normalized, remainingMs); return receipt.ok ? {ok: true, serverUrl: receipt.serverUrl, ...(typeof receipt.port === "number" ? {port: receipt.port} : {}), ...(receipt.processIdentity ? {processIdentity: receipt.processIdentity} : {}), receipt: new NativeAppiumVerificationReceipt(receipt)} : {ok: false, error: receipt.error, receipt: new NativeAppiumVerificationReceipt(receipt)}; },
         terminateRuntime: async (appium) => { const receipt = await terminateBrokerOwnedAppiumAndWait(appium, normalized); return {ok: receipt.ok, ...("error" in receipt && typeof receipt.error === "string" ? {error: receipt.error} : {}), ...("stale" in receipt ? {stale: receipt.stale === true} : {}), ...("attempted" in receipt ? {attempted: receipt.attempted === true} : {}), receipt: new NativeAppiumTerminationReceipt(receipt)}; },
         terminatePortListener: port => { const receipt = terminateManagedAppiumPortListener(port, normalized); return {ok: receipt.ok, ...("error" in receipt && typeof receipt.error === "string" ? {error: receipt.error} : {}), ...("stale" in receipt ? {stale: receipt.stale === true} : {}), ...("attempted" in receipt ? {attempted: receipt.attempted === true} : {}), receipt: new NativeAppiumTerminationReceipt(receipt)}; },

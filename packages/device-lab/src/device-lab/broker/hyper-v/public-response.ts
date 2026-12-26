@@ -264,6 +264,7 @@ const REDACTED_PROVIDER_DIAGNOSTIC_CODES = new Set([
     "hyper-v-network-cleanup-failed",
     "hyper-v-network-setup-failed",
     "hyper-v-recovery-failed",
+    "hyper-v-snapshot-restore-requires-stopped-vm",
     "hyper-v-snapshot-reconciliation-failed",
     "hyper-v-snapshot-reconciliation-ambiguous",
     "hyper-v-snapshot-policy-restore-failed",

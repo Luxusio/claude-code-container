@@ -165,7 +165,12 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
             }
             if (stoppedRecording.artifactCopied !== true) {
                 ports.prepareOutput(localPath);
-                const artifactCopy = ports.pullAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath), localPath);
+                const pull = () => ports.pullAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath), localPath);
+                let artifactCopy = pull();
+                for (let left = 10; artifactCopy.ok && !ports.artifactWhole(localPath) && left > 0; left--) {
+                    await ports.pause(500);
+                    artifactCopy = pull();
+                }
                 executions.push(artifactCopy);
                 if (!artifactCopy.ok) {
                     return {kind: "stopped-with-copy-failure", error: "recording-artifact-copy-failed", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, recording: stoppedRecording, device: retained.device};
@@ -177,9 +182,10 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                 }
                 stoppedRecording = copiedRecording;
             }
-            const removal = ports.removeAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath));
-            executions.push(removal);
-            if (!removal.ok) {
+            // One that never got its end stays on the device, so that nothing is lost.
+            const removal = ports.artifactWhole(localPath) ? ports.removeAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath)) : null;
+            if (removal) executions.push(removal);
+            if (removal && !removal.ok) {
                 return {kind: "refused", reason: "provider-failed", error: "recording-artifact-remove-failed", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, signal, executions, recording: stoppedRecording};
             }
             expectedRecording = stoppedRecording;

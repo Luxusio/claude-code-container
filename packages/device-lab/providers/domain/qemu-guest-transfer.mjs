@@ -1,4 +1,4 @@
-/** @typedef {{labId?:unknown,guestPath?:unknown,sourcePath?:unknown,destinationPath?:unknown,replace?:unknown,dryRun?:unknown,maxFiles?:unknown,maxFileBytes?:unknown,maxTotalBytes?:unknown}} QemuGuestTransferArgs */
+/** @typedef {{labId?:unknown,guestPath?:unknown,sourcePath?:unknown,destinationPath?:unknown,replace?:unknown,dryRun?:unknown,file?:unknown,maxFiles?:unknown,maxFileBytes?:unknown,maxTotalBytes?:unknown}} QemuGuestTransferArgs */
 const DEFAULT_FILE_POLICY = {
     maxFiles: 5000,
     maxFileBytes: 16 * 1024 * 1024,

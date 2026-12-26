@@ -21,6 +21,8 @@ export interface LifecyclePorts {
     settle(plugin: string): Promise<void>;
     /** Follow a connected folder. Undefined stops it. */
     follow(plugin: string, path: string | undefined): void;
+    /** Where a connected folder is now, if it came with an earlier CCC. */
+    located(plugin: string, path: string): string;
     /** Ends all of them for good. */
     unfollow(): void;
     now(): number;

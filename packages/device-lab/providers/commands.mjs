@@ -1,3 +1,4 @@
+import { batchInvocation, quoteBatchArgument } from "@ccc/device-lab/windows-batch.js";
 import { spawnSync } from "child_process";
 import { existsSync, readdirSync } from "fs";
 import { homedir } from "os";
@@ -27,35 +28,42 @@ function textCommandOptions(options = {}) {
     };
 }
 
-function quoteWindowsCommandArg(value) {
-    if (!/[ \t"&|<>^]/.test(value)) return value;
-    return `"${String(value).replace(/(["^&|<>])/g, "^$1")}"`;
-}
-
 function spawnInvocation(cmd, args = []) {
     if (process.platform === "win32" && /^(?:powershell|pwsh)(?:\.exe)?$/i.test(String(cmd).split(/[\\/]/).at(-1) || "")) {
         return { cmd, args: hiddenWindowsPowerShellArgs(args) };
     }
     if (process.platform === "win32" && /\.(bat|cmd)$/i.test(String(cmd))) {
-        const commandLine = [quoteWindowsCommandArg(cmd), ...args.map(quoteWindowsCommandArg)].join(" ");
-        return { cmd: "cmd.exe", args: ["/d", "/s", "/c", commandLine] };
+        const { executable, args: line, windowsVerbatimArguments } = batchInvocation(String(cmd), args.map(String));
+        return { cmd: executable, args: line, windowsVerbatimArguments };
     }
     return { cmd, args };
 }
 
+export { quoteBatchArgument };
+
+/** adb puts these behind one another with a space, and the shell of the device reads the result. So each argument says itself where it ends.
+ * @param {...unknown} args */
+export function deviceShell(...args) {
+    return ["shell", ...args.map(arg => {
+        const text = String(arg);
+        return /^[\w@%+=:,./\u0080-\uffff-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+    })];
+}
+
 export function run(cmd, args, options = {}) {
     const invocation = spawnInvocation(cmd, args);
-    return spawnSync(invocation.cmd, invocation.args, textCommandOptions(options));
+    return spawnSync(invocation.cmd, invocation.args, { ...textCommandOptions(options), windowsVerbatimArguments: invocation.windowsVerbatimArguments });
 }
 
 export function runWithTimeout(cmd, args, timeoutMs, options = {}) {
     const invocation = spawnInvocation(cmd, args);
-    return spawnSync(invocation.cmd, invocation.args, textCommandOptions({ ...options, timeout: timeoutMs }));
+    return spawnSync(invocation.cmd, invocation.args, { ...textCommandOptions({ ...options, timeout: timeoutMs }), windowsVerbatimArguments: invocation.windowsVerbatimArguments });
 }
 
 export function runWithInput(cmd, args, input, options = {}) {
     const invocation = spawnInvocation(cmd, args);
     return spawnSync(invocation.cmd, invocation.args, {
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         ...textCommandOptions(options),
         input,
     });
@@ -64,6 +72,7 @@ export function runWithInput(cmd, args, input, options = {}) {
 export function runBuffer(cmd, args, options = {}) {
     const invocation = spawnInvocation(cmd, args);
     return spawnSync(invocation.cmd, invocation.args, {
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         env: { ...process.env, DISPLAY },
         timeout: boundedPositiveInteger(options.timeout, DEVICE_COMMAND_TIMEOUT_MS, DEVICE_COMMAND_MAX_TIMEOUT_MS),
         maxBuffer: boundedPositiveInteger(options.maxBuffer, DEVICE_COMMAND_MAX_BUFFER_BYTES, DEVICE_COMMAND_MAX_BUFFER_LIMIT_BYTES),

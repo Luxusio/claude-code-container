@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginError, parsePlugin, pluginFile } from "../domain/index.js";
@@ -11,7 +11,8 @@ export function kit(): string | undefined {
 
 export interface Shipped { id: string; title: string; description: string; path: string }
 /** Plugins that come with this CCC. They are installed like any other folder, and follow it when CCC is updated. */
-export function shipped(platform: string, folders = [new URL("../../plugins",import.meta.url),new URL("../../../plugins",import.meta.url)].map(url => fileURLToPath(url))): Shipped[] {
+const places = () => [new URL("../../plugins",import.meta.url),new URL("../../../plugins",import.meta.url)].map(url => fileURLToPath(url));
+export function shipped(platform: string, folders = places()): Shipped[] {
     const folder = folders.find(path => existsSync(path));
     return folder ? readdirSync(folder,{withFileTypes:true}).filter(e => e.isDirectory() && existsSync(join(folder,e.name,pluginFile))).flatMap(({name}) => {
         const path = join(folder,name);
@@ -21,4 +22,10 @@ export function shipped(platform: string, folders = [new URL("../../plugins",imp
             return [{id,title,description,path}];
         } catch (error) { if (error instanceof PluginError) return []; throw error; } // Not for this computer.
     }) : [];
+}
+/** Each version of CCC has these plugins in its own folder, and that of an earlier one may be gone. Any other path stays. */
+export function shippedNow(id: string, path: string, folders = places()): string {
+    if (!path.replaceAll("\\","/").endsWith("/dist/plugins/" + id)) return path;
+    const own = folders.find(folder => existsSync(join(folder,id,pluginFile)));
+    return own ? join(realpathSync(own),id) : path;
 }

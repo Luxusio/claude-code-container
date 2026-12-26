@@ -20,6 +20,7 @@ import * as sharedState from "@ccc/device-lab/device-lab-shared-state.js";
 import * as ownerState from "@ccc/device-lab/device-lab-owner-state.js";
 import { createDeviceAdminPrune } from "../device-admin/application/device-admin-prune.js";
 import type { DeviceAdminPrunePorts } from "../device-admin/ports/device-admin-prune.js";
+import { deviceAdminPruneEligible } from "../device-admin/domain/device-admin-prune.js";
 import type { DeviceAdminPruneRecord } from "../device-admin/domain/device-admin-prune.js";
 
 // Keep real native leaves spyable; each fault below targets one allocated file.
@@ -30,6 +31,15 @@ vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
 vi.mock("@ccc/device-lab/device-lab-owner-state.js", async original => ({
     ...await original<typeof import("@ccc/device-lab/device-lab-owner-state.js")>(),
 }));
+it("keeps the record of a stopped Hyper-V machine, because only it leads to the machine and its disk", () => {
+    const stopped = { id: "vm", status: "stopped" };
+    for (const name of ["windows-vm", "linux-vm"]) {
+        expect(deviceAdminPruneEligible({ stateKey: name, name }, { ...stopped, vmId: "id", diskPath: "C:\\system.vhdx" })).toBe(false);
+        expect(deviceAdminPruneEligible({ stateKey: name, name }, stopped)).toBe(true);
+    }
+    expect(deviceAdminPruneEligible({ stateKey: "windows", name: "windows-sandbox" }, stopped)).toBe(true);
+});
+
 type PruneBackend = { stateKey: string; name: string };
 type PruneRows = Record<string, DeviceAdminPruneRecord[]>;
 type PruneOptions = {

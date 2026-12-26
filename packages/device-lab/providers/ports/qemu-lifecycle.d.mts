@@ -11,7 +11,7 @@ export interface QemuExecution { [key:string]:unknown; ok?:unknown; status?:unkn
 export interface QemuMaterializedResult { [key:string]:unknown; ok:boolean; lab?:QemuLab; materialized?:boolean; }
 export interface QemuLifecycleResult { [key:string]:unknown; ok?:boolean; lab?:QemuLab; }
 export interface QemuProvisionProbe { [key:string]:unknown; ok?:unknown; provisioned?:unknown; checks?:unknown[]; diagnostics?:unknown; }
-export interface QemuLaunchInput { ownerId:string; labId:string; memoryMb:unknown; cpus:unknown; labDirectory:string; diskImage:string|null; dryRun:boolean; }
+export interface QemuLaunchInput { ownerId:string; labId:string; memoryMb:unknown; cpus:unknown; labDirectory:string; diskImage:string|null; dryRun:boolean; ssh?:QemuSsh|null; }
 export interface QemuNativeRuntimeReceipt { pid:unknown; processIdentity:unknown; command:unknown; args:unknown; }
 export type QemuLaunchResult = {ok:true;runtime?:QemuNativeRuntimeReceipt;presentation:QemuExecution;preview?:{command:string;args:string[]}} | {ok:false;presentation:QemuExecution|null|undefined};
 export interface QemuLifecyclePorts {

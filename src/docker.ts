@@ -1822,9 +1822,11 @@ function startProjectContainerLocked(
                 readonly: false,
                 type: "bind" as const,
                 presence: "additive" as const,
+                perLogin: process.platform !== "darwin",
                 sourceProof: { kind: "path" as const, canonical: false },
             }]
-            : []),
+            // This login has no agent. A container of one that had one can be used all the same.
+            : [{ hostPath: "/tmp/ssh-agent.sock", containerPath: "/tmp/ssh-agent.sock", type: "bind" as const, presence: "optional" as const, perLogin: true }]),
     ];
     if (currentDeviceLabOwnerAuthFile) {
         requiredMounts.push(filesystemBind(

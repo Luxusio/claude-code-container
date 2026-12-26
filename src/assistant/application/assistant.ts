@@ -188,6 +188,11 @@ export function createAssistant(ports: Ports) {
         });
     }
     function saidByUser() { state.update(s => { s.turns = automaticTurns; delete s.stopped; }); }
+    /** What a session said before it was asked is no answer. Asked first, so that only what changes afterwards is told. */
+    async function standing(place: Place): Promise<Work> {
+        const {project,session} = place, [seen] = await ports.work([{project,session}]);
+        return {project,session,told:meaning(progressNow(place,seen,now()))};
+    }
     function noted(work: Work, what: "started" | "asked", text: string, own: string) {
         const {project,session} = work;
         state.update(s => { if (!s.works.some(w => w.session === session)) s.works.push(work); });
@@ -316,7 +321,7 @@ export function createAssistant(ports: Ports) {
             const works = state.read().works, busy = (await ports.work(works)).filter((w,i) => w.runs !== false && progressNow(works[i],w,now()).state !== "done").length;
             if (busy >= maximumWorking) throw new AssistantError("limit","Already " + maximumWorking + " sessions work for you. Wait until CCC reports that one is done.");
         },
-        noted,
+        noted,standing,
         wakes:(session: string) => state.read().works.some(w => w.session === session && w.linked),
         /** The user looked at the conversation up to this entry. */
         seen(last: string) {

@@ -360,6 +360,10 @@ export function createHyperVDesktopTransferApplication<Console, Stage, Bytes ext
                     : 32 * 1024;
                 const execution = await preparedEffect({ timeoutMs, outputLimit });
                 if (execution.kind === 'window-failed') return {kind:'failure',category:'provider-failed',facts:{ok:false,error:execution.reason,ownerId,backend:match.backend,deviceId}};
+                if (execution.kind === 'guest-failed') return {
+                    kind:'failure',category:'guest-failed',facts:{ok:false,error:"hyper-v-guest-command-failed"},
+                    completion:{kind:'guest',target:{ownerId,backend:match.backend,deviceId,tool:parsed.tool},stateKey:match.stateKey,action:execution.action,receipt:execution.receipt}
+                };
                 if (execution.kind !== 'completed' || execution.action !== (parsed.tool === "device_upload" ? "upload" : parsed.tool === "device_download" ? "download" : "exec")) {
                     return {
                         kind: 'failure', category: 'provider-failed', receipt: execution.receipt, facts: {

@@ -105,9 +105,12 @@ describe("Android broker pending launch recovery replay", () => {
         const reservation = f.current();
         expect(reservation).toMatchObject({ status: "starting", lifecycle: { runtimeId: "android-broker-runtime-1", operation: "start", claimedAt: "native-timestamp" } });
 
+        const processes = f.ports.avdProcesses;
+        f.ports.avdProcesses = () => ({ ok: true, active: true });
         expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "provider-failed" });
         expect(f.current()).toBe(reservation); expect(f.publications).toEqual([original]);
 
+        f.ports.avdProcesses = processes;
         stopSucceeds = true;
         expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped", bootReady: false, extra: original.extra } });
         expect(f.current()?.lifecycle).toBeFalsy();
@@ -117,6 +120,15 @@ describe("Android broker pending launch recovery replay", () => {
         launchSucceeds = true;
         expect(await app.start(f.input("device_start", { waitForBoot: false }))).toMatchObject({ kind: "completed", device: { status: "running", bootReady: false } });
         expect(seenRuntimeIds).toEqual(["android-broker-runtime-1", "android-broker-runtime-2"]);
+        expect(f.current()?.lifecycle).toBeFalsy();
+    });
+
+    it("an emulator that ended by itself counts as stopped although nothing answers", async () => {
+        const f = brokerLifecyclePorts(device()), execute = f.ports.executePrepared;
+        f.ports.executePrepared = async (effect, options) => ({ ...await execute(effect, options), ok: false });
+        const app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        expect(await app.start(f.input("device_start", { waitForBoot: false }))).toMatchObject({ kind: "provider-failed" });
+        expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped" } });
         expect(f.current()?.lifecycle).toBeFalsy();
     });
 

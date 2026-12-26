@@ -14,7 +14,9 @@ function commandSucceeded(result, timed) {
 export function dumpAndroidUi(adb, targetArgs, remotePath, timeoutMs) {
     const args = [...targetArgs, "shell", "uiautomator", "dump", remotePath];
     const result = timeoutMs === undefined ? run(adb,args) : runWithTimeout(adb,args,timeoutMs);
-    return commandSucceeded(result, timeoutMs !== undefined)
+    // It ends with 0 all the same when it could not look, and the file of an earlier look is still there.
+    const looked = !/^\s*ERROR\b/m.test(`${result.stdout || ""}\n${result.stderr || ""}`);
+    return commandSucceeded(result, timeoutMs !== undefined) && looked
         ? {ok:true,value:undefined,diagnostic:result}
         : {ok:false,diagnostic:timeoutMs === undefined ? result : waitDiagnostic(result)};
 }

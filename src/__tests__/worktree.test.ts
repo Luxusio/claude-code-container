@@ -1149,22 +1149,56 @@ describe("createWorkspace", () => {
         rmSync(workspace, { recursive: true, force: true });
     });
 
-    it.skipIf(process.platform === "win32")("fails and rolls back when a source entry cannot be copied safely", () => {
+    it("copies the links of a folder beside the repositories as links, and removes them again", () => {
         initRepo(join(sourceDir, "repo-a"));
         const configDir = join(sourceDir, "config");
-        mkdirSync(configDir);
-        writeFileSync(join(configDir, "target.txt"), "target");
-        symlinkSync("target.txt", join(configDir, "linked.txt"));
+        mkdirSync(join(configDir, "tools"), { recursive: true });
+        writeFileSync(join(configDir, "tools", "target.txt"), "target");
+        symlinkSync(process.platform === "win32" ? join(configDir, "tools") : "tools", join(configDir, "linked"), "junction");
+        if (process.platform !== "win32") symlinkSync("missing", join(configDir, "dangling"));
 
-        expect(() => createWorkspace(sourceDir, "unsafe-copy"))
-            .toThrow("symbolic link that cannot be copied safely");
-        const workspace = getWorkspacePath(sourceDir, "unsafe-copy");
-        expect(existsSync(workspace)).toBe(true);
-        expect(existsSync(join(workspace, "config"))).toBe(true);
-        expect(branchExistsInRepo(join(sourceDir, "repo-a"), "unsafe-copy"))
-            .toBe("none");
-        rmSync(workspace, { recursive: true, force: true });
+        const { workspacePath, copied } = createWorkspace(sourceDir, "with-links");
+        expect(copied).toEqual(["config"]);
+        expect(lstatSync(join(workspacePath, "config", "linked")).isSymbolicLink()).toBe(true);
+        expect(readFileSync(join(workspacePath, "config", "linked", "target.txt"), "utf8")).toBe("target");
+        expect(removeWorkspace(sourceDir, "with-links").errors).toEqual([]);
+        expect(existsSync(workspacePath)).toBe(false);
+        expect(readFileSync(join(configDir, "tools", "target.txt"), "utf8")).toBe("target");
     });
+
+    it("rolls back when an entry cannot be copied, and removes what is left with force", () => {
+        initRepo(join(sourceDir, "repo-a"));
+        mkdirSync(join(sourceDir, "config", ...Array.from({ length: 22 }, () => "d")), { recursive: true });
+
+        expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("nesting is too deep");
+        const workspace = getWorkspacePath(sourceDir, "failed-copy");
+        expect(existsSync(join(workspace, "config"))).toBe(true);
+        expect(branchExistsInRepo(join(sourceDir, "repo-a"), "failed-copy")).toBe("none");
+        expect(removeWorkspace(sourceDir, "failed-copy", { force: true }).errors).toEqual([]);
+        expect(existsSync(workspace)).toBe(false);
+    });
+
+    it("works with lists of files that are longer than one megabyte", () => {
+        const repo = join(sourceDir, "repo-a");
+        initRepo(repo);
+        const folder = "a-rather-long-name-of-a-folder-so-that-few-files-make-a-long-list-".repeat(2);
+        mkdirSync(join(repo, folder));
+        writeFileSync(join(repo, ".gitignore"), "ignored-*\n");
+        const blob = spawnSync("git", ["hash-object", "-w", ".gitignore"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+        const listed = Array.from({ length: 6000 }, (_, index) => `100644 ${blob}\t${folder}/tracked-${index}\n`).join("");
+        expect(listed.length).toBeGreaterThan(1024 * 1024);
+        expect(spawnSync("git", ["update-index", "--index-info"], { cwd: repo, input: listed }).status).toBe(0);
+        spawnSync("git", ["add", ".gitignore"], { cwd: repo });
+        spawnSync("git", ["commit", "-qm", "many files"], { cwd: repo });
+        spawnSync("git", ["checkout", "-qf", "HEAD"], { cwd: repo });
+
+        const { workspacePath } = createWorkspace(repo, "many-files");
+        expect(existsSync(join(workspacePath, folder, "tracked-5999"))).toBe(true);
+        for (let index = 0; index < 6000; index++) writeFileSync(join(workspacePath, folder, `ignored-${index}`), "");
+        expect(removeWorkspace(repo, "many-files").errors.join()).toContain("ignored files");
+        expect(removeWorkspace(repo, "many-files", { force: true }).errors.join()).toBe("");
+        expect(existsSync(workspacePath)).toBe(false);
+    }, 180_000);
 
     it("creates worktree from remote branch", () => {
         // Create a "remote" bare repo and a local clone

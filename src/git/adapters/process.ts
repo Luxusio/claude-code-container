@@ -25,7 +25,7 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     return {...env,GIT_TERMINAL_PROMPT:"0",SSH_ASKPASS_REQUIRE:"never",GIT_EDITOR:"true",GIT_SEQUENCE_EDITOR:"true",GIT_PAGER:"cat",...extra};
 }
 /** Neither a question nor a change needs these, so the program that a repository names there never runs. */
-const never = ["core.fsmonitor=false","protocol.ext.allow=never"];
+const never = ["core.fsmonitor=false","protocol.ext.allow=never",...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
 const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";

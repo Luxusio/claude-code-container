@@ -402,6 +402,11 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 } catch { /* Keep the primary validation result and recovery evidence. */ }
                 return { kind:'refused',reason:'invalid',journalDisposition:cleared ? 'clear' : 'retain',error: "invalid-hyper-v-snapshot-options", ownerId, backend: match.backend, deviceId};
             }
+            // Refused before anything changed, so there is nothing to recover.
+            if (boundedErrorCode === "hyper-v-snapshot-restore-requires-stopped-vm") {
+                const cleared = ports.clearJournal(ownerId, match.stateKey, deviceId, device, journal, assertOperationDeadline).matched;
+                return { kind:'refused',reason:'conflict',journalDisposition:cleared ? 'clear' : 'retain',error: boundedErrorCode, ownerId, backend: match.backend, deviceId};
+            }
             // Cleanup has one admission-captured deadline; capture primary evidence before it runs.
             const execution = (ports.lastExecution() ?? { ok: false });
             const executionDiagnostic = ports.errorCode(error, 'hyper-v-snapshot-provider-failed');

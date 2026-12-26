@@ -1,4 +1,4 @@
-import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
+import {brokerMacosHostWasFound, brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosVmLifecyclePorts} from "../../ports/lifecycle/macos-vm-lifecycle.js";
 
@@ -155,7 +155,7 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             if (success) {
                 const device = expected && typeof expected === "object" ? {...expected as Record<string, unknown>} : {};
                 const ssh = device.ssh && typeof device.ssh === "object" ? {...device.ssh as Record<string, unknown>} : null;
-                if (ssh && !ssh.host && boot?.ok && boot.sshHost) ssh.host = boot.sshHost;
+                if (ssh && brokerMacosHostWasFound(expected) && boot?.ok && boot.sshHost) Object.assign(ssh, {host: boot.sshHost, hostFound: true});
                 if (ssh) device.ssh = ssh;
                 if (!(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted", boot};
                 if (ssh?.host && ssh.user) {

@@ -66,6 +66,8 @@ function presentRecordingOutcome(outcome) {
 
 
 const IOS_APPIUM_HTTP_TIMEOUT_MS = 5000;
+/** WebDriverAgent is built and started first. */
+const IOS_APPIUM_SESSION_TIMEOUT_MS = 240000;
 export const IOS_APPIUM_HTTP_MAX_TIMEOUT_MS = 300000;
 export const IOS_APPIUM_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
 const IOS_APPIUM_ERROR_TEXT_LIMIT_BYTES = 32 * 1024;
@@ -263,7 +265,7 @@ export async function performIosAppiumEffect(effect) {
     const options = effect.kind === "create-session" ? { method: "POST", body: JSON.stringify({ capabilities: { alwaysMatch: {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
         "appium:udid": effect.target, ...(effect.physical ? { "appium:realDevice": true } : {}),
-    } } }) } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
+    } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
         : { method: effect.kind === "delete-session" ? "DELETE" : "GET", ...("timeoutMs" in effect ? { timeoutMs: effect.timeoutMs } : {}) };
     const response = await fetchIosAppiumJson(url, options);
     const value = response?.value ?? response;

@@ -334,9 +334,10 @@ describe("Hyper-V inward bootstrap facts", () => {
                 networkFinalizeAttempts: 0, networkFinalizeSucceeded: false,
             },
         } });
-        // The refused second probe never reaches native Get-VM; the second inventory is containment.
-        expect(requests.filter(request => request.operation === "Get-VM")).toHaveLength(2);
-        expect(f.ports.bootstrapCleanup).toHaveBeenCalledWith(connection, expect.objectContaining({ deadlineAt: 230000 }), f.device.macAddress);
+        // The refused second probe never reaches native Get-VM.
+        expect(requests.filter(request => request.operation === "Get-VM")).toHaveLength(1);
+        // The next start needs the adapter: nothing else leads into a guest without its own network.
+        expect(f.ports.bootstrapCleanup).not.toHaveBeenCalled();
         expect(f.ports.power).toHaveBeenLastCalledWith(connection, expect.objectContaining({ vmId, vmName: f.vm.name }), "stop", 230000, 30000, { force: true });
         expect(f.ports.finalizeLinuxNetwork).not.toHaveBeenCalled();
         expect(f.ports.probeLinuxGui).not.toHaveBeenCalled();

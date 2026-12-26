@@ -19,7 +19,7 @@ import { createHash, randomUUID } from "crypto";
 import { homedir } from "os";
 import { join } from "path";
 import { androidDiscovery, appiumDiscovery, performAndroidAppEffect, presentAndroidAppOutcome, androidEnvironmentObservation, presentAndroidEnvironmentOutcome, observeAndroidScreenshot } from "./android.mjs";
-import { run, runBuffer, runWithTimeout } from "../commands.mjs";
+import { deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
@@ -443,7 +443,7 @@ const androidControlTransferPorts = {
     },
     tap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "tap", String(point.x), String(point.y)]))),
     swipe: (target, swipe) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "swipe", String(swipe.x1), String(swipe.y1), String(swipe.x2), String(swipe.y2), String(swipe.durationMs)]))),
-    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "text", String(text).replace(/\s/g, "%s")]))),
+    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("input", "text", String(text).replace(/\s/g, "%s"))))),
     key: (target, key) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(key)]))),
     navigate: (target, navigation) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(androidNavigationKey(navigation))]))),
     disableAutoRotation: target => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]))),
@@ -550,7 +550,7 @@ const androidEnvironmentPorts = {
         if (target.error) return { kind: "refused", message: target.error };
         return { kind: "ready", target };
     },
-    writeClipboard: (target, text) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "cmd", "clipboard", "set", text]))),
+    writeClipboard: (target, text) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("cmd", "clipboard", "set", text)))),
     readClipboard: target => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "cmd", "clipboard", "get"]))),
     device: deviceId => findAndroidRealDevice(deviceId),
 };

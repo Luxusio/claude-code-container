@@ -7,12 +7,13 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
         const seen = new Set<string>();
         const images: ImageInfo[] = [];
 
-        for (const repo of ["ccc", ports.registryImage]) {
+        // Images made from another one come before it.
+        for (const repo of ["ccc-identity", "ccc-identity-base", "ccc", ports.registryImage]) {
             const result = runtime.observeImages(repo);
             if (result.kind === "unavailable") return result;
             for (const image of result.items) {
-                if (image.id && !seen.has(image.id)) {
-                    seen.add(image.id);
+                if (image.id && !seen.has(image.reference)) {
+                    seen.add(image.reference);
                     images.push(image);
                 }
             }
@@ -151,11 +152,9 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
         // Remove images
         for (const img of images) {
             ports.capturePublication()({ kind: "removing-image", repository: img.repository, id: img.id });
-            const r = runtime.removeImage(img.id);
-            if (!r.ok) {
-                return { kind: "failed", failure: { kind: "remove-image-failed", repository: img.repository }, removed };
-            }
-            removed++;
+            // A container that stays still needs its image. Everything else can go all the same.
+            if (runtime.removeImage(img.reference).ok) removed++;
+            else ports.capturePublication()({ kind: "image-kept", repository: img.repository, id: img.id });
         }
 
         // Remove volumes

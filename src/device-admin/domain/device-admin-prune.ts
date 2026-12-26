@@ -2,7 +2,8 @@
 export type DeviceAdminPruneRecord = Record<string, unknown> & { id?: string; status?: string };
 export interface DeviceAdminPruneBackend { stateKey: string; name: string }
 export function deviceAdminPruneEligible(backend: DeviceAdminPruneBackend, device: DeviceAdminPruneRecord): boolean {
-    return (device.status === "stopped" || device.status === "detached") && !hasMacosManagedProviderResources(backend, device);
+    return (device.status === "stopped" || device.status === "detached") && !hasMacosManagedProviderResources(backend, device)
+        && !hasHyperVResources(backend, device);
 }
 export function deviceAdminPrunedLine(device: DeviceAdminPruneRecord, backend: DeviceAdminPruneBackend): string {
     return `pruned: ${device.id || "(unknown)"}  backend=${backend.name}`;
@@ -48,6 +49,11 @@ export function macosManagedProviderResources(device: DeviceAdminPruneRecord): A
     const instance = typeof device.providerInstance === "string" ? device.providerInstance : null;
     if (provider && instance && macosManagedProviderResource(device)) resources.push({ provider, instance });
     return resources;
+}
+
+/** Its machine and disk stay on the host, and only the record leads to them. `ccc devices delete` removes all of it. */
+function hasHyperVResources(backend: DeviceAdminPruneBackend, device: DeviceAdminPruneRecord): boolean {
+    return (backend.name === "windows-vm" || backend.name === "linux-vm") && Boolean(device.vmId || device.diskPath);
 }
 
 function hasMacosManagedProviderResources(backend: DeviceAdminPruneBackend, device: DeviceAdminPruneRecord): boolean {

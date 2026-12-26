@@ -98,7 +98,8 @@ export const copies: Copies & {directory: typeof folder; verify(plugin: string, 
             for (const {path,bytes} of files) {
                 const file = join(temporary,...path.split("/"));
                 await mkdir(dirname(file),{recursive:true,mode:0o700});
-                await writeFile(file,bytes,{mode:0o400,flag:"wx"});
+                // A server may name one of them as its program.
+                await writeFile(file,bytes,{mode:0o500,flag:"wx"});
             }
             await mkdir(folder(plugin),{recursive:true,mode:0o700});
             await rm(target,{recursive:true,force:true});

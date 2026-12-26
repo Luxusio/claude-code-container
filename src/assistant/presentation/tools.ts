@@ -81,8 +81,9 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         assistant.doing("writing");
         const registry = services.delegation?.registry(project);
         if (!registry) throw new AssistantError("not-found","Sessions of this project cannot be reached now.");
+        const work = await assistant.standing({project,session});
         registry.instruct(session,text + howToReport,message_id);
-        assistant.noted({project,session},"asked",text,"work:" + message_id);
+        assistant.noted(work,"asked",text,"work:" + message_id);
         return answer({state:"sent",...(assistant.wakes(session) ? {} : {waits:true}),...await repeated(project,"work:" + message_id,same_as)});
     });
     if (services.automations) server.registerTool("offer_automation",{

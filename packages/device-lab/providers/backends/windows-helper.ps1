@@ -37,8 +37,10 @@ function Invoke-CccRequest {
     param([string]$RequestPath)
     $Request = $null
     try {
-      if (-not (Test-Path -LiteralPath $RequestPath)) { return }
-      $Request = Get-Content -Raw -LiteralPath $RequestPath | ConvertFrom-Json
+      # Two helpers may find the same request. Only the one that renames it carries it out.
+      $TakenPath = $RequestPath + '.taken'
+      try { [System.IO.File]::Move($RequestPath, $TakenPath) } catch { return }
+      $Request = [System.IO.File]::ReadAllText($TakenPath) | ConvertFrom-Json
       $Response = [ordered]@{ id = $Request.id; ok = $true; type = $Request.type }
       switch ($Request.type) {
         'exec' {
@@ -312,7 +314,6 @@ function Invoke-CccRequest {
         default { throw "Unknown request type: $($Request.type)" }
       }
     } catch {
-      if ($null -eq $Request -and -not (Test-Path -LiteralPath $RequestPath)) { return }
       $RequestId = if ($Request -and $Request.id) { $Request.id } else { [IO.Path]::GetFileNameWithoutExtension($RequestPath) }
       $RequestType = if ($Request -and $Request.type) { $Request.type } else { '' }
       $Response = [ordered]@{ id = $RequestId; ok = $false; type = $RequestType; error = $_.Exception.Message }
@@ -321,7 +322,8 @@ function Invoke-CccRequest {
     $ResponseTempPath = $ResponsePath + '.tmp'
     Write-CccJson -Path $ResponseTempPath -Value $Response
     Move-Item -Force -Path $ResponseTempPath -Destination $ResponsePath
-    Remove-Item -Force -Path $RequestPath
+    # The host removes it, too, when it no longer waits.
+    Remove-Item -Force -LiteralPath $TakenPath -ErrorAction SilentlyContinue
 }
 if ($OnceRequestPath) { Invoke-CccRequest $OnceRequestPath; exit }
 $DaemonMutexHash = [Security.Cryptography.SHA256]::Create()
@@ -336,10 +338,17 @@ try {
   Set-Content -Path (Join-Path $Downloads 'ccc-guest-helper.ready.txt') -Value (Get-Date).ToString('o') -Encoding UTF8
   while ($true) {
     Write-CccHeartbeat
-    Get-ChildItem -Path $Inbox -Filter '*.json' -ErrorAction SilentlyContinue | ForEach-Object { Invoke-CccRequest $_.FullName }
+    Get-ChildItem -Path $Inbox -Filter '*.json' -ErrorAction SilentlyContinue | ForEach-Object {
+      # One answer that cannot be written must not end the helper.
+      try { Invoke-CccRequest $_.FullName } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    }
     Start-Sleep -Milliseconds 250
   }
 } finally {
-  if ($DaemonMutexOwned) { $DaemonMutex.ReleaseMutex() }
+  if ($DaemonMutexOwned) {
+    # The host starts another one only while this file is not there.
+    Remove-Item -Force -LiteralPath (Join-Path $Downloads 'ccc-guest-helper.ready.txt') -ErrorAction SilentlyContinue
+    $DaemonMutex.ReleaseMutex()
+  }
   $DaemonMutex.Dispose()
 }

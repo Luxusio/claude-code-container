@@ -21,7 +21,7 @@ export interface HyperVStopDeletePorts<Connection,Receipt> {
     repairSnapshots(owner:string,backend:string,id:string,device:Record<string,unknown>,connection:Connection,parentDeadlineAt?:number):Promise<import('../../domain/lifecycle/hyper-v-snapshots.js').SnapshotRepairResult>;
     clearSnapshotJournal(owner: string, backend: string, id: string, capturedTarget: Record<string, unknown>, capturedJournal: SnapshotJournal, deadline: number): SnapshotPublication;
     replayObservation(connection:Connection, owner: string, journal: HyperVOperationEvidence, media: string[], deadline: number): Promise<HyperVReplayObservation>;
-    replayPower(connection:Connection, owner: string, journal: HyperVOperationEvidence, action: "start" | "stop", turnOff: boolean, deadline: number): Promise<void>;
+    replayPower(connection:Connection, owner: string, journal: HyperVOperationEvidence, action: "stop", turnOff: boolean, deadline: number): Promise<void>;
     replayRemoveVm(connection:Connection, owner: string, journal: HyperVOperationEvidence, media: string[], deadline: number): Promise<void>;
     removeHostFiles(connection:Connection, root: string, paths: string[], checkpointDirectory: string | undefined, deadline: number): Promise<void>;
     deviceRoot(owner: string, backend: string, id: string): string;

@@ -11,10 +11,11 @@ import { inferQemuImageFormat, qemuCommandTimeout, qemuTargetForLab } from "../d
 import { buildListFilesCommand, listFilesFromExecResult } from "../file-listing.mjs";
 import { randomUUID } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { ownerId as canonicalOwnerId } from "../context.mjs";
+import { commitLocalOutputStage, createLocalOutputStage, populateLocalOutputStage } from "../transfer-file.mjs";
 import { textResult } from "../responses.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
@@ -516,13 +517,16 @@ function defaultSshGuestTransportRunner(transport, contextArg = {}, options = {}
     const runner = sshRunner(options);
     const destination = sshDestination(ssh);
     if (transport.action === "push") {
-        const mkdirResult = runner(paths.ssh, [...sshBaseArgs(ssh), destination, `mkdir -p ${transport.guestPath}`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const mkdirResult = runner(paths.ssh, [...sshBaseArgs(ssh), destination, `mkdir -p ${transport.file ? dirname(transport.guestPath) : transport.guestPath}`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         if (mkdirResult?.ok !== true) return { ok: false, action: "push", step: "mkdir", result: publicGuestExecResult(mkdirResult, lab, ssh, [paths.ssh, paths.scp]) };
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), "-r", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const what = transport.file ? [join(transport.stagedPath, transport.file), `${destination}:${transport.guestPath}`]
+            : ["-r", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`];
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         return { ok: copyResult?.ok === true, action: "push", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     if (transport.action === "pull") {
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), "-r", `${destination}:${transport.guestPath}/.`, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const what = transport.file ? [`${destination}:${transport.guestPath}`] : ["-r", `${destination}:${transport.guestPath}/.`];
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         return { ok: copyResult?.ok === true, action: "pull", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     return { ok: false, error: "unsupported-guest-ssh-transport-action", action: transport.action };
@@ -764,7 +768,7 @@ export function buildQemuArgs(lab, options = {}) {
             : existsSync(lab.image.diskImage)
                 ? lab.image.diskImage
                 : lab.image.sourceImage;
-    return nativeQemuArgs({ ownerId: lab.ownerId, labId: lab.id, memoryMb: lab.resources.memoryMb, cpus: lab.resources.cpus, labDirectory: lab.paths.labDir, diskImage: disk || null });
+    return nativeQemuArgs({ ownerId: lab.ownerId, labId: lab.id, memoryMb: lab.resources.memoryMb, cpus: lab.resources.cpus, labDirectory: lab.paths.labDir, diskImage: disk || null, ssh: lab.guest?.ssh ?? null });
 }
 
 /** @param {Omit<import('../ports/qemu-lifecycle.mjs').QemuLaunchInput, 'dryRun'>} input */
@@ -775,10 +779,15 @@ function nativeQemuArgs(input) {
         "-smp", String(input.cpus),
         "-name", `ccc-${input.ownerId}-${input.labId}`,
         "-display", "none",
-        "-monitor", `unix:${join(input.labDirectory, "qemu-monitor.sock")},server,nowait`,
+        // It starts in this folder. The whole path is longer than a socket may have.
+        "-monitor", "unix:qemu-monitor.sock,server,nowait",
         "-pidfile", join(input.labDirectory, "qemu.pid"),
     ];
     if (input.diskImage) args.push("-drive", `file=${input.diskImage},if=virtio,format=qcow2`);
+    // Nothing reaches the default network of QEMU from outside. An SSH address of this computer is the way in.
+    if (input.ssh && ["127.0.0.1", "localhost"].includes(input.ssh.host)) {
+        args.push("-netdev", `user,id=net0,hostfwd=tcp:127.0.0.1:${input.ssh.port}-:22`, "-device", "virtio-net-pci,netdev=net0");
+    }
     return args;
 }
 
@@ -814,15 +823,25 @@ function publicReadinessProbeResult(result){
     return qemuLifecyclePublicReadinessProbeResult(result);
 }
 
+/** How long QEMU has to refuse its arguments, its disk or its network. */
+const QEMU_REFUSAL_MS = 1000;
+
 function defaultCommandRunner(command, args, runOptions) {
-    const child = spawn(command, args, { cwd: runOptions.cwd, env: runOptions.env, detached: true, stdio: "ignore" });
+    const log = join(runOptions.cwd, "qemu.log"), output = openSync(log, "w", 0o600);
+    let child;
+    try { child = spawn(command, args, { cwd: runOptions.cwd, env: runOptions.env, detached: true, stdio: ["ignore", output, output] }); }
+    finally { closeSync(output); }
+    const said = () => readFileSync(log, "utf8").slice(-4000);
     const processIdentity = readProcessIdentity(child.pid);
     if (!processIdentity) {
         try { process.kill(-child.pid, "SIGKILL"); } catch { /* process already exited */ }
-        return { ok: false, error: "runtime-process-identity-unavailable", command, args };
+        return { ok: false, error: "runtime-process-identity-unavailable", stderr: said(), command, args };
     }
     rememberOwnChild(child, processIdentity);
     child.unref();
+    if (waitForExpectedRuntimeExitSync(processIdentity, QEMU_REFUSAL_MS) === "ended") {
+        return { ok: false, error: "runtime-process-ended", stderr: said(), command, args };
+    }
     return { ok: true, pid: child.pid, processIdentity, command, args };
 }
 
@@ -982,6 +1001,23 @@ export function linuxVmBackend(options = {}) { return linuxDeviceObservation(opt
 
 export function listLinuxVmDevices(options = {}) { return linuxDeviceObservation(options).owned({strictState:options.strictState}); }
 
+/** One file of the guest under a name of the user, like in every other backend. It is checked before it gets there. */
+function downloadFile(args, localPath, options) {
+    const stage = createLocalOutputStage(localPath, { label: "download-local-path" });
+    if (!stage.ok) return stage;
+    try {
+        const pulled = guestPull({ ...args, file: true }, options);
+        if (!pulled.ok || pulled.dryRun) return pulled;
+        const { destinationPath, file } = pulled.transport;
+        try {
+            const staged = populateLocalOutputStage(join(destinationPath, file), stage);
+            if (!staged.ok) return staged;
+            const saved = commitLocalOutputStage(stage, { label: "download-local-path" });
+            return saved.ok ? { ...pulled, localPath: saved.path, bytes: saved.bytes } : saved;
+        } finally { rmSync(destinationPath, { recursive: true, force: true }); }
+    } finally { stage.cleanup(); }
+}
+
 function handleLinuxVmToolUnlocked(name, args = {}, options = {}, admittedLabId) {
     const linuxArgs = linuxVmArgs(args);
     if (name === "device_inventory") {const value=linuxDeviceObservation(options).inventory(args);return value===undefined?undefined:textResult(true,JSON.stringify(value,null,2));}
@@ -1012,7 +1048,7 @@ function handleLinuxVmToolUnlocked(name, args = {}, options = {}, admittedLabId)
     else if (name === "device_exec") result = guestExec({ ...linuxArgs, timeoutMs: args.helperTimeoutMs ?? args.timeoutMs }, options);
     else if (name === "device_upload") result = guestPush(linuxArgs, options);
     else if (name === "device_download") {
-        result = guestPull({ ...linuxArgs, guestPath: args.remotePath, destinationPath: args.localPath }, options);
+        result = downloadFile(linuxArgs, args.localPath, options);
     } else if (name === "device_guest_agent_status") result = guestAgentStatus(linuxArgs, options);
     else if (name === "device_guest_agent_provision") result = guestAgentProvision(linuxArgs, options);
     else return undefined;

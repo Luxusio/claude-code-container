@@ -660,6 +660,7 @@ function execCommand(cmd: string, args: string[], timeout = 5000): { stdout: Buf
     try {
         const result = spawnSync(cmd, args, {
             timeout,
+            maxBuffer: MAX_FILE_IMAGE_BYTES,
             stdio: ["pipe", "pipe", "pipe"],
             windowsHide: true,
         }) as SpawnSyncReturns<Buffer>;
@@ -2108,7 +2109,8 @@ function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFi
         preparePublication: preparePortPublication,
         markRetired: markPortRetired,
         warnUpgradeDeferred: ({ reason, existingBridgeAvailable }) => {
-            if (privateFallback && !existingBridgeAvailable && reason === "coverage-incomplete") {
+            // Whatever keeps the shared state from being changed, one session can always have a bridge of its own.
+            if (privateFallback && !existingBridgeAvailable) {
                 privateFallback();
                 return;
             }
@@ -2139,7 +2141,7 @@ function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFi
     }, SERVER_VERSION);
 }
 
-// Old installations cannot safely replace a possibly mounted port record.
+// The shared port record cannot always be replaced safely: a container may have mounted it, or its server ended without a trace.
 // Keep the endpoint on a private parent/child channel for this exec only.
 const privateBridges = new WeakMap<ClipboardSelection, ChildProcess>();
 

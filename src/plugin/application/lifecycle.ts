@@ -418,6 +418,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         /** Registers from the last known descriptions first, so nothing is missing while processes start. */
         async start(running: (session: string) => boolean) {
             store.update(state => { state.holds = state.holds.filter(h => !h.holder.startsWith("session:") || running(h.holder.slice(8))); });
+            for (const {id,source} of store.read().plugins) if (source.type === "folder") {
+                const path = ports.located(id,source.path);
+                if (path !== source.path) change(id,e => { e.source = {type:"folder",path}; });
+            }
             const enabled = store.read().plugins.filter(e => {
                 if (e.enabled && registry.reserved(e.id)) problem(e.id,reserved(e.id),e.active);
                 return e.enabled && !registry.reserved(e.id);

@@ -276,6 +276,11 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             ? await ports.metadataObservation(deletingArtifacts ? "delete-artifacts" : "delete-metadata", {timeoutMs: deletingArtifacts ? 120000 : ports.commandTimeoutMs, outputLimit: ports.outputLimit})
             : await ports.executePrepared(preparation.effect, {timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
         let success = brokerAndroidCommandSucceeded(execution);
+        if (!success && parsed.command === "device_stop") {
+            // Nobody answers when it ended by itself. After a start that failed, this makes the next one possible.
+            const name = brokerAndroidField(plan?.device, "avdName");
+            success = Boolean(name) && await inactive(name!);
+        }
         if (success && parsed.command === "device_stop") {
             const stopFailure = await confirmStop(plan?.device);
             if (stopFailure) return {

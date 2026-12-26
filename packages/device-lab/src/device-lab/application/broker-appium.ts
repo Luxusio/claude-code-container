@@ -222,7 +222,10 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
             : {};
         const force = params && typeof params === "object" && !Array.isArray(params) && (params as { force?: unknown }).force === true;
         const existingEndpoint = brokerOwnedAppiumEndpoint(appium);
-        const existingVerification = (claimsBrokerOwnedAppiumRuntime(appium) || existingEndpoint.ok)
+        // A new server takes the place of one that ended. Its session ended with it.
+        const ended = claimsBrokerOwnedAppiumRuntime(appium) && ports.serverEnded(appium);
+        if (ended) appium = {};
+        const existingVerification = !ended && (claimsBrokerOwnedAppiumRuntime(appium) || existingEndpoint.ok)
             ? verifyBrokerOwnedAppiumListener(appium)
             : null;
         if (existingVerification && !existingVerification.ok) {

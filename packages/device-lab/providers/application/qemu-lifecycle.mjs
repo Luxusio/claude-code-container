@@ -99,7 +99,9 @@ function start(args = {}) {
         return { ok: true, ownerId: ctx.owner, dryRun: true, lab: publicLab(planLab), ...planned.preview, providerStatus: status, materialized };
     }
     if (!status.available) return { ok: /** @type {false} */ (false), error: "lab-provider-unsupported", providerStatus: status };
-    if (loaded.lab.runtimeState === "running") return { ownerId: ctx.owner, reused: true, ...prepareStartedLab(loaded.lab, true) };
+    // A machine that ended by itself, or before its container started again, is started like a stopped one.
+    const gone = loaded.lab.runtimeState === "running" && ["exited", "mismatch"].includes(ports.inspectRuntime(loaded.lab.runtime).status);
+    if (loaded.lab.runtimeState === "running" && !gone) return { ownerId: ctx.owner, reused: true, ...prepareStartedLab(loaded.lab, true) };
     const shouldMaterialize = Boolean(loaded.lab.image?.sourceImage);
     const materialized = !shouldMaterialize
         ? { ok: true, materialized: false, skipped: true, reason: "source-image-not-configured", lab: loaded.lab }
@@ -304,6 +306,7 @@ function launch(lab, ctx, status, dryRun, preferDiskImage) {
         cpus: lab.resources.cpus,
         labDirectory: lab.paths.labDir,
         diskImage: disk || null,
+        ssh: lab.guest?.ssh ?? null,
         dryRun,
     }, ctx, status);
 }

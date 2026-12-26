@@ -19,6 +19,7 @@ import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
 import { admit, describeSkill, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
 import type { LifecyclePorts, Registration } from "../ports/index.js";
+import { shippedNow } from "./kit.js";
 import { createServers, type Enabled } from "./servers.js";
 
 export interface PluginOptions {
@@ -99,7 +100,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
                 call:(operation,input) => carryOut(manifest,operation,input).catch(refused),failure,report});
         },
         settle:id => servers.settle(id,enabledOne(id)),
-        follow:folders.follow,unfollow:folders.end,
+        follow:folders.follow,located:shippedNow,unfollow:folders.end,
         changed:id => events.publish({type:"plugin.changed",data:{plugin:id,running:registry.has(id)}}),
     },registry);
 

@@ -124,6 +124,8 @@ export function createContainerMountVerification(
                 }
                 if (required.type !== undefined && mount.type !== required.type) return mismatch("mount type changed");
                 if (required.readonly !== undefined && mount.writable !== !required.readonly) return mismatch("mount access changed");
+                // Nothing of this login is there, and the container does not start without the source of the earlier one.
+                if (required.sourceKind === "none" && required.perLogin) return mismatch("bind source changed");
                 if (required.sourceKind === "none") continue;
                 if (required.sourceKind === "volume") {
                     const source = ports.observeSource(path);

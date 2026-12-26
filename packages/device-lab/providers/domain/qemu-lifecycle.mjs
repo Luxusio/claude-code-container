@@ -141,7 +141,7 @@ export function publicQemuArgs(args) {
     if (!Array.isArray(args)) return args;
     return args.map((arg, index) => {
         if (args[index - 1] === "-monitor") return "unix:<provider-internal-monitor>,server,nowait";
-        if (typeof arg === "string" && arg.includes("qemu-monitor.sock")) return arg.replace(/unix:[^,]+qemu-monitor\.sock/, "unix:<provider-internal-monitor>");
+        if (typeof arg === "string" && arg.includes("qemu-monitor.sock")) return arg.replace(/unix:[^,]*qemu-monitor\.sock/, "unix:<provider-internal-monitor>");
         return arg;
     });
 }
@@ -200,7 +200,7 @@ export function publicReadinessProbeResult(result) {
         if (typeof value === "string") {
             let next = value;
             if (next.includes("qemu-monitor.sock")) {
-                next = next.replace(/unix:[^,\s]+qemu-monitor\.sock/g, "unix:<provider-internal-monitor>");
+                next = next.replace(/unix:[^,\s]*qemu-monitor\.sock/g, "unix:<provider-internal-monitor>");
             }
             if (/\/[^\s"'<>]+/.test(next)) {
                 next = next.replace(/\/[^\s"'<>]+/g, "<provider-internal>");

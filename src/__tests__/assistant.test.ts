@@ -78,6 +78,14 @@ it("tells the main agent and the user when work is done, stuck or ended, once fo
     expect(a.missed()).toMatchObject({done:1,attention:2});
 });
 
+it("takes nothing that a session said before for an answer to what it is asked now", async () => {
+    const a = await begin(); await turn(a,"맡김"); work.set("s1",done(place,"t0","어제 일"));
+    a.noted(await a.standing(place),"asked","하나 더","work:1"); a.follow();
+    expect(await ask(a)).toEqual({op:"none"}); expect(talk(a).some(e => e.kind === "report")).toBe(false);
+    work.set("s1",done(place,"t1","더 했습니다")); a.follow();
+    expect((await handed(a)).text).toContain("더 했습니다");
+});
+
 it("shows that a new session is stuck at a question of its CLI, until it begins", async () => {
     const a = await begin(); await turn(a,"맡김"); begun = false;
     a.noted({...place,at:now},"started","일","work:1"); a.follow(); await ask(a);

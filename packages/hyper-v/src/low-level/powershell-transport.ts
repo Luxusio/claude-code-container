@@ -15,6 +15,8 @@ export const HYPER_V_WINDOWS_POWERSHELL_ASSET = {
     sha256: "a09fcc32190029740c0a5190743c45793c9e5e469321fc5965acd86b702f5bf4",
 } as const;
 export const HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP = [
+    // Otherwise names go out in the code page of the system, and only ASCII is the same in UTF-8.
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
     "$EnvelopeJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
     "$Envelope = $EnvelopeJson | ConvertFrom-Json -ErrorAction Stop",
     "$global:CccHyperVJsonInput = [string]$Envelope.input",

@@ -19,6 +19,8 @@ export interface RequiredMountContract {
     type?: "bind" | "tmpfs" | "volume";
     presence: MountPresence;
     sourceKind: "none" | "filesystem" | "path" | "daemon" | "volume";
+    /** Another login has another source here. A session joins a running container all the same, without what the source offers. */
+    perLogin?: boolean;
 }
 
 export interface ObservedMountContract {
@@ -111,6 +113,9 @@ export function classifyRequiredMount(
             return { kind: "retryable", reason: `bind source proof unavailable for ${path}`, containerPath: path };
         }
         return withPath(evidence.liveProof, path);
+    }
+    if (!sourceMatches && required.perLogin && policy === "safe-defer") {
+        return { kind: "deferred", reason: `bind source changed for ${path}`, containerPath: path };
     }
     return sourceMatches
         ? { kind: "verified", via: "source" }

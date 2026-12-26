@@ -10228,8 +10228,9 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 "/d",
                 "/s",
                 "/c",
-                "\"C:\\Users\\TestUser\\Android Sdk\\cmdline-tools\\latest\\bin\\avdmanager.bat\" delete avd --name \"ccc smoke\"",
+                "\"\"C:\\Users\\TestUser\\Android Sdk\\cmdline-tools\\latest\\bin\\avdmanager.bat\" delete avd --name \"ccc smoke\"\"",
             ],
+            windowsVerbatimArguments: true,
         });
 
         expect(providerCommandSpawn({

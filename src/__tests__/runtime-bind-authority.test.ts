@@ -1,6 +1,6 @@
 import {
     chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
-    statSync, writeFileSync,
+    statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -110,7 +110,7 @@ describe("retained runtime bind authority on private native files", () => {
         expect(existsSync(history())).toBe(false);
     });
 
-    it("retains complete invocation records and deduplicates the full DTO rather than an alias or endpoint", () => {
+    it("keeps the latest complete invocation of each engine", () => {
         const home = freshHome();
         const first = invocation();
         first.selectors.DOCKER_CONTEXT = "mutable-alias";
@@ -123,14 +123,14 @@ describe("retained runtime bind authority on private native files", () => {
             expect(recordRuntimeBindAuthority(guard, structuredClone(first)).authorities).toHaveLength(1);
             recordRuntimeBindAuthority(guard, proxyChanged);
             const all = recordRuntimeBindAuthority(guard, endpointChanged);
-            expect(all.authorities).toEqual([first, proxyChanged, endpointChanged]);
+            expect(all.authorities).toEqual([proxyChanged, endpointChanged]);
         });
         first.executable = join(fixture, "different-executable");
         first.transport.host = "unix:///fixture/rebound.sock";
         first.selectors.DOCKER_CONTEXT = "removed-alias";
         withRuntimeBindGuard(home, guard => {
             const all = readRuntimeBindAuthority(guard);
-            expect(all.authorities).toHaveLength(3);
+            expect(all.authorities).toHaveLength(2);
             expect(all.authorities[0]).toMatchObject({ executable: process.execPath,
                 transport: { host: "unix:///fixture/first.sock" }, selectors: { DOCKER_CONTEXT: "mutable-alias" } });
             expect(all.coverage).toBe("complete");
@@ -197,6 +197,28 @@ describe("retained runtime bind authority on private native files", () => {
             expect(all.authorities).toHaveLength(64);
             expect(all.authorities[0]?.transport).toMatchObject({ host: "unix:///fixture/engine-0.sock" });
         });
+    });
+
+    it("keeps one entry for an engine whatever shell or login used it last", () => {
+        withRuntimeBindGuard(freshHome(), guard => {
+            for (let index = 0; index < 70; index++) {
+                const again = invocation();
+                again.selectors.SSH_AUTH_SOCK = `/tmp/ssh-${index}/agent`;
+                recordRuntimeBindAuthority(guard, again);
+            }
+            const { authorities } = readRuntimeBindAuthority(guard);
+            expect(authorities).toHaveLength(1);
+            expect(authorities[0].selectors.SSH_AUTH_SOCK).toBe("/tmp/ssh-69/agent");
+        });
+    });
+
+    it.skipIf(process.platform === "win32")("takes the rights of the group from a home of an earlier version, and names a link", () => {
+        mkdirSync(root); chmodSync(root, 0o775);
+        withRuntimeBindGuard(prepareRuntimeBindHome(root), () => {});
+        expect(statSync(root).mode & 0o777).toBe(0o755);
+        const link = join(fixture, "link");
+        symlinkSync(root, link);
+        expect(() => prepareRuntimeBindHome(link)).toThrow(`${link} is a link`);
     });
 
     it("refuses an oversized native selector before publishing or dispatching a creation", () => {

@@ -20,6 +20,9 @@ export interface BrokerRecordingPorts {
     removeAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): BrokerRecordingExecution;
     signal(recording: Record<string, unknown>, signal: "SIGINT", context?: BrokerRecordingArtifactContext): BrokerRecordingSignal;
     waitForExit(pid: unknown, timeoutMs: number): Promise<boolean>;
+    /** False: the recorder of the device was still writing its end, without which nothing plays it. */
+    artifactWhole(localPath: string): boolean;
+    pause(ms: number): Promise<void>;
     timestamp(): string;
     runtimeId(): string;
 }

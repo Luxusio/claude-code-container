@@ -123,75 +123,38 @@ function savedReplayFixture(command: "device_start" | "device_stop" = "device_st
     });
     const replayPower = vi.fn<HyperVStopDeletePorts<Connection, Receipt>["replayPower"]>(async (_connection, _owner, _evidence, action) => {
         f.effects.push(`replay-${action}`);
-        setState(action === "start" ? "Running" : "Off");
+        setState("Off");
     });
     Object.assign(f.ports, { replayObservation, replayPower });
     return { ...f, initial, savedJournal: journal, classifications, replayObservation, replayPower, setState,
         observation: () => observed, setObservation: (value: HyperVVirtualMachineInspection) => { observed = value; } };
 }
 
-describe("Hyper-V Saved start journal reconciliation with the real classifier", () => {
-    it("replays one ordinary start then conditionally publishes Running and clears the exact start journal", async () => {
-        const f = savedReplayFixture();
-        expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toEqual({ ok: true, reconciled: true });
-        expect(f.classifications).toMatchObject([
-            { kind: "pending", reason: "terminal-state-mismatch", action: "start", virtualMachine: { state: "Saved" } },
-            { kind: "settled", virtualMachine: { state: "Running" } },
-        ]);
-        expect(f.replayPower).toHaveBeenCalledExactlyOnceWith({ providerId: "powershell" }, "owner", f.savedJournal, "start", false, 100000);
-        expect(f.replayObservation).toHaveBeenCalledTimes(2);
-        expect(f.ports.publish.mock.calls[0]?.[3]).toEqual(f.initial);
-        expect(f.ports.publish.mock.calls[0]?.[3]).not.toBe(f.initial);
-        expect(f.current()).toEqual({ ...f.initial, status: "running", runtimeState: "Running", hyperVStatus: "Running native observation", updatedAt: "2026-10-15T00:01:00.000Z" });
-        expect(f.effects).toEqual(["observe", "replay-start", "observe", "publish", "journal-clear"]);
-        expect(f.journal()).toBeNull();
-        expect(f.ports.executeStop).not.toHaveBeenCalled();
-        expect(f.ports.executeDelete).not.toHaveBeenCalled();
-        expect(f.ports.releaseNetwork).not.toHaveBeenCalled();
-        expect(f.ports.cleanupArtifacts).not.toHaveBeenCalled();
-    });
-
-    it("retains the original Saved record and start journal after the one native replay fails", async () => {
-        const f = savedReplayFixture();
-        const failure = new Error("native-start-vm-failed");
-        f.replayPower.mockRejectedValueOnce(failure);
-        expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toMatchObject({
-            ok: false, reason: "provider-failed", journalDisposition: "retain", error: "hyper-v-state-reconciliation-failed", detail: failure.message,
+describe("Hyper-V start and stop journals with the real classifier", () => {
+    it.each([["device_start", "Saved", "stopped"], ["device_start", "Off", "stopped"], ["device_stop", "Running", "running"]] as const)(
+        "after an interrupted %s records that the machine is %s and repeats nothing", async (command, state, status) => {
+            const f = savedReplayFixture(command);
+            f.setState(state);
+            expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toEqual({ ok: true, reconciled: true });
+            expect(f.classifications).toMatchObject([{ kind: "pending", reason: "terminal-state-mismatch", virtualMachine: { state } }]);
+            expect(f.replayPower).not.toHaveBeenCalled();
+            expect(f.ports.publish.mock.calls[0]?.[3]).toEqual(f.initial);
+            expect(f.current()).toEqual({ ...f.initial, status, runtimeState: state, hyperVStatus: state === "Saved" ? "Saved native observation" : `${state} native observation`, updatedAt: "2026-10-15T00:01:00.000Z" });
+            expect(f.effects).toEqual(["observe", "publish", "journal-clear"]);
+            expect(f.journal()).toBeNull();
+            expect(f.ports.releaseNetwork).not.toHaveBeenCalled();
+            expect(f.ports.cleanupArtifacts).not.toHaveBeenCalled();
         });
-        expect(f.replayPower).toHaveBeenCalledExactlyOnceWith({ providerId: "powershell" }, "owner", f.savedJournal, "start", false, 100000);
-        expect(f.replayObservation).toHaveBeenCalledOnce();
-        expect(f.current()).toBe(f.initial);
-        expect(f.journal()).toBe(f.savedJournal);
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.ports.clearJournal).not.toHaveBeenCalled();
-    });
 
-    it.each(["Saved", "Starting"])("retains evidence after one successful replay still observes %s without a second replay", async state => {
-        const f = savedReplayFixture();
-        f.replayPower.mockImplementation(async () => { f.effects.push("replay-start"); f.setState(state); });
-        expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toMatchObject({
-            ok: false, journalDisposition: "retain", error: state === "Saved" ? "hyper-v-state-reconciliation-invalid-result" : "hyper-v-operation-still-transitioning",
-        });
-        expect(f.replayPower).toHaveBeenCalledExactlyOnceWith({ providerId: "powershell" }, "owner", f.savedJournal, "start", false, 100000);
-        expect(f.replayObservation).toHaveBeenCalledTimes(2);
-        expect(f.classifications[1]).toMatchObject({ kind: "pending", virtualMachine: { state } });
-        expect(f.current()).toBe(f.initial);
-        expect(f.journal()).toBe(f.savedJournal);
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.ports.clearJournal).not.toHaveBeenCalled();
-    });
-
-    it("preserves a same-ID successor and the original journal when Running publication loses its full-record comparison", async () => {
+    it("preserves a same-ID successor and the original journal when the publication loses its full-record comparison", async () => {
         const f = savedReplayFixture();
         const successor = { ...f.initial, incarnationId: "successor-incarnation", revision: 2, label: "concurrent successor" };
-        f.replayPower.mockImplementation(async () => { f.effects.push("replay-start"); f.setState("Running"); f.setCurrent(successor); });
+        const observe = f.replayObservation.getMockImplementation()!;
+        f.replayObservation.mockImplementation(async (...args) => { const seen = await observe(...args); f.setCurrent(successor); return seen; });
         expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toMatchObject({
             ok: false, reason: "conflict", journalDisposition: "retain", error: "owner-device-state-conflict",
         });
-        expect(f.replayPower).toHaveBeenCalledOnce();
-        expect(f.replayObservation).toHaveBeenCalledTimes(2);
         expect(f.ports.publish).toHaveBeenCalledOnce();
-        expect(f.ports.publish.mock.calls[0]?.[3]).toEqual(f.initial);
         expect(f.current()).toBe(successor);
         expect(f.journal()).toBe(f.savedJournal);
         expect(f.ports.clearJournal).not.toHaveBeenCalled();

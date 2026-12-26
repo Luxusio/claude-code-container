@@ -522,7 +522,7 @@ describe("Hyper-V Windows PowerShell transport", () => {
         expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).toContain("ScriptBlock");
         expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).toContain("[Convert]::FromBase64String([Console]::In.ReadToEnd())");
         expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).not.toContain("[Console]::InputEncoding =");
-        expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).not.toContain("[Console]::OutputEncoding =");
+        expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).toContain("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)");
         expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).not.toContain("StreamReader");
         expect(HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP).not.toContain("StreamWriter");
         expect(() => hyperVWindowsPowerShellMemoryInput({

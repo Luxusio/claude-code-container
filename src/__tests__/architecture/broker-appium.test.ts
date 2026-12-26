@@ -32,6 +32,7 @@ function fixture() {
         heartbeat: unexpected,
         isLockTimeout: () => false, lockFailure: unexpected,
         isProcessIdentityCurrent: () => false,
+        serverEnded: () => false,
         verifyListener: () => ({ ok: true, serverUrl: serverMetadata.serverUrl, port: 4723, receipt: {} }),
         terminateRuntime: unexpected, terminatePortListener: unexpected,
         portListener: unexpected, portSeed: unexpected, resolveIosTarget: unexpected,

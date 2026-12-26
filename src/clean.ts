@@ -27,6 +27,7 @@ function formatCleanProgress(progress: CleanProgress): string {
         case "stopping-container": return `Stopping ${progress.name}...`;
         case "removing-container": return `Removing container ${progress.name}...`;
         case "removing-image": return `Removing image ${progress.repository} (${progress.id})...`;
+        case "image-kept": return `Kept image ${progress.repository} (${progress.id}).`;
         case "removing-volume": return `Removing volume ${progress.name}...`;
         case "completed": return `\nDone. Removed ${progress.removed} item(s).`;
     }
@@ -38,7 +39,6 @@ function formatCleanFailure(failure: CleanFailure): string {
         case "unmanaged-container": return `Refusing to clean unmanaged container name: ${failure.name}`;
         case "stop-container-failed": return `Failed to stop container ${failure.name}; cleanup aborted.`;
         case "remove-container-failed": return `Failed to remove container ${failure.name}; cleanup aborted.`;
-        case "remove-image-failed": return `Failed to remove image ${failure.repository}; cleanup aborted.`;
         case "remove-volume-failed": return `Failed to remove volume ${failure.name}; cleanup aborted.`;
     }
 }
@@ -76,7 +76,7 @@ const nativePorts: CleanPorts = {
             },
             observeImages: (repository: string): CleanInventoryResult<ImageInfo> => {
                 const result = runner.spawnSync(
-                    ["images", "--format", "{{.Repository}}\t{{.ID}}\t{{.Size}}", repository],
+                    ["images", "--format", "{{.Repository}}\t{{.ID}}\t{{.Size}}\t{{.Tag}}", repository],
                     { encoding: "utf-8", env, cwd });
                 if (result.error || result.status !== 0) return { kind: "unavailable" };
                 const out = (result.stdout ?? "").trim();
@@ -84,9 +84,11 @@ const nativePorts: CleanPorts = {
                     kind: "observed",
                     items: out ? out.split("\n").map((line) => {
                         const parts = line.split("\t");
+                        const repository = (parts[0] ?? "").trim(), id = (parts[1] ?? "").trim(), tag = (parts[3] ?? "").trim();
                         return {
-                            repository: (parts[0] ?? "").trim(),
-                            id: (parts[1] ?? "").trim(),
+                            repository,
+                            id,
+                            reference: tag && tag !== "<none>" ? `${repository}:${tag}` : id,
                             size: (parts[2] ?? "").trim(),
                         };
                     }) : [],
@@ -116,8 +118,8 @@ const nativePorts: CleanPorts = {
                 const result = runner.spawnSync(["rm", containerId], { stdio: "inherit", env, cwd });
                 return { ok: !result.error && result.status === 0 };
             },
-            removeImage: (imageId: string) => {
-                const result = runner.spawnSync(["rmi", imageId], { stdio: "inherit", env, cwd });
+            removeImage: (reference: string) => {
+                const result = runner.spawnSync(["rmi", reference], { stdio: "inherit", env, cwd });
                 return { ok: !result.error && result.status === 0 };
             },
             removeVolume: (volumeName: string) => {

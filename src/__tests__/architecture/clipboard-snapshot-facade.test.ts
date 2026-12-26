@@ -57,7 +57,7 @@ describe("Clipboard snapshot actual public facade composition", () => {
         const first = await request(0, "/clipboard/text"); const second = await request(1, "/clipboard/text");
         expect(first.status).toBe(200); expect(first.body).toBe(text); expect(second.body).toBe(text);
         expect(native.states).toHaveLength(1); expect(targetReads).toBe(1);
-        expect(native.spawnSync.mock.calls[0]).toEqual(["xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"], { stdio: ["pipe", "pipe", "pipe"], timeout: 5000, windowsHide: true }]);
+        expect(native.spawnSync.mock.calls[0]).toEqual(["xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"], { stdio: ["pipe", "pipe", "pipe"], timeout: 5000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }]);
     });
     it("forces native image freshness on Linux even when another server warmed the cache", async () => {
         mod.createClipboardServer("secret", "linux-x11"); mod.createClipboardServer("secret", "linux-wayland");

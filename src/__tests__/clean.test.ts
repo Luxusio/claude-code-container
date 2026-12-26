@@ -300,7 +300,8 @@ describe("cleanContainers", () => {
             return makeResult(0, "");
         });
 
-        await expect(cleanContainers({ yes: true })).rejects.toThrow("Failed to remove image ccc; cleanup aborted.");
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        expect(console.log).toHaveBeenCalledWith("Kept image ccc (sha256bad).");
     });
 
     it("reports volume removal failure", async () => {
@@ -406,6 +407,17 @@ describe("cleanContainers", () => {
         expect(rmiIds).toContain("sha256aaa");
         expect(rmiIds).toContain("sha256bbb");
         expect(rmiIds).toHaveLength(2);
+    });
+
+    it("removes every name of an image, and images made from another one first", async () => {
+        const rows: Record<string, string> = {
+            "ccc-identity": "ccc-identity\tsha256derived\t500MB\tkey", "ccc-identity-base": "ccc-identity-base\tsha256aaa\t500MB\tbase",
+            ccc: "ccc\tsha256aaa\t500MB\tlatest", "luxusio/claude-code-container": "1uxus/claude-code-container\tsha256aaa\t500MB\t1.0.0\n1uxus/claude-code-container\tsha256old\t500MB\t<none>",
+        };
+        spawnSyncMock.mockImplementation((_cmd: unknown, args: string[]) => makeResult(0, args[0] === "images" ? rows[args.at(-1)!] : ""));
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        expect(spawnSyncMock.mock.calls.filter(([, args]) => args[0] === "rmi").map(([, args]) => args[1])).toEqual([
+            "ccc-identity:key", "ccc-identity-base:base", "ccc:latest", "1uxus/claude-code-container:1.0.0", "sha256old"]);
     });
 
     it("exits with 0 after successful clean", async () => {
@@ -591,7 +603,7 @@ describe("reusable clean operation", () => {
         const { runtime, ports, facts } = fixture();
         vi.mocked(runtime.observeContainers).mockReturnValue({ kind: "observed", items: [stopped,
             { ...stopped, id: "222222222222", name: "ccc-claimed", running: true }] });
-        vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", id: "image", size: "1MB" }] });
+        vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", reference: "image", id: "image", size: "1MB" }] });
         vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-cache"] });
         vi.mocked(ports.sessionClaims).mockImplementation(prefix => prefix === "claimed" ? ["claim"] : []);
         await expect(createClean(ports)({ all: true, yes: true })).resolves.toEqual({ kind: "completed", removed: 3 });
@@ -637,16 +649,16 @@ describe("reusable clean operation", () => {
         expect(runtime.removeVolume).not.toHaveBeenCalled();
     });
 
-    it("returns a later mutation failure with the successful removal count and no later volume effect", async () => {
+    it("keeps an image that something still needs and goes on to the volumes", async () => {
         const { runtime, ports, facts } = fixture();
-        vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", id: "image", size: "1MB" }] });
+        vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", reference: "image", id: "image", size: "1MB" }] });
         vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-cache"] });
         vi.mocked(runtime.removeImage).mockReturnValue({ ok: false });
-        const expected: CleanOutcome = { kind: "failed", failure: { kind: "remove-image-failed", repository: "ccc" }, removed: 1 };
+        const expected: CleanOutcome = { kind: "completed", removed: 2 };
         await expect(createClean(ports)({ volumes: true, yes: true })).resolves.toEqual(expected);
         expect(runtime.removeContainer).toHaveBeenCalledExactlyOnceWith(stopped.id);
-        expect(runtime.removeVolume).not.toHaveBeenCalled();
-        expect(facts.some(fact => fact.kind === "completed")).toBe(false);
+        expect(runtime.removeVolume).toHaveBeenCalledExactlyOnceWith("ccc-cache");
+        expect(facts).toContainEqual({ kind: "image-kept", repository: "ccc", id: "image" });
     });
 
     it("propagates an unexpected native readiness exception without inventing a cleanup outcome", async () => {

@@ -70,6 +70,12 @@ describe("explicit synchronous session lock liveness", () => {
             for (const callback of Object.values(callbacks)) expect(callback).not.toHaveBeenCalled();
         });
     }
+    it("does not take a start time that `ps` wrote in another zone for another process", () => {
+        const observeProcessStart = () => ({ status: "found", token: "ps:Tue Jan 2 12:04:05 2024" } as const);
+        const liveness = createSessionLockLiveness({ ...ports(), getPlatform: () => "darwin", observeProcessStart });
+        expect(liveness(JSON.stringify({ version: 2, pid, startToken: "ps:Tue Jan 2 03:04:05 2024" }))).toBe("unknown");
+        expect(liveness(JSON.stringify({ version: 2, pid, startToken: "ps:Tue Jan 2 12:04:05 2024" }))).toBe("active");
+    });
     it("validates construction without invoking callbacks", () => {
         const callbacks = ports();
         expect(createSessionLockLiveness(callbacks)).toBeTypeOf("function");

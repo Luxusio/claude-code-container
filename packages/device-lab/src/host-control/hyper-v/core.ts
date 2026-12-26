@@ -90,10 +90,14 @@ export function jsonScript(lines: string[], initialStage?: string, deferHyperVIm
     ].join("\n");
 }
 
+/** Otherwise names come and go in the code page of the system, and only ASCII is the same in UTF-8. */
+const UTF8_OUTPUT = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)";
+const UTF8_INPUT = "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)";
+
 export function command(executable: string, script: string, input?: string): HyperVProviderCommand {
     const encodedScript = input === undefined
-        ? script
-        : ["$CccCommandInput = [Console]::In.ReadToEnd()", script].join("\n");
+        ? [UTF8_OUTPUT, script].join("\n")
+        : [UTF8_OUTPUT, UTF8_INPUT, "$CccCommandInput = [Console]::In.ReadToEnd()", script].join("\n");
     const encoded = encodedPowerShell(encodedScript);
     if (encoded.length > 24000) {
         const program = input === undefined
@@ -105,6 +109,7 @@ export function command(executable: string, script: string, input?: string): Hyp
                 script,
             ].join("\n");
         const loader = [
+            UTF8_OUTPUT,
             "$ErrorActionPreference='Stop'",
             "$E=[Console]::In.ReadToEnd().Trim()",
             "if(!$E -or $E.Length -gt 16777216){throw 'hyper-v-powershell-program-invalid'}",

@@ -48,7 +48,9 @@ export function createSessionLockLiveness(
             ? ports.observeProcessStart(record.pid, true) : observationFor(record.pid, observed);
         if (observation.status === "missing") return "stale";
         if (observation.status === "found") {
-            return observation.token === record.startToken ? "active" : "stale";
+            if (observation.token === record.startToken) return "active";
+            // `ps` writes the time in the zone and language of whoever asks, so another text can mean the same process.
+            return record.startToken.startsWith("ps:") ? "unknown" : "stale";
         }
         if (observation.status === "present") return "unknown";
         return "unknown";

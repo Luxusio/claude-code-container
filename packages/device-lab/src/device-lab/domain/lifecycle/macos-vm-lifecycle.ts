@@ -127,6 +127,13 @@ export function brokerMacosSshConfig(create: Record<string, unknown>) {
 }
 
 
+/** An address that a start found is found again at each start: a restored machine or a new lease has another one. One of the user stays.
+ *  `lastBootCheck`: how a start left it before this was recorded. */
+export function brokerMacosHostWasFound(device: unknown): boolean {
+    const {ssh, lastBootCheck} = (device ?? {}) as {ssh?: {host?: unknown; hostFound?: unknown} | null; lastBootCheck?: {ip?: unknown} | null};
+    return !ssh?.host || ssh.hostFound === true || ssh.host === lastBootCheck?.ip;
+}
+
 export type BrokerMacosBoot =
     {ok: true; ready: boolean; skipped?: boolean; sshHost?: string; result?: BrokerMacosIpObservation; attempts?: BrokerMacosIpObservation[]} |
     {ok: false; reason: "missing-target" | "timed-out"; instance: string | null; last?: BrokerMacosIpObservation; attempts?: BrokerMacosIpObservation[]};
@@ -135,7 +142,8 @@ export type BrokerMacosPublicationChange = {kind: "start" | "stop" | "delete"; b
     {kind: "reserve-start"; lifecycle: BrokerMacosLifecycleMarker; boot: null};
 export function brokerMacosReplacement(candidate: Record<string, unknown>, change: BrokerMacosPublicationChange): Record<string, unknown> | null {
     if (change.kind === "delete") return null;
-    if (change.kind === "reserve-start") return { ...candidate, status: "starting", bootReady: false, lastBootCheck: null, lifecycle: { ...change.lifecycle } };
+    if (change.kind === "reserve-start") return { ...candidate, status: "starting", bootReady: false, lastBootCheck: null, lifecycle: { ...change.lifecycle },
+        ...((candidate.ssh as {host?: unknown} | null)?.host && brokerMacosHostWasFound(candidate) ? { ssh: { ...candidate.ssh as object, hostFound: true } } : {}) };
     const { lifecycle: _lifecycle, ...settled } = candidate;
     const boot = change.boot;
     return { ...settled, status: change.kind === "start" ? "running" : "stopped",
@@ -143,7 +151,7 @@ export function brokerMacosReplacement(candidate: Record<string, unknown>, chang
         ...(change.kind === "start" && boot?.ok ? {
             bootReady: boot.ready,
             lastBootCheck: { ready: boot.ready, skipped: boot.skipped === true, provider: "tart", ip: boot.sshHost || null, result: boot.result || null },
-            ...(boot.sshHost && !(candidate as {ssh?: {host?: unknown}}).ssh?.host ? { ssh: { ...((candidate as { ssh?: object }).ssh || {}), host: boot.sshHost } } : {}),
+            ...(boot.sshHost && brokerMacosHostWasFound(candidate) ? { ssh: { ...((candidate as { ssh?: object }).ssh || {}), host: boot.sshHost, hostFound: true } } : {}),
         } : {}),
     };
 }

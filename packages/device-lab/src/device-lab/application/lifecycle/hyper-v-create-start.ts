@@ -971,6 +971,10 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         }
     }
 
+    /** `bootReady`: a device that was started before this was recorded. */
+    function guestNetworkReady(device: Record<string, unknown>): boolean {
+        return device.guestNetworkReady === true || device.bootReady === true;
+    }
     function publishStarted(owner: string, request: HyperVLifecycleRequest, expected: unknown, observation: HyperVVmObservation | null, ready: HyperVGuestReadyObservation | null, deadlineAt: number) {
         return ports.publish(owner, request.stateKey, request.deviceId, expected, current => {
             ports.assertDeadline(deadlineAt);
@@ -984,6 +988,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                     hyperVStatus: observation.status,
                 } : {}),
                 bootReady: Boolean(ready),
+                ...(ready && request.backend === 'linux-vm' ? { guestNetworkReady: true } : {}),
                 lastBootCheck: ready ? {
                     ready: true,
                     provider: request.backend === 'linux-vm' ? 'hyper-v-ssh' : 'hyper-v-powershell-direct',
@@ -1438,6 +1443,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
     let hyperVGuestReadyFailureCode: string | null = null;
     let hyperVGuestReadyFailureDetail: HyperVGuestReadinessFailureDetail | null = null;
     let hyperVGuestReadyTrace: HyperVLinuxGuestReadyTrace | null = null;
+    let linuxNetworkReady = hyperVCreateRecord(planned.device) && guestNetworkReady(planned.device);
     let hyperVContainedRuntimeState: "Off" | null = null;
     let hyperVScrubContainmentFailed = false;
     if (success && parsed.backend === "windows-vm" && (parsed.command === "device_start" || parsed.command === "device_reboot") && parsed.waitForBoot !== false) {
@@ -1565,6 +1571,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                     }, ports.remaining(deadline,35000),ports.outputLimit);
                     if (hyperVGuestReadyExecution.ready) {
                         guestSignalObserved = true;
+                        linuxNetworkReady = true;
                         break;
                     }
                     if (!bootstrapFinalizationAttempted && ports.now() < deadline) {
@@ -1636,6 +1643,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                             }
                             bootstrapFinalizationAttempted = true;
                             networkFinalizeSucceeded = true;
+                            linuxNetworkReady = true;
                             networkFinalizedThisIteration = true;
                             break;
                         }
@@ -1733,7 +1741,9 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         && parsed.waitForBoot !== false) {
         const device = hyperVCreateRecord(planned.device) ? planned.device : {};
         let bootstrapContained = false;
-        try {
+        // The first start sets the network of the guest up through this adapter. Until then nothing else leads into the guest,
+        // so the machine is stopped and keeps it for the next start.
+        if (linuxNetworkReady) try {
             const { observation: cleanupObservation } = await ports.bootstrapCleanup(powerConnection, {
 
                 ownerId,
@@ -1980,6 +1990,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                     status: observedRuntimeState === "Running" ? "running" : "stopped",
                     runtimeState: observedRuntimeState,
                     bootReady: false,
+                    ...(linuxNetworkReady ? { guestNetworkReady: true } : {}),
                     lastBootCheck: {
                         ready: false,
                         provider: parsed.backend === "linux-vm" ? "hyper-v-ssh" : "hyper-v-powershell-direct",

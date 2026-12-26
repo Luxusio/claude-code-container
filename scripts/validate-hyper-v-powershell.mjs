@@ -379,7 +379,8 @@ const parser = [
     "[Console]::Out.WriteLine(('PASS PowerShell parser files=' + $Files.Count))",
 ].join("\n");
 const parsed = spawnSync(executable, validationPowerShellArgs(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", parser]), {
-    input: JSON.stringify(files),
+    // Windows PowerShell reads its input in the code page of the system, where only ASCII is the same.
+    input: JSON.stringify(files).replace(/[^\x00-\x7f]/g, unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`),
     encoding: "utf8",
     windowsHide: true,
     maxBuffer: 1024 * 1024,

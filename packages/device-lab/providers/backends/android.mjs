@@ -21,7 +21,7 @@ import { createHash, randomUUID } from "crypto";
 import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, relative, resolve, sep } from "path";
-import { commandPath, localBinPath, run, runBuffer, runWithInput, runWithTimeout } from "../commands.mjs";
+import { commandPath, deviceShell, localBinPath, quoteBatchArgument, run, runBuffer, runWithInput, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
@@ -392,13 +392,8 @@ function ensureAndroidLauncherDirectory(directory) {
     }
 }
 
-function quoteWindowsCommandArg(value) {
-    if (!/[ \t"&|<>^]/.test(value)) return value;
-    return `"${value.replace(/(["^&|<>])/g, "^$1")}"`;
-}
-
 export function androidWindowsHiddenLauncherScript(executable, args) {
-    const commandLine = [quoteWindowsCommandArg(executable), ...args.map(quoteWindowsCommandArg)].join(" ");
+    const commandLine = [executable, ...args].map(quoteBatchArgument).join(" ");
     const hiddenCommand = `%ComSpec% /d /s /c "${commandLine} >NUL 2>NUL"`;
     return [
         "Set Shell = CreateObject(\"WScript.Shell\")",
@@ -844,7 +839,7 @@ const androidControlTransferPorts = {
     },
     tap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "tap", String(point.x), String(point.y)]))),
     swipe: (target, swipe) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "swipe", String(swipe.x1), String(swipe.y1), String(swipe.x2), String(swipe.y2), String(swipe.durationMs)]))),
-    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "text", String(text).replace(/\s/g, "%s")]))),
+    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("input", "text", String(text).replace(/\s/g, "%s"))))),
     key: (target, key) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(key)]))),
     navigate: (target, navigation) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(androidNavigationKey(navigation))]))),
     disableAutoRotation: target => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]))),
@@ -876,13 +871,13 @@ const androidControlTransfer = createAndroidControlTransfer(androidControlTransf
 function androidAppArguments(effect) {
     switch (effect.kind) {
         case "install": return effect.replace ? ["install", "-r", effect.path] : ["install", effect.path];
-        case "launch-component": return ["shell", "am", "start", "-n", effect.component];
-        case "launch-package": return ["shell", "monkey", "-p", effect.packageName, "1"];
+        case "launch-component": return deviceShell("am", "start", "-n", effect.component);
+        case "launch-package": return deviceShell("monkey", "-p", effect.packageName, "1");
         case "uninstall": return ["uninstall", effect.packageName];
-        case "stop": return ["shell", "am", "force-stop", effect.packageName];
-        case "clear-data": return ["shell", "pm", "clear", effect.packageName];
-        case "permission": return ["shell", "pm", effect.action, effect.packageName, effect.permission];
-        case "open-url": return ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", effect.url];
+        case "stop": return deviceShell("am", "force-stop", effect.packageName);
+        case "clear-data": return deviceShell("pm", "clear", effect.packageName);
+        case "permission": return deviceShell("pm", effect.action, effect.packageName, effect.permission);
+        case "open-url": return deviceShell("am", "start", "-a", "android.intent.action.VIEW", "-d", effect.url);
     }
 }
 
@@ -999,7 +994,7 @@ const androidEnvironmentPorts = {
     setAirplaneSetting: (target, enabled) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "global", "airplane_mode_on", enabled ? "1" : "0"]))),
     broadcastAirplaneMode: (target, enabled) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "am", "broadcast", "-a", "android.intent.action.AIRPLANE_MODE", "--ez", "state", enabled ? "true" : "false"]))),
     setRadio: (target, setting, enabled) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "svc", setting, enabled ? "enable" : "disable"]))),
-    writeClipboard: (target, text) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "cmd", "clipboard", "set", text]))),
+    writeClipboard: (target, text) => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("cmd", "clipboard", "set", text)))),
     readClipboard: target => androidEnvironmentObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "cmd", "clipboard", "get"]))),
 };
 const androidEnvironment = createAndroidEnvironment(androidEnvironmentPorts);

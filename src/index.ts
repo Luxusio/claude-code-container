@@ -305,6 +305,12 @@ const containerExec = createContainerExec(containerExecPorts);
 
 /** A tool or a shell that the user opens in a terminal is a session that CCC Web shows as well. Ends this process if it was opened that way. */
 async function openShared(folder: string, tool: string, words: string[], before: string[], profile?: string): Promise<void> {
+    const named = isNamedTool(tool) ? namedProfile(tool, process.env) : undefined;
+    if (named) {
+        // The command itself says what is wrong with the name.
+        if (named.choose || !listProfiles().includes(named.profile ?? DEFAULT_PROFILE_NAME)) return;
+        profile = normalizeProfile(named.profile ?? DEFAULT_PROFILE_NAME);
+    }
     const held = process.env[heldVariable] !== undefined;
     delete process.env[heldVariable];
     // Windows was never tried. Anything without a terminal of its own works as before.
@@ -852,22 +858,42 @@ EXAMPLES:
 }
 
 // === Arg Parsing ===
+/** Commands of ccc itself. Their options and a workspace may stand anywhere, as in `ccc rm @branch`. */
+const OWN_COMMANDS = new Set(["-h", "--help", "help", "-v", "--version", "version", "--default", "stop", "rm", "status",
+    "runtime", "doctor", "devices", "labs", "clean", "profile", "shell", "update"]);
+
+/**
+ * The workspace and the options of ccc. Everything from the first word on that names another command or an option of
+ * the tool belongs to that program: `ccc npx @angular/cli` has no workspace and `ccc npx wrangler --env production` no
+ * variable. `own` counts the arguments before that.
+ */
 export function parseArgs(args: string[]): {
     worktreeArg?: string;
     filteredArgs: string[];
+    own: number;
 } {
     const filteredArgs: string[] = [];
     let worktreeArg: string | undefined;
+    let known = false;
 
     for (let i = 0; i < args.length; i++) {
-        if (args[i].startsWith("@")) {
+        if ((args[i] === "--env" || args[i] === "--runtime") && i + 1 < args.length) {
+            filteredArgs.push(args[i], args[++i]);
+        } else if (args[i].startsWith("@")) {
             worktreeArg = args[i];
-        } else {
+        } else if (known && filteredArgs.at(-1) === "labs" && args[i] === "run") {
+            // What the user runs in a lab is a program as well.
+            const program = args.slice(i);
+            return { worktreeArg, own: filteredArgs.length, filteredArgs: [...filteredArgs, ...program] };
+        } else if (known || OWN_COMMANDS.has(args[i]) || args[i] === "--runtime") {
+            known = true;
             filteredArgs.push(args[i]);
+        } else {
+            return { worktreeArg, own: filteredArgs.length, filteredArgs: [...filteredArgs, ...args.slice(i)] };
         }
     }
 
-    return { worktreeArg, filteredArgs };
+    return { worktreeArg, filteredArgs, own: filteredArgs.length };
 }
 
 export function informationalCommand(args: string[]): "help" | "version" | null {
@@ -913,7 +939,7 @@ export async function main(): Promise<void> {
         return agentCli(args.slice(1), __filename);
     }
     // Unified parsing: @branch and remaining args
-    const { worktreeArg, filteredArgs } = parseArgs(args);
+    const { worktreeArg, filteredArgs, own } = parseArgs(args);
 
     // Informational commands must never validate profiles, create worktrees,
     // start containers, or reconcile the host device broker.
@@ -934,15 +960,16 @@ export async function main(): Promise<void> {
     // The options of ccc itself, for the same command in a terminal that CCC holds.
     const ownArgs: string[] = [];
     let explicitRuntime = false;
-    for (let i = 0; i < filteredArgs.length; i++) {
-        if (filteredArgs[i] === "--env" && i + 1 < filteredArgs.length) {
+    for (let i = 0; i < own; i++) {
+        if (filteredArgs[i] === "--env" && i + 1 < own) {
             const kv = filteredArgs[++i];
             ownArgs.push("--env", kv);
             const eqIdx = kv.indexOf("=");
             if (eqIdx > 0) extraEnv[kv.slice(0, eqIdx)] = kv.slice(eqIdx + 1);
+            else console.error(`[ccc] --env needs KEY=VALUE. "${kv}" was ignored.`);
         } else if (filteredArgs[i] === "--runtime") {
             try {
-                if (i + 1 >= filteredArgs.length) throw new Error("--runtime requires docker or podman");
+                if (i + 1 >= own) throw new Error("--runtime requires docker or podman");
                 setRuntimeOverride(filteredArgs[++i]);
                 ownArgs.push("--runtime", filteredArgs[i]);
                 explicitRuntime = true;
@@ -954,6 +981,8 @@ export async function main(): Promise<void> {
             cmdArgs.push(filteredArgs[i]);
         }
     }
+    const ownCommand = cmdArgs.length;
+    cmdArgs.push(...filteredArgs.slice(own));
     if (!explicitRuntime) {
         try { parseRuntimeOverride(process.env.CCC_RUNTIME, "environment"); }
         catch (error) {
@@ -989,7 +1018,7 @@ export async function main(): Promise<void> {
 
     // Handle --default flag
     const defaultIdx = cmdArgs.indexOf("--default");
-    if (defaultIdx !== -1) {
+    if (defaultIdx !== -1 && defaultIdx < ownCommand) {
         const nextArg = cmdArgs[defaultIdx + 1];
         if (nextArg && !nextArg.startsWith("-")) {
             if (!getToolByName(nextArg)) {

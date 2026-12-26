@@ -57,6 +57,9 @@ function windowObservation(observation: Extract<DesktopExecution, {kind:'complet
  return observation;
 }
 export function observeDesktopExecution(execution:DesktopNativeExecution,action:'exec'|'upload'|'download',intent?:DesktopGuestIntent):DesktopExecution {
+ const {status,error,timedOut}=execution;
+ // ssh gives the code of the command of the user, and its own is 255.
+ if(action==='exec'&&intent?.kind==='exec'&&!error&&!timedOut&&status!=null&&status>0&&status<255)return {kind:'guest-failed',action,receipt:rememberReceipt({kind:'direct',result:{status,stdout:execution.stdout,stderr:execution.stderr}})};
  const receipt=rememberReceipt({kind:'execution',execution:action==='download'&&execution.status===0&&!execution.error?{...execution,stdout:''}:execution});
  if(execution.status!==0||execution.error)return {kind:'failed',reason:'provider',category:'provider-failed',receipt};
  const observation:Extract<DesktopExecution,{kind:'completed'}>={kind:'completed',action,receipt};

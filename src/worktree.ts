@@ -35,6 +35,8 @@ import {
     copyFileSync,
     rmSync,
     rmdirSync,
+    statSync,
+    symlinkSync,
     lstatSync,
     readlinkSync,
     linkSync,
@@ -101,18 +103,22 @@ function refusedSubmoduleFilters(root: string, common: string, prefix = ""): str
     });
 }
 
-/** Turns filters off for Git and for every Git that it starts. Through the environment, because a name can contain `=`. */
-function withoutFilters(env: NodeJS.ProcessEnv, names: string[]): NodeJS.ProcessEnv {
+/** Settings for Git and for every Git that it starts. Through the environment, because a name can contain `=`. */
+function withSettings(env: NodeJS.ProcessEnv, settings: [name: string, value: string][]): NodeJS.ProcessEnv {
     const result = { ...env };
     let count = Number(env.GIT_CONFIG_COUNT) || 0;
-    for (const name of new Set(names)) {
-        for (const [setting, value] of [["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]]) {
-            result[`GIT_CONFIG_KEY_${count}`] = `filter.${name}.${setting}`;
-            result[`GIT_CONFIG_VALUE_${count++}`] = value;
-        }
+    for (const [name, value] of settings) {
+        result[`GIT_CONFIG_KEY_${count}`] = name;
+        result[`GIT_CONFIG_VALUE_${count++}`] = value;
     }
     return count ? { ...result, GIT_CONFIG_COUNT: String(count) } : result;
 }
+function withoutFilters(env: NodeJS.ProcessEnv, names: string[]): NodeJS.ProcessEnv {
+    return withSettings(env, [...new Set(names)].flatMap(name =>
+        ([["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]] as const).map(([setting, value]): [string, string] => [`filter.${name}.${setting}`, value])));
+}
+/** Packages have paths beyond the usual limit of Windows. */
+const withLongPaths = (env: NodeJS.ProcessEnv) => process.platform === "win32" ? withSettings(env, [["core.longpaths", "true"]]) : env;
 
 /**
  * Every Git call of this file goes through here. A session in a container can write the settings and hooks of a repository,
@@ -121,9 +127,11 @@ function withoutFilters(env: NodeJS.ProcessEnv, names: string[]): NodeJS.Process
  */
 const spawnSync = ((command: string, args: string[], options: GitOptions = {}) => {
     if (command !== "git") return startProgram(command, args, options);
+    // The lists of a large repository outgrow the usual 1 MB, and a cut list would look like a failed command.
+    options = { maxBuffer: Number.POSITIVE_INFINITY, ...options } as GitOptions;
     const env = options.env ?? process.env;
     const start = (environment: NodeJS.ProcessEnv) =>
-        startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: environment });
+        startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment) });
     if (PROGRAM_FREE_COMMANDS.has(args[0]) || PROGRAM_FREE_COMMANDS.has(`${args[0]} ${args[1]}`)) {
         // A missing object would otherwise be fetched, with the programs that the settings name.
         return start({ ...env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" });
@@ -148,14 +156,27 @@ const spawnSync = ((command: string, args: string[], options: GitOptions = {}) =
     return start({ ...guarded, ...viewOf({ directory, common }, cwd, own, refused) });
 }) as typeof startProgram;
 
-/** Recursive directory copy (Node 14 compatible replacement for cpSync) */
+/** The link itself, not what it leads to. A relative one leads to the same place in the copy. */
+function copyLink(src: string, dest: string): void {
+    const target = readlinkSync(src);
+    if (process.platform !== "win32") return symlinkSync(target, dest);
+    const directory = statSync(src, { throwIfNoEntry: false })?.isDirectory() === true;
+    try { symlinkSync(target, dest, !directory ? "file" : isAbsolute(target) ? "junction" : "dir"); }
+    catch (error) {
+        // Windows lets only some users make links. Everybody may make junctions.
+        if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+        if (directory) symlinkSync(resolve(dirname(dest), target), dest, "junction");
+        else copyFileSync(src, dest);
+    }
+}
+
+/** Recursive directory copy */
 function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     if (depth > 20) throw new Error(`Source entry nesting is too deep to copy safely: ${src}`);
     const stat = lstatSync(src);
     if (stat.isSymbolicLink()) {
-        throw new Error(`Source entry contains a symbolic link that cannot be copied safely: ${src}`);
-    }
-    if (stat.isDirectory()) {
+        copyLink(src, dest);
+    } else if (stat.isDirectory()) {
         mkdirSync(dest, { recursive: true });
         for (const entry of readdirSync(src)) {
             copyDirRecursive(join(src, entry), join(dest, entry), depth + 1);

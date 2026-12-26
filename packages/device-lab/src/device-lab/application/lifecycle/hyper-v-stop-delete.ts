@@ -101,16 +101,6 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
         try {
             outcome = await ports.replayObservation(powershell, ownerId, journal, auxiliaryMediaPaths, deadlineAt);
             ports.assertDeadline(deadlineAt);
-            if (outcome.kind === "pending" && outcome.reason === "terminal-state-mismatch") {
-                if (outcome.action === "start") {
-                    await ports.replayPower(powershell, ownerId, journal, "start", false, deadlineAt);
-                }
-                else if (outcome.action === "stop") {
-                    await ports.replayPower(powershell, ownerId, journal, "stop", false, deadlineAt);
-                }
-                ports.assertDeadline(deadlineAt);
-                outcome = await ports.replayObservation(powershell, ownerId, journal, auxiliaryMediaPaths, deadlineAt);
-            }
         }
         catch (error) {
             return {
@@ -125,7 +115,9 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
                 ok: false, reason:'conflict',journalDisposition:'retain', error: "hyper-v-operation-still-transitioning", detail: outcome.virtualMachine.state
             };
         }
-        if (outcome.kind !== "settled") {
+        // An interrupted start or stop is not repeated. What is asked now may be the opposite, or a stronger one,
+        // and a start has checks of its own. The state that the machine is in is recorded, and the present request goes on from there.
+        if (outcome.kind !== "settled" && !(outcome.kind === "pending" && outcome.reason === "terminal-state-mismatch")) {
             return { ok: false, reason:'provider-failed',journalDisposition:'retain', error: "hyper-v-state-reconciliation-invalid-result" };
         }
         const observation = outcome.virtualMachine;

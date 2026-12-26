@@ -7,7 +7,7 @@ export interface MacosVmLifecycleInput {
     waitForBoot?: boolean; bootTimeoutMs?: number;
 }
 export interface MacosVmSsh {
-    host?: string | null; port?: number; user?: string | null;
+    host?: string | null; hostFound?: boolean; port?: number; user?: string | null;
     keyPath?: string | null; password?: string | null; [key: string]: unknown;
 }
 export interface MacosVmLifecycleClaim {

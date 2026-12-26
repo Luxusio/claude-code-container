@@ -1057,6 +1057,24 @@ describe('parseArgs', () => {
     expect(result.worktreeArg).toBe('@main')
     expect(result.filteredArgs).toEqual(['shell'])
   })
+
+  it.each([
+    [['npx', '@angular/cli', 'new', 'app'], undefined, 0],
+    [['claude', '@README.md explain'], undefined, 0],
+    [['npx', 'wrangler', 'deploy', '--env', 'production'], undefined, 0],
+    [['--continue', '@README.md'], undefined, 0],
+    [['--env', 'A=B', 'npm', 'install', '@types/node'], undefined, 2],
+    [['labs', 'run', 'npx', '@angular/cli', '--env', 'x'], undefined, 1],
+  ] as const)('leaves the arguments of another program alone: %j', (args, worktree, own) => {
+    expect(parseArgs([...args])).toEqual({ worktreeArg: worktree, filteredArgs: [...args], own })
+  })
+
+  it.each([
+    [['rm', '@feature', '-f'], ['rm', '-f'], 2],
+    [['--env', 'A=B', '@feature', 'claude', '@file'], ['--env', 'A=B', 'claude', '@file'], 2],
+  ])('finds the workspace of a command of ccc: %j', (args, filteredArgs, own) => {
+    expect(parseArgs(args)).toEqual({ worktreeArg: '@feature', filteredArgs, own })
+  })
 })
 
 describe('informationalCommand', () => {

@@ -6,7 +6,7 @@ export interface CleanMutationPorts {
     /** Moves work of sessions out of a stopped container. */
     readonly rescueWork: (containerId: string) => CleanRescueResult;
     readonly removeContainer: (containerId: string) => CleanMutationResult;
-    readonly removeImage: (imageId: string) => CleanMutationResult;
+    readonly removeImage: (reference: string) => CleanMutationResult;
     readonly removeVolume: (volumeName: string) => CleanMutationResult;
 }
 

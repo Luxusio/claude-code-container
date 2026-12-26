@@ -54,6 +54,21 @@ describe("container mount semantic admission", () => {
         expect(f.retryDecisions).toEqual([false]);
     });
 
+    it("joins a running container of another login, but starts none with the agent that login left behind", () => {
+        const agent: RequiredMountContract = { containerPath: "/tmp/ssh-agent.sock", type: "bind", readonly: false, presence: "additive", sourceKind: "path", perLogin: true };
+        const f = fixture([agent]);
+        f.source.set(agent.containerPath, { ...daemonFacts({ generalPathMatch: "mismatch" }), kind: "path" } as ContainerMountSourceFacts);
+        expect(f.app.verifyExisting(f.observed, "safe-defer").kind).toBe("deferred");
+        expect(f.app.verifyExisting(f.observed, "strict").kind).toBe("mismatch");
+        expect(f.app.preflightStopped(f.observed).kind).toBe("mismatch");
+        // This login has no agent.
+        const none = fixture([{ ...agent, presence: "optional", sourceKind: "none", readonly: undefined }]);
+        none.observed[0].sourceState = "present";
+        expect(none.app.verifyExisting(none.observed, "strict").kind).toBe("verified");
+        expect(none.app.preflightStopped(none.observed).kind).toBe("mismatch");
+        expect(none.app.preflightStopped([]).kind).toBe("preflight-verified");
+    });
+
     it.each(["malformed destination", "invalid source", "duplicate", "unexpected"])("refuses %s before observing host or proving sources", fault => {
         const f = fixture();
         if (fault === "malformed destination") f.observed[0].containerPath = null;

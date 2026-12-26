@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "fs";
 import type { BigIntStats } from "fs";
 import { join, resolve } from "path";
 import { withSharedMutationLock, withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
@@ -187,6 +187,15 @@ function publish(guard: RuntimeBindGuard, value: History): RuntimeBindAuthorityS
     return published;
 }
 
+/** Earlier versions made the folder with the rights of the umask, so on many Linux systems the group may write to it. */
+function ownHome(path: string): void {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) throw new Error(`${path} is a link. CCC keeps logins there and needs a real folder. Move the folder it leads to back to this place.`);
+    if (process.platform === "win32" || !stat.isDirectory()) return;
+    if (stat.uid !== process.getuid!()) throw new Error(`${path} belongs to another user, so CCC does not use it. Give it back to yourself: sudo chown -R "$(id -un)" '${path}'`);
+    if ((stat.mode & 0o022) !== 0) chmodSync(path, stat.mode & 0o755);
+}
+
 /** Called before any recursive CCC-home writer. Existing roots never acquire fresh-origin evidence. */
 export function prepareRuntimeBindHome(root: string): RuntimeBindHomePreparation {
     const path = resolve(root);
@@ -195,6 +204,7 @@ export function prepareRuntimeBindHome(root: string): RuntimeBindHomePreparation
     catch (error) {
         if (!(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) throw error;
     }
+    ownHome(path);
     const prepared = Object.freeze({ root: path }) as RuntimeBindHomePreparation;
     preparations.set(prepared, { root: directory(path, false), fresh, used: false });
     return prepared;
@@ -286,14 +296,18 @@ export function assertRuntimeBindAuthorityCurrent(guard: RuntimeBindGuard, snaps
     held(guard);
 }
 
+/** The engine, without the environment that was around: a new shell or login has another PATH or SSH agent and still means the same one. */
+const engineOf = ({ runtime, executable, transport }: NativeRuntimeInvocation) => JSON.stringify([runtime, executable, transport]);
+
 function append(snapshot: RuntimeBindAuthoritySnapshot, invocation: NativeRuntimeInvocation): History {
     const captured = snapshots.get(snapshot);
     if (!captured) return refuse();
     const value = validateNativeRuntimeInvocation(invocation);
-    const equal = captured.history.authorities.some(previous => JSON.stringify(previous) === JSON.stringify(value));
+    const engines = new Map(captured.history.authorities.map(previous => [engineOf(previous), previous]));
+    engines.set(engineOf(value), value);
     return { ...captured.history, root: held(captured.guard).root.identity,
         coverage: snapshot.coverage === "complete" ? "complete" : "incomplete",
-        authorities: equal ? captured.history.authorities : [...captured.history.authorities, value] };
+        authorities: [...engines.values()] };
 }
 
 export function recordRuntimeBindAuthority(guard: RuntimeBindGuard, invocation: NativeRuntimeInvocation): RuntimeBindAuthoritySnapshot {

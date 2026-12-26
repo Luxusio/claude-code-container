@@ -7,6 +7,8 @@ export interface QemuGuestTransferArgs {
     destinationPath?: unknown;
     replace?: unknown;
     dryRun?: unknown;
+    /** `guestPath` names one file and not a folder. */
+    file?: unknown;
     maxFiles?: unknown;
     maxFileBytes?: unknown;
     maxTotalBytes?: unknown;
@@ -33,6 +35,8 @@ export interface QemuGuestTransport {
     guestPath: string;
     allowedGuestRoots: string[];
     replace: boolean;
+    /** Name of the only file. `guestPath` is its whole path in the guest. */
+    file?: string;
     sourcePath?: string;
     stagedPath?: string;
     destinationPath?: string;

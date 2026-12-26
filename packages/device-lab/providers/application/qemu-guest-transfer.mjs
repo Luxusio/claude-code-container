@@ -58,7 +58,9 @@ export function createQemuGuestTransferApplication(ports) {
             files: plan.files.length,
             bytes: plan.totalBytes,
             replace: args.replace !== false,
-            allowedGuestRoots: guest.allowedGuestRoots
+            allowedGuestRoots: guest.allowedGuestRoots,
+            // Into a root it goes under its own name.
+            ...(plan.rootIsFile && !guest.allowedGuestRoots.includes(guest.guestPath) ? { file: plan.files[0].relPath } : {})
         };
         if (args.dryRun === true) {
             return {
@@ -158,7 +160,8 @@ export function createQemuGuestTransferApplication(ports) {
             guestPath: guest.guestPath,
             destinationPath: destination.destinationPath,
             replace: args.replace !== false,
-            allowedGuestRoots: guest.allowedGuestRoots
+            allowedGuestRoots: guest.allowedGuestRoots,
+            ...(args.file === true ? { file: guest.guestPath.slice(guest.guestPath.lastIndexOf("/") + 1) } : {})
         };
         if (args.dryRun === true) {
             return {

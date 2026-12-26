@@ -22,6 +22,8 @@ export interface BrokerAppiumPorts<Runtime> {
     isLockTimeout(error: unknown): boolean;
     lockFailure(ownerId: string, backend: string, deviceId: string, error: unknown): BrokerAppiumRefusal;
     isProcessIdentityCurrent(identity: unknown, pid: number): boolean;
+    /** Proof that the recorded server process is gone, for example since the computer started again. */
+    serverEnded(appium: unknown): boolean;
     verifyListener(appium: unknown, remainingMs?: () => number): BrokerAppiumVerification;
     terminateRuntime(appium: unknown): Promise<BrokerAppiumTermination>;
     terminatePortListener(port: number): BrokerAppiumTermination;

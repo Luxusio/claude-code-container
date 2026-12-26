@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readyMade } from "../automation/domain/ready.js";
-import { shipped } from "../plugin/composition/kit.js";
+import { shipped, shippedNow } from "../plugin/composition/kit.js";
 import { serverWith, until } from "./helpers/plugins.js";
 import { slackPlugin as folder, slackService } from "./helpers/slack.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -170,6 +170,12 @@ it("gives agents what they need to set up an automation, and nothing that writes
 it("is offered until it is installed", async () => {
     expect(shipped("linux")).toEqual([expect.objectContaining({id:"slack",title:"Slack",path:expect.stringMatching(/plugins[\\/]slack$/)})]);
     expect((await s.call("pluginList") as unknown as {shipped: unknown[]}).shipped).toEqual([]);
+});
+
+it("is followed in the folder of the CCC that runs, not in that of an earlier one", () => {
+    expect(shippedNow("slack","C:\\CCC\\runtime\\old\\dist\\plugins\\slack")).toBe(folder);
+    expect(shippedNow("slack","/home/me/plugins/slack")).toBe("/home/me/plugins/slack");
+    expect(shippedNow("other","/opt/ccc/dist/plugins/other")).toBe("/opt/ccc/dist/plugins/other");
 });
 
 it("offers channels, people and authors by their present names, and says what is missing", async () => {

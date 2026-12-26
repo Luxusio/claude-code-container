@@ -30,7 +30,7 @@ function fixture() {
         localPath: () => "/private/new.mp4", prepareOutput: () => undefined,
         launchAndroidRecording: unexpected, launchIosRecording: unexpected,
         stopAndroidRecording: unexpected, pullAndroidRecording: unexpected, removeAndroidRecording: unexpected,
-        signal: unexpected, waitForExit: unexpected,
+        signal: unexpected, waitForExit: unexpected, artifactWhole: () => true, pause: unexpected,
         timestamp: () => "2026-10-11T00:00:00.000Z", runtimeId: () => "new-runtime",
     };
     return { ports, device };
