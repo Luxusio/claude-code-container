@@ -43,14 +43,16 @@ function operation(directory: string) {
 /** Folders of submodules. A link in place of one is a change of this repository and is never followed. */
 const submodules = (path: string, rows: Entry[]) => rows.filter(r => r.mode === "160000" && lstatSync(join(path,r.name),{throwIfNoEntry:false})?.isDirectory()).map(r => r.name);
 
-async function status(path: string): Promise<Status> {
+/** Leaves these working trees out. Git names a folder as a whole, also if only they are in it, so then every file is listed. */
+const without = (except: readonly string[]) => except.length ? ["--untracked-files=all","--",".",...except.map(name => ":(exclude,literal)" + name)] : [];
+async function status(path: string, except: readonly string[] = []): Promise<Status> {
     const link = linked(path);
     return view(link,path,async git => {
         // A submodule that was moved still answers, but for its old folder.
         if (real(output(await run(["rev-parse","--show-toplevel"],path)).replace(/\r?\n$/,"")) !== real(path)) throw new RepositoryError("links-broken","Git uses a different folder for this repository.");
         const result: Status = {changes:0,edits:0}, listed = new Set<string>();
         // Git would look into submodules with their own settings. They are looked at one by one below.
-        for (const line of (await git.read(["status","--porcelain=v2","--branch","-z","--no-renames","--untracked-files=normal","--ignore-submodules=dirty"])).split("\0")) {
+        for (const line of (await git.read(["status","--porcelain=v2","--branch","-z","--no-renames","--untracked-files=normal","--ignore-submodules=dirty",...without(except)])).split("\0")) {
             const [kind,name,value,other,...rest] = line.split(" ");
             if (kind === "#") {
                 if (name === "branch.oid" && value !== "(initial)") result.head = value;
@@ -63,7 +65,7 @@ async function status(path: string): Promise<Status> {
                 if (kind === "1") listed.add(rest.slice(4).join(" "));
             }
         }
-        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git.read))) if (!listed.has(name)) {
+        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git.read))) if (!listed.has(name) && !except.includes(name)) {
             const folder = join(path,name);
             // Git says nothing about files in the folder of a submodule that was never filled.
             if (readLink(folder).kind === "none" ? readdirSync(folder).length : (await status(folder)).changes) { result.changes++; result.edits++; }
@@ -127,7 +129,7 @@ async function placesWithout(git: View, branch?: string) {
     const gone = branch === undefined ? [] : [branch,...others.map(([name]) => name.replace(/^refs\/heads\//,""))];
     return [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
 }
-const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
+const ignoredIn = async ({read}: View, except: readonly string[] = []) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all",...without(except)])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
 function modules(root: string): string[] {
     if (!existsSync(root)) return [];
     return readdirSync(root,{withFileTypes:true}).filter(e => e.isDirectory()).flatMap(({name}) => {
@@ -340,17 +342,17 @@ export const nativeGit: Git = {
     emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,git => entries(git.read))).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
     locked:directory => existsSync(join(directory,"locked")),
-    leftovers:(path, branch) => {
+    leftovers:(path, branch, except = []) => {
         const link = linked(path);
         return view(link,path,async git => {
             const places = await placesWithout(git,branch);
             // A branch without a commit has no HEAD, but its folder can still hold files.
             const started = found(await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])) !== undefined;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
-            const rows = await entries(git.read), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
+            const rows = (await entries(git.read)).filter(row => !except.includes(row.name)), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
             const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
             include(held,work);
-            const ignored = [...await ignoredIn(git),...held.ignored];
+            const ignored = [...await ignoredIn(git,except),...held.ignored];
             const nested: string[] = [], using = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
                 const found = await workIn(folder,nameIn(path,folder),[],true);

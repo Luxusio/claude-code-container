@@ -20,7 +20,7 @@ export interface WorkspaceOpenPorts {
     repairContent(cwd: string, path: string, name: string, branch: string): Promise<void>;
     submoduleRepos(cwd: string): string[] | null;
     initSubmodules(cwd: string): undefined;
-    create(cwd: string, branch: string): WorktreeResult;
+    create(cwd: string, branch: string): WorktreeResult | Promise<WorktreeResult>;
     damage(error: unknown): WorkspaceDamage | null;
     repairRegistration(repair: WorkspaceRegistrationRepair): { ok: boolean; detail: string };
     confirm(request: WorkspaceOpenConfirmation): Promise<boolean>;

@@ -34,13 +34,14 @@ export interface Git {
     link(path: string): GitLink;
     /** The working tree that this folder without a Git marker lies in. */
     enclosing(path: string): string | undefined;
-    status(path: string): Promise<Status>;
+    /** `except`: names of working trees below it that are looked at on their own. */
+    status(path: string, except?: readonly string[]): Promise<Status>;
     /** Submodules without files, as Git leaves them in a new worktree. */
     emptySubmodules(path: string): Promise<number>;
     operation(directory: string): string | undefined;
     locked(directory: string): boolean;
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
-    leftovers(path: string, branch?: string): Promise<Leftovers>;
+    leftovers(path: string, branch?: string, except?: readonly string[]): Promise<Leftovers>;
     /** What only the registration of a worktree still holds of its submodules, for a folder that is gone. */
     registeredWork(common: string, path: string): Promise<{work: string[]; users: string[]; lost: string[]; unreadable: string[]}>;
     /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */

@@ -40,7 +40,6 @@ export interface UnifiedRemovalPorts<D, S extends object | symbol, F, R, Q> {
     readonly assertRootOwnership: (request: UnifiedRemovalRequest) => void;
     readonly inspectRootBranch: (request: UnifiedRemovalRequest) => BranchObservation;
     readonly inspectRootStatus: (request: UnifiedRemovalRequest, sourceEntries: WorkspaceEntry[], target: RootStatusTarget<Q>, mode: "ordinary" | "ignored") => RemovalStatus;
-    readonly inspectSubmoduleCommits: (request: UnifiedRemovalRequest) => RemovalStatus;
     readonly workspaceName: (request: UnifiedRemovalRequest) => string;
     readonly sourceName: (request: UnifiedRemovalRequest) => string;
     readonly removeRegisteredRoot: (request: UnifiedRemovalRequest, identity: D, registration: R, veto: ((root: Q) => void) | undefined) => void;

@@ -39,6 +39,14 @@ export function foldersBeingRemoved(): string[] {
     });
 }
 
+/** For a removal that this process does itself. No session starts in the folder meanwhile, whichever process is asked. */
+export async function whileRemoving<T>(path: string, work: () => Promise<T>): Promise<T> {
+    const file = runs(path);
+    featureDirectory("repositories");
+    writeJsonFileAtomically(file,{cwd:path,pid:process.pid,started:readStableProcessStart(process.pid) ?? undefined,removes:path});
+    try { return await work(); } finally { rmSync(file,{force:true}); }
+}
+
 /**
  * One change of branches or worktrees at a time per shared Git directory, for all CCC processes of this user. `common`
  * is its real path. Programs outside CCC do not know this lock, so every change also passes Git the value it expects.

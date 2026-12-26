@@ -1,10 +1,5 @@
-export interface RemovalFacts {
-    unfinished: boolean;
-    /** The folder at this path is not the one CCC made. */
-    replaced: boolean;
-    /** An earlier removal deleted the Git links but not all files, so nobody can tell any more what the rest is. */
-    remains: boolean;
-    broken: boolean;
+/** Work in a folder that is lost, or that breaks, when the folder goes. The same for the page and for the ccc command. */
+export interface WorkFacts {
     locked: boolean;
     operation?: string;
     changes: number;
@@ -15,6 +10,14 @@ export interface RemovalFacts {
     /** Repositories in the folder that Git cannot read. */
     unreadable: string[];
     nested: string[];
+}
+export interface RemovalFacts extends WorkFacts {
+    unfinished: boolean;
+    /** The folder at this path is not the one CCC made. */
+    replaced: boolean;
+    /** An earlier removal deleted the Git links but not all files, so nobody can tell any more what the rest is. */
+    remains: boolean;
+    broken: boolean;
     sessions: number;
     lastFolder: boolean;
 }
@@ -40,6 +43,9 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
 ];
 /** Everything that speaks against removing the copy. Empty means that nothing would be lost. */
 export const objections = (facts: RemovalFacts) => checks.filter(([,,applies]) => applies(facts)).map(([code,message]) => ({code,message}));
+/** What speaks against losing the work alone, whoever else uses the folder. */
+export const workObjections = (facts: WorkFacts) =>
+    objections({...facts,unfinished:false,replaced:false,remains:false,broken:false,sessions:0,lastFolder:false});
 
 /** A connected folder below the one to be removed. `recorded` is the path that its project shows, an older one if the folder was
  *  moved. `alone`: its project has no folder outside of the one to be removed. */

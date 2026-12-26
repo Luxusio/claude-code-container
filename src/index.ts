@@ -505,6 +505,9 @@ const workspaceOpenPresentation = createWorkspaceOpenPresentation({
     reportError: message => { console.error(message); return undefined; },
     safeLiteral: text => terminalSafeLiteral(text),
 });
+/** The page changes branches and working copies of the same repositories. */
+const withSourceLocks = async <T>(cwd: string, work: () => Promise<T>) =>
+    (await import("./workspace/composition/shared-rules.js")).withSourceLocks(cwd, work);
 const workspaceOpen = createWorkspaceOpen({
     path: (cwd, branch) => getWorkspacePath(cwd, branch),
     projectId: path => getProjectId(path),
@@ -540,7 +543,7 @@ const workspaceOpen = createWorkspaceOpen({
     repairContent: (cwd, path, name, branch) => repairBrokenWorktree(cwd, path, name, branch),
     submoduleRepos: cwd => needsSubmoduleSetup(cwd),
     initSubmodules: cwd => { initWithSubmodules(cwd); return undefined; },
-    create: (cwd, branch) => createWorkspace(cwd, branch),
+    create: (cwd, branch) => withSourceLocks(cwd, async () => createWorkspace(cwd, branch)),
     damage: error => error instanceof DamagedWorkspaceMetadataError ? { message: error.message, repairs: error.repairs } : null,
     repairRegistration: repair => repairWorkspaceWorktree(repair),
     confirm: workspaceOpenPresentation.confirm,
@@ -660,7 +663,7 @@ export function removeWorkspaceThenContainers<T extends { errors: string[] }>(
 
 const invokeWorkspaceCliRemoval = Reflect.apply;
 
-function handleWorktreeRemove(cwd: string, branch: string, force: boolean): void {
+async function handleWorktreeRemove(cwd: string, branch: string, force: boolean): Promise<void> {
     const log = (message: string): undefined => {
         const receiver = console;
         invokeWorkspaceCliRemoval(receiver.log, receiver, [message]);
@@ -671,11 +674,12 @@ function handleWorktreeRemove(cwd: string, branch: string, force: boolean): void
         invokeWorkspaceCliRemoval(receiver.error, receiver, [message]);
         return undefined;
     };
-    let outcome = workspaceCliRemoval.createWorkspaceRemoval({
+    const removeWith = (remove: typeof removeWorkspace) => workspaceCliRemoval.createWorkspaceRemoval({
         resolveSource: sourcePath => resolve(sourcePath),
         selectWorkspacePath: () => getWorkspacePath,
         selectProjectId: () => getProjectId,
-        selectFamilyLock: () => withProjectFamilyLifecycleLock,
+        // Held around all of this, because the look at the work before it takes a while.
+        selectFamilyLock: () => (_projectId, operation) => operation(),
         selectClaims: () => getSessionLockClaimsForProjectFamily,
         selectOwnershipAssertion: () => (path, name, source, options) => {
             assertWorkspaceBranch(path, name, spawnSync, source, options);
@@ -692,10 +696,20 @@ function handleWorktreeRemove(cwd: string, branch: string, force: boolean): void
         selectManagedIdentity: () => getManagedProjectContainerIdentity,
         selectExists: () => isContainerExists,
         selectContainerRuntime: () => createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
-        selectRemoveWorkspace: () => removeWorkspace,
+        selectRemoveWorkspace: () => remove,
         publish: (event) => workspaceRemovalPresentation.renderWorkspaceRemovalProgress(event, force, log, error),
         selectStrandedRegistrations: () => strandedBranchRegistrations,
     })({ sourcePath: cwd, branch, force });
+    let outcome: ReturnType<typeof removeWith>;
+    try {
+        const { withSharedRemoval } = await import("./workspace/composition/shared-rules.js");
+        const workspacePath = getWorkspacePath(resolve(cwd), branch);
+        outcome = await withProjectFamilyLifecycleLockAsync(getProjectId(workspacePath), () =>
+            withSharedRemoval(cwd, workspacePath, force, refusals => removeWith((source, name, options) =>
+                refusals.length > 0 ? { removed: [], errors: refusals } : removeWorkspace(source, name, options))));
+    } catch (failure) {
+        outcome = { kind: "failed", error: failure, result: null };
+    }
     if (outcome.kind === "removed") {
         try {
             if (outcome.stranded.length > 0) error(strandedBranchNotice(branch, outcome.stranded));
@@ -1056,7 +1070,7 @@ export async function main(): Promise<void> {
             // ccc @branch rm [-f] — worktree-specific command
             if (command === "rm") {
                 const force = cmdArgs.includes("-f") || cmdArgs.includes("--force");
-                handleWorktreeRemove(cwd, parsed.branch, force);
+                await handleWorktreeRemove(cwd, parsed.branch, force);
                 return;
             }
 

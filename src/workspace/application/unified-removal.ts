@@ -32,7 +32,6 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
         "assertRootOwnership",
         "inspectRootBranch",
         "inspectRootStatus",
-        "inspectSubmoduleCommits",
         "workspaceName",
         "sourceName",
         "removeRegisteredRoot",
@@ -82,29 +81,6 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
                     "root worktree contains ignored files, use --force to delete it",
                 ],
             };
-        }
-
-        // Submodules that Git filled in the workspace keep their commits in its registration, which goes with it.
-        if (request.options?.force !== true) {
-            const submoduleCommits = ports.inspectSubmoduleCommits(request);
-            if (submoduleCommits.kind === "failed") {
-                return {
-                    removed,
-                    errors: [
-                        submoduleCommits.readDetail()
-                        || "unable to inspect submodule commits",
-                    ],
-                };
-            }
-            const holders = submoduleCommits.readContent();
-            if (holders) {
-                return {
-                    removed,
-                    errors: [
-                        `submodules contain commits that exist nowhere else (${holders}), push them or use --force to delete them`,
-                    ],
-                };
-            }
         }
 
         // Remove every linked nested worktree before removing the parent.

@@ -331,6 +331,30 @@ bridge_clear_display() {
     rm -f -- "$lock" "/tmp/.X11-unix/X${DISPLAY_N#:}"
 }
 
+# Browsers and other programs need the display also without a clipboard. The caller holds startup.lock on FD 9.
+bridge_start_display() {
+    local i
+    # Reuse an existing X server, including one started by the previous bridge.
+    bridge_display_served && return 0
+    bridge_clear_display
+    # The abstract socket belongs to the network, which containers can share. The file socket does not.
+    Xvfb "$DISPLAY_N" -screen 0 1024x768x24 -nolisten tcp -nolisten local 9>&- >/dev/null 2>&1 &
+    for ((i=0; i<20; i++)); do
+        [ -S "/tmp/.X11-unix/X${DISPLAY_N#:}" ] && break
+        sleep 0.1
+    done
+    return 0
+}
+
+# Serializes startup and replacement. FD 9 is released before child owners go on.
+bridge_startup_lock() {
+    umask 077
+    mkdir -p "$LOCK_DIR" || return 1
+    chmod 700 "$LOCK_DIR" || return 1
+    exec 9>"$LOCK_DIR/startup.lock" || return 1
+    flock -w 10 9
+}
+
 # This mode observes an already-started bridge; it never claims or signals one.
 bridge_wait_ready() {
     local generation connection observed i
@@ -356,12 +380,8 @@ bridge_wait_ready() {
 bridge_main() {
     local generation connection pid start observed i
     local -a state=()
-    umask 077
-    mkdir -p "$LOCK_DIR" || return 1
-    chmod 700 "$LOCK_DIR" || return 1
-    # Serialize startup/replacement, but release before spawning child owners.
-    exec 9>"$LOCK_DIR/startup.lock" || return 1
-    flock -w 10 9 || return 1
+    bridge_startup_lock || return 1
+    bridge_start_display
     generation=$(bridge_code_signature) || return 1
     connection=$(bridge_connection_signature) || return 1
     if [ -f "$LOCK_DIR/running" ]; then
@@ -399,16 +419,6 @@ bridge_main() {
     trap bridge_exit EXIT
     trap 'exit 0' TERM INT
 
-    # Reuse an existing X server, including one started by the previous bridge.
-    if ! bridge_display_served; then
-        bridge_clear_display
-        # The abstract socket belongs to the network, which containers can share. The file socket does not.
-        Xvfb "$DISPLAY_N" -screen 0 1024x768x24 -nolisten tcp -nolisten local 9>&- >/dev/null 2>&1 &
-        for ((i=0; i<20; i++)); do
-            [ -S "/tmp/.X11-unix/X${DISPLAY_N#:}" ] && break
-            sleep 0.1
-        done
-    fi
     exec 9>&-
     sync_loop
 }
@@ -417,6 +427,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     case "${1:-}" in
         '') bridge_main ;;
         --wait-ready) bridge_wait_ready ;;
+        --display) bridge_startup_lock && bridge_start_display ;;
         *) exit 2 ;;
     esac
 fi

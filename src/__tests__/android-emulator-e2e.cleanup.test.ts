@@ -173,7 +173,7 @@ describe("Android real E2E fixture cleanup", () => {
                     elapsed += Math.min(duration, timeoutMs);
                     return timeoutMs < duration
                         ? { status: null, stdout: "", stderr: "", error: Object.assign(new Error("ADB ETIMEDOUT"), { code: "ETIMEDOUT" }) }
-                        : { status: 0, stdout: dump ? "UI hierarchy dumped" : '<node text="Fixture"/>', stderr: "" };
+                        : { status: 0, stdout: dump ? "UI hierchary dumped to: /sdcard/window.xml" : '<node text="Fixture"/>', stderr: "" };
                 });
                 try {
                     const observed = await waitForAndroidText("fixture-adb", ["-s", "fixture-emulator"], "/sdcard/fixture.xml", args.text, args.timeoutMs, args.intervalMs);

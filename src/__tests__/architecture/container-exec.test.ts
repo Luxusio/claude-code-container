@@ -1458,11 +1458,12 @@ describe("native clipboard session handoff", () => {
         expect(stoppedNative.spawnSync).not.toHaveBeenCalled();
     });
 
-    it("keeps absent clipboard connections a no-op even when a generation is present", () => {
+    it.each([0, 1])("starts only the display without a clipboard connection, and goes on if that ends with %s", status => {
         const ports = nativePorts("/fixture/ccc-missing-delivery-assets/dist");
-        stoppedNative.spawnSync.mockReset();
+        stoppedNative.spawnSync.mockReset().mockReturnValue({status, signal: null, stdout: "", stderr: ""});
         expect(() => ports.startClipboardBridge("exact-container-id", {token: connection.token, generation: connection.generation})).not.toThrow();
-        expect(stoppedNative.spawnSync).not.toHaveBeenCalled();
+        expect(stoppedNative.spawnSync.mock.calls.map(call => normalizeNativeRuntimeCall(call)[1]))
+            .toEqual([["exec", "-d", "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--display"]]);
     });
 
     it("preserves unmarked legacy startup without requiring current local assets or an installed hash checker", () => {

@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
     removalClaims: vi.fn(), removalOwnership: vi.fn(), removalReady: vi.fn(),
     removalIdentity: vi.fn(), removalExists: vi.fn(), removalWorkspace: vi.fn(),
     removalStranded: vi.fn(), removalRunner: vi.fn(),
-    removalLiteralFailure: null as Error | null,
+    removalLiteralFailure: null as Error | null, removalRefusals: [] as string[],
 }));
 
 // Use a private native directory for cwd/content, but make every external effect
@@ -90,12 +90,19 @@ vi.mock("../container/composition/container-exec.js", async original => ({
 }));
 vi.mock("../session.js", async original => ({
     ...await original<typeof import("../session.js")>(),
-    withProjectFamilyLifecycleLockAsync: async (_projectId: string, operation: () => unknown) => operation(),
-    withProjectFamilyLifecycleLock: (_projectId: string, operation: () => unknown) => {
+    withProjectFamilyLifecycleLockAsync: async (_projectId: string, operation: () => unknown) => {
         fixture.removalTrace.push("lock"); fixture.removalLocked = true;
-        try { return operation(); } finally { fixture.removalLocked = false; fixture.removalTrace.push("unlock"); }
+        try { return await operation(); } finally { fixture.removalLocked = false; fixture.removalTrace.push("unlock"); }
     },
     getSessionLockClaimsForProjectFamily: (...args: unknown[]) => fixture.removalClaims(...args),
+}));
+// What it finds is in workspace-shared-rules.test.ts.
+vi.mock("../workspace/composition/shared-rules.js", () => ({
+    withSourceLocks: (_source: string, work: () => unknown) => work(),
+    withSharedRemoval: async (_source: string, _workspace: string, force: boolean, remove: (refusals: string[]) => unknown) => {
+        expect(fixture.removalLocked).toBe(true);
+        return remove(force ? [] : fixture.removalRefusals);
+    },
 }));
 vi.mock("../worktree.js", async original => {
     const native = await original<typeof import("../worktree.js")>();
@@ -159,6 +166,7 @@ beforeEach(() => {
     fixture.removalLocked = false;
     fixture.removalTrace = [];
     fixture.removalLiteralFailure = null;
+    fixture.removalRefusals = [];
     fixture.removalClaims.mockImplementation(() => { expect(fixture.removalLocked).toBe(true); fixture.removalTrace.push("claims"); return []; });
     fixture.removalOwnership.mockImplementation(() => { expect(fixture.removalLocked).toBe(true); fixture.removalTrace.push("ownership"); });
     fixture.removalReady.mockImplementation(() => { expect(fixture.removalLocked).toBe(true); fixture.removalTrace.push("ready"); });
@@ -172,7 +180,7 @@ beforeEach(() => {
         return { removed: ["nested"], errors: [] };
     });
     fixture.removalStranded.mockImplementation(() => {
-        expect(fixture.removalLocked).toBe(false); fixture.removalTrace.push("stranded"); return [];
+        expect(fixture.removalLocked).toBe(true); fixture.removalTrace.push("stranded"); return [];
     });
     fixture.removalRunner.mockImplementation((_command: string, args: string[]) => {
         expect(fixture.removalLocked).toBe(true);
@@ -447,7 +455,7 @@ describe("actual CLI workspace removal composition", () => {
             "inventory", "identity:base", "identity:base--p--work", "workspace",
             "stop:base-native-id", "rm:base-native-id", "rm:profile-native-id",
             "stdout:Removed associated container base.", "stdout:Removed associated container base--p--work.",
-            "unlock", "stdout:  removed: nested", "stdout:Workspace removed.", "stranded",
+            "stdout:  removed: nested", "stdout:Workspace removed.", "stranded", "unlock",
         ]);
         expect(fixture.removalClaims).toHaveBeenCalledExactlyOnceWith(getProjectId(fixture.workspace));
         expect(fixture.removalOwnership).toHaveBeenCalledExactlyOnceWith(fixture.workspace, "feature", expect.any(Function), fixture.project, { allowTrackedGitlinks: true, allowMissingRepositories: true });
@@ -521,11 +529,21 @@ describe("actual CLI workspace removal composition", () => {
             "stderr:  error: services/web is dirty; inspect it before retrying",
             "stderr:\nRemoved 1 item(s) before stopping — the workspace is partly dismantled. See the errors above.", "exit:1",
         ]);
-        expect(fixture.removalTrace.indexOf("unlock")).toBeLessThan(fixture.removalTrace.indexOf("stdout:  removed: services/api"));
         expect(fixture.removalRunner).toHaveBeenCalledTimes(1);
         expect(fixture.removalStranded).not.toHaveBeenCalled();
         expect(output()).not.toContain("Workspace removed.");
         expectOneFailureExit();
+    });
+
+    it("deletes nothing while the shared look finds work, and asks nothing with -f", async () => {
+        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Or use -f to delete it."];
+        await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
+        expect(outwardTrace()).toContain("stderr:  error: " + fixture.removalRefusals[0]);
+        expect(fixture.removalWorkspace).not.toHaveBeenCalled();
+        expect(fixture.removalRunner).toHaveBeenCalledTimes(1);
+        expectOneFailureExit();
+        await run(["@feature", "rm", "-f"]);
+        expect(fixture.removalWorkspace).toHaveBeenCalledExactlyOnceWith(fixture.project, "feature", { force: true });
     });
 
     it("stops cleanup after a native removal failure without claiming the completed workspace deletion rolled back", async () => {
@@ -576,7 +594,7 @@ describe("actual CLI workspace removal composition", () => {
 
     it("prints success before a later stranded-registry failure and exits once without repeating cleanup", async () => {
         fixture.removalStranded.mockImplementation(() => {
-            expect(fixture.removalLocked).toBe(false); fixture.removalTrace.push("stranded"); throw new Error("stranded registry unavailable");
+            expect(fixture.removalLocked).toBe(true); fixture.removalTrace.push("stranded"); throw new Error("stranded registry unavailable");
         });
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()).toEqual([

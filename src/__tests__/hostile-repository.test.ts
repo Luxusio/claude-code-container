@@ -447,6 +447,9 @@ it("starts none of its programs for any single use of Git by repositories, integ
             enclosingGitWorkingTree:() => expect(worktrees.enclosingGitWorkingTree(copy)).toBe(copy),
             getWorkspacePath:() => worktrees.getWorkspacePath(box.root,"side"),
             validateBranchName:() => worktrees.validateBranchName("side"),
+            // For `ccc @branch` alone, but its look at the work is that of the page.
+            workspaceRepositoryNames:() => worktrees.workspaceRepositoryNames(box.root),
+            terminalSafeLiteral:() => worktrees.terminalSafeLiteral("side"),
         },
         extensionSource:{
             checkRepository:() => extensionSource.checkRepository(server),

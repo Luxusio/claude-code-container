@@ -48,7 +48,7 @@ for (const [backend, handle] of [["android-emulator", handleAndroidTool], ["andr
                 const index = run.mock.calls.length;
                 expect(timeout).toBe([100, 70, 40][index - 1]);
                 time += 30;
-                return index === 2 ? result("", 2) : result(index === 3 ? "<node text='needle'/>" : "dumped");
+                return index === 2 ? result("", 2) : result(index === 3 ? "<node text='needle'/>" : "UI hierchary dumped to: /sdcard/window.xml");
             });
             expect(payload(await call("mobile_wait_for_text", { timeoutMs: 100 }))).toMatchObject({ found: true });
             expect(run.mock.calls.map((args) => args[1])).toEqual([
@@ -60,7 +60,7 @@ for (const [backend, handle] of [["android-emulator", handleAndroidTool], ["andr
         it("does not start fallback or sleep after read consumes the remaining budget", async () => {
             const run = vi.spyOn(commands, "runWithTimeout").mockImplementation(() => {
                 time += 50;
-                return run.mock.calls.length === 1 ? result() : result("", null, { error: new Error("read timed out") });
+                return run.mock.calls.length === 1 ? result("UI hierchary dumped to: /sdcard/window.xml") : result("", null, { error: new Error("read timed out") });
             });
             const response = await call("mobile_wait_for_text", { timeoutMs: 100 });
             expect(response?.isError).toBe(true);
@@ -109,7 +109,7 @@ for (const [backend, handle] of [["android-emulator", handleAndroidTool], ["andr
                     observation++;
                     const failure = (order === "failed-then-successful") === (observation === 1);
                     time = observation === 1 ? 10 : failure ? 100 : 90;
-                    return failure ? result("", 2, { stderr: "UI unavailable" }) : result();
+                    return failure ? result("", 2, { stderr: "UI unavailable" }) : result("UI hierchary dumped to: /sdcard/window.xml");
                 }
                 time = observation === 1 ? 10 : 100;
                 return result("<node text='unrelated'/>");
@@ -156,7 +156,7 @@ for (const [backend, handle] of [["android-emulator", handleAndroidTool], ["andr
             expect(run.mock.calls[0][2]).toBe(120000);
         });
         it("leaves standalone UI dump on existing command defaults", async () => {
-            const run = vi.spyOn(commands, "run").mockImplementation((_exe, args) => result(args.includes("cat") ? "<node/>" : "dumped"));
+            const run = vi.spyOn(commands, "run").mockImplementation((_exe, args) => result(args.includes("cat") ? "<node/>" : "UI hierchary dumped to: /sdcard/window.xml"));
             const bounded = vi.spyOn(commands, "runWithTimeout");
             expect(payload(await call("mobile_dump_ui"))).toHaveProperty("source", "<node/>");
             expect(run).toHaveBeenCalledTimes(2);

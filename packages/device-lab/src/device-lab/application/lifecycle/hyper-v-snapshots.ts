@@ -316,7 +316,9 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
         const snapshotName = parsed.tool === "device_snapshot_create" ? String(requestedName) : String(tracked?.name);
         const expectedProviderName = ports.providerName(ownerId, snapshotName);
         const expectedCheckpointPolicy = snapshotCheckpointPolicy(match.backend);
-        if (parsed.tool === "device_snapshot_create") {
+        // Asked before the journal is written, so that a refusal leaves nothing to recover.
+        const needsStopped = parsed.tool === "device_snapshot_restore" && parsed.params.force !== true;
+        if (parsed.tool === "device_snapshot_create" || needsStopped) {
             assertOperationDeadline();
             const preflightDeadlineAt = Math.min(operationDeadlineAt, ports.now() + 30000);
             const { execution: statusExecution, observation: decodedStatusObservation } = await ports.status(powershell, { ownerId, deviceId, incarnationId, vmName, vmId }, preflightDeadlineAt, 30000);
@@ -330,7 +332,10 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 return { kind:'refused',reason:'provider-failed',journalDisposition:'retain',error: "hyper-v-snapshot-preflight-failed", ownerId, backend: match.backend, deviceId,
                     detail: statusExecution.ok ? mismatch : ports.diagnosticCode(statusExecution, "hyper-v-snapshot-preflight-failed")};
             }
-            if (statusObservation.checkpointPolicy !== expectedCheckpointPolicy) {
+            if (needsStopped && statusObservation.state !== "Off") {
+                return { kind:'refused',reason:'conflict',journalDisposition:'retain',error: "hyper-v-snapshot-restore-requires-stopped-vm", ownerId, backend: match.backend, deviceId};
+            }
+            if (!needsStopped && statusObservation.checkpointPolicy !== expectedCheckpointPolicy) {
                 return { kind:'refused',reason:'conflict',journalDisposition:'retain',error: "hyper-v-snapshot-policy-invalid", ownerId, backend: match.backend, deviceId};
             }
         }
@@ -402,7 +407,7 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 } catch { /* Keep the primary validation result and recovery evidence. */ }
                 return { kind:'refused',reason:'invalid',journalDisposition:cleared ? 'clear' : 'retain',error: "invalid-hyper-v-snapshot-options", ownerId, backend: match.backend, deviceId};
             }
-            // Refused before anything changed, so there is nothing to recover.
+            // It was started since the look above. Refused before anything changed, so there is nothing to recover.
             if (boundedErrorCode === "hyper-v-snapshot-restore-requires-stopped-vm") {
                 const cleared = ports.clearJournal(ownerId, match.stateKey, deviceId, device, journal, assertOperationDeadline).matched;
                 return { kind:'refused',reason:'conflict',journalDisposition:cleared ? 'clear' : 'retain',error: boundedErrorCode, ownerId, backend: match.backend, deviceId};

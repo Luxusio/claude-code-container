@@ -43,7 +43,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
             }
             ports.report({ kind: "creating", branch });
             try {
-                const result = ports.create(cwd, branch);
+                const result = await ports.create(cwd, branch);
                 ports.report({ kind: "created", result });
             } catch (error) { return { kind: "refused", reason: "creation-failed", error }; }
         }

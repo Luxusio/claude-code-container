@@ -525,6 +525,19 @@ describe("broker Hyper-V snapshot policy", () => {
         expect(f.ports.removeRepairJournal).not.toHaveBeenCalled();
     });
 
+    it("refuses to restore a running machine before it writes a journal, unless forced", async () => {
+        for (const force of [false, true]) {
+            const f = fixture();
+            f.device.snapshots = [tracked];
+            vi.mocked(f.ports.status).mockResolvedValue({ execution: { ok: true }, observation: { ...f.observation, state: "Running" } });
+            const outcome = await f.invoke("device_snapshot_restore", { snapshotId: checkpointId, force });
+            expect(outcome).toMatchObject(force ? { kind: "restored" }
+                : { kind: "refused", reason: "conflict", error: "hyper-v-snapshot-restore-requires-stopped-vm" });
+            expect(f.ports.writeJournal).toHaveBeenCalledTimes(force ? 1 : 0);
+            expect(f.ports.restore).toHaveBeenCalledTimes(force ? 1 : 0);
+            expect(f.state.journal).toBeNull();
+        }
+    });
     it("permits only the exact restore retry and retains its journal after reconciliation", async () => {
         const f = fixture();
         f.state.journal = f.journal("device_snapshot_restore");

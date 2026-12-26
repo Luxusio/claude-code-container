@@ -209,7 +209,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
                 "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], { stdio: "inherit" });
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {
-            if (!connection.url) return;
+            if (!connection.url) {
+                // Programs with a window still need the display. Nothing else depends on it, so a session starts without it, too.
+                runtimeSpawnSync(["exec", "-d", target, "/usr/local/bin/ccc-x11-bridge", "--display"], { stdio: "ignore", timeout: 15000 });
+                return;
+            }
             if (connection.generation) assertClipboardClientAssetsCurrent(target, bindings.assetDirectory);
             // The bridge starts for every session and reuses an existing X11 daemon.
             const environment: Array<[string, string]> = [["CCC_CLIPBOARD_URL", connection.url]];

@@ -1,10 +1,11 @@
-import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
+import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink, type WorkFacts } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
+import { heldWork, type Links } from "./held-work.js";
 
 type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals">;
 export interface LookOptions {
     /** Leave out what is behind the links, for example of a folder that is not the expected one. */
-    links?: Extract<GitLink,{kind: "repository" | "worktree"}>;
+    links?: Links;
     /** The shared Git directory, if the folder is gone and its registration is to be removed. */
     gone?: string;
     /** Deleted together with the folder if it is checked out there, so it does not count as a place for commits. */
@@ -87,11 +88,11 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
     /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
     async function look(path: string, {links,gone,branch,checkout}: LookOptions) {
         const missing = !places.exists(path);
-        const status = links ? await git.status(path) : undefined;
-        const newBranch = branch !== undefined && (!status || status.branch === branch);
-        const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
-        const registered = gone && !rest ? await git.registeredWork(gone,path) : undefined;
-        const submoduleWork = rest?.submoduleWork ?? registered?.work ?? [];
+        const held = links ? await heldWork(git,path,links,{branch}) : undefined, status = held?.status, rest = held?.rest;
+        const newBranch = held ? held.newBranch : branch !== undefined;
+        const registered = gone && !held ? await git.registeredWork(gone,path) : undefined;
+        const work: WorkFacts = held?.facts ?? {locked:false,changes:0,unpushed:0,submoduleWork:registered?.work ?? [],
+            users:registered?.users ?? [],unreadable:registered?.unreadable ?? [],nested:[]};
         const common = links?.common ?? gone;
         const worktrees = common === undefined ? [] : (await git.worktrees(common)).map(w => w.path);
         // A connected folder can be here although its project still has the place where it was before.
@@ -125,10 +126,8 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             /** How the connected folders below can be released, and the project that has no other folder than this one. */
             release:releaseFirst(below.map(c => ({...c,alone:!elsewhere.has(c.project)}))),
             onlyOf:here.find(c => c.only)?.name,
-            facts:{missing,unfinished:false,replaced:false,remains:false,broken:false,
-                locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
-                unpushed:rest?.unpushed ?? 0,submoduleWork,users:rest?.users ?? registered?.users ?? [],unreadable:rest?.unreadable ?? registered?.unreadable ?? [],
-                nested:[...folders,...(rest?.nested ?? []).filter(name => !named.has(name))],
+            facts:{...work,missing,unfinished:false,replaced:false,remains:false,broken:false,
+                nested:[...folders,...work.nested.filter(name => !named.has(name))],
                 sessions:sessions.length + outside,lastFolder:here.some(c => c.only)}};
     }
     /** Throws while something else of CCC needs this folder. */

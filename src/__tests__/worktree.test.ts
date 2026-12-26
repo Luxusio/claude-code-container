@@ -4024,56 +4024,6 @@ describe("createWorkspace (unified mode)", () => {
         }
     });
 
-    it("keeps a workspace whose submodule has commits that exist nowhere else, until it is forced", () => {
-        const git = (cwd: string, ...args: string[]): string => {
-            const result = spawnSync("git", ["-c", "protocol.file.allow=always", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-                cwd, encoding: "utf-8", stdio: "pipe",
-            });
-            expect(result.status, result.stderr).toBe(0);
-            return result.stdout.trim();
-        };
-        const origin = join(tmpDir, "origin"), source = join(tmpDir, "source");
-        initRepo(origin);
-        initRepo(source);
-        // The submodule came after the workspaces, so CCC could not link it to the source.
-        const branches = ["clean", "work", "forced"].map((branch) => createWorkspace(source, branch).workspacePath);
-        git(source, "submodule", "add", origin, "lib");
-        git(source, "commit", "-m", "add lib");
-        const added = git(source, "rev-parse", "HEAD");
-        const [clean, opened, forced] = branches.map((workspace) => {
-            git(workspace, "merge", added);
-            git(workspace, "submodule", "update", "--init");
-            return { workspace, submodule: join(workspace, "lib") };
-        });
-
-        expect(removeWorkspace(source, "clean").errors).toEqual([]);
-        expect(existsSync(clean.workspace)).toBe(false);
-
-        const { workspace, submodule } = opened;
-        const refused = (state: string): void => {
-            const { removed, errors } = removeWorkspace(source, "work");
-            expect(removed, state).toEqual([]);
-            expect(errors, state).toEqual([
-                "submodules contain commits that exist nowhere else (\"lib\"), push them or use --force to delete them",
-            ]);
-            expect(existsSync(workspace), state).toBe(true);
-        };
-        writeFileSync(join(submodule, "init.txt"), "stashed");
-        git(submodule, "stash");
-        refused("stash");
-        git(submodule, "stash", "drop");
-        git(submodule, "commit", "--allow-empty", "-m", "only here");
-        git(workspace, "commit", "-am", "use it");
-        refused("commit");
-        git(submodule, "push", "origin", "HEAD:refs/heads/kept");
-        expect(removeWorkspace(source, "work").errors, "pushed").toEqual([]);
-
-        git(forced.submodule, "commit", "--allow-empty", "-m", "only here");
-        git(forced.workspace, "commit", "-am", "use it");
-        expect(removeWorkspace(source, "forced", { force: true }).errors).toEqual([]);
-        expect(existsSync(forced.workspace)).toBe(false);
-    });
-
     it("creates and removes a linked worktree for a tracked submodule", () => {
         initRepo(join(tmpDir, "repo-a"));
         mkdirSync(join(tmpDir, ".claude"));
