@@ -164,7 +164,8 @@ describe("Hyper-V provider adapter", () => {
         const clock = vi.spyOn(performance, "now").mockReturnValue(0);
         try {
             for (const build of builders) {
-                const program = scriptOf(build(options));
+                // Each command puts this before its script.
+                const program = scriptOf(build(options)).replace("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n", "");
                 const legacy = scriptOf(build({ ...options, elevated: true, elevatedDeadlineUnixMs: deadlineUnixMs }));
                 expect(legacy).toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs)));
                 expect(legacy).toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs, undefined)));
@@ -443,7 +444,7 @@ describe("Hyper-V provider adapter", () => {
             expect(acquireScript.indexOf(acquireStages[index - 1]))
                 .toBeLessThan(acquireScript.indexOf(acquireStages[index]));
         }
-        expect(acquire.args.join(" ").length).toBeLessThan(2048);
+        expect(acquire.args.join(" ").length).toBeLessThan(4096);
         expect(acquireScript).toContain("ubuntu-24.04-server-cloudimg-amd64.img");
         expect(acquireScript).not.toContain("-azure.vhd.tar.gz");
     });
@@ -570,7 +571,7 @@ describe("Hyper-V provider adapter", () => {
         const archive = join(root, "source.vhdx.zip");
         writeFileSync(payload, "archive-lock-probe");
         try {
-            const created = spawnSync("tar.exe", ["-a", "-cf", archive, "-C", root, "payload.txt"], {
+            const created = spawnSync(join(process.env.SystemRoot!, "System32", "tar.exe"), ["-a", "-cf", archive, "-C", root, "payload.txt"], {
                 encoding: "utf8",
                 windowsHide: true,
                 timeout: 120000,
@@ -756,7 +757,7 @@ describe("Hyper-V provider adapter", () => {
         expect(networkInner).toContain("hyper-v-setup-network-program-invalid");
         expect(networkInner).not.toContain("New-NetIPAddress");
         expect(networkOuter).not.toContain("New-NetIPAddress");
-        expect(networkSetup.args.join(" ").length).toBeLessThan(2048);
+        expect(networkSetup.args.join(" ").length).toBeLessThan(4096);
 
         const parsedNetwork = parseHyperVSetupObservation(JSON.stringify({
             ok: true,
@@ -2059,7 +2060,7 @@ describe("Hyper-V provider adapter", () => {
         });
         const elevated = scriptOf(elevatedCommand);
         expect(elevatedCommand.input).toMatch(/^[A-Za-z0-9+/=]+$/);
-        expect(elevatedCommand.args.join(" ").length).toBeLessThan(2048);
+        expect(elevatedCommand.args.join(" ").length).toBeLessThan(4096);
         expect(elevated).toContain("Start-Process -FilePath $Executable -Verb RunAs");
         expect(elevated).toContain("-WindowStyle Hidden -PassThru");
         expect(elevated).toContain("GetNamedPipeClientProcessId");

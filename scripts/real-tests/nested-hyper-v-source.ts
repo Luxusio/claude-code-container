@@ -58,7 +58,9 @@ export function snapshotNestedSource(root: string, outputRoot: string) {
             mkdirSync(dirname(destination), { recursive: true });
             copyFileSync(source, destination);
         }
-        const packed = spawnSync("tar", ["-czf", archive, "-C", staging, "."], { timeout: 120000, encoding: "utf8" });
+        // Another tar in the PATH, such as the one of Git, takes the drive letter for a computer.
+        const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+        const packed = spawnSync(tar, ["-czf", archive, "-C", staging, "."], { timeout: 120000, encoding: "utf8" });
         if (packed.status !== 0) throw new Error(`nested-source-tar-failed: ${packed.stderr}`);
         return { archive, sha256: createHash("sha256").update(readFileSync(archive)).digest("hex") };
     } finally { rmSync(staging, { recursive: true, force: true }); }

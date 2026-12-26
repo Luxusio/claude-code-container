@@ -508,7 +508,7 @@ describe("device-lab MCP Android emulator lifecycle with fake SDK", () => {
             expect(log).toContain("adb -s emulator-5582 shell svc wifi disable");
             expect(log).toContain("adb -s emulator-5582 shell svc data enable");
             expect(log).toContain("adb -s emulator-5582 shell cmd connectivity airplane-mode enable");
-            expect(log).toContain("adb -s emulator-5582 shell cmd clipboard set clip text");
+            expect(log).toContain("adb -s emulator-5582 shell cmd clipboard set 'clip text'");
             expect(log).toContain("adb -s emulator-5582 shell cmd clipboard get");
         });
 

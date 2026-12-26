@@ -5,7 +5,7 @@ import type { Project } from "../app/store";
 import { h } from "../ui/element";
 import type { FoundTalk } from "./past";
 import { toolMark } from "./parts/session";
-import { shortAgo, toolName } from "./parts/state";
+import { openElsewhere, shortAgo, toolName } from "./parts/state";
 
 interface Folder { path: string; talks: FoundTalk[] }
 interface Answer { folders: Folder[]; unplaced: number; incomplete: boolean }
@@ -49,7 +49,7 @@ export function createElsewhere(app: App, changed: () => void) {
         const name = talk.title ?? "이름 없는 대화", words = [name,toolName(talk.runtime),talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         return h("button",{type:"button",class:"session",title:words,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
             toolMark(talk.runtime),h("span",{class:"clip name"},name),
-            talk.open ? h("small",{},"실행 중") : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
+            talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
     }
     function fold(key: string, title: string, tip: string, shown: boolean, press: () => void) {
         const button = h("button",{type:"button",class:"archive",title:tip,data:{key},onclick() { press(); changed(); }},(shown ? "▾ " : "▸ ") + title);

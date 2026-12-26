@@ -106,7 +106,9 @@ function openWindow() {
     }
     const dark = nativeTheme.shouldUseDarkColors, bounds = savedBounds();
     const shown = window = new BrowserWindow({...bounds,minWidth:640,minHeight:420,title:name,...chrome(dark),
-        ...(unseen ? {show:false,opacity:0,focusable:false} : {}),backgroundColor:dark ? "#181819" : "#fdfdfe",webPreferences:{backgroundThrottling:!unseen,contextIsolation:true,sandbox:true,nodeIntegration:false}});
+        ...(unseen ? {show:false,opacity:0,focusable:false} : {}),backgroundColor:dark ? "#181819" : "#fdfdfe",webPreferences:{backgroundThrottling:!unseen,contextIsolation:true,sandbox:true,nodeIntegration:false,
+            // Without the checker of macOS, Chromium would load a dictionary from Google at the first start.
+            spellcheck:process.platform === "darwin"}});
     if (unseen) { shown.setIgnoreMouseEvents(true); shown.showInactive(); }
     // With a scaled display Windows makes a window without a title bar a little larger than asked for, more with every start.
     if (bounds.x !== undefined) shown.setBounds({x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});

@@ -29,6 +29,8 @@ export const isJob = (s: ShownSession) => s.agent?.job ?? s.mode === "pipe";
 /** Its words, wherever it is shown. */
 export const sessionState = (s: ShownSession) => sessionWords({state:s.state,phase:s.agent?.phase,job:isJob(s),exitCode:s.exitCode,
     runtime:s.refs.runtime,completed:s.completed,activity:s.activity?.state,outside:s.source === "external"});
+/** Of a conversation that is open in a program outside of CCC. */
+export const openElsewhere = (runtime: string) => sessionWords({state:"running",job:false,runtime,outside:true}).label;
 /** The name first. Tool and number are the second part, unless they are all that is known. */
 export function nameOf(s: Pick<ShownSession,"title" | "label">): {name: string; tool?: string} {
     const tool = s.label ?? s.title, ending = " · " + tool;

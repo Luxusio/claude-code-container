@@ -25,6 +25,7 @@ const NATIVE_ERROR_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 // $global:CccHyperVExitCode, which had this lane claiming v4 conformance while driving the asset
 // through a v3 bootstrap.
 export const POWERSHELL_MEMORY_BOOTSTRAP = [
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
     "$EnvelopeJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
     "$Envelope = $EnvelopeJson | ConvertFrom-Json -ErrorAction Stop",
     "$global:CccHyperVJsonInput = [string]$Envelope.input",

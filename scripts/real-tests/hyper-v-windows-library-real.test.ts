@@ -112,7 +112,7 @@ describe("bounded Hyper-V Windows PowerShell file runner", () => {
         const bootstrap = (invocation as { args: readonly string[] }).args.at(-1) ?? "";
         expect(bootstrap).toContain("[Convert]::FromBase64String([Console]::In.ReadToEnd())");
         expect(bootstrap).not.toContain("[Console]::InputEncoding =");
-        expect(bootstrap).not.toContain("[Console]::OutputEncoding =");
+        expect(bootstrap).toContain("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)");
         expect(bootstrap).not.toContain("StreamReader");
         expect(bootstrap).not.toContain("StreamWriter");
         expect(child.listenerCount("error")).toBe(0);

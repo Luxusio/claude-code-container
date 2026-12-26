@@ -2833,8 +2833,8 @@ describe("device-lab Hyper-V broker", () => {
             readinessFailure = false;
             bootDiagnosticState = null;
 
-            expect(bootstrapNetworkCleanups).toBeGreaterThan(0);
-            bootstrapNetworkCleanups = 0;
+            // The guest has no network of its own yet, so the next start needs this one.
+            expect(bootstrapNetworkCleanups).toBe(0);
             bootstrapAddressAvailable = true;
 
             managedReadinessFailure = true;

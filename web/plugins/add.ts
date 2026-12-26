@@ -1,6 +1,7 @@
 import type { App } from "../app/contract";
 import type { List } from "./model";
 import { explain } from "../app/errors";
+import { examplePath } from "../app/folder";
 import { choice as choose, details, field, form, h, input, notice, tabs, type Child, type Field } from "../ui";
 
 const packageLimit = 12 * 1024 * 1024, part = 90000;
@@ -26,7 +27,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
         control.name = name;
         return control;
     };
-    const path = text("path","/Users/me/my-plugin"), url = text("url","https://git.example.com/team/plugin.git"), ref = text("ref","main");
+    const path = text("path",examplePath("my-plugin")), url = text("url","https://git.example.com/team/plugin.git"), ref = text("ref","main");
     const file = h("input",{type:"file",class:"ui-input",accept:".cccplugin",name:"file",onchange:() => update()});
 
     async function install(chosen: File) {

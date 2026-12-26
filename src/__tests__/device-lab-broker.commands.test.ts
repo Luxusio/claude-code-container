@@ -2669,7 +2669,7 @@ describe("device-lab host broker lifecycle commands", () => {
             // whose purpose was to make something happen.
             expect(timedOutRetainedBody?.result?.execution?.mutatesHost, "containment mutated the host and must say so").toBe(true);
             expect(commandRunner.mock.calls.length - timedOutRetainedCalls - readinessProbeCount(timedOutRetainedCalls),
-                "a contained device_start costs 13 non-probe provider commands").toBe(13);
+                "a contained device_start costs 10 non-probe provider commands").toBe(10);
             guestReadyCommandTimedOut = false;
             guestReadyScrubFailure = false;
 
@@ -2923,7 +2923,8 @@ describe("device-lab host broker lifecycle commands", () => {
             writeFileSync(operationPath, validOperationBytes);
             const status = await withWallJump(1, () => invoke({ backend: "windows-vm", command: "device_status", deviceId }));
             expect(status.status, JSON.stringify(await status.clone().json())).toBe(200);
-            expect(await status.json()).toEqual(expect.objectContaining({ result: expect.objectContaining({ device: expect.objectContaining({ vmId, runtimeState: "Off" }) }) }));
+            // Looking at a machine never repeats what was interrupted: the user may use it by now.
+            expect(await status.json()).toEqual(expect.objectContaining({ result: expect.objectContaining({ device: expect.objectContaining({ vmId, runtimeState: "Running" }) }) }));
             expect(commandRunner.mock.calls.slice(callsBeforeStaleLifecycle).some(([command]) => {
                 if (!command.input) return false;
                 try {
@@ -2934,9 +2935,10 @@ describe("device-lab host broker lifecycle commands", () => {
                 } catch {
                     return false;
                 }
-            })).toBe(true);
+            })).toBe(false);
             expect(existsSync(operationPath)).toBe(false);
 
+            vmState = "Off";
             writeFileSync(operationPath, JSON.stringify({ version: 1, operationId: snapshotId, ownerId, deviceId, incarnationId, command: "device_start", vmId, vmName, diskPath, startedAt: new Date().toISOString() }));
             const callsBeforeStartReconciliation = commandRunner.mock.calls.length;
             const reconciledStart = await invoke({ backend: "windows-vm", command: "device_status", deviceId });
@@ -2946,8 +2948,9 @@ describe("device-lab host broker lifecycle commands", () => {
                 return request?.operation === "Start-VM"
                     && request.expectedName === vmName
                     && request.expectedNotes === createdVmNotes;
-            })).toBe(true);
+            })).toBe(false);
             expect(existsSync(operationPath)).toBe(false);
+            vmState = "Running";
 
             observedNativeDiskPath = null;
             writeFileSync(operationPath, JSON.stringify({ version: 1, operationId: snapshotId, ownerId, deviceId, incarnationId, command: "device_stop", vmId, vmName, diskPath, startedAt: new Date().toISOString() }));
@@ -3135,7 +3138,7 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(lateRecovered.status, JSON.stringify(await lateRecovered.clone().json())).toBe(200);
             expect(existsSync(operationPath)).toBe(false);
 
-            // Replaying a pending stop can commit before a later, independent journal
+            // Settling an interrupted stop can commit before a later, independent journal
             // refuses the new operation. Owner cleanup must report that actual commit.
             const replayStateFile = join(backendRoot(ownerId, "windows-vm"), "devices.json");
             const replayState = JSON.parse(readFileSync(replayStateFile, "utf8"));
@@ -3153,11 +3156,11 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(await replayThenRefusal.json()).toMatchObject({ok: false, result: {changedDevices: 1, failed: 1,
                 results: [{devices: [{deviceId, changed: true, stop: {attempted: false, ok: false}}]}]}});
             expect(JSON.parse(readFileSync(replayStateFile, "utf8")).devices.find((device: { id: string }) => device.id === deviceId))
-                .toMatchObject({status: "stopped", runtimeState: "Off"});
-            expect(vmState).toBe("Off");
+                .toMatchObject({status: "running", runtimeState: "Running"});
+            expect(vmState).toBe("Running");
             expect(existsSync(operationPath)).toBe(false);
             expect(readFileSync(invalidSnapshotPath, "utf8")).toBe("{invalid-snapshot-journal");
-            expect(commandRunner.mock.calls.slice(replayCallsBefore).filter(([command]) => nativeLibraryRequest(command)?.operation === "Stop-VM")).toHaveLength(1);
+            expect(commandRunner.mock.calls.slice(replayCallsBefore).filter(([command]) => nativeLibraryRequest(command)?.operation === "Stop-VM")).toHaveLength(0);
             rmSync(invalidSnapshotPath);
 
             for (const caller of ["ordinary", "owner-cleanup"] as const) {
@@ -3193,7 +3196,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 containmentStopLeavesRunning = false;
                 const recovered = await invoke({backend: "windows-vm", command: "device_status", deviceId});
                 expect(recovered.status, JSON.stringify(await recovered.clone().json())).toBe(200);
-                expect(vmState).toBe("Off");
+                expect(vmState).toBe("Running");
                 expect(existsSync(operationPath)).toBe(false);
             }
 
@@ -7255,7 +7258,7 @@ require('node:module').syncBuiltinESMExports();
             const clipboardLeaf = tool === "adb" ? `
 if (process.argv[2] === '-s' && process.argv[4] === 'shell' && process.argv[5] === 'cmd' && process.argv[6] === 'clipboard') {
     require('node:fs').appendFileSync(${JSON.stringify(logPath)}, 'adb ' + process.argv.slice(2).join(' ') + '\\n');
-    if (process.argv[7] === 'set') require('node:fs').writeFileSync(${JSON.stringify(clipboardPath)}, process.argv[8]);
+    if (process.argv[7] === 'set') require('node:fs').writeFileSync(${JSON.stringify(clipboardPath)}, process.argv[8].replace(/^'([^]*)'$/, '$1').replaceAll("'\\\\''", "'")); // like the shell of the device
     else if (process.argv[7] === 'get') process.stdout.write(require('node:fs').readFileSync(${JSON.stringify(clipboardPath)}));
     else process.exit(2);
     process.exit(0);

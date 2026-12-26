@@ -1,6 +1,7 @@
 import { at, blanked, candidates, type Candidate } from "../../src/plugin/domain/index.js";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
+import { examplePath } from "../app/folder";
 import { button, checkbox, choice, details, dialog, effects, field, form, h, input, notice, textarea } from "../ui";
 import type { Catalog, Choices, Definition, JsonObject } from "./model";
 import { isPluginList } from "./names";
@@ -52,7 +53,7 @@ class Unfinished extends Error {}
 /** The last look, and where it goes. */
 async function leave(app: App, shared: Shared, {warnings,files,name,content}: Made) {
     const where = choice("저장할 곳",[{value:"folder",label:"Git에 올릴 폴더"},{value:"file",label:"파일 하나"}],{name:"share-to",value:"folder"});
-    const path = input({code:true,placeholder:"/Users/me/" + shared.name}), place = field("새 폴더의 전체 경로",path,{hint:"폴더를 새로 만들어 파일을 넣습니다. Git 저장소로 올리면 동료가 주소로 설치하고 업데이트도 받습니다."});
+    const path = input({code:true,placeholder:examplePath(shared.name)}), place = field("새 폴더의 전체 경로",path,{hint:"폴더를 새로 만들어 파일을 넣습니다. Git 저장소로 올리면 동료가 주소로 설치하고 업데이트도 받습니다."});
     const turn = () => { place.root.hidden = where.value !== "folder"; };
     where.root.addEventListener("change",turn);
     turn();

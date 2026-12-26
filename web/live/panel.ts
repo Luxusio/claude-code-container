@@ -56,9 +56,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         screens.hidden = known.length < 2;
         only.hidden = known.length !== 1;
         only.textContent = only.title = known.length === 1 ? nameOf(known[0]) : "";
-        nothing.hidden = !value || !!chosen;
+        nothing.hidden = !!chosen || !value && !!scope.session;
         body.hidden = !chosen;
-        if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:() => app.open("environments",{project:scope.project})}})
+        if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
+        else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:() => app.open("environments",{project:scope.project})}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",value.reason ? {} : {title:"켜져 있는 앱이 없습니다"}));
         look();
     }

@@ -37,7 +37,7 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile .board :is(.board-group:not(:first-child),div:not([hidden])+div>.board-group)+.ui-row:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:var(--tile-line)}
 .tile .inbox-list{display:grid;gap:12px;padding:0;overflow:visible}.tile .inbox-card{gap:8px;padding:0;border:0;border-radius:0;background:none}.tile .inbox-card+.inbox-card{padding-top:12px;border-top:1px solid var(--tile-line)}
 .tile .board .inbox-list:not(:empty){padding-bottom:12px}
-.tile .inbox-card>header h3{font-size:14.5px;font-weight:550}.tile .notice-head{min-height:0}
+.tile .inbox-card>header h3{font-size:14.5px;font-weight:550}.tile .notice-head{min-height:0}.tile .notice-head h3{flex:none}
 .tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:14px;background:var(--tile-fill)}
 .tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter meter::-webkit-meter-optimum-value{background:var(--ring)}
 .tile .dash-meter meter,.tile .dash-meter meter::-webkit-meter-bar{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}

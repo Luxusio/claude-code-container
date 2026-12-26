@@ -168,10 +168,11 @@ describe("device-lab commandPath", () => {
             "/d",
             "/s",
             "/c",
-            "\"C:\\Users\\TestUser\\Android Sdk\\cmdline-tools\\latest\\bin\\avdmanager.bat\" create avd --name \"ccc smoke\"",
+            "\"\"C:\\Users\\TestUser\\Android Sdk\\cmdline-tools\\latest\\bin\\avdmanager.bat\" create avd --name \"ccc smoke\"\"",
         ], expect.objectContaining({
             input: "no\n",
             windowsHide: true,
+            windowsVerbatimArguments: true,
         }));
     });
 

@@ -264,6 +264,15 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (!narrow) look();
         settle();
     }
+    /** The tab in front stays in sight when the strip gets narrower, also through the count of hidden tabs at its end. */
+    const strips = new ResizeObserver(changed => {
+        for (const {target} of changed) target.querySelector(".dv-active-tab")?.scrollIntoView({block:"nearest",inline:"nearest"});
+    });
+    const strip = ({element}: {element: HTMLElement}) => element.querySelector(".dv-tabs-container");
+    const follow = (group: {element: HTMLElement}) => { const tabs = strip(group); if (tabs) strips.observe(tabs); };
+    dock.groups.forEach(follow);
+    dock.onDidAddGroup(follow);
+    dock.onDidRemoveGroup(group => { const tabs = strip(group); if (tabs) strips.unobserve(tabs); });
     const observer = new ResizeObserver(resize);
     observer.observe(root);
     document.addEventListener("visibilitychange",sync);

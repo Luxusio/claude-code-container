@@ -871,6 +871,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             pid: 4242, processIdentity: { pid: 4242, startToken: "fixture-birth", commandHash: "fixture-command" },
             command: "/usr/bin/qemu-system-x86_64",
         });
+        const runtime = runtimeExitFixture(4242);
         const reused = startLab({ labId: createdLab.id }, {
             env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
             commandRunner: () => { throw new Error("running reuse must not launch"); },
@@ -889,7 +890,6 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         }));
 
         const killed: number[] = [];
-        const runtime = runtimeExitFixture(4242);
         const stopped = stopLab({ labId: createdLab.id }, {
             env,
             stateRoot: root,

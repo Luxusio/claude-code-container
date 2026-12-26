@@ -1,6 +1,7 @@
 import "./panel.css";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, register } from "../app/errors";
+import { examplePath } from "../app/folder";
 import { createReading } from "../app/reading";
 import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type NoticeContent, type NoticeStep, type Tone } from "../ui";
@@ -317,7 +318,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     // The new place of a folder that was moved
     let moving: Folder | undefined;
-    const place = typing("새 위치","/Users/me/project"), movePath = h("div",{class:"folder-path"});
+    const place = typing("새 위치",examplePath("project")), movePath = h("div",{class:"folder-path"});
     const moveForm: Form = {inputs:[place.control],fields:[place.field],first:place.control,root:formRoot(h("h3",{},"옮긴 폴더 다시 연결"),movePath,
         entry("연결",() => {
             const folder = moving, {project} = scope, asks = asker(), path = needed(place.field,place.control,"폴더의 전체 경로를 입력하세요.");
@@ -335,7 +336,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
 
     // A folder of this computer
-    const path = typing("폴더 경로","/Users/me/project","현재 브랜치와 변경을 그대로 둡니다. 연결을 해제해도 폴더는 지우지 않습니다.");
+    const path = typing("폴더 경로",examplePath("project"),"현재 브랜치와 변경을 그대로 둡니다. 연결을 해제해도 폴더는 지우지 않습니다.");
     const folderForm: Form = {inputs:[path.control],fields:[path.field],first:path.control,root:formRoot(h("h3",{},"내 폴더 연결"),entry("연결",() => {
         const value = needed(path.field,path.control,"폴더의 전체 경로를 입력하세요.");
         return value ? connectFolder(value) : undefined;

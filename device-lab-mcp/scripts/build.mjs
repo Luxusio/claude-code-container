@@ -1,4 +1,5 @@
 import { build } from "esbuild-wasm";
+import { copyFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,3 +34,5 @@ await build({
     entryPoints: ["src/installed-diagnostic.mjs"],
     outfile: diagnosticOutfile,
 });
+// The server reads this file beside itself.
+copyFileSync(fileURLToPath(import.meta.resolve("@ccc/device-lab/providers/backends/windows-helper.ps1")), join(dirname(serverOutfile), "windows-helper.ps1"));
