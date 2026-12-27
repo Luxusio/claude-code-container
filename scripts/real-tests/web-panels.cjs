@@ -60,6 +60,7 @@ sandbox(async t => {
     const select = async name => { await l(`.tree [data-key="p:${id(name)}"]`).click(); await page.locator(".tree .project button[aria-current]").getByText(name,{exact:true}).waitFor(); };
     await select("one");
     // A question opens at once also while the server is away, and says why nothing was saved.
+    await page.getByRole("tab",{name:"정보"}).click();
     await page.route("**/*",route => route.abort("connectionrefused"));
     await l(".overview h1 button").click();
     await l("dialog").getByLabel("이름").fill("uno");

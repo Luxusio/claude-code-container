@@ -140,11 +140,11 @@ sandbox(async t => {
     await shot("narrow");
     await page.setViewportSize({width:1440,height:900});
 
-    // A folder without Git has no button that leads nowhere, and the list of commands does not offer it either.
+    // A folder without Git says so, and offers to begin with it.
     await server.api("projectOpen",{path:plain});
     await t.start(page,"notes");
-    await until(() => tool.isHidden(),"no button without Git");
+    await until(async () => await tool.getAttribute("title") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
+    assert.equal(await tool.locator(".count").isVisible(),false);
     await page.locator(".tree").getByText("shop",{exact:true}).click();
-    await until(() => tool.isVisible(),"the button is back");
-    assert.equal(await tool.locator(".count").textContent(),"1");
+    await until(async () => await tool.locator(".count").textContent() === "1","the number is back");
 });

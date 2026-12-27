@@ -11,6 +11,7 @@ import { load } from "../app/page";
 import { createReading } from "../app/reading";
 import { mountAssistant } from "../assistant/panel";
 import type { Catalog } from "../dashboard/widgets";
+import { issuesConnected } from "../integrations/model";
 import { button, iconButton } from "../ui/atoms/button";
 import { icon } from "../ui/atoms/icon";
 import { h } from "../ui/element";
@@ -207,7 +208,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     }
     const reader = reading.reader({of:() => homes.key(),place:problem,waiting:"",events:["dashboard.changed","project.changed","automation.rules","plugin.changed","integration.changed","applet.changed"],
         async read(_all,signal) {
-            const [catalog,{issuesConnected},applets] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),drawing(),readApplets(app,signal),homes.load(signal)]);
+            const [catalog,applets] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},signal),readApplets(app,signal),homes.load(signal)]);
             const issues = catalog.widgets.find(w => w.id === "ccc.issues");
             if (issues?.available) issues.available = await issuesConnected(app,signal);
             return {catalog,applets,doc:own()};

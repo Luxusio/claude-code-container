@@ -244,7 +244,7 @@ await sandbox(async t => {
     await stuck.getByRole("button",{name:"이어서 준비"}).click();
     await status(/내용이 다른 파일이 있습니다.*파일: a\.txt/);
     await stuck.getByRole("button",{name:"정리"}).click();
-    await status(/커밋하지 않은 변경이 있습니다\.\s+파일: a\.txt/);
+    await status(/커밋하지 않은 변경이 있습니다\. 커밋하거나 버린 뒤 다시 시도하세요\.\s+파일: a\.txt/);
     await picture("interrupted");
     assert.equal(await panel.locator(".repos-status").evaluate(s => { const b = s.getBoundingClientRect(); return s.contains(document.elementFromPoint(b.x + 5,b.y + b.height / 2)); }),true,"the answer is in view at the end of a long list");
     assert.equal(readFileSync(at("work--stuck/a.txt"),"utf8"),"MY EDIT");

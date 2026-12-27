@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFileSync, writeFileSync } = require("node:fs");
+const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, below, staysOpen, choose, chosen, unfold } = require("./web-support.cjs");
 
@@ -161,7 +162,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // Text from the clipboard is text, whatever it contains.
     await show(s1);
     const paste = value => page.evaluate(v => { const data = new DataTransfer(); data.setData("text/plain",v); document.activeElement.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true})); },value);
-    await t.line(page,"exec /bin/zsh -f");
+    // The shell of these checks does not know pasted text from typed one.
+    await t.line(page,existsSync("/bin/zsh") ? "exec /bin/zsh -f" : "exec bash --norc --noprofile");
     await t.delay(500);
     await paste("harmless title\x1b[201~\ntouch $HOME/pasted-ran\n");
     await t.sees(page,"touch");

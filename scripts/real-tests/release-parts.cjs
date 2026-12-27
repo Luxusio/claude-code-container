@@ -46,6 +46,7 @@ sandbox(async t => {
     await page.locator(".sections").waitFor();
     assert.match(await look("settings",".sections"),/계정/);
     await page.evaluate(id => { location.hash = "#p/" + id; },project);
+    await page.getByRole("tab",{name:"정보"}).click();
     await page.locator(".overview").waitFor();
     await look("project",".overview");
     console.log("PASS the commands, the settings and the project lead to neither");

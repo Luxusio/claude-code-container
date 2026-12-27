@@ -18,7 +18,7 @@ sandbox(async t => {
         });
         const page = await t.page(context,server.url);
         page.setDefaultTimeout(8000);
-        await page.locator(".tree .project").first().waitFor();
+        await page.locator(".tree .ui-skeleton").waitFor();
         await page.getByText("프로젝트를 불러오는 중").waitFor({state:"attached"});
         await run(page,() => release());
         await context.close();
@@ -27,7 +27,7 @@ sandbox(async t => {
 
     await early(async (page,release) => {
         release();
-        await page.locator(".overview").waitFor();
+        await page.locator(".thread-overview").waitFor();
         assert.equal(await address(page),"#p/" + project);
     });
     console.log("PASS a page without an address opens where the user was");
@@ -50,7 +50,7 @@ sandbox(async t => {
     console.log("PASS a click on 홈 meanwhile is not lost");
     await early(async (page,release) => {
         release();
-        await page.locator(".overview").waitFor();
+        await page.locator(".thread-overview").waitFor();
         await page.evaluate(id => { location.replace("#v/home"); location.replace("#p/" + id); document.querySelector("aside [data-key='v:home']").click(); },project);
         await home(page).waitFor();
         assert.equal(await address(page),"#v/home");

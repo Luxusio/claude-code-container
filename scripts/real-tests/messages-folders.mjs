@@ -160,6 +160,8 @@ await sandbox(async ({home,root,env,serve}) => {
         await remove.click();
         await until(() => !existsSync(outside),"the copy is removed");
         assert(existsSync(inner));
+        // The lines below move up as soon as the list knows it.
+        await row(outside).waitFor({state:"detached"});
         await refused(outer,"다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + deep);
         assert(existsSync(join(deep,"work.txt")));
         await refused(held,"보관한 이 프로젝트를 복원하고 다른 폴더를 먼저 연결한 뒤 해제하세요.");

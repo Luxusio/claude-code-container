@@ -42,7 +42,7 @@ sandbox(async t => {
     await t.line(page,"pwd > here.txt; echo done-$((1+1))");
     await t.sees(page,"done-2");
     assert(existsSync(join(t.home,".ccc/sessions",folders()[0],"here.txt")));
-    await until(() => l('[data-tool="git"]').isHidden(),"nothing about Git in a folder without it");
+    await until(async () => await l('.tools [data-tool="git"]').getAttribute("title") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
 
     // Beside projects, each session with a folder of its own.
     await server.api("projectArchive",{project:first,archived:false});

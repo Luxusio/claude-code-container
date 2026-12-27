@@ -269,4 +269,4 @@ else{console.error("Error: No such object");process.exit(1)}`);
     assert.doesNotMatch(log,/^(pull|tag|build|run|create|start|stop|rm|rmi) /m);
     assert.doesNotMatch(await t.screen(page,center),/Pulling|mismatch \(have/);
     console.log("PASS an agent joins a running container without downloading an image");
-});
+},{without:["docker","podman"]});

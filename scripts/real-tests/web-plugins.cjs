@@ -56,7 +56,7 @@ sandbox(async t => {
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"kit-hello");
     // Its session has an icon in the tree, and the graph calls it by its title.
-    assert.notEqual(await l(".tree .session .logo").last().evaluate(e => getComputedStyle(e,"::after").content),"none");
+    await l(".tree .session").last().locator(".logo.plugin path").first().waitFor();
     await l(".tree .session").last().click();
     await t.tool(page,"graph");
     const nodes = l('[data-panel="graph"] .node.session');

@@ -3,7 +3,7 @@
 const { chromium } = require(process.env.PW || "playwright-core");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -69,13 +69,23 @@ const r=await fetch(process.env.CCC_AGENT_URL+"/mcp",{method:"POST",headers:{Aut
  body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"finish_task",arguments:{result:"답: "+task}}})});
 if((await r.json()).result?.isError!==undefined&&!r.ok)process.exit(1);process.exit(0)})();`;
 
-async function sandbox(run, extra = {}) {
+const system = ["/usr/bin","/bin","/usr/sbin","/sbin"];
+/** A folder with every program of this computer but the named ones. */
+function others(home, names) {
+    const folder = join(home,"programs");
+    mkdirSync(folder);
+    for (const from of system) for (const name of existsSync(from) ? readdirSync(from) : [])
+        if (!names.includes(name) && !existsSync(join(folder,name))) try { symlinkSync(join(from,name),join(folder,name)); } catch { /* a broken link of the same name */ }
+    return folder;
+}
+/** `without`: programs of this computer that the check must not find. */
+async function sandbox(run, {without = [],...extra} = {}) {
     // A Unix socket path is limited to about 100 bytes.
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
     mkdirSync(bin);
     // Without CCC_PROFILE the quota bar asks for the login of this Mac. That lookup ignores HOME, so it would
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
+    const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,...without.length ? [others(home,without)] : system].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
         // The checks cover automations too. With CCC_AUTOMATION=0 they run as released, without them.
         CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",...extra};
     const servers = new Set(), browsers = new Set();

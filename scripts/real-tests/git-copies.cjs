@@ -118,7 +118,7 @@ sandbox(async t => {
     await refused(/다른 폴더가 이 사본 안의 저장소를 사용합니다.*modules\/lib/,[/다른 폴더가 이 사본 안의 저장소를 사용합니다/,/사용하는 폴더: .*modules\/lib/],"copy-used");
     rmSync(list);
     renameSync(object,away);
-    await refused(/Git이 읽지 못하는 저장소가 안에 있어.*: lib/,[/무엇이 사라지는지 알 수 없습니다. 정리하지 않습니다/,/읽지 못하는 저장소: lib/],"copy-unreadable");
+    await refused(/Git이 읽지 못하는 저장소가 안에 있어.*: lib/,[/무엇이 사라지는지 알 수 없어 정리하지 않습니다/,/읽지 못하는 저장소: lib/],"copy-unreadable");
     renameSync(away,object);
     console.log("PASS both panels tell a folder that needs the copy from a place that Git cannot read");
     await t.tool(page,"repositories");

@@ -321,4 +321,4 @@ sandbox(async t => {
     if (pictures) await page.screenshot({path:join(pictures,"repair.png")});
     console.log("PASS an agent is asked to get Docker to work, in a session that the user sees");
     console.log("PASS the panel is readable in the merged page, after every other panel was opened, also when hovering and in a narrow window");
-});
+},{without:["docker","podman"]});
