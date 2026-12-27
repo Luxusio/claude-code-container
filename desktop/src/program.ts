@@ -29,6 +29,8 @@ export function runtime(resources: string, copies: string) {
     try { name = readFileSync(join(own,"build"),"utf8").trim(); } catch { /* not built by build.mjs */ }
     const place = windows && name ? join(copies,name) : own;
     return {
+        /** Tells two copies of one version apart. */
+        build:name,
         async ready(): Promise<Programs> {
             if (place !== own && !existsSync(place)) {
                 const part = place + ".part";

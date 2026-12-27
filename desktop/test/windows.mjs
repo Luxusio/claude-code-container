@@ -149,6 +149,19 @@ try {
     await press("0");
     await until("the usual size",async () => await size() === usual);
 
+    step("another build of the same version takes over without a question, and the session goes on");
+    await app.main.run("answers.push(0); 0");
+    await app.quit();
+    const before = server(), mark = join(dirname(program),"resources","runtime","build");
+    assert.equal(before.build,readFileSync(mark,"utf8").trim());
+    writeFileSync(mark,"another-build");
+    app = await open();
+    await until("the server of this build",() => server()?.build === "another-build" && !alive(before.identity.pid));
+    assert.deepEqual(await app.asked(),[]);
+    pids.add(server().identity.pid);
+    const same = server();
+    await app.api("sessionClaim",at);
+
     step("a later version takes over");
     await app.main.run("answers.push(0); 0");
     await app.quit();
@@ -162,7 +175,7 @@ try {
     writeFileSync(join(resources,"runtime","build"),next + "-test");
     program = join(newer,"CCC.exe");
     app = await open([2]);
-    await until("another server",() => server() && server().id !== first.id && !alive(first.identity.pid));
+    await until("another server",() => server() && server().id !== same.id && !alive(same.identity.pid));
     const last = server();
     await app.api("sessionClaim",at);
     await app.api("sessionInput",{...at,data:"echo later> later.txt\r"});

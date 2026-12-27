@@ -155,7 +155,8 @@ async function loadExternal() {
     toolbar?.plugins(external);
     dock?.setEntries([...tools,...external]);
 }
-const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
+const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}),
+    dockWait = h("div",{class:"dock-wait",hidden:true},loading("화면을 여는 중"));
 const welcome = h("div",{class:"empty",hidden:true}), startRoot = h("div",{class:"page",hidden:true});
 const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
 const reload = button("새 버전으로 새로고침",() => location.reload());
@@ -168,7 +169,7 @@ const header = h("header",{},iconButton("menu","사이드바",() => document.bod
 const line = h("span",{class:"line clip"},state,link);
 const footer = h("footer",{},line,reload,message);
 document.body.append(sidebar.root,h("main",{},header,
-    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),footer);
+    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockWait,dockRoot)),footer);
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
@@ -270,6 +271,7 @@ function draw() {
     // The same words stay, so that the time they have been there counts.
     if (!welcome.hidden && welcome.textContent !== why) welcome.replaceChildren(reading ? loading(why) : why);
     dockRoot.hidden = !usable;
+    dockWait.hidden = !usable || !!dock;
     if (toolbar) toolbar.root.hidden = !usable;
     toolbar?.session(!!session);
     task?.show(session,usable && !document.hidden);

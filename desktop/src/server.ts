@@ -7,13 +7,15 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Environment } from "./environment.js";
 import type { Programs } from "./program.js";
 
-export interface Address { id: string; port: number; key: string; url: string; release: string; identity: {pid: number} }
+export interface Address { id: string; port: number; key: string; url: string; release: string; /** Missing if no app brought it, or an app of before. */ build?: string; identity: {pid: number} }
 export interface Session { project: string; id: string; title: string; projectName: string }
 export interface State { sessions: Session[]; login: string }
 export interface Options {
     programs(): Promise<Programs>;
     /** Version of this app. */
     release: string;
+    /** Which copy of that version it brings. */
+    build?: string;
     /** Asked before a server of an earlier version is replaced that this app did not start. */
     mayReplace(running: string): Promise<boolean>;
     /** An earlier version has to go on. */
@@ -74,7 +76,11 @@ export function later(a: string, b: string) {
     return at >= 0 && left[at] > right[at];
 }
 
-export function userServer({programs,release,mayReplace,kept,log,note}: Options) {
+/** Whether this app brings something else than what runs. Versions have an order. Of two copies of one version the one that the user opens now counts. */
+export const brings = (app: {release: string; build?: string}, present: Pick<Address,"release" | "build">, isOwn: boolean) => later(app.release,present.release)
+    || app.release === present.release && app.build !== undefined && app.build !== present.build && (isOwn || present.build !== undefined);
+
+export function userServer({programs,release,build,mayReplace,kept,log,note}: Options) {
     let child: ChildProcess | undefined, own: string | undefined;
     /** The server that stays although it is an earlier one. Nobody is asked twice. */
     let refused: string | undefined;
@@ -100,7 +106,7 @@ export function userServer({programs,release,mayReplace,kept,log,note}: Options)
     }
     /** True once the server of an earlier version has ended. Its terminals belong to a process of their own and go on. */
     async function replaced(present: Address, env: () => Promise<Environment>) {
-        if (!later(release,present.release) || refused === present.id) return false;
+        if (!brings({release,build},present,present.id === own) || refused === present.id) return false;
         refused = present.id;
         if (present.id !== own && !await mayReplace(present.release)) return false;
         const why = await fits(await env());

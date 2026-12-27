@@ -242,11 +242,11 @@ else {
     if (!removing) app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
     app.on("activate",openWindow);
     void app.whenReady().then(() => {
-        own = userServer({programs:ready,release:app.getVersion(),log:log(),note:data("server-id"),
+        own = userServer({programs:ready,release:app.getVersion(),build:files.build,log:log(),note:data("server-id"),
             // Whatever version runs, removing CCC only needs it to end the sessions.
-            mayReplace:async running => !removing && await tell({type:"question",message:"이전 버전의 CCC 서버가 실행 중입니다",
-                detail:"실행 중인 버전은 " + running + ", 이 앱은 " + app.getVersion() + "입니다. 새 버전으로 바꿔도 열려 있는 세션은 계속 실행됩니다.",
-                buttons:["새 버전으로 바꾸기","이번에는 그대로 사용"],defaultId:0,cancelId:1}) === 0,
+            mayReplace:async running => !removing && await tell({type:"question",message:"다른 CCC의 서버가 실행 중입니다",
+                detail:(running === app.getVersion() ? "버전 번호는 " + running + "으로 같지만 이 앱과 다른 CCC가 시작한 서버입니다." : "실행 중인 버전은 " + running + ", 이 앱은 " + app.getVersion() + "입니다.") + " 이 앱의 버전으로 바꿔도 열려 있는 세션은 계속 실행됩니다.",
+                buttons:["이 앱의 서버로 바꾸기","이번에는 그대로 사용"],defaultId:0,cancelId:1}) === 0,
             kept:(running,why) => void (removing || tell({type:"warning",message:"이전 버전 " + running + "으로 계속합니다",
                 detail:why === "sessions" ? "실행 중인 세션은 새 버전에서 이어갈 수 없습니다. 세션을 모두 끝내고 CCC를 종료한 뒤 다시 여세요."
                     : "새 버전이 시작할 수 있는지 확인하지 못했습니다. 세션을 끝내고 CCC를 종료한 뒤 다시 여세요.",buttons:["확인"]}))});

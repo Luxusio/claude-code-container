@@ -1,7 +1,8 @@
 import { realPath } from "../../real-path.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { noted } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
@@ -38,6 +39,14 @@ import { pastTalks } from "./past-talks.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { runningCommands } from "../adapters/other-terminals.js";
 import { createSessions } from "./sessions.js";
+
+/** The app notes beside its copy of CCC which one that is, see desktop/build/build.mjs. Two copies can have the same version. */
+function buildOf(entry: string): {build?: string} {
+    try {
+        const build = readFileSync(join(dirname(entry),"../../build"),"utf8").trim();
+        return /^[\w.-]{1,80}$/.test(build) ? {build} : {};
+    } catch { return {}; } // it is no copy of the app
+}
 
 /** Without a folder it serves the projects that are already connected. */
 async function become(entry: string, folder?: string) {
@@ -119,7 +128,7 @@ async function become(entry: string, folder?: string) {
     page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects,sessions),outside});
     const {server} = page;
 
-    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
+    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION,...buildOf(entry)};
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {

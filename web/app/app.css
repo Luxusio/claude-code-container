@@ -50,6 +50,7 @@ main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main
 .alerts{grid-row:2}.alerts>div{padding:7px 14px;background:var(--alert);color:var(--on-alert);border-bottom:1px solid var(--alert-line)}
 .content{grid-row:3;min-height:0;min-width:0;position:relative}
 .pages,.page,.panel-body,.dock-panel{height:100%;min-width:0;overflow:auto}
+.dock-wait{position:absolute;inset:0;padding:18px}
 /* What is read is not there yet, but has its size and can take the focus. The note about it takes no room. */
 :has(>.settling){position:relative}.settling{opacity:0;pointer-events:none}.settling-note{position:absolute;inset:0 0 auto}
 /* The dock puts a new panel to its place one frame late. */
