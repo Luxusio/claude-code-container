@@ -1,20 +1,6 @@
-import type { AgentHost } from "../ports/host.js";
+import type { AgentHost, Gate } from "../ports/host.js";
 import { AgentError, type Session } from "../domain/session.js";
-import { mainAgent, operator, type Message } from "../domain/message.js";
-
-/** What the coordinator of one project does for those of the user's other projects. Each project keeps the messages to its own sessions
- *  and its own side of a link, so both sides have to name each other before anything goes through. */
-export interface Gate {
-    session(id: string): Readonly<Pick<Session, "id" | "provider" | "phase" | "peers" | "job">> | undefined;
-    deliver(from: string, to: string, text: string, messageId: string): Message;
-    /** What a session of another project sent to sessions of this one. */
-    sentBy(from: string): Message[];
-    /** Adds this side of a link. False: it is not stored yet. */
-    join(id: string, peer: string): boolean;
-    /** Removes this side. `withdraw`: also what the other session sent and this one has not read. False: that is not stored yet. */
-    part(id: string, peer: string, withdraw: boolean): boolean;
-}
-export interface Neighbour { name(): string; gate: Gate }
+import { mainAgent, operator } from "../domain/message.js";
 
 /** Finds sessions of the user's other projects. Session IDs are unique, so an ID alone says where to look. */
 export function createOutside(host: Pick<AgentHost, "others">) {

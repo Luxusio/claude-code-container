@@ -1,4 +1,4 @@
-import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
+import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
@@ -7,7 +7,7 @@ import {
 } from "../domain/permission.js";
 import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
-import { createOutside, type Gate } from "./outside.js";
+import { createOutside } from "./outside.js";
 
 export interface ChildRequest {
     provider: string;
