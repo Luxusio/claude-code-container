@@ -1,4 +1,5 @@
 import type { ActivityState } from "../domain/activity.js";
+import type { Neighbour } from "../application/outside.js";
 import type { Field, Report, SkillCall } from "../domain/assignment.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { Beginning, Place, Provider } from "../domain/session.js";
@@ -40,6 +41,8 @@ export interface AgentHost {
     /** Replaces the stored texts by those that still wait. Throws if they could not be stored. */
     keep?(texts: {id: string; text: string}[]): void;
     fact?(fact: AgentFact): void;
+    /** The coordinators of the user's other projects that can store something now. */
+    others?(): Neighbour[];
     /** Ends the process of a session. Its end is heard like any other. */
     stop?(id: string): void;
     /** `keep` throws if the report could not be stored. `read` throws if it cannot be read. `give` and `given`: the input of a task, the same way, until its report. */

@@ -113,7 +113,7 @@ export async function agentCli(args: string[], entry: string) {
         console.log("flowchart LR");
         for (const row of rows) {
             console.log(`  s${row.id}["${row.provider} · ${row.phase} · ${row.id.slice(0,8)}"]`);
-            for (const peer of row.peers) if (peer > row.id) console.log(`  s${row.id} <--> s${peer}`);
+            for (const peer of row.peers) if (peer > row.id || !rows.some(other => other.id === peer)) console.log(`  s${row.id} <--> s${peer}`);
             if (row.parent) console.log(`  s${row.parent} --> s${row.id}`);
         }
         return;

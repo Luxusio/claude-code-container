@@ -34,12 +34,25 @@ async function plain<T>(run: () => T | Promise<T>): Promise<T> {
     catch (error) { throw error instanceof AgentError ? new ServerError(error.code,explained[error.code]) : error; }
 }
 
-/** Messages, links, permissions and children of the sessions of one project. The user acts here, so links and limits of a session do not bind these requests. */
-export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
+/** Messages, links, permissions and children of the sessions of one project. A link can also lead to another project. The user acts here, so links and limits of a session do not bind these requests. */
+export const createMessageFeature: FeatureFactory = ({services,sessions,agents:hosted}) => {
     function registry(id: string): Registry {
         const found = services.delegation?.registry(id);
         if (!found) throw new ServerError("older-server","이 프로젝트의 메시지를 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하거나 폴더 연결을 확인하세요.");
         return found;
+    }
+    /** The main agent of the user hears only the user, so nothing would ever read a message to it. */
+    const isMain = async (id: string) => await services.assistant?.is(id) ?? false;
+    /** Sessions of other projects that a session can be linked with, and those that it is linked with. The page knows their names. */
+    async function elsewhere(project: string, self: ReturnType<Registry["list"]>[number]) {
+        if (!self.receives || !working(self) || await isMain(self.id)) return [];
+        const agents = registry(project), own = new Set(agents.list().map(s => s.id));
+        const found = (hosted?.() ?? []).filter(other => other.project !== project).flatMap(other => other.registry.list()
+            .filter(s => s.receives && working(s) && !s.removed).map(s => ({project:other.project,id:s.id,receives:true,linked:agents.connected(self.id,s.id)})));
+        const main = await Promise.all(found.map(s => isMain(s.id)));
+        // Without a project: it cannot be reached now, for example because its folder is gone. The user can still remove the link.
+        const away = (self.peers ?? []).filter(peer => !own.has(peer) && !found.some(s => s.id === peer)).map(id => ({id,receives:false,linked:true}));
+        return [...found.filter((_,i) => !main[i]),...away];
     }
     return {actions:{
         messageList:reading(z.strictObject(session),async ({project,session:id}) => {
@@ -56,7 +69,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
                 ...(own.parent === s.id ? {relation:"parent"} : s.parent === id ? {relation:"child"} : {})}));
             return {session:{...describe(own),queued:self?.queued ?? 0,delegates:hasChannel(own.refs.runtime) && !!self,...(self ? {create:self.create,environment:self.environment} : {}),
                 ...(self?.subagents ? {subagents:self.subagents} : {}),parentMissing:!!own.parent && !all.some(s => s.id === own.parent)},
-            others,
+            others,elsewhere:self ? await elsewhere(project,self) : [],
             messages:agents.messages(id).slice(-kept).reverse().map(({id:message,from,to,state,reason,at,changed,text:body}) =>
                 ({id:message,from,to,state,at,changed,...(reason ? {reason} : {}),...(body === undefined ? {} : {text:body})}))};
         }),
@@ -67,7 +80,10 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
             if (target && !isProvider(target.refs.runtime)) throw new AgentError("no-channel","");
             return agents.send(undefined,id,body,requestId);
         })),
-        messageLink:action(z.strictObject({...session,other:z.uuid(),enabled:z.boolean()}),({project,session:id,other,enabled}) => plain(() => { registry(project).link(id,other,enabled); })),
+        messageLink:action(z.strictObject({...session,other:z.uuid(),enabled:z.boolean()}),({project,session:id,other,enabled}) => plain(async () => {
+            if (enabled && (await isMain(id) || await isMain(other))) throw new AgentError("no-channel","");
+            registry(project).link(id,other,enabled);
+        })),
         /** `reduced`: the parent has less, so not everything was granted. */
         delegatePermit:action(z.strictObject({...session,create:createPermission}),({project,session:id,create}) =>
             plain(() => ({reduced:registry(project).permit(id,create)}))),
