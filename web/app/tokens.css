@@ -21,9 +21,9 @@ color-scheme:dark;
 --size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
 --radius-small:6px;--radius:8px;--radius-card:10px;--radius-dialog:14px;
 --target:28px;--radius-group:12px;
-/* `--edge-field` is the one thin line, for what is typed in, pressed or stands apart. A section, a list and a box inside a box have a ground or only room,
-   with `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
---edge:transparent;--edge-field:#ffffff24;
+/* `--edge-field` is the one thin line, and only the box in which the user writes to an agent has it. Everything else that is pressed, typed in or
+   stands apart has `--ground`, which shows on any other ground too, and `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
+--edge:transparent;--edge-field:#ffffff1f;--ground:#ffffff0d;
 --bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
 }
 @media(prefers-contrast:more){:root:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
@@ -43,5 +43,5 @@ color-scheme:light;
 --folder:#73560f;--claude:#9c421b;--codex:#2f5a72;--antigravity:#2a57ae;--gemini:#2a53b0;--plugin:#1d6353;--shell:#5a5a63;
 --tab:#fdfdfe;--tab-shown:#fdfdfe;--group:#fbfbfc;--divider:#e6e6ea;
 --backdrop:#0006;--shadow:0 20px 70px #0004;--shadow-small:0 10px 34px #0003;--shadow-side:20px 0 80px #0004;--shadow-thumb:0 1px 3px #0002;
---bg-group:#f4f4f7;--edge-field:#00000021;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
+--bg-group:#f4f4f7;--edge-field:#0000001c;--ground:#0000000b;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
 }

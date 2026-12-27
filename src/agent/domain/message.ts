@@ -29,6 +29,8 @@ export interface Delivered { id: string; from: string; /** Of a sender that work
 export const operator = "operator";
 /** The user's main agent. What it writes is a task, but not the word of the user. */
 export const mainAgent = "main-agent";
+/** With these words CCC begins a turn of an idle session, because messages wait there. They are no words of the user. */
+export const wakingWords = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 /** CCC itself, when it tells the main session of a project what its threads did. */
 export const reporter = "ccc";
 /** CCC's own notice that a child ended. Its ID is that of the child, so the same end is told once. Senders cannot choose such an ID. */

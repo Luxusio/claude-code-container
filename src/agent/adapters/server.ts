@@ -12,6 +12,7 @@ import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
+import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
@@ -140,7 +141,6 @@ export interface Surroundings {
 const saveRetryMs = 2000;
 /** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
 const linkMs = 20000;
-const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
 export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits), told = firstTime();
@@ -279,7 +279,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (!busy) asks.settle(id, () => true);
             if (own) return own;
             // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
-            if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
             if (signal.aborted) return {op: "none"};
             let woken = () => { /* set below */ };
             await new Promise<void>(done => {

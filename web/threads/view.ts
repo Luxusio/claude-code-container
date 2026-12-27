@@ -55,7 +55,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const list = h("div",{class:"thread-list"}), decisions = h("div",{class:"thread-list",hidden:true}), folder = h("div",{class:"thread-about",hidden:true}), panel = h("div",{class:"thread-panel"},failedPlace,list,decisions,folder);
     const choice = tabs("프로젝트",[{id:"threads",label:"스레드"},{id:"decisions",label:"결정 사항"},{id:"about",label:"정보"}],{panel,onselect(id) { place().tab = id as Tab; draw(); }});
     const back = () => iconButton("messages","메인 대화 보기",() => { place().side = false; draw(); },{data:{action:"main"}});
-    const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
+    const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",kind:"quiet",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
     const head = h("header",{class:"thread-head"}), open = h("div",{class:"thread-open",hidden:true},head,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);

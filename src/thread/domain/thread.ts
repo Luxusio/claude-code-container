@@ -1,3 +1,4 @@
+import { wakingWords } from "../../agent/domain/message.js";
 import type { TalkEntry } from "../../talk/domain/entry.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -62,7 +63,7 @@ export interface Thread {
 const line = (text: string, most: number) => { const one = text.trim().replace(/\s+/g," "); return one.length > most ? one.slice(0,most - 1) + "…" : one; };
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf(entries: readonly TalkEntry[]): Words {
-    const last = (kind: TalkEntry["kind"]) => { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].kind === kind) return entries[i]; return undefined; };
+    const last = (kind: TalkEntry["kind"]) => { for (let i = entries.length - 1; i >= 0; i--) { const e = entries[i]; if (e.kind === kind && !(e.kind === "user" && e.text === wakingWords)) return e; } return undefined; };
     const said = last("user"), answer = last("answer");
     return {...(said && "text" in said && said.text ? {said:line(said.text,limits.words)} : {}),...(answer && "text" in answer ? {answer:line(answer.text,limits.words)} : {})};
 }

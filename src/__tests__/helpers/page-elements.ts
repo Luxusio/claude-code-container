@@ -56,6 +56,7 @@ export class StandInElement extends EventTarget {
             this.dispatchEvent(new Event("close"));
         });
     }
+    focus() { /* nobody types here */ }
     showPopover() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }

@@ -44,8 +44,8 @@ const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("plu
     .map(([,name]) => "ccc-" + name));
 
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
-const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-group","group","wall","tile"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
-    .concat([["tile","tile-fill"],["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
+const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","bg-group","group","wall","tile"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"],[s,"ground"]])
+    .concat([["bg","ground","chip"],["tile","tile-fill"],["bg-filter"],["bg-code"],["tab"],["tab-shown"],["thumb"]]);
 /** Rules that name both colors. The same rule in code, a style sheet or a string. */
 function pairs(text: string) {
     const found: [string,string][] = [], alone: string[] = [];

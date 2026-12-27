@@ -56,7 +56,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const submit = iconButton("up","보내기",() => void write());
     submit.classList.add("talk-send");
     const tools = h("span",{class:"talk-tools",hidden:true});
-    const closed = h("div",{class:"talk-closed",hidden:true},h("span",{class:"ui-quiet"},""),button("터미널에서 입력하기",acts.terminal));
+    const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), closed = h("div",{class:"talk-closed",hidden:true},why,typeThere);
     const compose = h("div",{class:"talk-compose"},names,files,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
 
@@ -177,7 +177,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function make(part: Part): HTMLElement {
         if (part.kind === "user") return h("div",{class:"talk-own"},...words(part.text,part.files));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
-        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "summary" ? "앞의 대화를 요약했습니다" : "멈췄습니다");
+        if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : "멈췄습니다");
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
             h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",title:s.about},s.about),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
@@ -232,10 +232,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         add.hidden = !session;
         compose.hidden = !canSay;
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
-        (closed.lastElementChild as HTMLElement).hidden = !!opening;
-        if (opening?.cannot) setText(closed.firstElementChild!,opening.cannot);
+        typeThere.hidden = !!opening;
+        if (opening?.cannot) setText(why,opening.cannot);
         if (!session || opening) return;
-        setText(closed.firstElementChild!,session.refs.runtime === "claude"
+        setText(why,session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
