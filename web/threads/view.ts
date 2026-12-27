@@ -43,7 +43,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
     /** The project itself, and those that were made for other working trees of its repository. */
     const all = () => project ? family(project.id,store.projects()) : [];
-    const sessionOf = (id?: string): Session | undefined => all().map(p => store.session(p,id)).find(s => s);
+    /** Not one whose terminal is still being opened: nothing can be read from it yet. */
+    const sessionOf = (id?: string): Session | undefined => all().map(p => store.session(p,id)).find(s => s?.source === "ccc");
     const inTerminal = (id?: string) => { const own = sessionOf(id); if (!id || !own) return; choose(id,"terminal"); app.select({project:own.project,session:id}); };
     const placeOf = (thread: ShownThread) => { const own = sessionOf(thread.session); return own ? placeOfCheckout(store.project(own.project),own.refs.cwdRef) : thread.folder && placeIn(thread.folder); };
 

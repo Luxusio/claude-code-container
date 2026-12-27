@@ -29,7 +29,7 @@ const session = (id: string, more: Partial<ListedSession> = {}) => {
 };
 const talk = (id: string, more: Partial<PastTalk> = {}): PastTalk => ({id,at:now - day,title:id,runtime:"claude",environment:"local",profile:"default",checkout:"c1",...more});
 const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,id:text}) as TalkEntry;
-const start = () => createThreads({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
+const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
     registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
@@ -37,6 +37,7 @@ const start = () => createThreads({store:threadStore,now:() => now,time:String,i
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
+const start = () => createThreads(ports());
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -178,6 +179,17 @@ it("gives the newest part of a long conversation first, and the part before it n
     const all = Array.from({length:5},(_,i) => said(i % 2 ? "answer" : "user",String(i).repeat(6000),i)), first = pageOf(all,0), next = pageOf(all,first.before!);
     expect(first.said.map(s => s.text[0])).toEqual(["3","4"]); expect(next.said.map(s => s.text[0])).toEqual(["1","2"]);
     expect(pageOf([said("user","x".repeat(99999))],0)).toMatchObject({said:[{text:expect.stringMatching(/…$/)}]});
+});
+
+it("keeps a thread in the list at every moment while its conversation is opened", async () => {
+    past = [talk("old")];
+    const t = createThreads({...ports(),past:async () => { const found = {talks:[...past],incomplete:false}; await Promise.resolve(); session("again",{createdAt:now}); talks.set("again","old"); past = []; return found; }});
+    expect((await t.read(project)).threads.map(found => [found.id,found.session])).toEqual([["old","again"]]);
+});
+
+it("keeps a thread in the list while the terminal of its new session is not there yet", async () => {
+    session("again",{createdAt:now,source:"external"}); talks.set("again","old"); session("elsewhere",{source:"external"});
+    expect((await start().read(project)).threads.map(found => [found.id,found.session])).toEqual([["old","again"]]);
 });
 
 it("shows the conversations of a folder at once when it has just become a project", async () => {

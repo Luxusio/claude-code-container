@@ -97,7 +97,10 @@ export function createThreads(ports: Ports) {
     }
     /** All threads as they are now, the newest first. Nothing of it is stored. */
     async function look(project: string): Promise<Look> {
-        const listed = (await ports.list(project)).filter(s => s.source === "ccc" && isTalk(s.refs.runtime) && s.origin !== "agent"), talks = ports.conversations(listed.map(s => s.id));
+        // In this order: a conversation that is opened meanwhile is in both, and never in neither.
+        const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), open = new Set(talks.values());
+        // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
+        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
         const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
         let state = store(project).read();
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
@@ -114,7 +117,7 @@ export function createThreads(ports: Ports) {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
             return best.completed || best.closed !== undefined && !runs(best) ? [] : [{key,best,keys:[key,...all.map(s => s.id).filter(id => id !== key)]}];
         });
-        const [seen,past] = await Promise.all([ports.work(project,chosen.map(c => c.best)),ports.past(project)]);
+        const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
         const threads = chosen.map(({key,best:s,keys},i): Found => {
             const known = noteOf(state,keys), at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0);
@@ -131,7 +134,7 @@ export function createThreads(ports: Ports) {
                 ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         for (const talk of past.talks) {
-            if (talk.archived || talk.id === mainTalk) continue;
+            if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
