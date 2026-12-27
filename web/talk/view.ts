@@ -1,4 +1,6 @@
 import { mention } from "../../src/talk/domain/find.js";
+import type { ShownNow } from "../../src/talk/application/shown.js";
+import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
 import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
@@ -8,11 +10,13 @@ import type { Session } from "../app/store";
 import { page } from "../app/page";
 import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
+import { icon } from "../ui/atoms/icon";
 import { textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
+import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import "../assistant/panel.css";
 import "./view.css";
@@ -21,7 +25,13 @@ import "./view.css";
 interface Given { id: string; name: string; path?: string; failed?: string; url?: string; stop: AbortController }
 /** What one session has here. It stays while the user looks at another one. */
 interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; at?: number }
+export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 const waitMs = 15_000;
+/** What tells a file from all others, in the path of any of its copies. */
+const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
+/** The server finds its copy by the end of a path. */
+const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
+const sizeOf = (bytes: number) => bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + "MB" : Math.max(1,Math.round(bytes / 1024)) + "KB";
 /** A conversation that the user can go on with although no session shows it now: their next words open one. */
 export interface Opening {
     /** Stays the same while the sessions that show the conversation come and go. */
@@ -33,6 +43,7 @@ export interface Opening {
     /** What is known of it while no session shows it. Missing: it is being read. */
     entries?: Answer["entries"];
     more?: boolean;
+    shown?: Answer["shown"];
     /** Why the user cannot go on in it now. Stands in place of the message box. */
     cannot?: string;
     /** Beside the button that sends. */
@@ -43,9 +54,11 @@ export interface Opening {
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
 export function createTalk(app: App, acts: {terminal(): void; /** What decides whether there is a conversation to show has changed. */ changed(): void;
     /** Stand above and below the place where the user writes. */ above?: HTMLElement; below?: HTMLElement;
-    /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined}) {
+    /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
+    /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
     const rooms = new Map<string,Room>(), cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
-    let session: Session | undefined, opening: Opening | undefined, visible = false, asking: AbortController | undefined;
+    const drafts = new Map<string,Pin[]>();
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
@@ -70,7 +83,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             try {
                 const answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(mine.answer ? {known:mine.answer.state} : {}),wait:first ? 0 : waitMs},signal);
                 if (signal.aborted) return;
-                mine.answer = {...answer,entries:answer.entries ?? mine.answer?.entries ?? [],more:answer.more ?? mine.answer?.more,missed:answer.missed ?? mine.answer?.missed,asks:answer.asks ?? mine.answer?.asks};
+                mine.answer = {...answer,entries:answer.entries ?? mine.answer?.entries ?? [],more:answer.more ?? mine.answer?.more,missed:answer.missed ?? mine.answer?.missed,asks:answer.asks ?? mine.answer?.asks,shown:answer.shown ?? mine.answer?.shown};
                 mine.listened ||= answer.listens;
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
                 pause = 1000;
@@ -127,15 +140,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         ready();
     }
     function give(all: readonly File[]) {
-        if (!session || !all.length) return;
-        const mine = room(), of = session;
+        if (!session && !opening || !all.length) return;
+        const mine = room(), {project} = about();
         for (const file of all) {
             const one: Given = {id:crypto.randomUUID(),name:file.name || "사진.png",stop:new AbortController(),...(file.type.startsWith("image/") ? {url:URL.createObjectURL(file)} : {})};
             mine.files.push(one);
-            page().connection.file(of.project,of.id,one.name,file,one.stop.signal).then(({path}) => {
+            page().connection.file(project,one.name,file,one.stop.signal).then(({path}) => {
                 one.path = path;
-                if (one.url) pictures.set(path,Promise.resolve(one.url));
-            },error => { one.failed = explain(error)?.text ?? "전달하지 못했습니다."; }).finally(() => { if (session?.id === of.id) drawFiles(); });
+                if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
+            },error => { one.failed = explain(error)?.text ?? "전달하지 못했습니다."; }).finally(() => { if (room() === mine) drawFiles(); });
         }
         drawFiles();
         field.focus();
@@ -161,17 +174,52 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         } catch (error) { own.failed = "보내지 못했습니다. " + (explain(error)?.text ?? ""); }
         draw();
     }
-    function picture(path: string) {
-        const project = session!.project, shown = pictures.get(path) ?? app.request<{data?: string}>("talkPicture",{project,path}).then(async ({data}) =>
-            data === undefined ? undefined : URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c => c.charCodeAt(0))])),() => undefined);
-        pictures.set(path,shown);
-        const place = h("span",{class:"talk-picture"},nameOf(path));
-        void shown.then(url => { if (url) place.replaceChildren(h("img",{src:url,alt:nameOf(path)})); });
-        return place;
+    const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
+    const urlOf = (path: string) => {
+        const known = pictures.get(keyOf(path)) ?? app.request<{data?: string}>("talkPicture",{project:about().project,path}).then(({data}) => data === undefined ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
+        pictures.set(keyOf(path),known);
+        return known;
+    };
+    /** Comments go to whoever made the picture, and otherwise to the agent of this conversation. */
+    function receiver(from?: string): Receiver | undefined {
+        const source = from === undefined ? undefined : acts.source?.(from), of = about();
+        if (!source && !takesWords) return undefined;
+        return {label:source ? "‘" + source.title + "’ 스레드에 보냅니다" : "이 대화에 보냅니다",async send(picture,pins,marked) {
+            const key = [...drafts].find(([,d]) => d === picture.draft)![0], copy = marked && (await page().connection.file(of.project,markedName(picture.name),marked)).path;
+            const text = withPins(pins,"/shown/" + key,copy), id = crypto.randomUUID();
+            if (source) { await source.say(id,text); app.say("‘" + source.title + "’ 스레드에 보냈습니다."); } else void say(id,text);
+            await app.request("talkMark",{project:of.project,file:key.split("/")[0],pins}).catch(() => undefined);
+        }};
+    }
+    interface Seen { path: string; pins: readonly Pin[] }
+    /** Pictures that stand together, each a button that opens it. */
+    function inRow(all: Seen[], from?: string) {
+        return all.map(({path,pins},at) => {
+            const place = h("button",{type:"button",class:"talk-picture",title:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
+            async function open() {
+                const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
+                openPictures(app,there.map(p => {
+                    const key = keyOf(p.path), draft = drafts.get(key) ?? [];
+                    drafts.set(key,draft);
+                    return {name:nameOf(p.path),url:p.url,pins:p.pins,draft};
+                }),there.findIndex(p => p.path === path),receiver(from));
+            }
+            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:"",onload:toLast}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            return place;
+        });
+    }
+    const file = (path: string, size?: number) => h("button",{type:"button",class:"talk-file",title:nameOf(path),onclick:() => { openFile(app,nameOf(path),async () => { const {data} = await app.request<{data?: string}>("talkFile",{project:about().project,path}); return data === undefined ? undefined : bytesOf(data); }); }},
+        icon("file"),h("span",{class:"clip"},nameOf(path)),size !== undefined && h("small",{},sizeOf(size)));
+    function given({files,caption,by}: ShownNow) {
+        const seen = files.filter(f => isPicture(f.name)).map(f => ({path:pathOf(f),pins:f.pins ?? []})), others = files.filter(f => !isPicture(f.name)), source = by === undefined ? undefined : acts.source?.(by);
+        return h("figure",{class:"talk-shown"},seen.length > 0 && h("div",{class:"talk-row"},...inRow(seen,by)),others.length > 0 && h("div",{class:"talk-row"},...others.map(f => file(pathOf(f),f.size))),
+            (caption || source) && h("figcaption",{},[caption,source && "‘" + source.title + "’ 스레드에서"].filter(Boolean).join(" · ")));
     }
     function words(said: string, more = 0) {
-        const {text,paths} = filesIn(said);
-        return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...paths.map(p => isPicture(p) ? picture(p) : h("span",{class:"talk-file",title:p},h("span",{class:"clip"},nameOf(p)))),
+        const comments = pinsIn(said);
+        if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}])),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
+        const {text,paths} = filesIn(said), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
+        return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...seen,...paths.filter(p => !isPicture(p)).map(p => file(p)),
             !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text)];
     }
     function make(part: Part): HTMLElement {
@@ -182,13 +230,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
             h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",title:s.about},s.about),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
     }
+    /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
+    let stuck = true, top = 0;
+    const toLast = () => { if (stuck) log.scrollTop = log.scrollHeight; };
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** What did not change stays in place, with the focus and with what is folded out. */
     function draw(toEnd = false) {
         if (!session && !opening || root.hidden) return;
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does.
-        const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,listens:false,busy:false,said:[],entered:[]});
+        const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
         if (!now) { if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
@@ -201,13 +252,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         };
         if (now.missed) put("missed","",() => h("div",{class:"talk-mark"},"이 버전의 CCC가 알아보지 못한 내용이 있습니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
+        const files = [...now.shown ?? []];
+        const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
         for (const part of parts(now.entries ?? [])) {
+            showUntil(part.at);
             const more = part.kind === "steps" ? acts.cards?.(part.steps) : undefined;
             put(part.id,JSON.stringify(part) + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
         }
+        showUntil(Infinity);
         const runs = session?.state === "running";
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
         const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
+        takesWords = canSay;
         for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + (own.failed ?? ""),() => {
             const drop = button("지우기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}); draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}).then(() => say(own.state === "failed" ? own.id : crypto.randomUUID(),own.text)); },{kind:"quiet"});
@@ -218,18 +274,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         });
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => void act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})}));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
-        const stick = toEnd || !log.childElementCount || isAtEnd();
+        stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
-        if (stick) log.scrollTop = log.scrollHeight;
+        toLast();
         const waits = session?.activity?.state === "waiting";
         const doing = now.entries?.at(-1);
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? "승인이나 답변을 기다립니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        add.hidden = !session;
         compose.hidden = !canSay;
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
@@ -240,6 +295,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
+    log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
     chosen.addEventListener("change",() => { give([...chosen.files ?? []]); chosen.value = ""; });
     field.addEventListener("paste",event => {
         const all = [...event.clipboardData?.files ?? []];

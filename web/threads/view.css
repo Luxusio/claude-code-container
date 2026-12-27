@@ -29,3 +29,5 @@
 .thread-about .overview{padding:8px 8px 0}.thread-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
 @container(max-width:840px){.thread-main,.thread-side{grid-column:1/-1;grid-row:1}.thread-side{border:0}.thread-narrow{display:flex}.thread-main>.thread-narrow{padding:6px 12px 0}
     .threads[data-side=main]>.thread-side,.threads[data-side=threads]>.thread-main{display:none}}
+.thread-prepare{display:grid;gap:8px;justify-items:start;margin-bottom:10px;padding:12px 14px;border-radius:var(--radius-group);background:var(--ground)}.thread-prepare[data-fixed=true] [data-action=local]{display:none}
+.thread-above{display:contents}

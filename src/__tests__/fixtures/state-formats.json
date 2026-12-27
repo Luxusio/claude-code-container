@@ -5292,6 +5292,113 @@
    "type": "object"
   }
  },
+ "shown/<id>.json": {
+  "1": {
+   "properties": {
+    "pins": {
+     "additionalProperties": {
+      "items": {
+       "properties": {
+        "text": {
+         "maxLength": 1000,
+         "type": "string"
+        },
+        "x": {
+         "maximum": 100,
+         "minimum": 0,
+         "type": "number"
+        },
+        "y": {
+         "maximum": 100,
+         "minimum": 0,
+         "type": "number"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "text"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "propertyNames": {
+      "maxLength": 200,
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "shown": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "by": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "caption": {
+        "maxLength": 300,
+        "type": "string"
+       },
+       "conversation": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "files": {
+        "items": {
+         "properties": {
+          "id": {
+           "maxLength": 200,
+           "type": "string"
+          },
+          "name": {
+           "maxLength": 200,
+           "type": "string"
+          },
+          "size": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "id",
+          "name",
+          "size"
+         ],
+         "type": "object"
+        },
+        "maxItems": 12,
+        "type": "array"
+       },
+       "id": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "session": {
+        "maxLength": 200,
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "at",
+       "session",
+       "files"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "shown",
+    "pins"
+   ],
+   "type": "object"
+  }
+ },
  "state/coordinator-<id>.json": {
   "1": {
    "properties": {

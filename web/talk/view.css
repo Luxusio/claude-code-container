@@ -9,8 +9,11 @@
 .talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{padding:0 4px 8px}.talk-given{justify-content:flex-end;max-width:80%}
 .talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:12px;background:var(--chip);font-size:var(--size-small)}
 .talk-file img{width:36px;height:36px;border-radius:8px;object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
-.talk-picture{display:block;overflow:hidden;border-radius:14px;color:var(--muted);font-size:var(--size-small)}
-.talk-picture img{display:block;max-width:min(100%,320px);max-height:220px;border-radius:14px}
+button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;cursor:pointer}button.talk-file:hover{background:var(--active)}
+.talk-shown{display:grid;gap:8px;margin:0}.talk-shown figcaption{color:var(--muted);font-size:var(--size-small)}.talk-row{display:flex;flex-wrap:wrap;gap:8px}
+.talk-said{display:grid;gap:4px;padding-left:32px}
+.talk-picture{position:relative;display:block;width:fit-content;max-width:100%;padding:0;border:0;background:var(--chip);cursor:zoom-in;overflow:hidden;border-radius:14px;color:var(--muted);font-size:var(--size-small)}
+.talk-picture img{display:block;max-width:320px;max-height:220px;border-radius:14px}
 .talk-compose{position:relative}
 .talk-names{position:absolute;inset:auto 0 calc(100% + 6px);z-index:5;display:grid;padding:6px;border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
 .talk-names button{display:flex;align-items:baseline;gap:10px;min-width:0;padding:6px 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left}
@@ -24,3 +27,5 @@
 .session-talk [hidden]{display:none!important}
 @media(max-width:700px){.talk-page{padding:0 12px 10px}}
 
+/* Before and after stand beside each other also where little room is. */
+.talk-row .talk-picture{flex:0 1 320px;min-width:0}.talk-row{flex-wrap:nowrap}.talk-row:has(:nth-child(4)),.talk-row:has(.talk-file){flex-wrap:wrap}.talk-row .talk-picture img{max-width:100%}

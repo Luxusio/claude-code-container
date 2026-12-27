@@ -5,7 +5,7 @@ import type { TalkEntry } from "../../talk/domain/entry.js";
 export const automaticTurns = 20;
 /** Threads that the main session keeps at work at the same time. */
 export const together = {least:1,usual:3,most:8} as const;
-export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000} as const;
+export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000,files:12} as const;
 /** A thread in which nothing happens for this long counts as finished, as in the projects of Claude. */
 export const quietMs = 7 * 86400000;
 

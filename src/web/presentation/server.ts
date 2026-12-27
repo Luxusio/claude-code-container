@@ -15,8 +15,8 @@ export interface PageRoutes {
     /** Requests of the page. Refusals are answers too, so this does not throw. */
     api(request: unknown): Promise<{status: number; body: unknown}>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
-    /** Any file that the user gives to the agent of a session. */
-    file?(project: string, session: string, name: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
+    /** Any file that the user gives to an agent. */
+    file?(project: string, name: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
     /** `/control` and `/hooks/...`: programs of this computer. A browser always sends an Origin and is refused before. */
     outside?(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }
@@ -74,7 +74,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("Cross-Origin-Resource-Policy","same-origin");
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
-        res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; frame-src data: " + viewOrigin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + viewOrigin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         if (!host || req.headers.host !== host) return void res.writeHead(404).end();
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
         if (method === "GET") {
@@ -112,13 +112,13 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         const file = url.startsWith(path + "/file/") ? url.slice(path.length + 6).split("/") : undefined;
         if (file) {
             let name: string | undefined;
-            try { name = decodeURIComponent(file[2] ?? ""); } catch { /* no name */ }
-            if (!routes.file || file.length !== 3 || !name || name.length > 1024 || req.headers["content-type"] !== "application/octet-stream") return void res.writeHead(403).end();
+            try { name = decodeURIComponent(file[1] ?? ""); } catch { /* no name */ }
+            if (!routes.file || file.length !== 2 || !name || name.length > 1024 || req.headers["content-type"] !== "application/octet-stream") return void res.writeHead(403).end();
             if (Number(req.headers["content-length"]) > maxFileBytes) {
                 req.resume();
                 return reply(res,413,answerOf(new CccError("attachment-large","Files can have up to 30 MB.")));
             }
-            const {status,body} = await routes.file(file[0],file[1],name,await received(req,maxFileBytes));
+            const {status,body} = await routes.file(file[0],name,await received(req,maxFileBytes));
             return reply(res,status,body);
         }
         if (!isJson) return void res.writeHead(403).end();

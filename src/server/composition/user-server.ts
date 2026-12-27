@@ -81,8 +81,8 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, automations = () => services.automations, applets = () => services.applets;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,automations,applets,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, automations = () => services.automations, applets = () => services.applets;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,automations,applets,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
@@ -127,7 +127,7 @@ async function become(entry: string, folder?: string) {
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects,sessions),outside});
+    page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
     const {server} = page;
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};

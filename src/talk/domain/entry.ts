@@ -1,3 +1,4 @@
+import { sameWords } from "./files.js";
 /** One thing in the conversation of a session, as its CLI wrote it down. `id` stays the same while the entry changes. */
 export type TalkEntry = {id: string; at: number} & (
     | {kind: "user"; text: string; files?: number}
@@ -25,7 +26,7 @@ export const word = (value: unknown) => typeof value === "string" ? value : "";
 export function finder(entries: readonly TalkEntry[]) {
     const there = entries.filter(e => e.kind === "user");
     return (text: string, at: number) => {
-        const i = there.findIndex(e => e.at >= at - 1000 && e.text.trim() === cut(text.trim(),longest.text));
+        const i = there.findIndex(e => e.at >= at - 1000 && sameWords(e.text) === sameWords(cut(text.trim(),longest.text)));
         return i >= 0 && there.splice(i,1).length > 0;
     };
 }
