@@ -104,6 +104,14 @@ export function open(registry: Registry, folder: Folder, observe: Observe, id: (
     return {project,checkout};
 }
 
+/** The same for another working tree of a repository. That is no project of its own but one more folder of the one it was made from.
+ *  One that the user has already keeps its project. Mutates the registry. */
+export function openTree(registry: Registry, folder: Folder, origin: Folder, observe: Observe, id: () => string, now: number) {
+    if (recognise(registry,folder,observe)) return open(registry,folder,observe,id,now);
+    const {project} = open(registry,origin,observe,id,now);
+    return {project,checkout:connect(registry,project.id,folder,observe,id)};
+}
+
 const taken = (project: Project) => new ProjectError("folder-taken","This folder is connected to the project " + project.name + ".");
 /** Connect one more folder. A folder belongs to one project at a time. */
 export function connect(registry: Registry, projectId: string, folder: Folder, observe: Observe, id: () => string) {

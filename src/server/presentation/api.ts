@@ -140,8 +140,9 @@ export function sessionApi(ports: {
 
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
         eventList,
-        projectList:({archived}) => ({projects:projects.list(archived)}),
-        projectOpen:({path,name,loose}) => { const {project} = projects.open(path,name,loose); return published(projects.list(true).find(p => p.id === project.id)); },
+        projectList:({archived}) => ({projects:projects.shown(archived)}),
+        /** `opened`: the folder of the project that this path is. */
+        projectOpen:({path,name,loose}) => { const {project,checkout} = projects.open(path,name,loose); return published({...projects.list(true).find(p => p.id === project.id)!,opened:checkout.id}); },
         async projectCreate({name}) {
             const project = projects.create(name);
             // Then 변경 shows from the start what the agents do in there. Without Git it is a folder like any other.

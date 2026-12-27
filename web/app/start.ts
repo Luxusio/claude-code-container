@@ -4,7 +4,7 @@ import { failure } from "./failure";
 import { createFolders } from "./folders";
 
 /** The first screen of a new installation: one folder, and then its first session. */
-export function mountStart(root: HTMLElement, app: App, actions: {open(path: string): Promise<{id: string}>; newSession(project?: string): void}) {
+export function mountStart(root: HTMLElement, app: App, actions: {open(path: string): Promise<{id: string; opened?: string}>; newSession(project?: string, checkout?: string): void}) {
     const accept = button("폴더를 고르세요",undefined,{kind:"main",submit:true}), trouble = h("div",{class:"ui-stack"});
     const folders = createFolders(app,update);
     function update() {
@@ -20,7 +20,7 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
         try {
             const project = await actions.open(choice.path);
             app.select({project:project.id});
-            actions.newSession(project.id);
+            actions.newSession(project.id,project.opened);
         } catch (error) { trouble.replaceChildren(failure(app,error) ?? ""); }
         finally { setButton(accept,{busy:false}); }
     }
