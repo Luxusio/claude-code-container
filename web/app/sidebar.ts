@@ -10,8 +10,12 @@ import { put as isPut, relations, waits as waiting, workShown, type Row } from "
 import { renameSession } from "../sessions/name";
 import { createTalks, foldLine, keepOrder } from "../sessions/talks";
 import { skeleton } from "../ui/molecules/empty";
+import { contextMenu } from "../ui/context";
+import { load } from "./page";
 import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
 
+/** The first view does without it. */
+const menus = () => load(() => import("../sessions/menu"));
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
@@ -43,7 +47,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (!s) return [orphansRow(work)];
         const open = () => go({project,session:s.id});
         const own = store.project(project), place = placeOfCheckout(own,s.refs.cwdRef);
-        return drawRow(s,{depth,work,project,place,alone:!!own?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
+        return drawRow(s,{depth,work,project,place,alone:!!own?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); },menu:async () => (await menus()).sessionMenu(app,s)});
     }
     function folded(key: string, title: string, rows: HTMLElement[], count: number) {
         if (!rows.length) return [];
@@ -92,10 +96,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const before = talks.of(p,known,query,named);
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
-        return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
+        return [contextMenu(h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
-            iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
+            iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),async () => [{label:"새 세션",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
             ...active,...before,...past(p.id,old)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
@@ -171,7 +175,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
         const put = query ? [...hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
-            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),
+            contextMenu(h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
+                async () => (await menus()).projectMenu(app,p))),
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         if (!all.length && !put.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recentRows(loose,query));

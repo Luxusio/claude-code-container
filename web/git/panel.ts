@@ -129,7 +129,7 @@ class GitPanel implements Panel, Git {
         });
         this.message = new Message(app,() => this.folder.poll());
         this.history = new History(this);
-        this.rowMenu = createMenu(root);
+        this.rowMenu = createMenu();
         this.branch.classList.add("git-branch");
         this.branch.setAttribute("aria-haspopup","menu");
         this.tabs.root.classList.add("git-tabs");

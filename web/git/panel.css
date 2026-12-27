@@ -4,7 +4,6 @@
 :is(.git-panel2,.git-sheet) .note{color:var(--muted)}:is(.git-panel2,.git-sheet) :is(.bad,.warn){color:var(--yellow)}:is(.git-panel2,.git-sheet) .good{color:var(--green)}
 .git-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.git-space{flex:1}
 /* The place of the menu of a line. */
-.git-anchor{position:absolute;padding:0;border:0;opacity:0;pointer-events:none}
 .git-output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;padding:7px;border-radius:var(--radius);background:var(--bg-code);font:var(--size-small)/1.5 var(--mono)}
 
 /* Where the user works has frames, as it is chosen. What can be done there has none, so nothing blocked looks like a box. */
