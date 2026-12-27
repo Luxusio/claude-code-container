@@ -31,10 +31,10 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}
 .tree .session,.tree .fold{height:var(--target);font-size:var(--size-small);gap:7px}
-/* Begins where the names of the rows above do. What is kept apart has a mark like them instead. */
-.tree .fold{color:var(--muted);padding-left:47px}.tree .fold.marked{padding-left:9px}.fold>svg{width:14px;height:14px;flex:none}.fold.marked>svg:first-child{width:16px;height:16px}
+/* Begins where the names of the rows above do. */
+.tree .fold{color:var(--muted);padding-left:47px}.fold>svg{width:14px;height:14px;flex:none}
 .fold>svg:last-child{margin-left:auto}.fold[aria-expanded=true]>svg:last-child{rotate:180deg}
-.put{margin-top:18px}.project small.clip{flex:0 1 auto;margin-left:auto;max-width:45%}
+.project small.clip{flex:0 1 auto;margin-left:auto;max-width:45%}
 .session small{margin-left:auto;font-size:var(--size-small);white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:var(--size-small);background:var(--yellow-soft);color:var(--yellow);padding:0 6px;border-radius:var(--radius-small)}
 body>aside #settings{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:50%;color:var(--text-side)}#settings>svg{width:19px;height:19px}
@@ -42,8 +42,7 @@ body>aside #settings{display:grid;place-items:center;width:30px;height:30px;padd
 /* Only what there is to say has a mark. A session that rests or has ended keeps the room of it. */
 .dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
-.logo.claude:after{content:"C";color:var(--claude);font:650 13px/1 system-ui}.logo.codex:after{content:"⬡";color:var(--codex);font:18px/1 system-ui}
-.logo.antigravity:after{content:"✦";color:var(--antigravity);font-size:18px}.logo.gemini:after{content:"✧";color:var(--antigravity);font-size:18px}.logo.opencode:after{content:"O";color:var(--muted);font:650 13px/1 system-ui}.logo.plugin:after{content:"◆";color:var(--plugin);font-size:13px}.logo.shell:after{content:">_";color:var(--shell);font:600 11px/1 var(--mono)}
+.logo.claude{color:var(--claude)}.logo.codex{color:var(--codex)}.logo.antigravity,.logo.gemini{color:var(--antigravity)}.logo.opencode{color:var(--muted)}.logo.plugin{color:var(--plugin)}.logo.shell{color:var(--shell)}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
 main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}

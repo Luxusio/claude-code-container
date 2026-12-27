@@ -1,4 +1,5 @@
 import { h, icon } from "../ui";
+import { toolIcon } from "../ui/atoms/icon";
 import { openBox } from "../ui/molecules/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
@@ -69,7 +70,7 @@ export function openCommands(all: Command[], back: Element | null) {
     }
     function draw() {
         list.replaceChildren(...found.map((command,i) => h("li",{id:"command-" + i,role:"option",ariaSelected:String(i === at),onclick:() => run(command)},
-            command.logo ? h("i",{class:"logo " + command.logo}) : icon(command.icon ?? ""),h("span",{class:"clip"},command.label),
+            command.logo ? toolIcon(command.logo) : icon(command.icon ?? ""),h("span",{class:"clip"},command.label),
             h("small",{},command.hint))));
         none.hidden = found.length > 0;
         mark(at);

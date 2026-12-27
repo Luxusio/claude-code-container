@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
-import { createTalks, keepOrder } from "../../web/sessions/talks.js";
+import { groupsOf } from "../../web/sessions/archive.js";
+import { archiveChanged, createTalks, keepOrder } from "../../web/sessions/talks.js";
+import { runtimes } from "../../web/sessions/parts/state.js";
+import { toolIcon } from "../../web/ui/atoms/icon.js";
 import { inPage, standInPage, type StandInElement } from "./helpers/page-elements.js";
 
 // The conversations in the list on the left: below which project they stand, and what a click on one asks the server for.
 const talk = (id: string, title: string | undefined, more = {}) => ({id,at:1,title,runtime:"codex",environment:"local",profile:"default",...more});
 const folder = (path: string, ...talks: object[]) => ({path,talks});
 const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일 " + i,{at:100 - i}));
+vi.mock("../../web/ui/molecules/toast.js",() => ({toast:() => () => undefined}));
 let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
 const newSession = vi.fn();
 beforeEach(() => {
@@ -111,19 +115,43 @@ it("connects the folder when the user opens it or wants a session there, and non
     expect(sent.filter(([action]) => action === "projectOpen").map(([,params]) => params)).toEqual([{path:"/w/b"},{path:"/w/b"},{path:"/scratch",loose:true}]);
 });
 
-it("keeps archived conversations apart, and archives or restores one with its button", async () => {
+it("leaves archived conversations out unless somebody searches, and archives or restores one with its button", async () => {
     answer = {folders:[folder("/w/b",talk("t","일"),talk("old","옛 일",{archived:true})),folder("/w/c",talk("older","더 옛 일",{archived:true,at:0}))],unplaced:0,incomplete:false};
     const {list,keys,press,projects} = await shown();
     expect(keys(projects())).toEqual(["f:/w/b","t:t"]);
-    press(list.archived(""),"o:archived");
-    expect(keys(list.archived(""))).toEqual(["o:archived","t:old","t:older"]);
+    expect(keys(list.archived(""))).toEqual([]);
+    expect(keys(list.archived("옛 일"))).toEqual(["t:old","t:older"]);
     press(projects(),"a:t");
     await vi.waitFor(() => { expect(sent).toHaveLength(1); },5000);
     await new Promise(done => setTimeout(done,20));
-    press(list.archived(""),"a:old");
+    press(list.archived("옛"),"a:old");
     await vi.waitFor(() => { expect(sent).toHaveLength(2); },5000);
     const of = {runtime:"codex",environment:"local",profile:"default"};
     expect([sent,failed]).toEqual([[["conversationArchive",{...of,conversation:"t",archived:true}],["conversationArchive",{...of,conversation:"old",archived:false}]],[]]);
+});
+
+it("reads again when one was archived elsewhere on the page, also while it reads", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일"))],unplaced:0,incomplete:false};
+    const {list,keys,projects} = await shown(), running = list.read();
+    answer = {folders:[folder("/w/b",talk("t","일",{archived:true}))],unplaced:0,incomplete:false};
+    archiveChanged();
+    await running;
+    await vi.waitFor(() => expect(keys(projects())).toEqual([]));
+});
+
+it("groups what is archived by project, the newest first, and leaves out the rest", () => {
+    const put = {archived:true}, folders = [folder("/w/a",talk("1","일",{...put,at:1}),talk("x","일")),{...folder("/w/shop",talk("2","일",{...put,at:3})),project:"p"},
+        {...folder("/w/shop2",talk("3","일",{...put,at:5})),project:"p"},{...folder("/tmp/q",talk("4","일",{...put,at:4})),loose:true}];
+    expect(groupsOf(folders as never,[{id:"p",name:"가게"}]).map(g => [g.id,g.name,g.path,g.talks.map(t => t.talk.id)])).toEqual([
+        ["p","가게",undefined,["3","2"]],["loose","프로젝트 없음",undefined,["4"]],["/w/a","a","/w/a",["1"]]]);
+});
+
+it("has a mark of its own for every tool, and the one of plugins for all others", () => {
+    const drawn = (tool: string) => { const e = inPage(toolIcon(tool)); return [e.className,e.all.map(p => p.getAttribute("d")).join()]; };
+    const all = Object.keys(runtimes).map(drawn);
+    expect(all.map(([name]) => name)).toEqual(Object.keys(runtimes).map(id => "logo " + id));
+    expect(new Set(all.map(([,lines]) => lines)).size).toBe(all.length);
+    expect(drawn("toString")).toEqual(drawn("plugin"));
 });
 
 it("connects nothing for a conversation that only its app opens", async () => {

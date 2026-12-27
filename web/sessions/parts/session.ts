@@ -1,11 +1,11 @@
 import "./session.css";
 import { iconButton } from "../../ui/atoms/button";
+import { toolIcon } from "../../ui/atoms/icon";
 import { h, type Child } from "../../ui/element";
-import { nameOf, runtimes, sessionState, shortAgo, workTexts, type ShownSession, type Work } from "./state";
+import { nameOf, sessionState, shortAgo, workTexts, type ShownSession, type Work } from "./state";
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
-export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "plugin"),attrs:{"aria-hidden":"true"}});
 
 /** One quiet line about the work below a session. */
 export const workWords = (work: Work): Child[] => {
@@ -51,7 +51,7 @@ export function sessionRow(s: ShownSession, {depth,work,project,open,rename,open
         onclick:open,ondblclick:rename,
         attrs:{"aria-level":String(depth + 2)},
         onkeydown(event) { if (event.key === "F2") { event.preventDefault(); rename(); } }},
-        toolMark(s.refs.runtime),h("span",{class:"clip name"},name),
+        toolIcon(s.refs.runtime),h("span",{class:"clip name"},name),
         queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined,ending(s),Object.assign(stateDot(s),{title:label}));
     const row = h("div",{class:"session-row"},indented(line,depth,inset),iconButton("edit","세션 이름 바꾸기 (F2)",rename,{data:{key:"e:" + s.id}}));
     if (!work.running && !work.waiting) return [row];

@@ -1,12 +1,13 @@
 import { h } from "../element";
+import { toolIcon } from "./icon";
 import "./choice.css";
 
-export interface ChoiceOption { value: string; label: string; logo?: string }
+export interface ChoiceOption { value: string; label: string; /** The tool whose mark stands there. */ logo?: string }
 /** One of a few, all of them in sight. For more, or for rare ones, take `select`. Tells of a change with the usual event on `root`. */
 export function choice(label: string, options: ChoiceOption[], {name,value}: {name: string; value?: string}) {
     const made = options.map(o => {
         const box = h("input",{type:"radio",name,value:o.value,checked:o.value === value});
-        return {box,root:h("label",{},box,o.logo && h("i",{class:"logo " + o.logo}),h("span",{},o.label))};
+        return {box,root:h("label",{},box,o.logo && toolIcon(o.logo),h("span",{},o.label))};
     });
     return {
         root:h("div",{class:"ui-choice",ariaLabel:label,attrs:{role:"radiogroup"}},...made.map(m => m.root)),

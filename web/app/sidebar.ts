@@ -43,10 +43,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const open = () => go({project,session:s.id});
         return drawRow(s,{depth,work,project,alone:!!store.project(project)?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
-    function folded(key: string, title: string, rows: HTMLElement[], count = rows.length, mark?: string) {
+    function folded(key: string, title: string, rows: HTMLElement[], count: number) {
         if (!rows.length) return [];
         const shown = open.has(key);
-        const toggle = foldLine("a:" + key,title + " " + count,shown,() => { if (shown) open.delete(key); else open.add(key); draw(); },mark);
+        const toggle = foldLine("a:" + key,title + " " + count,shown,() => { if (shown) open.delete(key); else open.add(key); draw(); });
         return shown ? [toggle,...rows] : [toggle];
     }
     /** Active and archived sessions of a project that the search leaves. */
@@ -148,11 +148,12 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // A search shows a part of them, and says nothing about their places.
         tree.replaceChildren(...(query ? all : ordered(all)).flatMap(b => b.rows));
         if (more) tree.append(more);
-        if (!all.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
+        // What is archived stands in the settings. Whoever searches finds it here too.
+        const put = query ? [...hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
+            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),...talks.archived(query)] : [];
+        if (!all.length && !put.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recentRows(loose,query));
-        const put = [...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
-            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),undefined,"archive"),...talks.archived(query)];
-        if (put.length) tree.append(h("div",{class:"put"},...put));
+        if (put.length) tree.append(h("div",{class:"group"},h("span",{},"보관")),...put);
         const missing = talks.warning();
         if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();

@@ -31,14 +31,38 @@ const paths: Record<string,string[]> = {
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };
+/** Drawn for CCC. They must not look like the logos of these products, whose owners allow nobody else to use or imitate them. */
+const tools: Record<string,string[]> = {
+    // A quill.
+    claude:["M4 20 14.500 9.500M20 4C11 4 7 8.500 7 17c8.500 0 13-4 13-13z"],
+    // A bound book, which is what the word means.
+    codex:["M19 16.500V3.500H7.500A2.500 2.500 0 0 0 5 6v12.500M19 16.500H7a2 2 0 0 0 0 4H19zM9.500 8h5.500"],
+    // A balloon.
+    antigravity:["M18.500 9c0 3.800-3.500 7-6.500 7s-6.500-3.200-6.500-7a6.500 6.500 0 0 1 13 0z","M12 16c0 2-2.500 1.500-2.500 3.200s2.500 1.300 2.500 3.300"],
+    // The sign of the twins.
+    gemini:["M5 4c4.500 2 9.500 2 14 0M5 20c4.500-2 9.500-2 14 0M9 5.500v13M15 5.500v13"],
+    // Code.
+    opencode:["m8 7-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14"],
+    shell:paths.prompt,
+    plugin:paths.plugin,
+};
 /** For icons of one screen, so that the first view does not carry them. */
 export const addIcons = (more: Record<string,string[]>) => void Object.assign(paths,more);
 /** Drawn in the color of the text around it, and silent for screen readers. */
-export function icon(name: string) {
+export const icon = (name: string) => draw(paths[name === "files" ? "folder" : name] ?? paths.dashboard);
+/** The mark of a tool, in its color. One that a plugin brings has the mark of plugins. The name of the tool stands beside it or in the tip of the row. */
+export function toolIcon(tool: string) {
+    const id = Object.hasOwn(tools,tool) ? tool : "plugin", mark = document.createElement("i");
+    mark.className = "logo " + id;
+    mark.setAttribute("aria-hidden","true");
+    mark.append(draw(tools[id]));
+    return mark;
+}
+function draw(lines: string[]) {
     const space = "http://www.w3.org/2000/svg", svg = document.createElementNS(space,"svg");
     for (const [key,value] of Object.entries({class:"glyph",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.7",
         "aria-hidden":"true"})) svg.setAttribute(key,value);
-    for (const d of paths[name === "files" ? "folder" : name] ?? paths.dashboard) {
+    for (const d of lines) {
         const path = document.createElementNS(space,"path");
         path.setAttribute("d",d);
         svg.append(path);

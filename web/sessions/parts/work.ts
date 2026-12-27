@@ -1,7 +1,8 @@
 import "./work.css";
 import { helperWords } from "../../../src/agent/domain/index.js";
 import { badge, button, h, time } from "../../ui";
-import { stateDot, toolMark, workWords } from "./session";
+import { toolIcon } from "../../ui/atoms/icon";
+import { stateDot, workWords } from "./session";
 import { nameOf, sessionState, toolName, type Helper, type ShownSession, type Work } from "./state";
 
 export interface CardOptions {
@@ -26,7 +27,7 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
     const actions = h("div",{class:"work-actions"},button("열기",open,{kind:"quiet",...key("open",s.id)}),stop && button("중지",stop,{kind:"quiet",...key("stop",s.id)}),
         pin && button(s.pinned ? "왼쪽에서 빼기" : "왼쪽에 표시",() => pin(!s.pinned),{kind:"quiet",...key("pin",s.id)}));
     for (const action of actions.children) action.ariaLabel = name + " " + action.textContent;
-    return h("li",{class:"work-card",data:{session:s.id}},stateDot(s),toolMark(s.refs.runtime),
+    return h("li",{class:"work-card",data:{session:s.id}},stateDot(s),toolIcon(s.refs.runtime),
         h("div",{class:"work-about"},h("b",{class:"ui-clip",title:name},name),facts),actions,
         result !== undefined && h("div",{class:"work-result",tabIndex:0,attrs:{role:"region","aria-label":name + " 결과"}},result));
 }
