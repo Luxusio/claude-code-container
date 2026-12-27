@@ -1,0 +1,14 @@
+import { cut, longest, record, word, unknown, type Told } from "./entry.js";
+
+/** One line of `transcript.jsonl` of Antigravity. Its documentation names the file but not its content, which was read from real files on 2026-12-27.
+ *  Only what the user and the model said is taken. */
+export function antigravityLine(value: unknown): Told[] {
+    const line = record(value), at = Date.parse(word(line.created_at)), text = word(line.content), id = "step:" + String(line.step_index);
+    if (line.source === "USER_EXPLICIT" && line.type === "USER_INPUT") {
+        if (!Number.isFinite(at)) return [unknown];
+        // The app adds the time and open files in tags of their own.
+        const said = (/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text)?.[1] ?? text).trim();
+        return said ? [{id,at,kind:"user",text:cut(said,longest.text)}] : [];
+    }
+    return line.source === "MODEL" && line.type === "PLANNER_RESPONSE" && text.trim() && Number.isFinite(at) ? [{id,at,kind:"answer",text:cut(text.trim(),longest.text)}] : [];
+}

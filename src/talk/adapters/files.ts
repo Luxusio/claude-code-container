@@ -11,7 +11,7 @@ export interface TalkPlace { runtime: "claude" | "codex"; environment: string; p
 const names = async (folder: string) => { try { return await readdir(folder); } catch { return []; } };
 const exists = async (path: string) => { try { return (await stat(path)).isFile(); } catch { return false; } };
 /** The ID of a conversation is unique, so the folder that Claude made out of the path does not matter. */
-async function claudeFile(folder: string, id: string) {
+export async function claudeFile(folder: string, id: string) {
     const all = await names(join(folder,"projects"));
     for (const name of all) if (await exists(join(folder,"projects",name,id + ".jsonl"))) return join(folder,"projects",name,id + ".jsonl");
     return undefined;
@@ -27,7 +27,7 @@ async function codexFile(folder: string, id: string) {
     }
     return look(join(folder,"sessions"),3);
 }
-function folderOf({runtime,environment,profile}: TalkPlace) {
+export function folderOf({runtime,environment,profile}: TalkPlace) {
     const name = profile === "default" ? undefined : profile;
     if (environment === "docker") return runtime === "claude" ? profileClaudeDir(name) : profileCodexDir(name);
     return runtime === "claude" ? process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude") : process.env.CODEX_HOME || join(homedir(),".codex");

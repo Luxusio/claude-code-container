@@ -80,6 +80,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `inbox/notices.json` | Open notices and answers that were not delivered | Text. [A question must survive a restart](../dashboard/GUIDE__screens-and-inbox.md) |
 | `inbox/sessions.json` | Sessions that were running, to notice their end | No |
 | `tasks/<project>.json` | Tasks with their steps, results and history | Text that agents and the user wrote for the list. [The tasks outlive their sessions](../task/GUIDE__tasks.md) |
+| `threads/<project>.json` | Session of the main conversation, what cannot be computed about a thread, turns that are left, decisions of the user | Decisions as sessions wrote them down. No other text of a conversation. [Without the file every conversation is still there](../agent/DESIGN__main-and-threads.md) |
 | `tasks/images/<project>/` | Pictures that an agent put on the page of a task | Copies of files from the folder of the session. [Removed with the last task that shows them](../task/GUIDE__tasks.md) |
 | `applet/applets.json` | The apps on 홈: name, project, skill or instructions, inputs and the automation that runs them | What the user gave an app last |
 | `applet/proposals.json` | Up to 20 apps that an agent designed from a sentence | Instructions that the agent wrote |

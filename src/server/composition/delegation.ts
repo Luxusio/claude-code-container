@@ -13,7 +13,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
-import type { AccountService, AssistantService, AppletService, AutomationService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
+import type { AccountService, AssistantService, AppletService, ThreadService, AutomationService, DelegationService, PluginService, TaskService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
 import { labels, named } from "./session-title.js";
@@ -30,6 +30,7 @@ interface DelegationPorts {
     plugins?(): PluginService | undefined;
     tasks?(): TaskService | undefined;
     assistant?(): AssistantService | undefined;
+    threads?(): ThreadService | undefined;
     automations?(): AutomationService | undefined;
     applets?(): AppletService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
@@ -207,6 +208,11 @@ export function delegation(ports: DelegationPorts) {
             tasks:{
                 tools:(server,session) => ports.tasks?.()?.tools(server,project,session),
                 briefing:(session,first) => ports.tasks?.()?.briefing(project,session,first) ?? "",
+            },
+            threads:{
+                tools:(server,session) => ports.threads?.()?.tools(server,project,session),
+                briefing:(session,first) => ports.threads?.()?.briefing(project,session,first) ?? "",
+                wakes:(session,waiting) => ports.threads?.()?.wakes(project,session,waiting) ?? false,
             },
             main:{
                 is:async session => await ports.assistant?.()?.is(session) ?? false,

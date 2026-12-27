@@ -29,6 +29,8 @@ export interface Delivered { id: string; from: string; /** Of a sender that work
 export const operator = "operator";
 /** The user's main agent. What it writes is a task, but not the word of the user. */
 export const mainAgent = "main-agent";
+/** CCC itself, when it tells the main session of a project what its threads did. */
+export const reporter = "ccc";
 /** CCC's own notice that a child ended. Its ID is that of the child, so the same end is told once. Senders cannot choose such an ID. */
 export const endOf = (child: string) => "ended:" + child;
 export const isEnd = (id: string) => id.startsWith("ended:");

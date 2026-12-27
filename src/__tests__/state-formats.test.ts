@@ -34,6 +34,7 @@ import { sessionNames } from "../server/adapters/names.js";
 import { descriptor as server, linksVersion } from "../server/adapters/state.js";
 import { readOperations } from "../server/composition/operations.js";
 import { taskStore } from "../task/adapters/store.js";
+import { threadStore } from "../thread/adapters/store.js";
 import { descriptor as owner, journal } from "../terminal/adapters/state.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -52,6 +53,7 @@ function makeStores() {
         plugin.stateStore,plugin.secretStore,nativeStore,archivedTalks,closedSessions,restoredSessions,readOperations]) make();
     assistantState(0);
     taskStore(id);
+    threadStore(id);
     pastEvents.read(id);
     fileRuns(now,report).create(id,{type:"created"} as never);
     sessionNames({enabled:() => false,report});

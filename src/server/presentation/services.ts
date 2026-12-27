@@ -24,6 +24,7 @@ export interface Services {
     board?: BoardService;
     assistant?: AssistantService;
     applets?: AppletService;
+    threads?: ThreadService;
 }
 
 /** src/applet. The small apps on 홈. */
@@ -49,6 +50,14 @@ export interface AssistantService {
     /** For its next prompt: the conversation so far, if its CLI does not have it. */
     context(): string;
     link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+}
+/** src/thread. The main session of a project and its threads, as the coordinator meets them. */
+export interface ThreadService {
+    tools(server: McpServer, project: string, session: string): void;
+    /** For the next prompt of a session: its part in the project, and decisions that it has not heard of. */
+    briefing(project: string, session: string, first: boolean): string;
+    /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
+    wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {

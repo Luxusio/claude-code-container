@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Seen } from "../board/domain/index.js";
+import { threadStore } from "../thread/adapters/store.js";
+import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
+import { automaticTurns, pageOf, quietMs } from "../thread/domain/index.js";
+import type { TalkEntry } from "../talk/domain/entry.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+/** The real rules and the real file. Stand-ins: the sessions, their tasks, their messages and the files of the tools. */
+const project = "p1", day = 86400000;
+let home: string, now: number, sessions: ListedSession[], past: PastTalk[], talks: Map<string,string>, work: Map<string,Partial<Seen>>, byUser: Map<string,number>, later: {ms: number; run: () => void}[];
+const told = vi.fn(), instructed = vi.fn(), begun = vi.fn(), resumed = vi.fn(), report = vi.fn(), read = vi.fn();
+beforeEach(() => {
+    home = temporaryHome(); vi.stubEnv("HOME",home);
+    now = 100 * day; sessions = []; past = []; talks = new Map(); work = new Map(); byUser = new Map(); later = [];
+    for (const mock of [told,instructed,begun,resumed,report,read]) mock.mockReset();
+    read.mockResolvedValue(undefined);
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); expect(report).not.toHaveBeenCalled(); });
+
+const session = (id: string, more: Partial<ListedSession> = {}) => {
+    const made: ListedSession = {id,title:id + " · Claude",label:"Claude",source:"ccc",state:"running",createdAt:now - day,refs:{runtime:"claude",environment:"local",profile:"default"},...more};
+    sessions.push(made);
+    return made;
+};
+const talk = (id: string, more: Partial<PastTalk> = {}): PastTalk => ({id,at:now - day,title:id,runtime:"claude",environment:"local",profile:"default",checkout:"c1",...more});
+const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,id:text}) as TalkEntry;
+const start = () => createThreads({store:threadStore,now:() => now,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
+    list:async () => sessions,past:async () => past,conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
+    kept:{read},work:async (_,ids) => ids.map(id => ({session:id,project,asks:false,tasks:[],begun:true,...work.get(id)}) as Seen),
+    registry:() => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:instructed,tell:told,notifications:() => []}),
+    begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
+    resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
+type Threads = ReturnType<typeof start>;
+const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
+const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
+/** Runs what waits, as after the time it waits for. */
+async function pass() { const all = later.splice(0); for (const one of all) one.run(); await vi.waitFor(() => expect(true).toBe(true)); await new Promise(done => setTimeout(done,20)); }
+const news = async (t: Threads) => { t.notice(project); await pass(); };
+const done = (id: string, text = "고쳤습니다", task = "t1") => work.set(id,{tasks:[{id:task,title:"일",steps:[],result:text,evidence:[],shown:{state:"done"}}] as never});
+
+it("shows every earlier conversation as a thread, without a step before and without changing anything", async () => {
+    past = [talk("old"),talk("older",{at:now - quietMs - 1}),talk("hidden",{archived:true})]; session("open"); session("shell",{refs:{runtime:"shell"}});
+    expect(await shown(start())).toEqual(expect.arrayContaining([["old","resting"],["older","done"],["open","resting"]]));
+    expect((await start().read(project)).threads).toHaveLength(3);
+    expect((await start().read(project)).main).toBeUndefined();
+    expect(threadStore(project).read().notes).toEqual([]);
+});
+
+it("keeps the main conversation out of the threads, also after its session was opened again", async () => {
+    const t = withMain(); talks.set("main","talk"); session("other");
+    expect(await shown(t)).toEqual([["other","resting"]]);
+    sessions[0].state = "exited"; session("main2",{createdAt:now}); talks.set("main2","talk");
+    expect(await t.read(project)).toMatchObject({main:{session:"main2",runs:true},threads:[{id:"other"}]});
+    expect(t.isMain(project,"main2")).toBe(true);
+});
+
+it("tells the main conversation once what became of the work it gave away", async () => {
+    const t = withMain(); await t.start(project,{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"});
+    expect(await shown(t)).toEqual([["new1","working"]]);
+    now += 60_000; done("new1"); await news(t); await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls[0]).toEqual(["main",expect.stringContaining("고쳤습니다"),expect.any(String)]);
+    expect(await shown(t)).toEqual([["new1","done"]]);
+});
+
+it("does not report what the user does in a thread themself", async () => {
+    const t = withMain(); session("own"); done("own"); await news(t);
+    expect(told).not.toHaveBeenCalled();
+});
+
+it("reports a thread that stopped without a word, after it was quiet for a while", async () => {
+    const t = withMain(); await t.start(project,{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"});
+    now += 60_000; Object.assign(sessions[1],{activity:{state:"ready",since:now}}); work.set("new1",{tasks:[{id:"t",title:"일",steps:[],evidence:[],shown:{state:"doing"}}] as never});
+    read.mockResolvedValue({entries:[said("answer","여기까지 했습니다")],more:false});
+    await news(t); expect(told).not.toHaveBeenCalled();
+    now += 61_000; await pass(); await pass();
+    expect(told.mock.calls[0]?.[1]).toContain("여기까지 했습니다");
+});
+
+it("goes on in the earlier conversation of a thread that is not open", async () => {
+    past = [talk("old")]; const t = withMain();
+    expect(await t.message(project,"old","이어서 해 줘","m1")).toEqual({thread:"old",state:"opened again and sent"});
+    expect(resumed.mock.calls[0][0]).toMatchObject({talk:{id:"old"}});
+    expect(instructed).toHaveBeenCalledWith("again","이어서 해 줘","m1");
+});
+
+it("starts no more threads than the user allows, and lets the user start as many as they want", async () => {
+    const t = withMain(); t.allow(project,1); await t.start(project,{title:"하나",task:"일",tool:"claude",requestId:"r1"});
+    await expect(t.start(project,{title:"둘",task:"일",tool:"claude",requestId:"r2"})).rejects.toMatchObject({code:"limit"});
+    expect(begun).toHaveBeenCalledTimes(1);
+    t.allow(project,2); session("own",{activity:{state:"working",since:now}});
+    await t.start(project,{title:"둘",task:"일",tool:"claude",requestId:"r2"});
+});
+
+it("wakes the main conversation for news until its turns are used up, and again after the user wrote there", () => {
+    const t = withMain(), wake = (id: string, from = "ccc") => t.wakes(project,"main",[{id,from}]);
+    expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(false);
+    for (let i = 2; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
+    expect(wake("last")).toBe(false);
+    byUser.set("main",now + 1); expect(wake("last")).toBe(true);
+    t.stop(project,true); expect(wake("more")).toBe(false); expect(wake("answer","operator")).toBe(true); expect(wake("then")).toBe(true);
+});
+
+it("wakes a thread for the main conversation or the user, but not for any other session", () => {
+    const t = withMain(); session("a");
+    expect(t.wakes(project,"a",[])).toBe(false);
+    expect(t.wakes(project,"a",[{id:"1",from:"b"}])).toBe(false);
+    expect(t.wakes(project,"a",[{id:"2",from:"main-agent"}])).toBe(true);
+    expect(t.wakes(project,"a",[{id:"3",from:"operator"}])).toBe(true);
+});
+
+it("tells the other conversations what was decided in one of them, once", () => {
+    const t = withMain(); session("a"); session("b");
+    expect(t.briefing(project,"b",true)).toContain("decision_add");
+    t.decide(project,"a",{topic:"실패 알림",text:"하루 한 번만 보낸다",id:"d1"});
+    expect(t.briefing(project,"a",false)).toBe("");
+    expect(t.briefing(project,"b",false)).toContain("하루 한 번만 보낸다"); expect(t.briefing(project,"b",false)).toBe("");
+    // The main one hears that two may contradict each other.
+    t.decide(project,"b",{topic:"결제",text:"실패할 때마다 알린다",id:"d2"});
+    expect(told).toHaveBeenCalledTimes(1); expect(t.briefing(project,"main",false)).toContain("실패할 때마다 알린다");
+});
+
+it("records no second decision about the same topic unless it takes the place of the first", () => {
+    const t = withMain(), decide = (id: string, text: string, replaces?: string[]) => t.decide(project,"a",{topic:id === "d1" ? "실패 알림" : "실패알림.",text,id,replaces});
+    decide("d1","하루 한 번"); expect(() => decide("d2","매번")).toThrow(/d1/);
+    decide("d2","매번",["d1"]); decide("d2","매번",["d1"]);
+    expect(t.decisions(project).map(d => d.text)).toEqual(["매번"]);
+});
+
+it("changes nothing for a project whose main conversation was never used", () => { expect(start().briefing(project,"a",true)).toBe(""); });
+
+it("gives the newest part of a long conversation first, and the part before it next", () => {
+    const all = Array.from({length:5},(_,i) => said(i % 2 ? "answer" : "user",String(i).repeat(6000),i)), first = pageOf(all,0), next = pageOf(all,first.before!);
+    expect(first.said.map(s => s.text[0])).toEqual(["3","4"]); expect(next.said.map(s => s.text[0])).toEqual(["1","2"]);
+    expect(pageOf([said("user","x".repeat(99999))],0)).toMatchObject({said:[{text:expect.stringMatching(/…$/)}]});
+});

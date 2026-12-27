@@ -11,6 +11,9 @@ export type TalkEntry = {id: string; at: number} & (
 export type Told = TalkEntry | {ends: string; failed: boolean} | typeof unknown;
 /** A part of the conversation that this version of CCC does not understand. The user is told, and the terminal shows it. */
 export const unknown = {unknown:true} as const;
+/** Where a tool keeps a conversation, and what CCC can read of it. */
+export interface KeptPlace { runtime: string; environment: string; profile: string }
+export interface KeptTalk { entries: TalkEntry[]; more: boolean }
 export const longest = {text:32768,about:300} as const;
 export const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
 const isRecord = (value: unknown): value is Record<string,unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

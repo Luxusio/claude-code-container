@@ -1,11 +1,9 @@
-import { progressOf, type Progress, type SessionWork } from "../../board/domain/index.js";
+import { forUserOnly, meaningOf as meaning, standingOf as progressNow, startup, type Seen } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { automaticTurns, handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat } from "../domain/index.js";
 
 /** `linked`: CCC can wake its CLI. `at`: when the main agent started it. */
 type Work = Place & {linked?: boolean; at?: number; told?: string};
-/** `begun`: its CLI took the first prompt. */
-type Seen = SessionWork & {begun: boolean};
 interface State { agreed?: number; engine?: Place; turns: number; seen?: string; works: Work[]; stopped?: boolean; fresh?: boolean; repeats?: Repeat[] }
 interface Ports {
     log: {entries(): Entry[]; find(id: string): Entry | undefined; put(entry: Entry): void};
@@ -41,10 +39,8 @@ export class AssistantError extends CccError {
 }
 
 /** How long a CLI takes to start, and how long it may be silent although it is linked. */
-const patience = 20000, silence = 45000, startup = 30000;
+const patience = 20000, silence = 45000;
 const maximumWorking = 8, keptWorks = 200, maximumWaiting = 50;
-/** Only the user can end these waits, and the inbox tells them already. A turn of the main agent would change nothing. */
-const forUserOnly = new Set<string | undefined>(["waiting","question","setup"]);
 
 export function createAssistant(ports: Ports) {
     const {log,state,engine,now,id,changed,report} = ports;
@@ -356,14 +352,3 @@ export function createAssistant(ports: Ports) {
     };
 }
 export type Assistant = ReturnType<typeof createAssistant>;
-
-type Known = Omit<Progress,"why"> & {why?: Progress["why"] | "setup"; evidence?: string[]};
-function progressNow(place: Work, work: Seen, now: number): Known {
-    const progress = progressOf({item:"",attempt:1,rule:"",sessions:[place],at:0},undefined,[work]);
-    // Before its first prompt a CLI may ask to trust the folder, to sign in or something else that only its own screen shows.
-    if (place.at !== undefined && !work.begun && work.runs && progress.state === "doing" && now - place.at > startup) return {...progress,state:"attention",why:"setup"};
-    const evidence = progress.state === "done" ? work.tasks.find(t => t.id === progress.task)?.evidence : undefined;
-    const reason = progress.why === "blocked" ? work.tasks.find(t => t.id === progress.task)?.reason : undefined;
-    return {...progress,...(reason ? {text:reason} : {}),...(evidence?.length ? {evidence} : {})};
-}
-const meaning = ({state,why,task,text}: Known) => [state,why ?? "",state === "doing" ? "" : task ?? "",state === "done" ? text ?? "" : ""].join("|").slice(0,1000);

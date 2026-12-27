@@ -153,8 +153,8 @@ export function createSessions(ports: SessionPorts) {
     async function check(request: StartSession, project: string, others: number) {
         const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
-        // Work of a feature may go on in the conversation of its earlier work.
-        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true;
+        // Work of a feature may go on in the conversation of its earlier work, and the main conversation of a project with the next words of the user.
+        const says = request.prompt === undefined || resumeOf !== undefined && (request.prompt.reports === true || request.prompt.mode === "terminal");
         const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");

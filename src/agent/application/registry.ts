@@ -1,7 +1,7 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
-import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
+import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
@@ -748,6 +748,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** The user's main agent gives a session more work. */
         instruct: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,mainAgent).state,
+        /** CCC reports to the main session of a project. */
+        tell: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,reporter).state,
+        /** Who wrote the messages that wait there, the oldest first. */
+        waiting: (id: string) => messages.waiting(id).map(({id,from}) => ({id,from})),
         send: (caller: string | undefined, id: string, text: string, messageId?: string) => {
             if (messageId && isReserved(messageId))
                 throw new AgentError("invalid","Message IDs that start with ended: or answer: belong to CCC. Use another one.");

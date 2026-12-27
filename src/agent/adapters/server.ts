@@ -124,6 +124,13 @@ export interface Surroundings {
         /** What its CLI asks through the link: `next` waits for an order, the others report. */
         link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
     };
+    /** The threads of the project. */
+    threads?: {
+        tools(server: McpServer, session: string): void;
+        briefing(session: string, first: boolean): string;
+        /** Whether CCC may begin a turn of this idle session for messages that wait there. It counts the turn. */
+        wakes(session: string, waiting: {id: string; from: string}[]): boolean;
+    };
     /** With them the agent sets up automations for the user. */
     automations?: { tools(server: McpServer, session: string, main: boolean): void };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
@@ -135,7 +142,7 @@ const saveRetryMs = 2000;
 const linkMs = 20000;
 const waitingMessages = "CCC delivered a message to this session. It came with this prompt. Act on it.";
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,main,automations,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -250,12 +257,18 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     function brief(id: string, fits: (text: string) => boolean) {
         const first = told.first(id);
         try {
-            const text = tasks?.briefing(id, first) ?? "";
+            const own = tasks?.briefing(id, first) ?? "", text = [own, threads?.briefing(id, first)].filter(Boolean).join("\n");
             if (fits(text)) return text;
         } catch (error) { continuity?.report?.(error); }
         // Messages go first. The rule comes with the next prompt that has room for it.
         if (first) told.forget(id);
         return "";
+    }
+    function mayWake(id: string) {
+        const waits = registry.waiting(id);
+        if (!waits.length) return false;
+        try { if (threads?.wakes(id, waits)) return true; } catch (error) { continuity?.report?.(error); }
+        return registry.list().some(s => s.id === id && s.origin === "automation");
     }
     /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
@@ -265,8 +278,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             // Between two turns nothing is asked.
             if (!busy) asks.settle(id, () => true);
             if (own) return own;
-            // A session that the user opened answers other sessions only when the user goes on with it.
-            if (!busy && !signal.aborted && registry.list().some(s => s.id === id && s.queued && s.origin === "automation")) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
+            // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
+            if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: waitingMessages, asUser: false};
             if (signal.aborted) return {op: "none"};
             let woken = () => { /* set below */ };
             await new Promise<void>(done => {
@@ -320,6 +333,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const isMain = await main?.is(caller) === true;
                 await agentTools(registry, caller, req, res, data, save, server => {
                     (isMain ? main! : tasks)?.tools(server, caller);
+                    if (!isMain) threads?.tools(server, caller);
                     if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
                 }, isMain);
                 return save();
