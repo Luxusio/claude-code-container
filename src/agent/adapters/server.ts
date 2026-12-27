@@ -97,6 +97,7 @@ export interface Surroundings {
     place?(parent?: string, wanted?: string): Promise<string>;
     checkProject?(): void;
     fact?(fact: AgentFact): void;
+    others?: AgentHost["others"];
     stop?(session: string): void;
     reports?: AgentHost["reports"];
     conversation?(session: string, id: string): void;
@@ -442,6 +443,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     case "/spawn": return reply({id: await registry.adopt(undefined, {provider: data.provider, task: data.text})});
                     case "/link":
                     case "/unlink":
+                        if (req.url === "/link" && (await main?.is(data.id) || await main?.is(data.peer))) throw new AgentError("no-channel","The main agent takes no messages of other sessions.");
                         registry.link(data.id, data.peer, req.url === "/link");
                         return reply({linked: req.url === "/link"});
                     case "/overview": return reply({notices:registry.notifications(), sessions:registry.list()});

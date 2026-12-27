@@ -19,7 +19,7 @@ it("says that a result is being read only if the server says so, and shows the t
         {id:"job",title:"일",state:"exited",refs:{runtime:"codex"},agent:{phase:"completed",job:true,queued:0}}];
     setPage({store:{on:() => () => undefined,session:(_project: string, id: string) => listed.find(s => s.id === id)}} as unknown as Page);
     const view = {session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},
-        others:[{id:"job",receives:false,linked:false,relation:"child"}],messages:[]};
+        others:[{id:"job",receives:false,linked:false,relation:"child"}],elsewhere:[],messages:[]};
     const answers: ((answer: object) => void)[] = [];
     const listeners = new Set<(events: ServerEvent[], gap: boolean) => void>();
     const onEvents = (_types: string[], handle: (events: ServerEvent[], gap: boolean) => void) => {
@@ -63,4 +63,28 @@ it("says that a result is being read only if the server says so, and shows the t
     expect(shown()).toEqual([]);
     panel.dispose();
     expect(listeners.size).toBe(0);
+});
+
+it("names sessions of other projects with their project, and offers to link only those that run", async () => {
+    const {mount} = await import("../../web/messages/panel.js");
+    const {setPage} = await import("../../web/app/page.js");
+    const session = (id: string, title: string, state = "running") => ({id,title,state,refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}});
+    const all: Record<string,{name: string; loose?: true; sessions: ReturnType<typeof session>[]}> = {p:{name:"가게",sessions:[session("s","나")]},
+        q:{name:"api",sessions:[session("linked","규격"),session("free","검토"),session("gone","끝남","exited")]},r:{name:"아무 이름",loose:true,sessions:[session("alone","질문")]}};
+    setPage({store:{on:() => () => undefined,projects:() => Object.entries(all).map(([id,{name,loose}]) => ({id,name,loose})),
+        session:(project: string, id: string) => all[project].sessions.find(s => s.id === id)}} as unknown as Page);
+    const view = {session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},others:[],
+        elsewhere:[{project:"q",id:"linked",receives:true,linked:true},{project:"q",id:"free",receives:true,linked:false},{project:"q",id:"gone",receives:true,linked:false},
+            {project:"r",id:"alone",receives:true,linked:false},{id:"away",receives:false,linked:true}],
+        messages:[{id:"m",from:"linked",to:"s",state:"received",at:1}]};
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,{failed:vi.fn(),onEvents:() => () => undefined,request:async () => view} as unknown as App,{project:"p",session:"s"});
+    panel.setVisible(true);
+    await settle();
+    const names = root.all.filter(e => e.className === "msgs-name").map(e => e.textContent);
+    expect(names).toEqual(["규격 · api → 이 세션","규격 · api","지금 연결할 수 없는 프로젝트의 세션"]);
+    expect(root.all.filter(e => e.tag === "button" && e.textContent === "해제")).toHaveLength(2);
+    const offered = root.all.filter(e => e.tag === "optgroup").map(e => e.all.filter(o => o.tag === "option").map(o => o.textContent));
+    expect(offered).toEqual([["검토"],["질문"]]);
+    panel.dispose();
 });

@@ -5,8 +5,9 @@ import { fingerprint, isEnd, lifetime, maximumFromOne, maximumRecords, maximumSe
 
 export interface SavedMessages { records: SavedMessage[]; texts: {id: string; text: string}[] }
 
-/** Every message of one project: what was sent, and how far it verifiably got. */
-export function createMessages(host: AgentHost, saved: SavedMessages, received: (to: string, count: number) => void, lost: (to: string, count: number) => void) {
+/** Every message to the sessions of one project: what was sent, and how far it verifiably got. `outside` knows the senders of other projects. */
+export function createMessages(host: AgentHost, saved: SavedMessages, received: (to: string, count: number) => void, lost: (to: string, count: number) => void,
+    outside: {projectOf(from: string): string | undefined; sentBy(from: string): Message[]}) {
     const records: Message[] = saved.records.map(m => ({...m}));
     /** Called just before a message counts as received, so its sender can record that. If it throws, the message goes on waiting. */
     const picked = new Map<string, () => void>();
@@ -55,7 +56,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     function full(id: string, from: string, to: string, text: string) {
         if (isEnd(id)) return false;
         const others = waiting().filter(m => !isEnd(m.id) && (m.from === operator) === (from === operator));
-        const inbox = others.filter(m => m.to === to), own = others.filter(m => m.from === from);
+        const inbox = others.filter(m => m.to === to), own = [...others,...outside.sentBy(from).filter(m => m.state === "queued")].filter(m => m.from === from);
         const size = (list: Message[]) => list.reduce((sum,m) => sum + m.text!.length,text.length);
         return inbox.length >= maximumWaiting || size(others) > maximumStored
             || from !== operator && (inbox.filter(m => m.from === from).length >= maximumFromOne || size(own) > maximumSent);
@@ -63,7 +64,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     /** The message known under this ID. Refuses a different one. */
     function known(id: string, from: string, to: string, text: string) {
         const found = records.find(m => m.id === id);
-        if (found && (found.from !== from || found.to !== to || found.meaning !== fingerprint(id,text)))
+        if (outside.sentBy(from).some(m => m.id === id) || found && (found.from !== from || found.to !== to || found.meaning !== fingerprint(id,text)))
             throw new AgentError("conflict","This message ID was already used for a different message. Use a new ID.");
         return found;
     }
@@ -118,7 +119,8 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             expire();
             const given: Message[] = [], messages: Delivered[] = [];
             for (const m of waiting(to).sort((a,b) => Number(b.from === operator) - Number(a.from === operator))) {
-                const next: Delivered = {id:m.id,from:m.from,text:m.text!,...(m.handed ? {repeated:true} : {})};
+                const project = outside.projectOf(m.from);
+                const next: Delivered = {id:m.id,from:m.from,...(project === undefined ? {} : {project}),text:m.text!,...(m.handed ? {repeated:true} : {})};
                 if (!fits([...messages,next])) break;
                 if (!confirm) try { picked.get(m.id)?.(); } catch { continue; }
                 given.push(m);

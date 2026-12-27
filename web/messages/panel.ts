@@ -16,10 +16,13 @@ interface Known { id: string; receives: boolean }
 interface Relation extends Known { linked: boolean; relation?: "parent" | "child" }
 /** What messages need to know of a session, and the session as the list of the page has it. */
 type Other = Relation & {listed: Session};
+/** A session of another project. Without a project it cannot be reached now. */
+interface Distant extends Known { linked: boolean; project?: string }
 interface Message { id: string; from: string; to: string; state: State; reason?: string; at: number; text?: string }
 interface View {
     session: Known & {queued: number; delegates: boolean; create?: Create; environment?: string; parentMissing: boolean; subagents?: {id: string; type: string; state: "running" | "ended"}[]};
     others: Relation[];
+    elsewhere: Distant[];
     messages: Message[];
 }
 const agents = ["claude","codex","antigravity"];
@@ -125,6 +128,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(connect,{busy,blocked:peer.value ? "" : "연결할 세션을 고르세요."});
         setButton(save,{busy,blocked:!edited ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
     }
+    /** A session of any project, for a name. */
+    function anywhere(id: string) {
+        for (const at of store.projects()) {
+            const listed = store.session(at.id,id);
+            if (listed) return {listed,at};
+        }
+        return undefined;
+    }
+    /** A project that CCC made for one session has the name of that session. */
+    const distantName = (id: string) => {
+        const found = anywhere(id);
+        return found && found.listed.title + (found.at.loose ? "" : " · " + found.at.name);
+    };
     function draw() {
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
@@ -141,7 +157,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
-        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? "제거된 세션";
+        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
         const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
         const why = ({state,reason = ""}: Message) => state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[reason] ?? "")
@@ -174,15 +190,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
         const connected = others.filter(o => o.linked), family = {parent:"부모",child:"자식"};
         const titled = ({listed,relation}: Other) => listed.title + (relation ? " · " + family[relation] : "");
-        setText(linkNote,connected.length ? connected.length + "개" : "");
-        const none = s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다." : "이 세션은 연결할 수 없습니다.";
-        fill(links,[connected.map(o => [o.id,titled(o)]),s.receives],() => connected.length ? connected.map(o => h("div",{class:"msgs-row"},
-            h("span",{class:"msgs-name"},titled(o)),
+        const distant = view.elsewhere.filter(o => o.linked).map(o => ({id:o.id,name:distantName(o.id) ?? (o.project ? "보관한 프로젝트의 세션" : "지금 연결할 수 없는 프로젝트의 세션")}));
+        const joined = [...connected.map(o => ({id:o.id,name:titled(o)})),...distant];
+        setText(linkNote,joined.length ? joined.length + "개" : "");
+        const none = s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다. 다른 프로젝트의 세션도 연결할 수 있습니다." : "이 세션은 연결할 수 없습니다.";
+        fill(links,[joined,s.receives],() => joined.length ? joined.map(o => h("div",{class:"msgs-row"},
+            h("span",{class:"msgs-name"},o.name),
             keyed(button("해제",() => { void link(o.id,false); }),o.id))) : [quiet(none)]);
         const candidates = others.filter(o => o.receives && !o.linked);
         linkForm.hidden = !s.receives;
         // An open list is left alone.
-        const offered = [nobody,...candidates.map(o => ({value:o.id,label:titled(o)}))];
+        /** By project. Those without one come last. */
+        const place = ({at}: {at: {name: string; loose?: true}}) => (at.loose ? "1" : "0") + at.name;
+        const farther = view.elsewhere.flatMap(o => {
+            const found = !o.linked && o.receives ? anywhere(o.id) : undefined;
+            return found && sessionState(found.listed).life === "running" ? [found] : [];
+        }).sort((a,b) => place(a).localeCompare(place(b))).map(({listed,at}) => ({value:listed.id,label:listed.title,group:at.loose ? "프로젝트 없이 연 세션" : at.name}));
+        const offered = [nobody,...candidates.map(o => ({value:o.id,label:titled(o)})),...farther];
         if (document.activeElement !== peer && drawn.get(peer) !== JSON.stringify(offered)) {
             drawn.set(peer,JSON.stringify(offered));
             setOptions(peer,offered);
@@ -214,7 +238,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             }
         },
         events:["message.changed","delegate.changed","session.started","session.ended","agent.activity"],
-        about:e => e.project === scope.project,
+        // A session of any project can become one to link with, or stop being one.
+        about:e => e.project === scope.project || e.type === "session.started" || e.type === "session.ended",
         draw(value) {
             if (value === undefined) {
                 edited = false;

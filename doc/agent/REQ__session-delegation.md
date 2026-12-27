@@ -7,6 +7,9 @@ of CT and Talos. A session may delegate as well as perform work. Agents need
 explicit messaging and a graph of parent and child sessions. Terminals must
 receive messages even while the user types.
 
+Sessions of different projects must be able to message each other as well
+("다른 프로젝트의 세션끼리도 보낼 수있어야지", 2026-12-27).
+
 ## Observations
 
 CT keeps process ownership outside the UI, grants bounded operations to a
@@ -63,7 +66,8 @@ Any session can be a parent. There is no orchestrator type.
 
 The sender chooses the message ID (`message_id`, the A2A `messageId`, or the
 request ID of the page). The same ID with the same text and receiver is one
-message, also after a server change. With other content it is refused. CCC
+message, also after a server change. With other content, or for a receiver in another
+project, it is refused. CCC
 remembers the last 500 messages of a project. Older IDs are no longer protected.
 
 | State | Known because |
@@ -104,6 +108,32 @@ that every other sender is untrusted.
 Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
 starts no paid turn: an idle agent sees it with its next prompt.
+
+### Between projects
+
+A link can also lead to a session of another project. The user makes and removes it in
+the panel of either session, or with `ccc agent link`. It allows messages in both
+directions and nothing else: no results, no cancelling, no children in the other project.
+Nobody can link the main agent, because it hears only the user.
+
+There is still one coordinator per project, and all of them run in one server.
+`src/agent/application/outside.ts` is what they ask of each other.
+
+- A message is stored only in the project of its receiver, with its state, its text and
+  its limits. The sender's side reads it there. So there is never a second copy that
+  could say something else. The 65,536 characters of one session count over all projects.
+- Each project stores its own side of a link, as the ID of the other session in `peers`.
+  A link exists only while both sides name each other. So one side that is stored is
+  enough to end it, also after a crash.
+- After a crash between the two saves, `reconcile` removes the side that is left over. If the
+  user had removed the link, it also withdraws what waits behind it. What an ended session
+  had sent still arrives.
+- The receiver gets `project`, the name of the sender's project, and is told that the
+  sender does not work in its folders. `list_child_agents` shows it as well.
+- While the other project cannot be reached, for example because its folder is gone, sending is
+  refused with `unavailable`, and the link can still be removed.
+
+The stored format is the same as before. An earlier CCC ignores such a link.
 
 ### Why the queue is on disk
 
@@ -188,8 +218,7 @@ A terminal of `ccc agent open` tells the server when it ends, also when its wind
 is closed. If it could not, for example after SIGKILL, the server notices within
 seconds that nobody listens and the process is gone, and closes the session.
 
-The coordinator is loopback-only and per project, so sessions of different
-projects cannot exchange messages. There is no Agent Card or remote A2A
+The coordinator is loopback-only. There is no Agent Card or remote A2A
 discovery. Stopping the host CLI is not proof that all detached grandchildren in
 a shared container have exited. Session credentials assume a trusted project and
 container, not isolation between processes of one UID. CCC pins the Codex
@@ -257,6 +286,11 @@ and crashes happen in any order and check after each one that every promise
 still holds. A failure names the few steps that lead to it. The normal run
 always uses the same steps. `SEED=7 WALKS=5000 npx vitest run src/__tests__/agent-walk.test.ts`
 looks for something new.
+
+`agent-projects.test.ts` does the same with three projects whose disks fail one by one.
+`scripts/real-tests/messages-projects.mjs` runs two projects with a real server, terminals and
+the hook of Claude, also on Windows, with stand-ins for the CLIs. The changed text for the model has not been
+read by a real one.
 
 `src/__tests__/messages-registry.test.ts` and `agent-coordinator.test.ts` cover
 rules, HTTP, MCP and the hook. `scripts/real-tests/messages-delegation.mjs` uses

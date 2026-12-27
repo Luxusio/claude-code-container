@@ -23,7 +23,7 @@ export interface Message {
 }
 export type SavedMessage = Omit<Message, "text">;
 /** What a receiver gets to see. */
-export interface Delivered { id: string; from: string; text: string; repeated?: true }
+export interface Delivered { id: string; from: string; /** Of a sender that works in another project. */ project?: string; text: string; repeated?: true }
 
 /** The sender that stands for the user. Session IDs are UUIDs, so no session can be called this. */
 export const operator = "operator";
@@ -43,9 +43,9 @@ export const maximumPrompt = 32768;
 export const maximumWaiting = 32;
 /** Waiting from one session for one receiver. */
 export const maximumFromOne = 8;
-/** Texts of one session that wait anywhere. */
+/** Texts of one session that wait anywhere, also in other projects. */
 export const maximumSent = 65536;
-/** Texts of all sessions that wait in one project. The user has the same room again. */
+/** Texts of all sessions that wait for sessions of one project. The user has the same room again. */
 export const maximumStored = 262144;
 /** Finished ones beyond this are forgotten, and with them the protection against a repetition. */
 export const maximumRecords = 500;

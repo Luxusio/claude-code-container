@@ -170,8 +170,17 @@ export function delegation(ports: DelegationPorts) {
     function publish(project: string, fact: AgentFact) {
         if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
         else if (fact.kind === "activity") events.publish({type:"agent.activity",project,session:fact.id,data:{state:fact.state}});
-        else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
+        else {
+            const data = {id:fact.id,from:fact.from,state:fact.state};
+            events.publish({type:"message.changed",project,session:fact.to,data});
+            // Whoever looks at the sender in its own project sees how far the message got. Without a session, because nothing arrived there.
+            const sender = others(project).find(o => o.gate.session(fact.from));
+            if (sender) events.publish({type:"message.changed",project:sender.project,data});
+        }
     }
+    /** The other projects whose coordinator runs. Before and after that it stores nothing. */
+    const others = (project: string) => [...coordinators].filter(([id,{agents}]) => id !== project && agents.server.listening).map(([id,{agents}]) =>
+        ({project:id,name:() => projects.list(true).find(p => p.id === id)?.name ?? "",gate:agents.registry.gate}));
     /** The coordinator of one project. `port` is asked when work starts. */
     function coordinate(project: string, jobs: Jobs, saved: SavedCoordinator | undefined, port: () => number) {
         const state = {
@@ -190,6 +199,7 @@ export function delegation(ports: DelegationPorts) {
             conversation:(session,id) => void noteConversation(project,session,id).catch(report),
             limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
+            others:() => others(project),
             plugins:{
                 names:() => ports.plugins?.()?.names(project) ?? [],
                 answer:async (name,session,req,res,body) => await ports.plugins?.()?.answer(name,{session,project},req,res,body) ?? false,

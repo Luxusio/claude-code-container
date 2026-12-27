@@ -1,7 +1,7 @@
 import type { ActivityState } from "../domain/activity.js";
 import type { Field, Report, SkillCall } from "../domain/assignment.js";
-import type { SavedMessage } from "../domain/message.js";
-import type { Beginning, Place, Provider } from "../domain/session.js";
+import type { Message, SavedMessage } from "../domain/message.js";
+import type { Beginning, Place, Provider, Session } from "../domain/session.js";
 
 /** `undefined` means that nobody can tell whether the job finished. */
 export type Finish = (ok: boolean | undefined, result: string) => void;
@@ -20,6 +20,20 @@ export interface WorkPlace extends Place { account?: string; /** Only a name for
     /** The ended session whose conversation goes on. */ continues?: string;
     /** The user wrote the task on the page. */ said?: boolean }
 export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
+
+/** What the coordinator of one project does for those of the user's other projects. Each project keeps the messages to its own sessions
+ *  and its own side of a link, so both sides have to name each other before anything goes through. */
+export interface Gate {
+    session(id: string): Readonly<Pick<Session, "id" | "provider" | "phase" | "peers" | "job">> | undefined;
+    deliver(from: string, to: string, text: string, messageId: string): Message;
+    /** What a session of another project sent to sessions of this one. */
+    sentBy(from: string): Message[];
+    /** Adds this side of a link. False: it is not stored yet. */
+    join(id: string, peer: string): boolean;
+    /** Removes this side. `withdraw`: also what the other session sent and this one has not read. False: that is not stored yet. */
+    part(id: string, peer: string, withdraw: boolean): boolean;
+}
+export interface Neighbour { name(): string; gate: Gate }
 
 export interface AgentHost {
     id(): string;
@@ -40,6 +54,8 @@ export interface AgentHost {
     /** Replaces the stored texts by those that still wait. Throws if they could not be stored. */
     keep?(texts: {id: string; text: string}[]): void;
     fact?(fact: AgentFact): void;
+    /** The coordinators of the user's other projects that can store something now. */
+    others?(): Neighbour[];
     /** Ends the process of a session. Its end is heard like any other. */
     stop?(id: string): void;
     /** `keep` throws if the report could not be stored. `read` throws if it cannot be read. `give` and `given`: the input of a task, the same way, until its report. */

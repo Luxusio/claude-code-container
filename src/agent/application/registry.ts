@@ -1,4 +1,4 @@
-import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
+import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, type Delivered } from "../domain/message.js";
@@ -7,6 +7,7 @@ import {
 } from "../domain/permission.js";
 import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
+import { createOutside } from "./outside.js";
 
 export interface ChildRequest {
     provider: string;
@@ -28,8 +29,9 @@ const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" |
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
     const sessions: Session[] = saved.map(s => ({...s,peers:s.peers.slice(),activity:afterAbsence(s.activity)}));
     const find = (id: string | undefined) => sessions.find(s => s.id === id);
+    const outside = createOutside(host);
     const messages = createMessages(host,earlier,(to,count) => { const s = find(to); if (s) s.retrieved += count; },
-        (to,count) => { const s = find(to); if (s) s.lost = Math.max(0,(s.lost ?? 0) + count) || undefined; });
+        (to,count) => { const s = find(to); if (s) s.lost = Math.max(0,(s.lost ?? 0) + count) || undefined; },outside);
     // Operator notifications are independent of the consumable peer inbox.
     const notices: Notice[] = [];
     let told: ((notice: Notice) => void) | undefined;
@@ -127,18 +129,67 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         sessions.push(session);
         return session;
     }
-    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false, from = caller ?? operator) {
+    /** `way` returns the receiver, or throws if this sender may not reach it. */
+    function deliver(from: string, id: string, text: string, messageId: string, insist: boolean, way: () => Session) {
         // A repetition is answered with what became of the first one, even if the way is closed by now.
         const repeated = messages.known(messageId,from,id,text);
         if (repeated && repeated.state !== "undeliverable" && !(insist && repeated.state === "unconfirmed")) return repeated;
-        const target = lookup(caller, id), sender = find(caller);
-        if (caller && (!sender || !linked(sender,target))) throw new AgentError("not-linked","The user has not allowed messages between these sessions.");
+        const target = way();
         if (!hasChannel(target.provider)) throw new AgentError("no-channel","This CLI has no way to receive messages. Give it a new task instead.");
         if (!working(target)) throw new AgentError("ended","That session has ended. Use notify_operator to reach the user. Your final answer is kept for the user in any case.");
         const message = messages.post(messageId,from,id,text,insist);
         if (message.state === "queued" && message !== repeated) host.notify(id);
         return message;
     }
+    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false, from = caller ?? operator) {
+        const sender = find(caller), gate = sender && !find(id) ? outside.way(sender,id) : undefined;
+        if (gate) return gate.deliver(from,id,text,messageId);
+        return deliver(from,id,text,messageId,insist,() => {
+            const target = lookup(caller,id);
+            if (caller && (!sender || !linked(sender,target))) throw new AgentError("not-linked","The user has not allowed messages between these sessions.");
+            return target;
+        });
+    }
+    /** Removes one side of a link to another project. */
+    function part(s: Session, peer: string, withdraw: boolean) {
+        s.peers = s.peers.filter(p => p !== peer);
+        if (withdraw) messages.give("unlinked",m => m.from === peer && m.to === s.id);
+        return changed(s.id);
+    }
+    function join(s: Session, peer: string) {
+        if (!s.peers.includes(peer)) s.peers = [...s.peers,peer];
+        return changed(s.id);
+    }
+    const gate: Gate = {
+        session:find,
+        deliver:(from,to,text,messageId) => deliver(from,to,text,messageId,false,() => {
+            const target = find(to);
+            if (!target || !outside.joined(target,from)) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
+            return target;
+        }),
+        sentBy(from) { messages.expire(); return messages.all().filter(m => m.from === from); },
+        join:(id,peer) => join(lookup(undefined,id),peer),
+        part:(id,peer,withdraw) => part(lookup(undefined,id),peer,withdraw),
+    };
+    /** A link to a session of another project. Both projects store their side, and one side alone allows nothing. */
+    function linkOutside(a: Session, other: string, enabled: boolean) {
+        const far = outside.find(other);
+        // Its side cannot be removed while its project is away. `reconcile` does that later.
+        if (!far && (enabled || !a.peers.includes(other))) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
+        if (enabled && ![a,far!.session].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
+        if (enabled && ![a,far!.session].every(working)) throw new AgentError("ended","Select two open sessions.");
+        const before = outside.joined(a,other);
+        const sides = enabled ? [join(a,other),far!.gate.join(other,a.id)] : [part(a,other,true),far?.gate.part(other,a.id,true) ?? true];
+        if (sides.every(Boolean)) return;
+        if (!enabled) throw notRemoved();
+        if (!before) {
+            part(a,other,false);
+            far!.gate.part(other,a.id,false);
+        }
+        throw notMade();
+    }
+    const notRemoved = () => new AgentError("not-saved","The link is removed, but CCC could not store that yet. A crash before it can would bring the link back.");
+    const notMade = () => new AgentError("unavailable","CCC could not store this link, so it was not made.");
     /** The message that answers a question. Earlier versions gave it the ID of the question itself. */
     const answerOf = (question: string) => messages.find(question)?.from === operator ? question : answerTo(question);
     /** Its receiver is gone. Nobody will read what still waits, and nobody answers its questions. */
@@ -147,6 +198,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         for (const helper of s.subagents ?? []) helper.state = "ended";
         messages.give("ended",m => m.to === s.id);
         for (const other of sessions) other.peers = other.peers.filter(peer => peer !== s.id);
+        for (const peer of s.peers) if (!find(peer)) outside.find(peer)?.gate.part(peer,s.id,false);
         s.peers = [];
     }
     function announce(child: Session, text: string) {
@@ -563,7 +615,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
         link(id: string, other: string, enabled: boolean) {
-            const a = lookup(undefined, id), b = lookup(undefined, other);
+            const a = lookup(undefined, id);
+            if (!find(other)) return linkOutside(a,other,enabled);
+            const b = lookup(undefined, other);
             if (a === b) throw new AgentError("invalid","Select two different sessions.");
             if (enabled && ![a,b].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
             if (enabled && ![a,b].every(working)) throw new AgentError("ended","Select two open sessions.");
@@ -577,13 +631,31 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             // What has not been read yet falls under the withdrawn permission as well.
             if (!enabled) messages.give("unlinked",m => (m.from === id && m.to === other) || (m.from === other && m.to === id));
             if (changed(id)) return;
-            if (!enabled) throw new AgentError("not-saved","The link is removed, but CCC could not store that yet. "
-                + "A crash before it can would bring the link back.");
+            if (!enabled) throw notRemoved();
             for (const {session,peers,unlinked} of before) {
                 session.peers = peers;
                 if (unlinked) session.unlinked = true;
             }
-            throw new AgentError("unavailable","CCC could not store this link, so it was not made.");
+            throw notMade();
+        },
+        /** For the coordinators of the other projects only. */
+        gate,
+        /** After a crash one project can know that a link is gone while the other one does not. Safe to repeat. */
+        reconcile() {
+            for (const s of sessions) for (const peer of s.peers) {
+                const far = find(peer) ? undefined : outside.find(peer);
+                // What an ended session had sent still arrives.
+                if (far && !far.session.peers.includes(s.id)) part(s,peer,working(far.session));
+            }
+        },
+        /** Sessions of other projects that this one can exchange messages with. */
+        outside(id: string) {
+            const s = lookup(undefined,id);
+            return s.peers.flatMap(peer => {
+                const far = !find(peer) && outside.joined(s,peer) ? outside.find(peer) : undefined;
+                return far ? [{id:peer,project:far.name(),provider:far.session.provider,phase:far.session.phase,mode:far.session.job ? "job" as const : "terminal" as const,
+                    receives:hasChannel(far.session.provider),messages:true}] : [];
+            });
         },
         /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
          *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
@@ -628,8 +700,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         prompted:(id: string) => find(id)?.prompted,
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
-            const a = find(id), b = find(other);
-            return !!a && !!b && [a,b].every(s => working(s) && hasChannel(s.provider)) && linked(a,b);
+            const a = find(id), b = find(other) ?? outside.find(other)?.session;
+            return !!a && !!b && [a,b].every(s => working(s) && hasChannel(s.provider)) && (find(other) ? linked(a,find(other)!) : outside.joined(a,other));
         },
         async delegate(caller: string, request: ChildRequest) { return (request.mode === "terminal" ? terminal : job)(caller,caller,request,await where(caller,request)); },
         /** The user creates a child for any session, also for one that cannot do it itself, or work without a parent. */
@@ -693,8 +765,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         received(id: string, ids: string[]) { lookup(undefined, id); messages.received(id,ids); },
         report(caller: string, id: string, outcome: "processed" | "failed") { const m = messages.report(caller,id,outcome); return {id:m.id,state:m.state}; },
-        /** Without a caller: every message of the project. Texts only as long as this server knows them. */
-        messages(caller?: string) { messages.expire(); return messages.all().filter(m => !caller || m.from === caller || m.to === caller); },
+        /** Without a caller: every message to the sessions of the project. With one also what it sent to other projects. Texts only as long as this server knows them. */
+        messages(caller?: string) {
+            messages.expire();
+            if (!caller) return messages.all();
+            const sent = outside.sentBy(caller), own = messages.all().filter(m => m.from === caller || m.to === caller);
+            return sent.length ? [...own,...sent].sort((a,b) => a.at - b.at) : own;
+        },
         /** How far the answer to a question got. Undefined if it is not known here. */
         delivery: (question: string) => messages.find(answerOf(question))?.state,
         expire: messages.expire,

@@ -124,6 +124,8 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
                 known.root = checkout.path;
             }
         }
+        // Links between two projects can be compared only once both are here.
+        for (const {coordinator} of hosts.values()) coordinator.registry.reconcile();
     }
     let refreshing = Promise.resolve();
     /** Hosts projects that are new, and follows folders that moved. One run at a time. */
