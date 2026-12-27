@@ -8,12 +8,12 @@ const copy = (app: App, command: string) => navigator.clipboard.writeText(comman
 /** Installs the command of a tool, after the user has seen what runs. It runs in a session, so the user watches it and can stop it. */
 export async function askInstall(app: App, tool: string) {
     if (!Object.hasOwn(installs,tool)) return;
-    const {name,login} = installs[tool], command = commandOf(tool), {store} = page(), view = store.view();
+    const {name} = installs[tool], command = commandOf(tool), {store} = page(), view = store.view();
     const wanted = await dialog<true>(name + " 설치",close => {
         const start = button("설치 시작",() => close(true),{kind:"main"});
         start.autofocus = true;
         return [h("p",{},"CCC가 셸 세션을 열어 아래 명령을 실행합니다. 만든 회사가 안내하는 설치 명령이고, 이 컴퓨터의 내 계정에 설치됩니다."),
-            h("pre",{},h("code",{},command)),h("p",{class:"ui-quiet"},"설치가 끝나면 " + login),
+            h("pre",{},h("code",{},command)),h("p",{class:"ui-quiet"},"설치가 끝나면 새 세션에서 " + name + "를 고르세요. 처음 한 번은 로그인을 묻습니다."),
             h("div",{class:"ui-actions end"},button("명령 복사",() => copy(app,command),{kind:"quiet"}),button("취소",() => close()),start)];
     });
     if (!wanted) return;

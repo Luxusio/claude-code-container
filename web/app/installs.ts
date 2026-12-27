@@ -2,11 +2,11 @@ import type { Next } from "./errors";
 
 const windows = () => navigator.userAgent.includes("Windows");
 const script = (url: string, shell = "bash") => ({windows:`powershell -ExecutionPolicy ByPass -c "irm ${url}.ps1 | iex"`,other:`curl -fsSL ${url}.sh | ${shell}`});
-/** What each maker says how its command is installed, and what to do afterwards. */
-export const installs: Record<string,{name: string; command: string; run: {windows: string; other: string}; login: string}> = {
-    claude:{name:"Claude Code",command:"claude",run:script("https://claude.ai/install"),login:"같은 셸에서 claude를 한 번 실행해 로그인하세요."},
-    codex:{name:"Codex",command:"codex",run:script("https://chatgpt.com/codex/install","sh"),login:"같은 셸에서 codex를 한 번 실행해 로그인하세요."},
-    antigravity:{name:"Antigravity",command:"agy",run:script("https://antigravity.google/cli/install"),login:"같은 셸에서 agy를 한 번 실행해 로그인하세요."},
+/** What each maker says how its command is installed. */
+export const installs: Record<string,{name: string; command: string; run: {windows: string; other: string}}> = {
+    claude:{name:"Claude Code",command:"claude",run:script("https://claude.ai/install")},
+    codex:{name:"Codex",command:"codex",run:script("https://chatgpt.com/codex/install","sh")},
+    antigravity:{name:"Antigravity",command:"agy",run:script("https://antigravity.google/cli/install")},
 };
 export const commandOf = (tool: string) => installs[tool].run[windows() ? "windows" : "other"];
 /** Finds a tool by its name in CCC or by its command. */
