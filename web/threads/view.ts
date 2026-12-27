@@ -1,3 +1,4 @@
+import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import type { App } from "../app/contract";
 import { register } from "../app/errors";
 import { page } from "../app/page";
@@ -5,14 +6,15 @@ import { createReading } from "../app/reading";
 import type { Project, Session } from "../app/store";
 import { lastChoice } from "../sessions/last-choice";
 import type { FoundTalk } from "../sessions/past";
-import { shortAgo, toolName } from "../sessions/parts/state";
+import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/state";
 import { archiveTalk } from "../sessions/talk-archive";
 import { onArchive } from "../sessions/talks";
-import { complete } from "../sessions/menu";
+import { complete, sessionMenu } from "../sessions/menu";
 import { askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
 import { button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
+import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
 import { tabs } from "../ui/molecules/tabs";
@@ -96,29 +98,37 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         draw(true);
     }
     function actions(thread: ShownThread): MenuItem[] {
-        const own = sessionOf(thread.session), isDone = thread.state === "done";
+        const own = sessionOf(thread.session), isDone = thread.state === "done", more = own ? sessionMenu(app,own).filter(i => i.data?.action !== "archive") : [];
         const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {})} as FoundTalk | undefined;
         return [
-            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" || thread.state === "waiting" ? "일하는 중입니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
+            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
             {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:project!.id,checkout:thread.talk!.checkout});
                 await threads.refresh();
             }},
+            ...more,
         ];
     }
     function threadRow(thread: ShownThread) {
         const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
-        const row = h("div",{class:"thread-row",data:{state}},
+        const row = contextMenu(h("div",{class:"thread-row",data:{state}},
             h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,toolName(thread.tool),stateWords[state],line].filter(Boolean).join(", "),onclick:() => show(thread)},
                 toolIcon(thread.tool),h("b",{class:"clip"},title),
                 state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
-                h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more);
+                h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more),() => actions(thread));
         menu(more,() => actions(thread));
         return row;
     }
+    /** Sessions that hold no conversation, and those in other terminals. */
+    function terminals() {
+        const open = new Set(read?.threads.filter(t => t.open).map(t => t.tool));
+        return store.rows(project!.id).active.flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
+    }
+    const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},h("button",{type:"button",class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
+        toolIcon(s.refs.runtime),h("b",{class:"clip"},nameOf(s).name),h("small",{},s.source === "external" ? "다른 터미널" : sessionState(s).label))),() => sessionMenu(app,s));
     function drawList() {
-        const {done} = place(), now = JSON.stringify([project?.id,done,read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
+        const {done} = place(), others = project ? terminals() : [], now = JSON.stringify([project?.id,done,others,read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
         if (now === listed) return;
         listed = now;
         const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".thread-list [data-thread]")?.dataset.thread;
@@ -127,7 +137,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const isFolded = state === "done" && !done;
             const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state as State]);
             return [heading,...(isFolded ? [] : own.map(threadRow))];
-        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(read.incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []));
+        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(others.length ? [h("h2",{},"터미널"),...others.map(terminalRow)] : []),...(read.incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []));
         if (focused) list.querySelector<HTMLElement>(`[data-thread="${CSS.escape(focused)}"]`)?.focus();
     }
     function drawDecisions() {

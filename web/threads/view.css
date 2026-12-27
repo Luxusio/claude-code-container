@@ -1,4 +1,4 @@
-.threads{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,32%,400px);height:100%;min-height:0;container-type:inline-size}
+.threads{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,32%,400px);height:100%;min-height:0;container-type:inline-size}
 .threads:has(.thread-open:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .threads [hidden]{display:none!important}
 .thread-main,.thread-side,.thread-overview,.thread-open{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -27,5 +27,5 @@
 .thread-other{margin:8px 8px 0}.thread-missing{padding:0 8px}
 .thread-decision{display:flex;gap:8px;padding:8px}.thread-decision>div{flex:1;min-width:0}.thread-decision b{font-weight:550}.thread-decision p{margin:2px 0 4px;overflow-wrap:anywhere}
 .thread-about .overview{padding:8px 8px 0}.thread-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
-@container(max-width:760px){.thread-main,.thread-side{grid-column:1/-1;grid-row:1}.thread-side{border:0}.thread-narrow{display:flex}.thread-main>.thread-narrow{padding:6px 12px 0}
+@container(max-width:840px){.thread-main,.thread-side{grid-column:1/-1;grid-row:1}.thread-side{border:0}.thread-narrow{display:flex}.thread-main>.thread-narrow{padding:6px 12px 0}
     .threads[data-side=main]>.thread-side,.threads[data-side=threads]>.thread-main{display:none}}

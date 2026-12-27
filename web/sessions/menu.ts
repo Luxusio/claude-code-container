@@ -67,7 +67,7 @@ export const talkMenu = (app: App, {path}: {path: string}, talk: FoundTalk, acts
 ];
 /** What can be done with a folder that is no project yet. */
 export const folderMenu = (app: App, path: string, acts: {open(): void; create(): void}): MenuItem[] => [
-    {label:"새 세션",data:{action:"new"},run:acts.create},{label:"프로젝트로 열기",data:{action:"open"},run:acts.open},copyPath(app,path),
+    {label:"새 스레드",data:{action:"new"},run:acts.create},{label:"프로젝트로 열기",data:{action:"open"},run:acts.open},copyPath(app,path),
 ];
 const copyPath = (app: App, path: string): MenuItem => ({label:"폴더 경로 복사",data:{action:"path"},
     run:() => navigator.clipboard.writeText(path).then(() => app.say("폴더 경로를 복사했습니다."),() => app.say("복사하지 못했습니다. 폴더 경로는 " + path + "입니다.","error"))});

@@ -138,7 +138,7 @@ export function createTalks(app: App, changed: () => void) {
         of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */
         loose:(query: string) => rows("loose",folders().filter(f => f.loose),query,{alone:true}),
-        /** Folders that are not connected. They look like the others. `all`: every project, `held`: rows of sessions that stand with such a folder. */
+        /** Folders that are not connected. They look like the others, and their conversations come up here only in a search. `all`: every project, `held`: rows of sessions that stand with such a folder. */
         projects(query: string, all: Project[], newSession: (project: string) => void, held = new Map<string,HTMLElement[]>()): {blocks: Block[]; more?: HTMLElement} {
             const others = new Map<string,TalkFolder[]>([...held.keys()].map(path => [path,[]]));
             for (const folder of folders()) {
@@ -153,8 +153,8 @@ export function createTalks(app: App, changed: () => void) {
                 const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));
                 return [{path,rows:[contextMenu(h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
-                    iconButton("plus",name + "에 새 세션",create,{data:{key:"n:" + path}})),
-                    async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...below]}];
+                    iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),
+                    async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...(query ? below : held.get(path) ?? [])]}];
             });
             const isAll = !!query || open.has("folders"), left = found.length - first;
             return {blocks:isAll ? found : found.slice(0,first),...(!query && left > 0 ? {more:foldLine("o:folders",isAll ? "프로젝트 접기" : "프로젝트 " + left + "개 더 보기",isAll,() => flip("folders"))} : {})};

@@ -40,14 +40,21 @@ async function shown() {
         projects(query = "",taken: string[] = []) { const {blocks,more} = list.projects(query,taken.map(name => connected(name,name)),newSession); return [...blocks.flatMap(b => b.rows),...(more ? [more] : [])]; }};
 }
 
-it("shows a folder with conversations as a project, with the newest of them below it and the others when asked", async () => {
+it("shows a folder with conversations as a project, and its conversations only to who searches", async () => {
     answer = {folders:[folder("C:\\w\\shop",...numbered(5)),folder("C:\\w\\one",talk("x","하나"))],unplaced:0,incomplete:false};
-    const {keys,press,projects} = await shown(), more = "o:C:\\w\\shop";
-    expect(keys(projects())).toEqual(["f:C:\\w\\shop","t:t0","t:t1","t:t2",more,"f:C:\\w\\one","t:x"]);
-    const line = projects().find(r => r.dataset.key === more) as unknown as StandInElement;
+    const {keys,projects} = await shown();
+    expect(keys(projects())).toEqual(["f:C:\\w\\shop","f:C:\\w\\one"]);
+    expect(keys(projects("shop"))).toEqual(["f:C:\\w\\shop","t:t0","t:t1","t:t2","t:t3","t:t4"]);
+});
+
+it("shows the newest conversations without a project, and the others when asked", async () => {
+    answer = {folders:[{...folder("/scratch",...numbered(5)),loose:true}],unplaced:0,incomplete:false};
+    const {list,keys,press} = await shown(), more = "o:loose", rows = () => list.loose("");
+    expect(keys(rows())).toEqual(["t:t0","t:t1","t:t2",more]);
+    const line = inPage(rows().at(-1)!);
     expect([line.textContent,line.getAttribute("aria-expanded")]).toEqual(["대화 2개 더 보기","false"]);
-    press(projects(),more);
-    expect(keys(projects()).slice(0,8)).toEqual(["f:C:\\w\\shop","t:t0","t:t1","t:t2","t:t3","t:t4",more,"f:C:\\w\\one"]);
+    press(rows(),more);
+    expect(keys(rows())).toEqual(["t:t0","t:t1","t:t2","t:t3","t:t4",more]);
 });
 
 it("opens with some folders, and all when the user asks", async () => {
@@ -71,13 +78,14 @@ it("puts those of a project below that project, and those without one apart", as
 it("puts another working tree with the folder of its repository, marked with its branch, and opens it there", async () => {
     answer = {folders:[{...folder("/w/shop--pay",talk("a","결제",{at:5})),origin:"/w/shop",tree:true,branch:"feature/card"},{...folder("/w/shop/web",talk("b","화면",{at:4})),origin:"/w/shop",inner:true}],unplaced:0,incomplete:false};
     const {keys,press,projects} = await shown();
-    expect(keys(projects())).toEqual(["f:/w/shop","t:a","t:b"]);
-    expect(projects().slice(1).map(r => inPage(r).all.find(e => e.className === "place")?.textContent)).toEqual(["pay","web"]);
+    expect(keys(projects())).toEqual(["f:/w/shop"]);
+    expect(keys(projects("shop"))).toEqual(["f:/w/shop","t:a","t:b"]);
+    expect(projects("shop").slice(1).map(r => inPage(r).all.find(e => e.className === "place")?.textContent)).toEqual(["pay","web"]);
     expect(keys(projects("feature/"))).toEqual(["f:/w/shop","t:a"]);
-    press(projects(),"t:a");
+    press(projects("shop"),"t:a");
     await vi.waitFor(() => { expect(selected).toHaveLength(2); },5000);
     await new Promise(done => setTimeout(done,20));
-    press(projects(),"t:b");
+    press(projects("shop"),"t:b");
     await vi.waitFor(() => { expect(selected).toHaveLength(4); },5000);
     // The server finds the project of a working tree. One inside of a project is connected to that.
     expect(sent.filter(([action]) => action !== "sessionStart")).toEqual([["projectOpen",{path:"/w/shop--pay"}],["projectOpen",{path:"/w/shop"}],["checkoutConnect",{project:"p",path:"/w/shop/web"}]]);
@@ -113,7 +121,7 @@ it("finds a conversation by its title or its folder", async () => {
 it("connects the folder and goes on with exactly that conversation there", async () => {
     answer = {folders:[folder("/w/b",talk("t","일",{environment:"docker",profile:"work"}))],unplaced:0,incomplete:false};
     const {press,projects} = await shown();
-    press(projects(),"t:t");
+    press(projects("일"),"t:t");
     await vi.waitFor(() => { expect(failed).toEqual([]); expect(selected).toHaveLength(2); },5000);
     expect(sent[0]).toEqual(["projectOpen",{path:"/w/b"}]);
     expect(sent[1]).toEqual(["sessionStart",expect.objectContaining({project:"p",checkout:"c",runtime:"codex",environment:"docker",profile:"work",conversation:"t"})]);
@@ -135,10 +143,11 @@ it("connects the folder when the user opens it or wants a session there, and non
 it("leaves archived conversations out unless somebody searches, and archives or restores one with its button", async () => {
     answer = {folders:[folder("/w/b",talk("t","일"),talk("old","옛 일",{archived:true})),folder("/w/c",talk("older","더 옛 일",{archived:true,at:0}))],unplaced:0,incomplete:false};
     const {list,keys,press,projects} = await shown();
-    expect(keys(projects())).toEqual(["f:/w/b","t:t"]);
+    expect(keys(projects())).toEqual(["f:/w/b"]);
+    expect(keys(projects("일"))).toEqual(["f:/w/b","t:t"]);
     expect(keys(list.archived(""))).toEqual([]);
     expect(keys(list.archived("옛 일"))).toEqual(["t:old","t:older"]);
-    press(projects(),"a:t");
+    press(projects("일"),"a:t");
     await vi.waitFor(() => { expect(sent).toHaveLength(1); },5000);
     await new Promise(done => setTimeout(done,20));
     press(list.archived("옛"),"a:old");
@@ -178,7 +187,7 @@ it("connects nothing for a conversation that only its app opens", async () => {
     answer = {folders:[folder("/w/b",talk("t","일",{runtime:"antigravity",app:true}))],unplaced:0,incomplete:false};
     const {press,projects} = await shown(), asked = vi.fn(async () => true);
     Object.assign(app,{confirm:asked});
-    press(projects(),"t:t");
+    press(projects("일"),"t:t");
     await vi.waitFor(() => { expect(asked).toHaveBeenCalledOnce(); },5000);
     expect([sent,failed]).toEqual([[],[]]);
 });
@@ -206,5 +215,5 @@ it("has a menu for every line, with what can be done there", async () => {
     expect([plain,ofApp,put].map(items => items.map(i => i.label + (i.blocked ? "!" : "")))).toEqual([["이어가기","보관","폴더 경로 복사"],["이어가기!","보관","폴더 경로 복사"],["보관 해제","폴더 경로 복사"]]);
     plain[0].run(); plain[1].run();
     expect([open.mock.calls.length,archive.mock.calls.length]).toEqual([1,1]);
-    expect(folderMenu(app,"/w/a",{open,create}).map(i => i.label)).toEqual(["새 세션","프로젝트로 열기","폴더 경로 복사"]);
+    expect(folderMenu(app,"/w/a",{open,create}).map(i => i.label)).toEqual(["새 스레드","프로젝트로 열기","폴더 경로 복사"]);
 });

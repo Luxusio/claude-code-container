@@ -26,6 +26,7 @@ import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
+import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
@@ -310,7 +311,12 @@ const readAttention = () => void app.request<{attention: number}>("inboxList").t
     sidebar.attention(attention);
     draw();
 }).catch(() => undefined);
+/** An agent that cannot go on without an answer has ended its turn, so its session alone does not show it. */
+const readWaiting = () => void app.request<{tasks: TaskRow[]}>("taskList").then(({tasks}) => {
+    sidebar.waiting(tasks.filter(t => t.shown.state === "attention" && t.shown.why !== "ended").map(t => t.project));
+}).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);
+events.on(["inbox.changed","task.changed","agent.activity","session.ended"],readWaiting);
 events.on(["plugin.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated,missing}) => {
@@ -323,7 +329,7 @@ connection.onChange(({online,replaced,outdated,missing}) => {
     reload.hidden = !outdated;
     if (!online) return;
     if (!dock) draw(); // it could not be loaded without the server
-    if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); }
+    if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); readWaiting(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
 });
 type Finder = typeof import("./commands");
