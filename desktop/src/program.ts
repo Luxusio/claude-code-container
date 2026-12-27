@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,6 +20,11 @@ async function copy(from: string, to: string) {
     }
     await Promise.all(Array.from({length:16},async () => { for (let file; (file = files.pop()) !== undefined;) await copyFile(join(from,file),join(to,file)); }));
 }
+
+/** Ends every process of a program in the folder that its environment names. The object found is the one that ends, so no other process with
+ *  the same number can take its place. */
+const endPrograms = "$folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase) }"
+    + " | ForEach-Object { try { $_.Kill() } catch { } }";
 
 /** The programs that run server and terminals. They go on after the app has ended.
  *  On macOS they are ordinary files in the app. On Windows the user moves, replaces or deletes the folder of the app while they
@@ -49,6 +55,13 @@ export function runtime(resources: string, copies: string) {
                 try { closeSync(openSync(programs(join(copies,name)).node,"r+")); return false; }
                 catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
             });
+        },
+        /** Ends all programs that run from the copies, whatever started them. Nothing else than CCC runs from there. */
+        async endAll() {
+            if (!windows || !existsSync(copies)) return;
+            const shell = join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+            await new Promise<void>(done => { execFile(shell,["-NoLogo","-NoProfile","-NonInteractive","-Command",endPrograms],
+                {env:{...process.env,CCC_PROGRAMS:copies},timeout:60000,windowsHide:true},() => done()); });
         },
         /** Removes the copies of other builds. Call it only while no session runs: its hooks may be in one of them. */
         async tidy() {
