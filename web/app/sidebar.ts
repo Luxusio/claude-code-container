@@ -3,6 +3,7 @@ import "./activity.css";
 import type { App } from "./contract";
 import { homeOf, keyOf, placeOfCheckout } from "./family";
 import { shortcut } from "./keys";
+import { sessionWords } from "../../src/agent/domain/index.js";
 import { found } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
@@ -19,12 +20,12 @@ const menus = () => load(() => import("../sessions/menu"));
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
-    const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
+    const search = h("input",{type:"search",placeholder:"프로젝트 · 스레드 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page" && !p.within)
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
-    const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
+    const tree = h("nav",{class:"tree",ariaLabel:"프로젝트"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},title:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
     const account = h("div",{class:"account-nav"},settings);
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
@@ -32,7 +33,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
     const open = new Set<string>(), talks = createTalks(app,() => draw());
     const ordered = keepOrder();
-    let drawn = "";
+    let drawn = "", asking = new Set<string>();
 
     function go(view: Parameters<Store["show"]>[0]) {
         document.body.classList.remove("menu");
@@ -90,16 +91,23 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         return {active:parts.flatMap(({p,rows}) => rows.flatMap(row => sessionRow(p.id,row))),old:parts.flatMap(({p,old}) => old.map(row => ({p,row})))};
     }
     const past = (key: string, old: {p: Project; row: Row<Session>}[]) => folded(key,"지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length);
-    /** `trees`: projects of its other working trees. `known`: every project that is listed. */
+    /** What goes on in a project, for whoever looks at another one. */
+    function stateOf(projects: Project[]) {
+        const all = projects.flatMap(p => store.sessions(p.id)), mark = projects.some(p => asking.has(p.id)) || all.some(waiting) ? "waiting" : all.some(s => s.state === "running" && !s.completed && s.activity?.state === "working") ? "working" : undefined;
+        const label = mark && sessionWords({state:"running",activity:mark}).label;
+        return mark && h("i",{class:"dot " + mark,title:label,attrs:{role:"img","aria-label":label!}});
+    }
+    /** Its conversations stand beside its main one, on its page. Here they only come up in a search.
+     *  `trees`: projects of its other working trees, which have a page of their own. `known`: every project that is listed. */
     function projectRows(p: Project, trees: Project[], known: Project[], query: string) {
-        const named = sessionsOf(p,query).named, {active,old} = partsOf([p,...trees],query);
-        const before = talks.of(p,known,query,named);
+        const named = sessionsOf(p,query).named, {active,old} = partsOf(query ? [p,...trees] : trees,query);
+        const before = query ? talks.of(p,known,query,named) : [];
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [contextMenu(h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
-            store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
-            iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),async () => [{label:"새 세션",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
+            store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
+            stateOf([p,...trees]))),async () => [{label:"새 스레드",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
             ...active,...before,...past(p.id,old)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
@@ -140,7 +148,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // The work of an agent has no row of its own. The one that leads to it is marked instead.
         if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
             const row = relations(store.sessions(view.project)).row(view.session);
-            tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
+            (tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`) ?? tree.querySelector(`[data-key="p:${CSS.escape(view.project)}"]`))?.setAttribute("aria-current","true");
         } else if ("project" in view && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
             // One that was made for another working tree has no line of its own either.
             const own = store.project(view.project), home = own && keyOf(homeOf(own,store.projects()));
@@ -150,7 +158,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function draw() {
         if (pressed) return;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
@@ -201,5 +209,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         badge.hidden = !count;
         badge.title = "확인할 알림 " + count + "개";
     }
-    return {root,/** Stands beside the name of the app. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    function waits(projects: string[]) {
+        asking = new Set(projects);
+        draw();
+    }
+    return {root,waiting:waits,/** Stands beside the name of the app. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }

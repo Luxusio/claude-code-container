@@ -1,6 +1,7 @@
 .dot.working{box-sizing:border-box;width:9px;height:9px;margin:-1px;border:1.5px solid var(--green);border-top-color:transparent;animation:working .9s linear infinite}
 .dot.waiting{background:var(--yellow);box-shadow:0 0 0 3px color-mix(in srgb,var(--yellow) 25%,transparent)}
 .dot.ready{background:var(--blue)}
+.project .dot{margin:0 6px 0 auto}
 @keyframes working{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.dot.working{animation:none;border-top-color:var(--green)}}
 .session-row{position:relative;display:flex;align-items:center}.session-row>.session{flex:1;overflow:hidden}
