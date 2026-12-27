@@ -197,3 +197,14 @@ it("lets the list wait for the first answer, but not for long, and says when som
     answer = {folders:[],unplaced:0,incomplete:false};
     expect((await shown()).list.warning()).toBeFalsy();
 });
+
+it("has a menu for every line, with what can be done there", async () => {
+    answer = {folders:[folder("/w/a",talk("a","하나"),talk("b","앱에서",{app:true}))],unplaced:0,incomplete:false};
+    await shown();
+    const {folderMenu,talkMenu} = await import("../../web/sessions/menu.js"), open = vi.fn(), archive = vi.fn(), create = vi.fn();
+    const [plain,ofApp,put] = [talk("a","하나"),talk("b","앱에서",{app:true as const}),talk("c","전",{archived:true as const})].map(t => talkMenu(app,{path:"/w/a"},t,{open,archive}));
+    expect([plain,ofApp,put].map(items => items.map(i => i.label + (i.blocked ? "!" : "")))).toEqual([["이어가기","보관","폴더 경로 복사"],["이어가기!","보관","폴더 경로 복사"],["보관 해제","폴더 경로 복사"]]);
+    plain[0].run(); plain[1].run();
+    expect([open.mock.calls.length,archive.mock.calls.length]).toEqual([1,1]);
+    expect(folderMenu(app,"/w/a",{open,create}).map(i => i.label)).toEqual(["새 세션","프로젝트로 열기","폴더 경로 복사"]);
+});

@@ -2,6 +2,7 @@ import "./session.css";
 import { iconButton } from "../../ui/atoms/button";
 import { icon, toolIcon } from "../../ui/atoms/icon";
 import { h, type Child } from "../../ui/element";
+import { contextMenu, type Items } from "../../ui/context";
 import { nameOf, sessionState, shortAgo, workTexts, type Place, type ShownSession, type Work } from "./state";
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
@@ -40,6 +41,8 @@ export interface RowOptions {
     alone?: boolean;
     /** Shows the list of the work below. */
     openWork(): void;
+    /** For the right mouse button. */
+    menu?: Items;
 }
 export function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
     element.style.paddingLeft = 24 + 14 * Math.min(depth,8) + more + "px";
@@ -49,7 +52,7 @@ export function indented<T extends HTMLElement>(element: T, depth: number, more 
 export const placeMark = (place?: Place) => place && h("span",{class:"place",title:place.tip},icon(place.icon),h("span",{class:"clip"},place.text));
 
 /** A session in the list on the left. Its `data-key` finds it again after the list was drawn anew. */
-export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork,alone,place}: RowOptions): HTMLElement[] {
+export function sessionRow(s: ShownSession, {depth,work,project,open,rename,openWork,alone,place,menu}: RowOptions): HTMLElement[] {
     const {label,mark} = sessionState(s), {name,tool} = nameOf(s), words = [name,tool,label,place?.text].filter(Boolean), queued = s.agent?.queued, inset = alone ? -14 : 0;
     const line = h("button",{type:"button",class:"session" + (mark === "waiting" || mark === "ready" ? " unseen" : ""),title:words.join(" · "),ariaLabel:words.join(", "),data:{key:"s:" + s.id,project},
         onclick:open,ondblclick:rename,
@@ -58,6 +61,7 @@ export function sessionRow(s: ShownSession, {depth,work,project,open,rename,open
         toolIcon(s.refs.runtime),h("span",{class:"clip name"},name),placeMark(place),
         queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + queued + "개"},String(queued)) : undefined,ending(s),Object.assign(stateDot(s),{title:label}));
     const row = h("div",{class:"session-row"},indented(line,depth,inset),iconButton("edit","세션 이름 바꾸기 (F2)",rename,{data:{key:"e:" + s.id}}));
+    if (menu) contextMenu(row,menu);
     if (!work.running && !work.waiting) return [row];
     const below = h("button",{type:"button",class:"work-line",title:"이 세션이 맡긴 작업 보기",data:{key:"w:" + s.id,project},onclick:openWork},...workWords(work));
     below.ariaLabel = name + ", " + below.textContent;

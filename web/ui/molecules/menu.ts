@@ -60,3 +60,30 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
     });
     return list;
 }
+
+/** One list of actions for many places. It hangs on a button of its own that nobody sees, because a line can be drawn again while its menu is open. */
+export function movingMenu() {
+    let items: MenuItem[] = [], back: () => HTMLElement | null = () => null;
+    const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}}), list = menu(anchor,() => items);
+    list.addEventListener("toggle",event => {
+        // Whoever chose something that has the focus now keeps it there.
+        if ((event as ToggleEvent).newState !== "open" && document.activeElement === document.body) back()?.focus({preventScroll:true});
+    });
+    return {
+        /** `back`: what gets the focus when the menu closes. */
+        open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null) {
+            if (!wanted.length) return;
+            // A dialog keeps everything outside of it from being used.
+            const layer = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1) ?? document.body;
+            if (anchor.parentElement !== layer) layer.append(anchor,list);
+            [items,back] = [wanted,to];
+            for (const side of ["left","top","width","height"] as const) anchor.style[side] = place[side] + "px";
+            list.hidePopover();
+            list.showPopover();
+        },
+        close() { if (list.isConnected) list.hidePopover(); },
+    };
+}
+let shared: ReturnType<typeof movingMenu> | undefined;
+/** The one menu for the right mouse button, see `context.ts`. */
+export const rowMenu = () => shared ??= movingMenu();

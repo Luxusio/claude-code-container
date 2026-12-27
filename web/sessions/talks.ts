@@ -5,6 +5,7 @@ import { load, page } from "../app/page";
 import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { contextMenu } from "../ui/context";
 import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
 import { indented, placeMark } from "./parts/session";
@@ -107,7 +108,8 @@ export function createTalks(app: App, changed: () => void) {
         const line = h("button",{type:"button",class:"session talk",title:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
             toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
-        return h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}}));
+        return contextMenu(h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}})),
+            async () => (await load(() => import("./menu"))).talkMenu(app,folder,talk,{open:() => void go(folder,talk),archive:() => void archive(talk)}));
     }
     const flip = (key: string) => { if (!open.delete(key)) open.add(key); changed(); };
     const placed = (folders: TalkFolder[]): Placed[] => folders.flatMap(folder => folder.talks.map(talk => ({folder,talk}))).sort((a,b) => b.talk.at - a.talk.at);
@@ -148,9 +150,11 @@ export function createTalks(app: App, changed: () => void) {
                 const name = folderName(path), named = !!query && path.toLowerCase().includes(query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
-                return [{path,rows:[h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:() => void doing(async () => app.select({project:(await open()).id}))},
+                const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));
+                return [{path,rows:[contextMenu(h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
-                    iconButton("plus",name + "에 새 세션",() => doing(async () => newSession((await open()).id)),{data:{key:"n:" + path}})),...below]}];
+                    iconButton("plus",name + "에 새 세션",create,{data:{key:"n:" + path}})),
+                    async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...below]}];
             });
             const isAll = !!query || open.has("folders"), left = found.length - first;
             return {blocks:isAll ? found : found.slice(0,first),...(!query && left > 0 ? {more:foldLine("o:folders",isAll ? "프로젝트 접기" : "프로젝트 " + left + "개 더 보기",isAll,() => flip("folders"))} : {})};

@@ -9,6 +9,8 @@ import { renameProject, renameSession } from "./name";
 import { closes, closeSession, reopens, reopenSession, stopLabel, stopSession } from "./stop";
 import { archived } from "../app/tree";
 import { toolName } from "./parts/state";
+import type { FoundTalk } from "./past";
+import { inApp } from "./talk-archive";
 
 const archiving = "완료한 세션으로 표시하고 설정의 보관한 대화로 옮깁니다. 실행 중이면 계속 실행됩니다. 도구가 보관 기능을 열어 두었으면 그 도구의 대화도 보관합니다. 세션 기록은 프로젝트마다 16개까지입니다. "
     + "가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다. 보관해도 출력은 저장하지 않습니다. "
@@ -54,8 +56,21 @@ export async function archiveProject(app: App, project: Project) {
 /** The same actions as for a session, in the same place and order. */
 export const projectMenu = (app: App, project: Project): MenuItem[] => [
     {label:"이름 변경",data:{action:"rename"},run:() => void renameProject(app,project)},
+    ...(project.checkouts.length ? [{label:folderLabel,data:{action:"folder"},run:() => showFolder(app,project.id,project.checkouts[0].id)}] : []),
     {label:project.archived ? "복원" : "보관",data:{action:"archive"},run:() => void archiveProject(app,project)},
 ];
+/** What can be done with a conversation that a CLI keeps. */
+export const talkMenu = (app: App, {path}: {path: string}, talk: FoundTalk, acts: {open(): void; archive(): void}): MenuItem[] => [
+    ...(talk.archived ? [] : [{label:"이어가기",data:{action:"open"},run:acts.open,...(talk.app ? {blocked:inApp(talk.runtime)} : {})}]),
+    {label:talk.archived ? "보관 해제" : "보관",data:{action:"archive"},run:acts.archive},
+    copyPath(app,path),
+];
+/** What can be done with a folder that is no project yet. */
+export const folderMenu = (app: App, path: string, acts: {open(): void; create(): void}): MenuItem[] => [
+    {label:"새 세션",data:{action:"new"},run:acts.create},{label:"프로젝트로 열기",data:{action:"open"},run:acts.open},copyPath(app,path),
+];
+const copyPath = (app: App, path: string): MenuItem => ({label:"폴더 경로 복사",data:{action:"path"},
+    run:() => navigator.clipboard.writeText(path).then(() => app.say("폴더 경로를 복사했습니다."),() => app.say("복사하지 못했습니다. 폴더 경로는 " + path + "입니다.","error"))});
 /** What can be done with a session itself. The last one ends something. */
 export function sessionMenu(app: App, s: Session): MenuItem[] {
     const own = s.source === "ccc", item = (label: string, action: string, run: () => unknown, rest: Partial<MenuItem> = {}): MenuItem => ({label,run,data:{action},...rest});
