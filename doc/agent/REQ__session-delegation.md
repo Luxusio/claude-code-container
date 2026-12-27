@@ -55,7 +55,7 @@ toolbar. The page can also create a child for a session that cannot ask for one.
 | --- | --- | --- | --- |
 | Claude | prompt hook, `read_agent_inbox` | yes, MCP | yes, SubagentStart and SubagentStop hooks |
 | Codex | prompt hook, `read_agent_inbox` | yes, MCP | no |
-| Antigravity | no channel | no, the user does it on the page | no |
+| Antigravity | no channel. The thread view and the main conversation ask it by a run of its own, see [threads](DESIGN__main-and-threads.md#antigravity) | no, the user does it on the page | no |
 | Shell | no channel | no, the user does it on the page | no |
 
 A message to a runtime without a channel is refused with that reason and never
@@ -107,7 +107,9 @@ that every other sender is untrusted.
 
 Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
-starts no paid turn: an idle agent sees it with its next prompt.
+starts no paid turn: an idle agent sees it with its next prompt. The one exception
+is between the main conversation of a project and its threads, see
+[waking](DESIGN__main-and-threads.md#깨우기).
 
 ### Between projects
 
