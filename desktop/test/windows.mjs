@@ -90,8 +90,12 @@ try {
     await app.page.run(`globalThis.seen = []; for (const type of ["copy","paste"]) addEventListener(type,e => { seen.push(type); e.stopImmediatePropagation(); if (type === "paste") e.preventDefault(); },true);
         const send = fetch; globalThis.fetch = (url,options) => { try { const {action,data} = JSON.parse(options.body); if (action === "sessionInput" && !/^\\x1b\\[[IO]$/.test(data)) seen.push(data); } catch { } return send(url,options); }; 0`);
     await app.api("sessionInput",{...at,data:"echo select-me\r"});
-    await until("the session in the list",() => app.page.run(`document.querySelector(".tree button.session") !== null`));
-    await app.page.run(`document.querySelector(".tree button.session").click(); 0`);
+    // The list on the left names projects. The sessions stand on the page of theirs.
+    const inTree = `document.querySelector('.tree [data-key="p:${shop}"]')`, inProject = `document.querySelector('.thread-main-button[data-thread="${session.id}"]')`;
+    await until("the project in the list",() => app.page.run(inTree + " !== null"));
+    await app.page.run(inTree + ".click(); 0");
+    await until("the session in the project",() => app.page.run(inProject + " !== null"));
+    await app.page.run(inProject + ".click(); 0");
     await until("the terminal",() => app.page.run(`document.querySelector(".xterm-screen") !== null`));
     await pause(1500);
     if (await app.page.run(`!!document.querySelector("[data-action=claim]")`)) await app.page.run(`document.querySelector("[data-action=claim]").click(); 0`);
