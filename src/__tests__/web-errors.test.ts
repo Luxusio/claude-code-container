@@ -47,14 +47,14 @@ it("shows a defect with its number, and says when something may have changed", (
 });
 
 it("prefers the words of the feature, then a Korean message of the server, then the general ones", () => {
-    register("trial",{conflict:"이미 쓰는 이름입니다.",busy:{text:d => d.by + "이(가) 사용 중입니다.",next:{label:"열기",panel:"x"}}});
-    register("trialDeep",{conflict:"더 정확한 글"});
+    register("trial",{conflict:"이미 쓰는 이름입니다. 바꾸세요.",busy:{text:d => d.by + "이(가) 사용 중입니다.",next:{label:"열기",panel:"x"}}});
+    register("trialDeep",{conflict:"더 정확한 글을 보세요."});
     const text = (code: string, action: string, original = "", details?: unknown) => explain(failure(code,{action,original},details))?.text;
-    expect(text("conflict","trialSave")).toBe("이미 쓰는 이름입니다.");
-    expect(text("conflict","trialDeepSave")).toBe("더 정확한 글");
-    expect(text("conflict","trialSave","The name 로그인 is taken.")).toBe("이미 쓰는 이름입니다.");
-    expect(text("conflict","other","서버가 쓴 글")).toBe("서버가 쓴 글");
-    expect(text("conflict","other","English")).toBe("같은 요청이 다른 내용으로 이미 처리되었습니다.");
+    expect(text("conflict","trialSave")).toBe("이미 쓰는 이름입니다. 바꾸세요.");
+    expect(text("conflict","trialDeepSave")).toBe("더 정확한 글을 보세요.");
+    expect(text("conflict","trialSave","The name 로그인 is taken.")).toBe("이미 쓰는 이름입니다. 바꾸세요.");
+    expect(text("conflict","other","서버가 쓴 글입니다.")).toBe("서버가 쓴 글입니다. 목록을 새로 읽어 현재 상태를 확인하세요.");
+    expect(text("conflict","other","English")).toMatch(/^같은 요청이 다른 내용으로 이미 처리되었습니다/);
     expect(explain(failure("busy",{action:"trialSave"},{by:"app"}))).toMatchObject({text:"app이(가) 사용 중입니다.",next:{panel:"x"}});
     expect(() => register("trial",{})).toThrow();
 });
@@ -78,9 +78,9 @@ it("names in a failure of the repositories what a request left behind and what G
     expect(text("provider-failed",{service:"GitHub"},"repositorySearch")).toMatch(/^GitHub에서 답을 받지 못했습니다/);
     expect(text("base-missing")).toBe("기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.");
     // Unsaved work, a folder that needs this one, and a place that nobody could read are three reasons.
-    expect(text("submodule-work",undefined,"repositoryClean")).toBe("서브모듈에 다른 곳에 없는 작업이 있습니다.");
+    expect(text("submodule-work",undefined,"repositoryClean")).toMatch(/^서브모듈에 다른 곳에 없는 작업이 있습니다/);
     expect(text("used-elsewhere",undefined,"repositoryClean")).toMatch(/^다른 폴더가 이 사본 안의 저장소를 사용합니다/);
-    expect(text("not-readable",undefined,"repositoryClean")).toMatch(/무엇이 사라지는지 알 수 없습니다\. 정리하지 않습니다\.$/);
+    expect(text("not-readable",undefined,"repositoryClean")).toMatch(/무엇이 사라지는지 알 수 없어 정리하지 않습니다/);
 });
 
 it("explains a failure of the repositories in Korean also if the English message holds a Korean name", () => {
@@ -99,13 +99,14 @@ it("explains a damaged file in Korean also if its path is Korean, and names the 
     const file = "/Users/홍길동/.ccc/server/repositories/records.json";
     const shown = explain(failure("state-unreadable",{kind:"outside",action:"repositoryOverview",
         original:"This saved state is damaged. It was left unchanged: " + file},{file}));
-    expect(shown?.text).toBe("CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다.\n파일: " + file);
+    expect(shown?.text).toMatch(/^CCC가 저장한 상태를 읽을 수 없습니다\. 파일은 바꾸지 않았습니다\./);
+    expect(shown?.text.endsWith("\n파일: " + file)).toBe(true);
     const log = "/Users/홍길동/.ccc/server/pty/owner.log";
     expect(explain(failure("owner-not-started",{action:"sessionStart",original:"The terminal owner did not start. See " + log},{file:log}))?.text)
         .toMatch(/^터미널 프로세스를 시작하지 못했습니다/);
     // A sentence that CCC wrote for the user still says more.
     const sentence = "이전 세션 목록(/a/b)을 읽을 수 없습니다. 새 세션을 열면 계속합니다.";
-    expect(explain(failure("state-unreadable",{action:"sessionList",original:sentence}))?.text).toBe(sentence);
+    expect(explain(failure("state-unreadable",{action:"sessionList",original:sentence}))?.text).toMatch(new RegExp("^" + sentence.replace(/[()/.]/g,"\\$&")));
 });
 
 it("does not send the user to another project if the folder belongs to this one", () => {
@@ -116,26 +117,22 @@ it("does not send the user to another project if the folder belongs to this one"
 it("explains a code that a finished operation left like the same failure of a request", () => {
     expect(explainCode("interrupted")).toMatchObject({kind:"unsure",text:expect.stringContaining("현재 상태를 확인하세요")});
     expect(explainCode("engine-missing")).toMatchObject({kind:"outside",title:"Docker를 사용할 수 없습니다"});
-    expect(explain(failure("name-taken",{kind:"input",action:"accountPreview"}))?.text).toBe("이미 쓰는 프로필 이름입니다.");
+    expect(explain(failure("name-taken",{kind:"input",action:"accountPreview"}))?.text).toMatch(/^이미 쓰는 프로필 이름입니다/);
 });
 
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
-    abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled code commit-failed confirm conflicts
-    container contribution-refused crashed delivery-missing disabled diverged
-    duplicate ended events-dropped exists failed fetch-failed fetch-first flood git-refused git-slow gone hang
-    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login lost-commits main
-    manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
-    not-allowed not-configured not-connected not-linked not-permitted not-saved nothing nothing-staged options
-    others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
-    place-unknown plugin-error plugin-missing project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed review-needed running
-    same sessions setting-invalid several-addresses stage-failed staged stash-failed stash-partial step-missing stopped switch-refused
-    target-folder time-limit timeout too-large unauthorized uncertain unknown-operation unknown-session unknown-state unreachable unstage-failed
-    untrusted up-to-date upload-incomplete whole-file worktree-failed
+    cancelled code confirm conflicts container contribution-refused delivery-missing disabled diverged duplicate ended exists fetch-first
+    gone held here hidden id-changed inbox-full incompatible input integrity invalid-name lost-commits main manifest-invalid merge-commit
+    missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
+    not-connected not-linked not-permitted nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
+    package-too-large package-unsafe permission-review place-unknown plugin-missing project-needed raced replay repository-invalid
+    review-needed running same sessions setting-invalid several-addresses staged step-missing stopped target-folder too-large unauthorized
+    uncertain unknown-session unknown-state untrusted up-to-date upload-incomplete whole-file
 `.trim().split(/\s+/);
 /** No request is answered with them, so the page never shows them. */
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(114);
+    expect(withoutText.length).toBeLessThanOrEqual(79);
 });

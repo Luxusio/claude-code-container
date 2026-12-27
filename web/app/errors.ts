@@ -9,7 +9,18 @@ export interface Explained extends NoticeContent { kind: Kind; title: string; ne
 export type Words = string | ((details: Record<string,unknown>) => string);
 interface Entry { text: Words; next?: Next }
 
-const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"외부 문제로 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
+const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"요청을 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
+/** What the user can do now, for a text that does not say it. Such a text comes from the server or from a plugin. */
+const ways: Record<Kind,string> = {
+    input:"입력하거나 고른 내용을 고친 뒤 다시 시도하세요.",
+    state:"목록을 새로 읽어 현재 상태를 확인하세요.",
+    outside:"잠시 뒤 다시 시도하세요. 계속되면 여기에 나온 프로그램이나 서비스를 확인하세요.",
+    unsure:"다시 하기 전에 현재 상태를 확인하세요.",
+    defect:"계속되면 CCC를 다시 시작하세요.",
+};
+/** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
+export const saysWay = (text: string) => /세요(?=[.,\s)]|$)|할 일은 없습니다/.test(text);
+const withWay = (text: string, kind: Kind, next?: Next) => next || saysWay(text) ? text : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + ways[kind];
 /** For a code that nobody wrote a text for. */
 const general: Record<Kind,string> = {
     input:"입력하거나 고른 내용을 확인한 뒤 다시 시도하세요.",
@@ -28,7 +39,9 @@ export const common: Record<string,Words> = {
 };
 /** Who failed, by the start of the code. */
 export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
-export const steps: Record<string,Next> = {};
+export const steps: Record<string,Next | ((details: Record<string,unknown>) => Next | undefined)> = {};
+/** The same request would only fail again until something else has changed, or would do harm. */
+export const useless = new Set<string>();
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */
 export function register<T extends Record<string,Words | Entry>>(prefix: string, texts: T): T {
@@ -82,7 +95,7 @@ const cancelled = (error: unknown) => error instanceof RequestError ? error.code
  *  `about` comes before the text of every kind. `why` replaces that text, for a place that knows more about the object. */
 export function explain(error: unknown, about = "", why?: string): Explained | undefined {
     const shown = describe(error);
-    return shown && {...shown,text:(about && about + " ") + (why ?? shown.text)};
+    return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown.kind,shown.next))};
 }
 function describe(error: unknown): Explained | undefined {
     if (cancelled(error) || wasTold(error)) return undefined;
@@ -96,9 +109,9 @@ function describe(error: unknown): Explained | undefined {
         text:(code === "bad-request" ? "화면이 서버가 이해하지 못하는 요청을 보냈습니다. 사용자의 잘못이 아닙니다. CCC를 업데이트했다면 페이지를 새로고침하세요." : general.defect)
             + (uncertain ? " 변경이 일부 적용됐을 수 있으니 현재 상태를 확인하세요." : ""),
         copy:lines(["번호",incident],["요청",action],["코드",code],["시각",new Date().toISOString()],["빌드",build])};
-    const own = registered(action,code), next = own?.next ?? steps[code];
+    const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, next = own?.next ?? (typeof step === "function" ? step(details) : step);
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
-    return {kind,title,text:textOf(own?.text,code,kind,original,details),...(next ? {next} : {})};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),kind,next),...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {

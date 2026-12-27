@@ -6,7 +6,7 @@ import { talkName, toolName } from "./parts/state";
 import { archiveChanged } from "./talks";
 
 register("conversationArchive",{
-    "conversation-gone":"이 대화의 기록이 더 이상 없습니다.",
+    "conversation-gone":"이 대화의 기록이 이미 없습니다. 더 할 일은 없습니다.",
     "conversation-open":"이 대화는 다른 곳에서 열려 있습니다. 먼저 종료한 뒤 보관하세요.",
 });
 export const inApp = (runtime: string) => toolName(runtime) + " 앱에서 이어가세요. 앱에서 한 대화는 CCC에서 열 수 없습니다.";

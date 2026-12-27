@@ -46,7 +46,7 @@ body>aside #settings{display:grid;place-items:center;width:30px;height:30px;padd
 .logo{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
 .logo.claude{color:var(--claude)}.logo.codex{color:var(--codex)}.logo.antigravity{color:var(--antigravity)}.logo.gemini{color:var(--gemini)}.logo.opencode{color:var(--muted)}.logo.plugin{color:var(--plugin)}.logo.shell{color:var(--shell)}
 /* Heavy enough to be known by their shape at this size. */
-.logo path{stroke-linecap:round;stroke-linejoin:round}.logo.claude path{stroke-width:2.6}.logo.codex path{stroke-width:2.35}.logo.antigravity path+path{color:var(--green)}.logo:is(.antigravity,.opencode) path{stroke-width:3.5}.logo.gemini path{fill:currentColor;stroke:none}
+.logo path{stroke-linecap:round;stroke-linejoin:round}.logo.claude path{stroke-width:2.6}.logo.codex path{stroke-width:1.8}.logo.antigravity path+path{color:var(--green)}.logo:is(.antigravity,.opencode) path{stroke-width:3.5}.logo.gemini path{fill:currentColor;stroke:none}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
 main>header{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
 main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main>header [title="사이드바"]{display:none}

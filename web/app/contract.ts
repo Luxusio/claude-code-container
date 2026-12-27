@@ -13,6 +13,8 @@ export interface Scope {
     run?: string;
     /** Only for the tasks: the one that is meant. */
     task?: string;
+    /** Only for `install`: the tool whose command is missing. */
+    tool?: string;
     /** Only for the automations: starts with a new rule. */
     create?: true;
     /** Only for the automations: shows all of them, also while one is open. */
@@ -77,7 +79,7 @@ export interface App {
     change<T>(change: Change<T>): Promise<{value: T; told: boolean}>;
     /** `gap` is true when events were missed. Read your state again. Returns the removal. */
     onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
-    /** Shows a panel, by default for the current project. */
+    /** Shows a panel, by default for the current project. `install` is none, but the offer to install the tool of the scope. */
     open(panel: string, scope?: Scope): void;
     /** Gives the panel the whole area, or its place back. Missing where a panel has the whole page anyway. */
     enlarge?(large: boolean): void;

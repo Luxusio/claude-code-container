@@ -9,6 +9,8 @@ export interface NoticeContent {
     text: string;
     /** Number of the entry in the log. */
     incident?: string;
+    /** Doing the same again cannot help. */
+    useless?: true;
     /** Everything that helps to find the cause, to be copied. Without private values. */
     copy?: string;
 }
@@ -28,11 +30,11 @@ async function copyText(text: string) {
 }
 /** `strip`: along the edge of what it is about, such as a terminal or an editor, and as low as its text allows. */
 export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
-    const {kind,title,text,incident,copy} = content;
+    const {kind,title,text,incident,copy,useless} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
         ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
-        again && kind === "outside" && button("다시 시도",again),
+        again && !useless && kind === "outside" && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },
             () => { copied.textContent = "복사하지 못했습니다."; }),{kind:"quiet"}),

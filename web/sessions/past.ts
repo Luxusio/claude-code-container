@@ -12,7 +12,7 @@ export interface FoundTalk { id: string; at: number; title?: string; runtime: st
 interface Talk extends FoundTalk { checkout: string }
 
 register("past",{
-    "conversation-gone":"이 대화의 기록이 더 이상 없습니다. 목록을 다시 읽었습니다.",
+    "conversation-gone":"이 대화의 기록이 더 이상 없습니다. 목록을 다시 읽었으니 다른 대화를 고르세요.",
     "conversation-open":"이 대화는 다른 곳에서 이미 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.",
 });
 

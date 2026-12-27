@@ -21,7 +21,7 @@ import "./view.css";
 
 register("threadSay",{
     "conversation-open":"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.",
-    "conversation-gone":"이 대화의 기록이 더 이상 없습니다.",
+    "conversation-gone":"이 대화의 기록이 더 이상 없습니다. 다른 대화를 고르세요.",
     "not-found":"이 스레드를 찾을 수 없습니다. 목록을 새로 읽으세요.",
 });
 type Tab = "threads" | "decisions" | "about";

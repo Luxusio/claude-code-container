@@ -61,6 +61,7 @@ const app: App = {
     change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
+        if (panel === "install") return void load(() => import("../sessions/install")).then(({askInstall}) => askInstall(app,scope?.tool ?? ""),failed);
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
             if (scope) {
                 pageScopes.set(panel,scope);
