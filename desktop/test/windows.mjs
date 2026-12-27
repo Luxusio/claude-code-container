@@ -28,7 +28,9 @@ async function open(answers = []) {
     pids.add(child.pid);
     const targets = port => fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json(),() => []);
     const main = await debug((await until("main process",async () => (await targets(mainPort))[0])).webSocketDebuggerUrl);
-    await main.run(`globalThis.electron = process.getBuiltinModule("module").createRequire(process.execPath)("electron"); globalThis.asked = []; globalThis.answers = ${JSON.stringify(answers)};
+    // The debugger answers a moment before Electron has made its own module known.
+    await until("Electron",() => main.run(`globalThis.electron = process.getBuiltinModule("module").createRequire(process.execPath)("electron"); true`).catch(() => false));
+    await main.run(`globalThis.asked = []; globalThis.answers = ${JSON.stringify(answers)};
         globalThis.answer = o => { asked.push(o); return answers.length ? answers.shift() : o.cancelId ?? 0; }; 0`);
     const target = () => until("page of CCC",async () => (await targets(pagePort)).find(t => t.type === "page" && /^http:\/\/127/.test(t.url)),60000);
     const page = await debug((await target()).webSocketDebuggerUrl);
