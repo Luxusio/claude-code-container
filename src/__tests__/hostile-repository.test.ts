@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, 
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
@@ -478,6 +478,20 @@ it("starts none of its programs for any single use of Git by repositories, integ
             expect(outcome,area + "." + use).toBe("done");
         }
     }
+});
+
+it.each(["by its settings","by the environment"])("fetches nothing through a command in the place of an address for ccc @branch, allowed %s",way => {
+    save("big","only here\n");
+    const blob = box.git("rev-parse","HEAD:big");
+    rmSync(join(box.root,".git/objects",blob.slice(0,2),blob.slice(2)));
+    set(join(box.root,".git/config"),[["core.repositoryFormatVersion","1"],["extensions.partialClone","origin"],["remote.origin.promisor","true"],
+        ["remote.origin.url","ext::" + trap("ext","exit 1")],["protocol.ext.allow","always"]]);
+    if (way === "by the environment") vi.stubEnv("GIT_ALLOW_PROTOCOL","ext:https");
+    // Without protection it does run, so this proves something.
+    try { at(box.root)("fetch","origin"); } catch { /* the program gives no answer */ }
+    expect(ran()).toEqual(["ext"]);
+    try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
+    expect(ran()).toEqual([]);
 });
 
 it("knows every file that starts Git or uses the part that does",() => {
