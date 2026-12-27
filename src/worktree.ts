@@ -186,6 +186,19 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     }
 }
 
+/** Leaves no part of a folder behind when something in it cannot be copied, as nobody could tell later who made that part. */
+function copyEntry(src: string, dest: string): void {
+    if (!lstatSync(src).isDirectory()) return copyDirRecursive(src, dest);
+    mkdirSync(dest);
+    const identity = capturePathIdentity(dest);
+    try {
+        copyDirRecursive(src, dest);
+    } catch (error) {
+        try { removePathByQuarantine(dest, identity); } catch { /* The caller sees that it is still there. */ }
+        throw error;
+    }
+}
+
 type CapturedIgnoredDependencyLink = {
     readonly path: string;
     readonly parentIdentity: DirectoryIdentity;
@@ -2148,6 +2161,19 @@ function assertWorkspaceOwnership(
     const sourceRepositories = scanDirectory(resolvedSource, { strict: true }).filter((entry) => entry.isGitRepo);
     if (sourceRepositories.length === 0) {
         throw new Error(`Unable to verify workspace ownership: no source repositories found.`);
+    }
+    // ccc puts no repository of its own around the worktrees, so this one belongs to somebody else.
+    if (options.allowMissingRepositories && pathExistsStrict(join(workspacePath, ".git"))) {
+        throw new Error(`${terminalSafe(workspacePath)} is a Git repository of its own and not a workspace of ${terminalSafe(resolvedSource)}.`
+            + " ccc does not delete it, also not with -f.");
+    }
+    // A name like that of a workspace proves nothing: somebody else may have made the folder.
+    if (options.allowMissingRepositories && !sourceRepositories.some((source) => {
+        const destination = join(workspacePath, source.name);
+        return pathExistsStrict(destination) || registryContainsWorktree(source.path, destination);
+    })) {
+        throw new Error(`${terminalSafe(workspacePath)} contains no worktree of ${terminalSafe(resolvedSource)}, so ccc cannot tell whether it made this folder.`
+            + " It does not delete it, also not with -f. If you do not need the folder any more, delete it yourself.");
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
@@ -5955,7 +5981,7 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     assertWorkspaceIdentity: (request, identity) => assertDirectoryIdentity(request.destinationPath, identity),
     workspaceEntryCount: (request) => readdirSync(request.destinationPath).length,
     quarantineWorkspace: (request, identity) => removeDirectoryByQuarantine(request.destinationPath, identity),
-    copyEntry: copyDirRecursive,
+    copyEntry,
     captureCopiedIdentity: capturePathIdentity,
     quarantineCopiedEntry: (request, destination, identity) => removePathByQuarantine(
         destination,

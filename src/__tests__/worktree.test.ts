@@ -1166,15 +1166,13 @@ describe("createWorkspace", () => {
         expect(readFileSync(join(configDir, "tools", "target.txt"), "utf8")).toBe("target");
     });
 
-    it("rolls back when an entry cannot be copied, and removes what is left with force", () => {
+    it("leaves nothing behind when an entry cannot be copied", () => {
         initRepo(join(sourceDir, "repo-a"));
         mkdirSync(join(sourceDir, "config", ...Array.from({ length: 22 }, () => "d")), { recursive: true });
 
         expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("nesting is too deep");
         const workspace = getWorkspacePath(sourceDir, "failed-copy");
-        expect(existsSync(join(workspace, "config"))).toBe(true);
         expect(branchExistsInRepo(join(sourceDir, "repo-a"), "failed-copy")).toBe("none");
-        expect(removeWorkspace(sourceDir, "failed-copy", { force: true }).errors).toEqual([]);
         expect(existsSync(workspace)).toBe(false);
     });
 
