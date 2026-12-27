@@ -26,7 +26,8 @@ export const stateStore = () => jsonStore<State>({file:"plugins/state.json",vers
 
 /** Apart from the state, so that nothing that shows or exports the state can include a secret. */
 export function secretStore() {
-    const store = jsonStore<Record<string,Record<string,string>>>({file:"plugins/secrets.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.record(z.string(),z.string()))});
+    const store = jsonStore<Record<string,Record<string,string>>>({file:"plugins/secrets.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.record(z.string(),z.string())),
+        secrets:all => Object.values(all).flatMap(own => Object.values(own))});
     return {
         read:(plugin: string) => store.read()[plugin] ?? {},
         update(plugin: string, change: Record<string,string | null>) {

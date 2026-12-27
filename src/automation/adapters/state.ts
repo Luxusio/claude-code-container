@@ -18,7 +18,8 @@ const nested = (depth: number): z.ZodType<Test> => {
         if (result.success) return result.data as Test;
         for (const issue of result.error.issues) context.addIssue({...issue,code:"custom"} as never);
         return z.NEVER;
-    });
+    // The function hides them from whoever describes the format, see the test `state-formats`.
+    }).meta({forms:z.union([...Object.values(forms),comparison])});
 };
 const test = nested(4);
 const step = z.strictObject({

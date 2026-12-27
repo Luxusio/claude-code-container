@@ -6,7 +6,7 @@ import { CccError } from "../../failure/domain/index.js";
 import { readPrivateJson } from "../../private-json.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 
-const content = z.object({version:z.literal(1),texts:z.array(z.object({id:z.string(),text:z.string().max(8192)}))});
+export const content = z.object({version:z.literal(1),texts:z.array(z.object({id:z.string(),text:z.string().max(8192)}))});
 
 /** Texts of messages that nobody has read yet. The file is private and exists only while something waits.
  *  A damaged file costs its messages, which are then reported as lost. It must not block new ones. */

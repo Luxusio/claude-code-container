@@ -4,7 +4,7 @@ import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
 
 /** The secret itself is needed to check a signature. It stays in this private file and is shown once. */
-const store = jsonStore<Record<string,string>>({file:"automation/webhooks.json",version:1,schema:z.record(z.uuid(),z.string()),initial:() => ({})});
+const store = jsonStore<Record<string,string>>({file:"automation/webhooks.json",version:1,schema:z.record(z.uuid(),z.string()),initial:() => ({}),secrets:Object.values});
 /** The server that the sender of each rule was told about. */
 const origins = jsonStore<Record<string,string>>({file:"automation/webhook-origins.json",version:1,schema:z.record(z.uuid(),z.string()),initial:() => ({})});
 export const tellOrigin = (rule: string, origin: string) => { origins.update(all => { all[rule] = origin; }); };

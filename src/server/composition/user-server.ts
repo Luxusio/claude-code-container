@@ -15,6 +15,7 @@ import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
+import { removeOldBackups } from "../adapters/json-store.js";
 import { closedSessions, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
 import { sessionEnd } from "../adapters/jobs.js";
@@ -58,6 +59,7 @@ async function become(entry: string, folder?: string) {
     const first = folder === undefined ? undefined : projects.open(folder);
     let closing = false;
     const report = (error: unknown) => noted("Background work",error);
+    removeOldBackups(Date.now(),report);
     const events = createEvents(Date.now,report);
     const watched = new Set<string>();
     function observe(project: string, session: string, runtime: string) {
