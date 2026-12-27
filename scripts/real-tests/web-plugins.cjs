@@ -74,7 +74,7 @@ sandbox(async t => {
     // Refusals of the core are shown in Korean.
     rmSync(join(t.home,"bin/claude"));
     await dialog.getByRole("button",{name:"시작"}).click();
-    await dialog.getByText(/이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
+    await dialog.getByText("필요한 도구가 없습니다").waitFor();
     await page.keyboard.press("Escape");
 
     // The arrangement with the plugin survives a reload, and its panel goes away with the plugin.

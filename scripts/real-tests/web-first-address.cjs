@@ -23,7 +23,7 @@ sandbox(async t => {
         await run(page,() => release());
         await context.close();
     }
-    const home = page => page.locator(".home textarea"), address = page => page.evaluate(() => location.hash);
+    const home = page => page.getByPlaceholder("할 일을 말해 주세요"), address = page => page.evaluate(() => location.hash);
 
     await early(async (page,release) => {
         release();

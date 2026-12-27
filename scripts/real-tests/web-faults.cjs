@@ -333,7 +333,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
     const away = l("[data-panel=files] .ui-notice[role=status]");
     await away.getByText("서버 연결이 끊겼습니다",{exact:true}).waitFor();
-    await away.getByText("다시 연결되면 이어서 할 수 있습니다.",{exact:true}).waitFor();
+    await away.getByText("다시 연결되면 이어서 하세요.",{exact:true}).waitFor();
     await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);

@@ -161,7 +161,9 @@ async function become(entry: string, folder?: string) {
     /** Resolves when a successor can take over every port and file. */
     function stop() { return stopping ??= shut(); }
     /** The user wants no server, so a restart that was just accepted no longer counts. */
-    function end() { unwanted = true; void stop(); }
+    let over!: () => void;
+    const ended = new Promise<void>(done => { over = done; });
+    function end() { unwanted = true; void stop().finally(over); }
     try {
         await refresh();
         // The page and other folders must stay usable even if one list cannot be read now.
@@ -179,7 +181,7 @@ async function become(entry: string, folder?: string) {
         // The page is there meanwhile and shows them one by one.
         void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);
     } catch (error) { await stop(); throw error; }
-    return {url:page.url,stop,end,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
+    return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }
 
 const homeNote = "The home folder itself is not added. Run ccc agent serve in a project folder to add it.";
@@ -209,6 +211,8 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     process.on("uncaughtException",error => noted("Unexpected",error));
     process.on("unhandledRejection",error => noted("Unexpected",error));
     for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,own.end);
+    // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
+    void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;

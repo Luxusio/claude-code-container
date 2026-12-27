@@ -33,6 +33,15 @@ it("goes on with everything else while the thread waits", async () => {
     expect(turns).toBeGreaterThan(10);
 });
 
+it("does not keep a server alive that wants to end", async () => {
+    // Only what keeps the process alive is named.
+    const open = () => process.getActiveResourcesInfo().filter(name => name === "MessagePort").length, before = open();
+    const {running} = containerLookup(() => new Worker(`const {parentPort} = require("node:worker_threads");
+        parentPort.on("message",({id}) => parentPort.postMessage({id,value:${JSON.stringify(prepared())}}));`,{eval:true}),async () => undefined);
+    await running("/a","/a");
+    expect(open()).toBe(before);
+});
+
 it("asks once for several panels, and anew for each new session", async () => {
     const {threads,open,lookup} = standin();
     const all = [lookup.running("/a","/a"),lookup.running("/a","/a"),lookup.running("/a","/a","work"),lookup.prepared("/a","/a"),lookup.prepared("/a","/a")];

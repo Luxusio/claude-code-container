@@ -19,8 +19,6 @@ export function containerLookup(open: () => Worker = native, ready = () => requi
     let thread: Worker | undefined, last = 0;
     function start() {
         const own = open();
-        // It never keeps a server alive that wants to end.
-        own.unref();
         const ended = (error: Error) => {
             if (thread !== own) return;
             thread = undefined;
@@ -36,6 +34,8 @@ export function containerLookup(open: () => Worker = native, ready = () => requi
         });
         own.on("error",error => ended(error instanceof Error ? error : new Error(String(error))));
         own.on("exit",() => ended(new Error("The thread that asks Docker has ended.")));
+        // It never keeps a server alive that wants to end. Listening to its messages would take that back, so this comes last.
+        own.unref();
         return own;
     }
     async function ask(look: Look, place: Place) {

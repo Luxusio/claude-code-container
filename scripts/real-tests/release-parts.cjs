@@ -47,8 +47,8 @@ sandbox(async t => {
     assert.match(await look("settings",".sections"),/계정/);
     await page.evaluate(id => { location.hash = "#p/" + id; },project);
     await page.getByRole("tab",{name:"정보"}).click();
-    await page.locator(".overview").waitFor();
-    await look("project",".overview");
+    await page.getByText("동시에 맡기는 스레드").waitFor();
+    await look("project",".thread-overview");
     console.log("PASS the commands, the settings and the project lead to neither");
     assert.deepEqual(t.problems,[]);
     await server.end();

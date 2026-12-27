@@ -194,7 +194,8 @@ sandbox(async t => {
     const agent = (await server.api("sessionList",{project:id("one")})).sessions[0].id;
     const start = await t.heap(page), heaps = [];
     for (let n = 1; n <= 150; n++) {
-        await l(n % 3 === 0 ? `.tree [data-key="p:${id("two")}"]` : n % 3 === 1 ? `.tree [data-key="s:${agent}"]` : `.tree [data-key="v:settings"], #settings`).first().click();
+        if (n % 3 === 1) await t.show(page,agent);
+        else await l(n % 3 === 0 ? `.tree [data-key="p:${id("two")}"]` : "#settings").first().click();
         if (n % 50 === 0) { await t.delay(150); heaps.push((await t.heap(page)).toFixed(1)); }
     }
     console.log("JS heap before / after 50, 100, 150 switches",start.toFixed(1),heaps.join(" "),"MiB; loaded with editor",kb(withEditor));
@@ -280,8 +281,9 @@ sandbox(async t => {
     // The limits stand a little above what was measured on 2026-12-23, when several homes came. They only catch growth that nobody wanted.
     // 2026-12-24: 34739, because of the words and the state of the conversation view.
     // The same day: 35506, because the colors of the widgets on 홈 stand with all others.
-    assert(first < 36000,"the first screen grew to " + first);
+    // 2026-12-28: 41227, because of the conversations of other agents in the list on the left, the threads, the drawn icons and what to do after a failure.
+    assert(first < 42000,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
-    assert(homeSize < 70000,"the home page grew to " + homeSize);
+    assert(homeSize < 87000,"the home page grew to " + homeSize);
 });
