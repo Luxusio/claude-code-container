@@ -81,7 +81,8 @@ describe("refusals", () => {
         const [a,b] = repositories.list(project);
         const fork = (base?: string, branch?: string, repository = a.id) => ({repository,mode:"fork" as const,base,branch});
         const ask = (...list: ReturnType<typeof fork>[]) => refusal(repositories.prepare({requestId:id(),project,repositories:list}));
-        const state = () => [git(folder,"for-each-ref"),git(folder,"worktree","list"),readdirSync(home).filter(n => n !== "calls").sort().join(),JSON.stringify(projects.list())];
+        // PowerShell, which looks up processes on Windows, makes `AppData` in a home without one.
+        const state = () => [git(folder,"for-each-ref"),git(folder,"worktree","list"),readdirSync(home).filter(n => n !== "calls" && n !== "AppData").sort().join(),JSON.stringify(projects.list())];
         git(folder,"branch","dev");
         const old = git(folder,"rev-parse","HEAD");
         git(folder,"commit","-q","--allow-empty","-m","second");

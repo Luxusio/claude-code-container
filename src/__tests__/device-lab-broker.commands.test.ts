@@ -12714,10 +12714,14 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
             expect(JSON.parse(readFileSync(join(fixture.home, 'helper-progress-written'), 'utf8')).bytes).toBeLessThanOrEqual(512);
             await fixture.assertResponsive(start);
             const {pid} = JSON.parse(readFileSync(join(fixture.home, 'helper-child'), 'utf8')) as {pid: number};
-            const failed = await androidHttpFixtureBounded(start.result, 6000, 'parent helper deadline did not settle');
+            // The start has 4 s, and then its child has to be ended. Windows takes more than a second for that, and longer when it is busy.
+            const failed = await androidHttpFixtureBounded(start.result, 20_000, 'parent helper deadline did not settle');
             expect(failed).toMatchObject({status: 502, body: {ok: false, error: 'macos-helper-readiness-timeout', result: {
-                helperPreparation: {error: 'macos-helper-readiness-timeout', execution: {status: process.platform === 'win32' ? 4294967295 : null, signal: process.platform === 'win32' ? null : 'SIGKILL', timedOut: true}},
+                helperPreparation: {error: 'macos-helper-readiness-timeout', execution: {timedOut: true}},
             }}});
+            // On Windows the helper ends the tree with this code. If it starts too late, the broker ends its own child itself.
+            const {status, signal} = failed.body.result.helperPreparation.execution;
+            expect([...(process.platform === 'win32' ? [[4294967295, null]] : []), [null, 'SIGKILL']]).toContainEqual([status, signal]);
             if (mode === 'invalid') expect(failed.body.result.helperPreparation).not.toHaveProperty('firstFailure');
             else expect(failed.body.result.helperPreparation.firstFailure).toEqual({provider: 'scp',
                 execution: {status: 255, signal: null, timedOut: false}, connection: 'refused'});

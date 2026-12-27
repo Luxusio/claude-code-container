@@ -51,7 +51,7 @@ it("listens on loopback only, for the page and for agents", async () => {
     const folder = join(home,"project");
     mkdirSync(folder);
     projects.open(folder);
-    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => []},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
+    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => [],reconcile:() => undefined},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
     const hosts = agentHosts({projects,owner:{} as never,client:randomUUID(),sessions:() => ({list:async () => ({sessions:[]})}) as never,
         inbox:() => undefined,coordinate:() => coordinator as never,report:error => { throw error; }});
     try {
