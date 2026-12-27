@@ -123,7 +123,7 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
                 for (const run of runs) ids[run.id] = run.ended!.at;
                 for (const [id] of Object.entries(ids).sort((a,b) => a[1] - b[1]).slice(0,-kept.ids)) delete ids[id];
             });
-            for (const {id} of old) { unlinkSync(join(place(),id + ".json")); cache.delete(id); }
+            for (const {id} of old) { store(id).remove(); cache.delete(id); }
         },
     };
 }

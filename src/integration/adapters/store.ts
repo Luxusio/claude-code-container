@@ -59,7 +59,7 @@ export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/iss
  *  Each one is stored with the service it was entered for and is never given out for another one. */
 export function secretStore() {
     const store = jsonStore<Record<string,{token: string; service: string}>>({file:"integration/secrets.json",version:2,initial:() => ({}),
-        schema:z.record(z.uuid(),z.object({token:z.string().min(1),service:z.string()}))});
+        schema:z.record(z.uuid(),z.object({token:z.string().min(1),service:z.string()})),secrets:all => Object.values(all).map(({token}) => token)});
     const service = ({kind,baseUrl,place}: Connection) => kind + " " + baseUrl + (place ? " " + place : "");
     const read = (c: Connection) => { const found = store.read()[c.id]; return found?.service === service(c) ? found.token : undefined; };
     return {

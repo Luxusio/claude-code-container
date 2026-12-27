@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import type { Json } from "../domain/json.js";
@@ -24,5 +23,5 @@ export const pastEvents = {
             events.splice(0,events.length,...kept);
         });
     },
-    clear(rule: string) { rmSync(store(rule).path(),{force:true}); },
+    clear(rule: string) { store(rule).remove(); },
 };

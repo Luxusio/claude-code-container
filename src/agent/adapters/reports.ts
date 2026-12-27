@@ -7,8 +7,8 @@ import { featureDirectory } from "../../server/adapters/json-store.js";
 import { maximumPrompt } from "../domain/message.js";
 import { maximumAnswer, type Report } from "../domain/assignment.js";
 
-const content = z.object({version:z.literal(1),answer:z.string().max(maximumAnswer),fields:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()]))});
-const task = z.object({version:z.literal(1),input:z.string().max(maximumPrompt)});
+export const content = z.object({version:z.literal(1),answer:z.string().max(maximumAnswer),fields:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()]))});
+export const task = z.object({version:z.literal(1),input:z.string().max(maximumPrompt)});
 const path = (session: string) => join(featureDirectory("reports"),z.uuid().parse(session) + ".json"), inputPath = (session: string) => join(featureDirectory("reports"),z.uuid().parse(session) + ".input.json");
 
 /** What agents reported about work of CCC. An automation may read it only after the next server start. A private file, gone with its session. */

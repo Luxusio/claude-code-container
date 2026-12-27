@@ -48,7 +48,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 
 ## State and events
 
-- Lasting state uses `jsonStore` under `~/.ccc/server/<area>/`. `~/.ccc/run` may be deleted at any time.
+- Lasting state uses `jsonStore` under `~/.ccc/server/<area>/`. [Every change of its format needs a new version](../server/REQ__access-and-data.md#changing-a-format). Name `secrets` if it holds any. `~/.ccc/run` may be deleted at any time.
 - `context.events` carries facts, not text. It is lost with the server. Compare your saved state with reality in `start()`.
 - `stop()` ends this server only. Sessions, jobs and outside work continue.
 - Watching must not call a model.

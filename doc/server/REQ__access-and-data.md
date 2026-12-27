@@ -23,6 +23,8 @@ What the server must keep, the one place in the code that ensures it, and the te
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
+| A changed format of a state file has a new version. Otherwise an earlier CCC would remove what it does not know. | `version` of each file, recorded in `fixtures/state-formats.json` | `state-formats` |
+| The original of a state file that a later CCC converts is kept, but no secret that the user removed since. | `jsonStore` and `removeOldBackups` in `server/adapters/json-store.ts` | `json-store` |
 | The page says where something runs with all rights of the user: new session, extra terminal, execution environments, automation steps, integrations, first start of a plugin. | `notes` in `web/sessions/create.ts`, `environment` in `automation/adapters/steps.ts`, and the texts of the other places | `system-requirements` for a new session and automation steps |
 
 ## Limits
@@ -36,6 +38,18 @@ What the server must keep, the one place in the code that ensures it, and the te
 `~/.ccc/projects` and `~/.ccc/sessions` hold the files of projects and sessions that began without a folder. They belong to the user, are readable only by them, and CCC never deletes them. The page keeps in the browser only what it showed last, the theme, and the tool and place of the last new session, never a text or login.
 
 Below `~/.ccc/server`, without locks and local sockets. Logins and text of conversations are stored only where the last column gives the reason. A `pty/sessions.json` or `state/coordinator-<project>.json` that cannot be read is set aside as `<name>.<time>.unreadable`. It holds the same as the original and stays until the user deletes it.
+
+### After an update
+
+A file of an earlier version is converted when it is read and saved in the new format at its next change. Before that save its original is kept beside it as `<name>.json.v<version>`, private like the file. An earlier CCC refuses the converted file and leaves it unchanged. To go on with the earlier CCC, stop the server and put the original back under its own name. What was changed after the update is then missing.
+
+Originals go at the first start of the server after 30 days, and earlier together with their file where CCC itself deletes that. A file of secrets loses its original as soon as one of these secrets is removed or replaced.
+
+### Changing a format
+
+Every change of a schema counts, also a new optional field, one more allowed value or a higher limit. Raise the version, let `migrate` read the one before, and run `CCC_RECORD_FORMATS=1 npx vitest run src/__tests__/state-formats.test.ts` once. It adds the new format to `src/__tests__/fixtures/state-formats.json` and never changes a recorded one. Delete an entry there only if nobody ever had a file of that version. Files with a version of their own, such as `projects.json`, call `keepBackup` before they save a converted file. The test does not see rules that are functions, such as `refine`.
+
+### List
 
 | File | Holds | Login or text, and why |
 | --- | --- | --- |

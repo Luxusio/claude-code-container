@@ -19,7 +19,7 @@ export const helperFile = (directory: string) => join(directory,"spawn-helper");
 export const lockFile = (directory: string) => join(directory,"owner.lock");
 
 const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1), stable:z.string().optional()});
-const descriptor = z.object({version:z.int(), id:z.uuid(), socket:z.string().min(1), key:z.string().regex(/^[a-f0-9]{64}$/), identity});
+export const descriptor = z.object({version:z.int(), id:z.uuid(), socket:z.string().min(1), key:z.string().regex(/^[a-f0-9]{64}$/), identity});
 export type OwnerDescriptor = z.infer<typeof descriptor>;
 
 const record = z.object({
@@ -31,7 +31,7 @@ const record = z.object({
     state:z.enum(["running","exited","lost","unknown"]), endedAt:z.number().optional(), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
     cleanup:z.object({file:z.string(), args:z.array(z.string()), remains:z.array(z.string()).optional()}).optional(),
 });
-const journal = z.object({version:z.literal(1), owner:z.uuid(), sessions:z.array(record).max(4096)});
+export const journal = z.object({version:z.literal(1), owner:z.uuid(), sessions:z.array(record).max(4096)});
 
 const mine = (uid: number) => !process.getuid || uid === process.getuid();
 

@@ -21,7 +21,7 @@ export const serverLock = () => join(serverDirectory(),"server.lock");
 export const coordinatorFile = (path: string) => join(agentsDirectory(),createHash("sha256").update(path).digest("hex").slice(0,24) + ".json");
 const savedFile = (project: string) => join(serverDirectory(),"coordinator-" + project + ".json");
 
-const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1).max(65535),key:z.string().regex(/^[a-f0-9]{64}$/),
+export const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1).max(65535),key:z.string().regex(/^[a-f0-9]{64}$/),
     url:z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}$/),release:z.string(),
     identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string(),stable:z.string().optional()})});
 export type ServerDescriptor = z.infer<typeof descriptor>;
@@ -98,8 +98,8 @@ export function withdrawServer(id: string) {
     endLife("server",process.pid);
 }
 
-/** Grows when an earlier version could not read the file any more. Files without a number are of version 1. */
-const linksVersion = 1;
+/** Grows with every change of `savedState`, because an earlier version would remove what it does not know. Files without a number are of version 1. */
+export const linksVersion = 1;
 const linksHead = z.object({version:z.number().default(1)});
 /** Relations and key hashes of a project. Throws `state-newer` or `state-unreadable`, so that nobody takes such a file for a missing one
  *  and writes over the only copy. */

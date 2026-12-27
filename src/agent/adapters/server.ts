@@ -46,7 +46,7 @@ const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.s
         options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
-const savedState = z.object({
+export const savedState = z.object({
     port:z.int().min(1).max(65535),
     keys:z.array(z.object({hash:z.string().regex(/^[a-f0-9]{64}$/),id:z.uuid()})),
     sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider,
