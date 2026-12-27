@@ -35,6 +35,7 @@ import type { HyperVDesktopTransferPorts } from "./device-lab/ports/hyper-v-desk
 import { desktopRecord, type DesktopOutcome, type DesktopFailureCategory } from "./device-lab/domain/hyper-v-desktop-transfer.js";
 import type { BrokerHyperVSnapshotPorts } from "./device-lab/ports/lifecycle/hyper-v-snapshots.js";
 import { createBrokerHyperVSnapshotApplication } from "./device-lab/application/lifecycle/hyper-v-snapshots.js";
+import { iosSessionPreparationMs } from "./device-lab/domain/ios-session-time.js";
 import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from "./device-lab/domain/lifecycle/hyper-v-snapshots.js";
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
@@ -8314,7 +8315,7 @@ function boundedDeviceToolTimeoutMs(value: unknown, maximum: number, fallback: n
     return Math.min(maximum, Math.max(1, Math.trunc(requested)));
 }
 
-export function deviceBrokerBackendToolTimeoutMs(tool: string, params: Record<string, unknown> = {}, commandTimeoutMs = DEVICE_BROKER_COMMAND_TIMEOUT_MS): number {
+export function deviceBrokerBackendToolTimeoutMs(tool: string, params: Record<string, unknown> = {}, commandTimeoutMs = DEVICE_BROKER_COMMAND_TIMEOUT_MS, backend: string | null = ""): number {
     const requestedHelperTimeoutMs = Number(params.helperTimeoutMs);
     const helperDeadlineMs = Number.isFinite(requestedHelperTimeoutMs) && requestedHelperTimeoutMs > 0
         ? boundedDeviceToolTimeoutMs(requestedHelperTimeoutMs, DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS, DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS) + DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_BUFFER_MS
@@ -8329,7 +8330,7 @@ export function deviceBrokerBackendToolTimeoutMs(tool: string, params: Record<st
         DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS,
         helperDeadlineMs,
         operationDeadlineMs,
-    );
+    ) + iosSessionPreparationMs(tool, backend);
 }
 
 async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceToolParamSuccess, match: DeviceToolMatch, normalized: NormalizedBrokerOptions): Promise<BrokerRpcResult> {
@@ -8380,7 +8381,7 @@ async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceTool
         args: deviceLabBackendToolArgs(parsed),
     };
     const outputLimit = Math.max(DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, 12 * 1024 * 1024);
-    const timeoutMs = deviceBrokerBackendToolTimeoutMs(parsed.tool, parsed.params, normalized.commandTimeoutMs);
+    const timeoutMs = deviceBrokerBackendToolTimeoutMs(parsed.tool, parsed.params, normalized.commandTimeoutMs, match.backend);
     const result = await runBrokerBackendChild(script, JSON.stringify(invocationPayload), {
         cwd: normalized.cwd,
         env: { ...process.env, CCC_PROFILE: normalized.profile || "" },
