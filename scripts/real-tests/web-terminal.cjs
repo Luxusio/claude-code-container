@@ -11,7 +11,7 @@ sandbox(async t => {
     const one = t.folder("one");
     let server = await t.serve(one);
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url);
+    const page = await t.page(context,server.url,{search:"one"});
     const picture = async (from, name) => { if (pictures) await from.screenshot({path:join(pictures,name + ".png")}); };
     const click = selector => page.evaluate(s => document.querySelector(s).click(),selector);
     const focus = () => page.locator(center + " .term-screen:not([hidden]) textarea").focus();
@@ -97,7 +97,7 @@ sandbox(async t => {
     // 4. A window that only watches keeps the rows of the other one, but has a note below.
     await t.line(page,"seq 1 80");
     await t.sees(page,"80");
-    const other = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url);
+    const other = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url,{search:"one"});
     await other.locator(".tree .session").first().click();
     await other.locator(center + " .note").getByText("여기서는 보기만 합니다").waitFor();
     await t.sees(other,"80");
@@ -155,7 +155,7 @@ sandbox(async t => {
     const note = from => from.locator(center + " .note");
     for (const from of [page,other]) {
         await note(from).getByText("서버 연결이 끊겼습니다",{exact:true}).waitFor();
-        await note(from).getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다.",{exact:true}).waitFor();
+        await note(from).getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 자동으로 확인하니 기다리세요.",{exact:true}).waitFor();
         await t.delay(300);
         await picture(from,from === page ? "no-server" : "no-server-watching");
         assert((await end(from)).whole,"the last line without the server");

@@ -19,7 +19,7 @@ void sandbox(async t => {
     const block = () => { rmSync(file); mkdirSync(join(file,"in-the-way"),{recursive:true}); };
     block();
 
-    await page.locator(".project").filter({hasText:"alpha"}).getByLabel("alpha에 새 세션").click();
+    await t.newSession(page,"alpha");
     await choose(page,{runtime:"claude",environment:"local"});
     await page.locator("dialog button[type=submit]").click();
     await page.locator("dialog").getByText("상태를 저장하지 못해 시작하지 않았습니다").waitFor();

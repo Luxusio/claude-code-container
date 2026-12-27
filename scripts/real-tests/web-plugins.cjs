@@ -20,13 +20,13 @@ sandbox(async t => {
     await server.api("checkoutConnect",{project:project.id,path:more});
     const second = (await server.api("projectList")).projects[0].checkouts.find(c => c.path === more).id;
     const {browser} = await t.browser();
-    const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url);
+    const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url,{search:"one"});
     const l = s => page.locator(s), dialog = l("dialog"), select = name => l(`dialog select[name=${name}]`);
     const offered = value => page.evaluate(v => [...document.querySelector("dialog select[name=environment]").options].find(o => o.value === v).disabled,value);
     const agents = async () => (await server.api("sessionList",{project:project.id})).sessions;
 
     // An agent on this computer may use several folders of the project. A shell is not asked.
-    const open = async () => { await page.getByLabel("one에 새 세션").click(); await dialog.waitFor(); };
+    const open = async () => { await t.newSession(page,"one"); await dialog.waitFor(); };
     await open();
     await choose(page,{runtime:"shell"});
     assert.equal(await l("dialog fieldset").isVisible(),false);
@@ -92,7 +92,7 @@ sandbox(async t => {
 
     // A panel opened for one folder gets that folder, stays in the session, and follows a later choice.
     const [session] = await agents();
-    await l(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     await t.tool(page,"repositories");
     await l('[data-panel="repositories"]').getByText("more",{exact:false}).first().waitFor();
     const asked = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === second);
@@ -101,9 +101,9 @@ sandbox(async t => {
     assert.equal(await page.evaluate(() => document.querySelector(".tree [aria-current]").dataset.key),"s:" + session.id);
     // Choosing another session ends the special folder of that panel.
     const back = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === project.checkouts[0].id);
-    await l(`.tree [data-key="s:${(await agents())[1].id}"]`).click();
+    await t.show(page,(await agents())[1].id);
     await back;
-    await l(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     await l('[data-tool="files"]').click();
     await l('[data-panel="files"] select').selectOption(second);
     await t.until(async () => page.calls.filter(c => c === "fileList").length >= 2,"files of the other folder");

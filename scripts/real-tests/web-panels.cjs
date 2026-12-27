@@ -57,7 +57,7 @@ sandbox(async t => {
     });
     assert(await fixed());
 
-    const select = async name => { await l(`.tree [data-key="p:${id(name)}"]`).click(); await page.locator(".overview h1").getByText(name).waitFor(); };
+    const select = async name => { await l(`.tree [data-key="p:${id(name)}"]`).click(); await page.locator(".tree .project button[aria-current]").getByText(name,{exact:true}).waitFor(); };
     await select("one");
     // A question opens at once also while the server is away, and says why nothing was saved.
     await page.route("**/*",route => route.abort("connectionrefused"));
@@ -201,7 +201,7 @@ sandbox(async t => {
     assert((await l(".xterm").count()) <= 6);
 
     // Requests of an idle page for ten seconds, visible and hidden.
-    await l(`.tree [data-key="s:${agent}"]`).click();
+    await t.show(page,agent);
     const idle = async () => { await t.delay(1200); const from = page.calls.length; await t.delay(10000); return page.calls.slice(from); };
     const seen = await idle();
     await t.hidden(page,true);
@@ -228,7 +228,7 @@ sandbox(async t => {
     await page.setViewportSize({width:390,height:780});
     await page.getByLabel("사이드바",{exact:true}).click();
     assert(await fixed());
-    await l(`.tree [data-key="s:${agent}"]`).click();
+    await t.show(page,agent);
     await t.until(async () => await l(".dv-groupview").count() === 1,"tabs on a narrow screen");
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path="same.txt"]').waitFor();
@@ -242,7 +242,7 @@ sandbox(async t => {
     console.log("PASS quota, settings, narrow and wide");
 
     // Tools below and on the right, opened in both orders. One of them closes again.
-    await l(`.tree [data-key="s:${agent}"]`).click();
+    await t.show(page,agent);
     for (const order of [["files","terminal"],["terminal","files"]]) {
         await t.tool(page,"layout");
         for (const [i,name] of order.entries()) {

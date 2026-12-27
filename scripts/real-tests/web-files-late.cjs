@@ -27,7 +27,7 @@ sandbox(async t => {
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"files-" + name + ".png")}) : undefined;
     const select = async name => {
         await page.locator(`.tree [data-key="p:${id(name)}"]`).click();
-        await page.locator(".overview h1").getByText(name).waitFor();
+        await page.locator(".tree .project button[aria-current]").getByText(name,{exact:true}).waitFor();
     };
     const choose = path => page.locator(`.file-list [data-path="${path}"]`).click();
     const opened = path => editor.locator(".file-bar").getByText(path).waitFor();
@@ -199,7 +199,8 @@ sandbox(async t => {
             const {arrived,release} = await hold(reading);
             await choose("y.txt");
             await arrived;
-            await editor.getByText("파일을 여는 중").waitFor({timeout:3000});
+            // The words come below the grey lines when it takes longer than usual.
+            await editor.getByText("파일을 여는 중").waitFor({timeout:15000});
             assert.equal(await editor.getByText("열린 파일이 없습니다").isVisible(),false);
             release();
             await opened("y.txt");

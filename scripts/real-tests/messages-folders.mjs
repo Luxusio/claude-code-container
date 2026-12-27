@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sandbox, terminals, until } from "./messages-support.mjs";
+import { show } from "./page-moves.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 function repository({home,root,env}) {
@@ -118,7 +119,7 @@ await sandbox(async ({home,root,env,serve}) => {
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         await page.goto(server.url);
-        await page.locator(`.tree [data-key="s:${second.id}"]`).click();
+        await show(page,second.id);
         await page.locator('[data-tool="git"]').click();
         const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet"), remove = sheet.getByRole("button",{name:"제거"});
         await panel.getByRole("tab",{name:"브랜치"}).click();

@@ -94,7 +94,7 @@ await sandbox(async t => {
     });
     const page = await t.page(context,server.url);
     const show = async id => {
-        await page.locator(`.tree [data-key="s:${id}"]`).click();
+        await t.show(page,id);
         await page.locator(center + " .stage[data-owner]").waitFor();
     };
     const task = async runtime => {

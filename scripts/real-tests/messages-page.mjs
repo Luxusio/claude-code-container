@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { sandbox, terminals, until } from "./messages-support.mjs";
+import { show } from "./page-moves.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 await sandbox(async ({serve,root,runs}) => {
@@ -18,7 +19,7 @@ await sandbox(async ({serve,root,runs}) => {
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         await page.goto(server.url);
-        const select = id => page.locator(`.tree [data-key="s:${id}"]`).click();
+        const select = id => show(page,id);
         const panel = page.locator(".msgs"), shows = what => until(async () => (await panel.innerText().catch(() => "")).includes(what),"panel shows " + what);
         const open = async name => {
             const button = page.locator(`[data-tool="${name}"]`);

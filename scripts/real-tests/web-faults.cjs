@@ -37,9 +37,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const id = name => projects.find(p => p.name === name).id;
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url), l = s => page.locator(s);
+    const page = await t.page(context,server.url,{search:"o"}), l = s => page.locator(s);
     const sessions = async name => (await server.api("sessionList",{project:id(name)})).sessions;
-    const show = async s => { await l(`.tree [data-key="s:${s.id}"]`).click(); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + s.id); };
+    const show = async s => { await t.show(page,s.id); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + s.id); };
     const file = async name => { await l(`.file-list [data-path="${name}"]`).click(); };
     const shown = name => t.until(async () => (await l("[data-panel=editor] .file-bar strong").textContent()).replace("● ","") === name,"the editor shows " + name);
     const text = () => page.evaluate(() => document.querySelector(".document:not([hidden]) .cm-content")?.cmTile?.view.state.doc.toString() ?? document.querySelector(".document:not([hidden]) .cm-content")?.innerText);
@@ -216,7 +216,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     console.log("PASS a slow answer about the input is not shown as another window");
 
     // Settings, profiles and default tool reach the dialog without a reload.
-    const open = async name => { await l("dialog").waitFor({state:"detached"}); await page.getByLabel(name + "에 새 세션").click(); await l("dialog").waitFor(); };
+    const open = async name => { await l("dialog").waitFor({state:"detached"}); await t.newSession(page,name); await l("dialog").waitFor(); };
     const settings = await server.api("pageSettings");
     await server.api("pageSettingsApply",{candidate:{...settings,defaultTool:"codex"},expected:settings});
     const change = {kind:"create",profile:"work"};

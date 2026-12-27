@@ -121,7 +121,7 @@ sandbox(async t => {
     });
     // The rest needs this project, also if the part above failed.
     if (!(await connected()).some(p => p.checkouts[0].path === root)) { await server.api("projectOpen",{path:root}); await page.reload(); }
-    const create = l(".project").getByLabel("shop-api에 새 세션");
+    const create = l(".thread-overview [data-action=new-session]");
 
     await check("the start leads to a dialog at once",async () => {
         await l("dialog").waitFor({timeout:1200});
@@ -139,7 +139,7 @@ sandbox(async t => {
         assert.equal(await dialogs(),1);
         await escaped();
         // Closed before its choices came. They must not open anything later.
-        await create.click();
+        await t.newSession(page,"shop-api");
         await l("dialog").waitFor();
         await escaped();
         await t.delay(3300);
@@ -151,7 +151,7 @@ sandbox(async t => {
 
     const claude = l("dialog .ui-choice label:has(input[value=claude])"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
     await check("a tool that is not installed is not the first choice, and cannot be started",async () => {
-        await create.click();
+        await t.newSession(page,"shop-api");
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
         assert.equal(await chosen(page,"runtime"),"shell");
         await l("dialog").getByText(/Claude가 없어/).waitFor();
@@ -159,7 +159,7 @@ sandbox(async t => {
         assert.match(await claude.getAttribute("title"),/설치되지 않음/);
         await choose(page,{runtime:"claude"});
         assert.equal(await accept.isDisabled(),true);
-        await l("dialog .start-state").getByText(/Claude가 이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
+        await l("dialog .start-state").getByRole("button",{name:/Claude.* 설치/}).waitFor();
         // The reason takes a second line in a narrow window, not the buttons.
         await page.setViewportSize({width:390,height:800});
         assert((await accept.boundingBox()).height < 40);
@@ -169,7 +169,7 @@ sandbox(async t => {
         assert.equal(await claude.getAttribute("title"),"");
         await escaped();
         t.program("codex","setInterval(() => {},1000);");
-        await create.click();
+        await t.newSession(page,"shop-api");
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
         assert.equal(await chosen(page,"runtime"),"codex");
         if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"tool-instead.png")});
@@ -204,7 +204,7 @@ sandbox(async t => {
         };
         // Like the first time. Otherwise the dialog starts with this computer, where the last session was.
         await page.evaluate(() => localStorage.removeItem("ccc-last-start"));
-        await create.click();
+        await t.newSession(page,"shop-api");
         await told(".why");
         assert.equal(await place.inputValue(),"local");
         await choose(page,{environment:"docker"});
@@ -227,6 +227,7 @@ sandbox(async t => {
         extra.add(other);
         await other.goto(page.url());
         await menu(other).waitFor();
+        await t.search(other,"shop");
         return other;
     };
     // Closing asks only while a program works.
@@ -303,7 +304,7 @@ sandbox(async t => {
 
     const tab = name => page.getByRole("tab",{name,exact:true}), front = async name => await tab(name).getAttribute("aria-selected") === "true";
     writeFileSync(join(root,"order.ts"),"changed\n");
-    await l(".tree .session").first().click();
+    await t.show(page,(await t.sessions(page))[0].id);
     await l('[data-tool="git"]').click();
     await tab("기록").click();
     await l(".git-graph .subject",{hasText:"commit 1"}).waitFor();

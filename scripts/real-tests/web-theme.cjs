@@ -34,7 +34,7 @@ sandbox(async t => {
             window.firstTheme = document.documentElement.dataset.theme;
         }).observe(document,{childList:true,subtree:true});
     });
-    const page = await t.page(context,server.url), l = s => page.locator(s);
+    const page = await t.page(context,server.url,{search:"app"}), l = s => page.locator(s);
     const shot = async name => { if (pictures) { mkdirSync(pictures,{recursive:true}); await page.screenshot({path:join(pictures,name + ".png")}); } };
     const style = (selector, property) => l(selector).first().evaluate((e,p) => getComputedStyle(e)[p],property);
     const light = color => { const [r,g,b] = color.match(/[\d.]+/g).map(Number); return (r + g + b) / 3 > 128; };
@@ -103,7 +103,7 @@ sandbox(async t => {
     await shot("light-terminal");
 
     // The setting: this browser, at once, in every tab.
-    const second = await t.page(context,server.url), theme = p => p.evaluate(() => document.documentElement.dataset.theme);
+    const second = await t.page(context,server.url,{search:"app"}), theme = p => p.evaluate(() => document.documentElement.dataset.theme);
     await second.locator("#settings").click();
     const choice = second.locator("select[name=theme]");
     assert.equal(await choice.inputValue(),"system");
@@ -239,7 +239,7 @@ sandbox(async t => {
     await l(".filter input").focus();
     await visible("filter of the sidebar",l(".filter"),"edge");
     await visible("ring of the filter",l(".filter"),"ring");
-    await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
+    await t.newSession(page,"app");
     const start = l("dialog button[type=submit]");
     await t.until(() => start.isEnabled(),"a session can be started");
     assert.deepEqual(await faint(page),[],"the dialog for a new session");
@@ -253,7 +253,7 @@ sandbox(async t => {
     const branch = panel.locator(".git-refs .git-row",{hasText:"feature"}).first();
     await branch.hover();
     await branch.getByLabel("메뉴").click();
-    await panel.getByRole("menuitem",{name:"삭제"}).click();
+    await page.locator(".ui-menu:popover-open").getByRole("menuitem",{name:"삭제"}).click();
     const remove = page.locator(".git-sheet button.danger");
     await t.until(() => remove.isEnabled(),"the branch can be deleted");
     await tabTo(remove);
@@ -295,8 +295,8 @@ sandbox(async t => {
     await visible("button in the file status",l(".file-status [data-action=reread]"),"edge");
     await l(".file-status [data-action=reread]").click();
 
-    const watcher = await t.page(context,server.url);
-    await watcher.locator("body>aside .tree .session").first().click();
+    const watcher = await t.page(context,server.url,{search:"app"});
+    await t.show(watcher,(await t.sessions(watcher))[0].id);
     await watcher.locator(center + " [data-action=claim]").click();
     await watcher.locator(center + " .stage[data-owner=true]").waitFor();
     await l('.dv-default-tab[data-tab="session"]').click();

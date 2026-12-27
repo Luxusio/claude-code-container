@@ -14,7 +14,7 @@ sandbox(async t => {
     {
         const server = await t.serve(one,{CCC_RUNTIME:"docker"}), {browser} = await t.browser();
         const page = await t.page(await browser.newContext(),server.url);
-        await page.getByLabel("one에 새 세션").first().click();
+        await t.newSession(page,"one");
         await page.locator("dialog .why").getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
         await server.end("SIGTERM");
         await browser.close();
@@ -26,7 +26,7 @@ sandbox(async t => {
         const picture = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,name + ".png")}); };
         const [{id:project}] = (await server.api("projectList")).projects;
         const refused = runtime => server.api("sessionStart",{project,environment:"docker",runtime,profile:"default",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24}).then(() => "started",error => error.code);
-        await page.getByLabel("one에 새 세션").first().click();
+        await t.newSession(page,"one");
         // The first choice works: this computer, and one line that says why.
         await l("dialog .why").getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
         assert.equal(await chosen(page,"environment"),"local");
@@ -82,7 +82,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     const {projects} = await server.api("projectList"), project = projects.find(p => p.name === "two");
     const {browser} = await t.browser();
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url), l = (...how) => page.locator(...how);
-    const dialog = async () => { await page.getByLabel("two에 새 세션").click(); await choose(page,{runtime:"codex",environment:"docker"}); };
+    const dialog = async () => { await t.newSession(page,"two"); await choose(page,{runtime:"codex",environment:"docker"}); };
     /** A container that can be used needs no words of its own. It is said beside the place that was chosen. */
     const containerReady = () => l("dialog select[name=environment] option:checked",{hasText:"Docker 컨테이너 (바로 시작 가능)"}).waitFor({state:"attached"});
     const projectThere = () => l('.environments select[data-key="project"] option:checked').textContent();

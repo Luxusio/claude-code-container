@@ -26,7 +26,7 @@ setInterval(() => {},1000);
 sandbox(async t => {
     t.program("claude",standIn);
     const server = await t.serve(t.folder("shop-api")), {browser} = await t.browser();
-    const page = await t.page(await browser.newContext({viewport:{width:1280,height:800}}),server.url);
+    const page = await t.page(await browser.newContext({viewport:{width:1280,height:800}}),server.url,{search:"shop"});
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"ask-" + name + ".png")}) : undefined;
     const project = (await server.api("projectList")).projects[0].id;
     await server.api("projectTrust",{project,trusted:true});

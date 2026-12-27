@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { sandbox, terminals, until } from "./messages-support.mjs";
+import { show as showSession } from "./page-moves.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 await sandbox(async ({serve}) => {
@@ -52,7 +53,7 @@ await sandbox(async ({serve}) => {
         await page.locator("[data-part=work]").getByRole("button",{name:"작업 모두 보기"}).click();
         await list.waitFor();
         // The task stands in the heading beside the name of the session and leads to its page.
-        await page.locator(`.tree [data-key="s:${claude.id}"]`).click();
+        await showSession(page,claude.id);
         const line = page.locator(".task-line:not([hidden])");
         await line.getByText("1/4 단계 · 다음: 고치기").waitFor();
         await shot("tasks-session");
@@ -63,9 +64,9 @@ await sandbox(async ({serve}) => {
             await shot("tasks-session-" + width);
         }
         await page.setViewportSize({width:1440,height:1000});
-        await page.locator(`.tree [data-key="s:${codex.id}"]`).click();
+        await showSession(page,codex.id);
         await line.waitFor({state:"detached"});
-        await page.locator(`.tree [data-key="s:${claude.id}"]`).click();
+        await showSession(page,claude.id);
         await line.locator("button").click();
         await item.getByRole("heading",{name:"로그인 오류 고치기"}).waitFor();
 

@@ -53,7 +53,7 @@ sandbox(async t => {
             close() {}
         };
     });
-    const page = await t.page(context,server.url), l = (s, more) => page.locator(s,more);
+    const page = await t.page(context,server.url,{search:"shop"}), l = (s, more) => page.locator(s,more);
     const pictures = process.env.CCC_WEB_TEST_ARTIFACTS;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,"attention-" + name + ".png")}); };
     const row = id => l(`.tree [data-key="s:${id}"]`), look = async id => (await row(id).locator(".dot").getAttribute("class")).replace("dot ","");
@@ -217,7 +217,7 @@ sandbox(async t => {
     await l("dialog").waitFor({state:"detached"});
     await l(".filter input").fill("codex 2");
     assert.deepEqual(await order(),["결제 테스트를 추가해줘"]);
-    await l(".filter input").fill("");
+    await t.search(page,"shop");
     await row(third).click();
     console.log("PASS rows can be used while others change, and are found by tool and number");
 
@@ -250,6 +250,7 @@ sandbox(async t => {
         };
     });
     await another.goto(server.url);
+    await t.search(another,"shop");
     await another.locator(".tree .session").first().waitFor();
     const seen = async () => (await another.evaluate(() => navigator.locks.query())).held.filter(l => l.name === "ccc-visible").length;
     await t.until(async () => await seen() > 1,"two visible tabs");
@@ -324,7 +325,7 @@ sandbox(async t => {
     await page.reload();
     await l(center + " .stage[data-owner=true]").waitFor();
     const holder = await page.evaluate(() => sessionStorage.getItem("ccc-client"));
-    const next = await t.page(context,page.url().replace(/^[^#]*/,server.url));
+    const next = await t.page(context,page.url().replace(/^[^#]*/,server.url),{search:"shop"});
     const stage = next.locator(center + " .stage");
     await next.locator(center + " .stage[data-owner=false]").waitFor();
     await t.hidden(page,true);
@@ -337,7 +338,7 @@ sandbox(async t => {
     assert.equal(await next.evaluate(() => document.activeElement.type),"search","taking the input moves no focus");
     assert.notEqual(await next.evaluate(() => sessionStorage.getItem("ccc-client")),holder);
     // A window of another browser reads and is not robbed.
-    const stranger = await t.page(await browser.newContext(),next.url());
+    const stranger = await t.page(await browser.newContext(),next.url(),{search:"shop"});
     await stranger.locator(center + " .stage[data-owner=false]").waitFor();
     await t.delay(9000);
     assert.equal(await stranger.locator(center + " .stage").getAttribute("data-owner"),"false");

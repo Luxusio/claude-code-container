@@ -11,7 +11,7 @@ sandbox(async t => {
     t.program("codex","console.log('agent-ready');setInterval(() => {},1000);");
     const server = await t.serve(t.folder("app"));
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = t.inMenu(page,"stop");
+    const page = await t.page(context,server.url,{search:"app"}), dialog = page.locator("dialog"), stop = t.inMenu(page,"stop");
     const [project] = (await server.api("projectList")).projects;
     /** The message panel says the same as the list, also about a session that has ended. */
     const told = async (where, id, label) => {
@@ -80,7 +80,7 @@ sandbox(async t => {
         await route.continue().catch(() => undefined);
     };
     await page.route(/\/api/,slow);
-    await page.locator(`.tree [data-key="s:${short}"]`).click();
+    await t.show(page,short);
     await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
     await page.keyboard.press("x");
     await note.getByText(/아직 연결하는 중/).waitFor();
@@ -114,7 +114,7 @@ sandbox(async t => {
     await told(page,agent.id,"종료됨");
     console.log("PASS a full list gives up the session that ended longest ago");
 
-    await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
+    await t.show(page,agent.id);
     await t.sees(page,"agent-ready");
     const beside = page.locator(".msgs"), archive = t.inMenu(page,"archive");
     if (!await beside.isVisible()) await page.locator('.dv-default-tab[data-tab="messages"]').click();
@@ -167,7 +167,7 @@ sandbox(async t => {
     await unlisted(server.api,page);
     await page.close();
     await server.end("SIGKILL");
-    const next = await t.serve(join(t.home,"app")), later = await t.page(context,next.url);
+    const next = await t.serve(join(t.home,"app")), later = await t.page(context,next.url,{search:"app"});
     await unlisted(next.api,later);
     console.log("PASS an agent that was lost with the terminal owner is given up like any other, also in the next server");
 
@@ -177,7 +177,7 @@ sandbox(async t => {
     const file = join(t.home,".ccc/server/state/coordinator-" + project.id + ".json"), saved = JSON.parse(readFileSync(file,"utf8"));
     for (const s of saved.sessions) delete s.over;
     writeFileSync(file,JSON.stringify(saved));
-    const last = await t.serve(join(t.home,"app")), old = await t.page(context,last.url), ask = old.locator("dialog");
+    const last = await t.serve(join(t.home,"app")), old = await t.page(context,last.url,{search:"app"}), ask = old.locator("dialog");
     const row = old.locator(`.tree [data-key="s:${lost.id}"]`), graph = old.locator(".graph");
     await row.locator("small").getByText("상태 미확인",{exact:true}).waitFor();
     assert.doesNotMatch(await row.textContent(),/끝난 세션/);
@@ -208,7 +208,7 @@ sandbox(async t => {
     process.kill(holder,"SIGKILL");
     await state.getByText("상태 미확인",{exact:true}).waitFor();
     assert(alive(stubborn.pid));
-    await old.locator(`.tree [data-key="s:${stubborn.id}"]`).click();
+    await t.show(old,stubborn.id);
     await t.inMenu(old,"stop").click();
     await ask.getByRole("button",{name:"종료",exact:true}).click();
     await t.until(() => !alive(stubborn.pid),"the end of the CLI");

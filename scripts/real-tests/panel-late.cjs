@@ -32,7 +32,7 @@ sandbox(async t => {
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"late-" + name + ".png")}) : undefined;
     const select = async name => {
         await page.locator(`.tree [data-key="p:${id(name)}"]`).click();
-        await page.locator(".overview h1").getByText(name).waitFor();
+        await page.locator(".tree .project button[aria-current]").getByText(name,{exact:true}).waitFor();
     };
     async function repositories(name) {
         await select(name);
@@ -215,10 +215,10 @@ sandbox(async t => {
                 return route.fulfill({status:409,json:refusal});
             });
             await page.reload();
-            const {title,id:session} = await anySession(), row = page.locator(`.tree [data-key="s:${session}"]`);
+            const {title,id:session} = await anySession();
             const resume = async () => {
                 refuse = undefined;
-                await row.click();
+                await t.show(page,session);
                 await page.locator(center + " [data-action=resume]").click();
                 await t.until(() => refuse,"the request");
             };
@@ -242,12 +242,13 @@ sandbox(async t => {
             for (const [name,how] of [["extra-lost","lost"],["extra-done",undefined]]) {
                 const path = await connect(name);
                 await select("one");
+                await page.getByRole("tab",{name:"정보",exact:true}).click();
                 const line = page.locator(".overview .checkout").filter({hasText:path});
                 const {arrived,release} = await hold("checkoutDisconnect");
                 await line.getByRole("button",{name:"연결 해제"}).click();
                 await dialog.getByRole("button",{name:"연결 해제"}).click();
                 await arrived;
-                await page.locator(`.tree [data-key="s:${session.id}"]`).click();
+                await t.show(page,session.id);
                 await page.locator(center + " .stage").waitFor();
                 release(how);
                 const about = path + " 폴더 (프로젝트 one):";

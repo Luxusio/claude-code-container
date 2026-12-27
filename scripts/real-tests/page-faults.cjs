@@ -43,6 +43,7 @@ sandbox(async t => {
 
     await check("a session that waits changes only its own mark",async () => {
         const lists = {sessions:[session("a","idle")]}, page = await open(place,lists);
+        await t.search(page,"shop");
         const look = () => page.evaluate(() => {
             const side = document.querySelector(".session .name"), at = side.getBoundingClientRect();
             return {name:[at.left,at.top,at.height],page:getComputedStyle(document.body).color,row:side.closest(".session-row").getBoundingClientRect().height};
@@ -50,8 +51,8 @@ sandbox(async t => {
         const before = await look();
         lists.sessions = [session("a","waiting")];
         page.tell("agent.activity");
-        await page.locator("body.waiting .tree .dot.waiting").waitFor();
-        await page.locator(".tree").getByTitle("답변 필요",{exact:true}).waitFor();
+        await page.locator("body.waiting .tree .session .dot.waiting").waitFor();
+        await page.locator(".tree .session").getByTitle("답변 필요",{exact:true}).waitFor();
         assert.deepEqual(await look(),before);
         await page.close();
     });

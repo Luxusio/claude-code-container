@@ -13,7 +13,7 @@ sandbox(async t => {
     let server = await t.serve(folder);
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860},deviceScaleFactor:Number(process.env.SCALE ?? 1),
         colorScheme:process.env.THEME ?? "light"});
-    const page = await t.page(context,server.url), dialog = page.locator("dialog"), close = t.inMenu(page,"close"), [project] = (await server.api("projectList")).projects;
+    const page = await t.page(context,server.url,{search:"shop"}), dialog = page.locator("dialog"), close = t.inMenu(page,"close"), [project] = (await server.api("projectList")).projects;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,name + ".png")}); };
     const list = async () => (await server.api("sessionList",{project:project.id})).sessions, row = id => page.locator(`.tree [data-key="s:${id}"]`);
     const mark = async id => (await row(id).locator(".dot").getAttribute("class")).replace("dot ","");
@@ -97,7 +97,7 @@ sandbox(async t => {
     process.kill(owner,"SIGTERM");
     await t.until(() => !alive(owner) && !alive(third.pid) && !alive(busy.pid),"everything has ended");
     server = await t.serve(folder);
-    const back = await t.page(context,server.url + new URL(address).hash);
+    const back = await t.page(context,server.url + new URL(address).hash,{search:"shop"});
     const again = await t.until(async () => { const found = (await list()).filter(s => s.state === "running"); return found.length === 2 && found; },"both sessions run again");
     assert.deepEqual(again.map(s => s.restored).sort(),[busy.id,third.id].sort());
     assert.deepEqual(again.map(s => s.title).sort(),["배포 준비","테스트 실행"].sort());

@@ -8,6 +8,7 @@ const { join } = require("node:path");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 const { follow } = require("./theme-look.cjs");
+const moves = require("./page-moves.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A loaded computer is slow, and that is not what these checks look for. */
@@ -82,7 +83,7 @@ async function sandbox(run, extra = {}) {
     const leveled = new WeakSet();
     let last;
     const t = {
-        home, problems, until, delay, small,
+        home, problems, until, delay, small, ...moves,
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         /** CCC asks Codex first for its app server. A stand-in has none, and Codex starts as always then. */
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + (name === "codex" ? 'if (process.argv[2] === "app-server") process.exit(1);' : "") + source); chmodSync(join(bin,name),0o755); },
@@ -116,8 +117,9 @@ async function sandbox(run, extra = {}) {
             const browser = await chromium.connect(server.wsEndpoint());
             return {browser,kill:() => server.kill()};
         },
-        /** The checks work with all of Git, unless they say `git:"simple"`, which is what a new user sees. */
-        async page(context, url, {git = "full",motion = false} = {}) {
+        /** `search`: what the list on the left is searched for from the beginning. The name of a project brings up its sessions.
+         *  The checks work with all of Git, unless they say `git:"simple"`, which is what a new user sees. */
+        async page(context, url, {git = "full",motion = false,search} = {}) {
             if (git === "full" && !leveled.has(context)) {
                 leveled.add(context);
                 await context.addInitScript(() => { if (window.top === window && location.protocol === "http:" && !localStorage.getItem("ccc-git-level")) localStorage.setItem("ccc-git-level","full"); });
@@ -139,6 +141,11 @@ async function sandbox(run, extra = {}) {
             await page.goto(url);
             // The dots of sessions look the same, and in a narrow window they are hidden in the closed sidebar.
             await page.locator("footer .line[hidden]").waitFor({state:"attached"});
+            if (search) {
+                await moves.search(page,search);
+                const reload = page.reload.bind(page);
+                page.reload = async (...how) => { const answer = await reload(...how); await moves.search(page,search); return answer; };
+            }
             return Object.assign(page,{calls,cdp:await context.newCDPSession(page)});
         },
         /** Chromium without a window cannot be covered by another one, so say it to the page. */
@@ -156,7 +163,7 @@ async function sandbox(run, extra = {}) {
         }),
         /** Chooses the only runtime these checks may start. */
         async create(page, project, runtime = "shell") {
-            await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
+            await moves.newSession(page,project);
             await choose(page,{runtime,environment:"local"});
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});

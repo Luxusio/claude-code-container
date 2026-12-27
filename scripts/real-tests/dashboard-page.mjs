@@ -21,7 +21,7 @@ await sandbox(async t => {
     const context = await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true}), page = await t.page(context,server.url), l = s => page.locator(s);
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,name + ".png")}) : undefined;
     const start = async () => {
-        await l(".project").getByLabel("app에 새 세션").click();
+        await t.newSession(page,"app");
         await choose(page,{runtime:"claude",environment:"local"});
         await l("dialog button[type=submit]").click();
         await l("dialog").waitFor({state:"detached"});
@@ -32,9 +32,9 @@ await sandbox(async t => {
     await start();
 
     const go = async name => {
-        if (["settings-file","git"].includes(name) && !await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
+        if (name === "settings-file" && !await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
         if (name === "settings-file") { await l("#settings").click(); await section(page,"settings-file"); }
-        else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
+        else if (name === "git") { await t.show(page,(await t.sessions(page))[0].id); await l('[data-tool="git"]').click(); }
         else if (name === "graph") { await page.evaluate(() => { location.hash = "#v/dashboard"; }); await l(".dash-widget button:visible").filter({hasText:"세션 관계 모두 보기"}).click(); }
         else await page.evaluate(to => { location.hash = to; },"#v/" + name);
     };

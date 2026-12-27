@@ -54,6 +54,7 @@ sandbox(async t => {
                 .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth + 1); }).map(e => e.className));
         }),[],what + " fits " + width);
         await side();
+        await t.search(page,"app");
         await key("s:" + root.id).waitFor();
         const rows = await page.locator(".tree .session").evaluateAll(all => all.map(b => [b.dataset.key,b.getAttribute("aria-level")]));
         assert.deepEqual(rows,[["s:" + root.id,"2"],["s:" + fork.id,"3"],["s:" + old.id,"2"],["s:" + lost.id,"3"]]);

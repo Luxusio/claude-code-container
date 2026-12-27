@@ -20,7 +20,7 @@ sandbox(async t => {
     // This sandbox has no Docker, and asking an agent about that is a start with a first prompt.
     const given = async () => (await server.api("environmentRepair",{project,requestId:randomUUID()})).session;
     const plain = async () => (await server.api("sessionStart",{project,environment:"local",runtime:"claude",client:randomUUID(),requestId:randomUUID(),cols:100,rows:30})).id;
-    const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1440,height:900}}), page = await t.page(context,server.url);
+    const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1440,height:900}}), page = await t.page(context,server.url,{search:"shop"});
     const look = async id => (await page.locator(`.tree [data-key="s:${id}"] .dot`).getAttribute("class")).replace("dot ","");
     const until = (id, wanted) => t.until(async () => await look(id) === wanted,wanted,25000);
     const asked = await given(), empty = await plain();

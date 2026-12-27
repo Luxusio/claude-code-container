@@ -27,13 +27,15 @@ sandbox(async t => {
     const {browser} = await t.browser();
     const page = await browser.newPage();
     await page.goto(server.url);
-    await page.getByText(/지난 세션\s*16/).first().waitFor();
+    await t.search(page,"one");
+    const shown = () => page.locator(".tree .session").count();
+    await t.until(async () => await shown() === 16,"the ended shells in the search");
     // Two more looks.
     await t.delay(130000);
     assert.equal(await waits(),"limit");
     const kept = await list();
     assert.deepEqual([kept.length,kept.filter(s => s.source !== "ccc").length],[16,0]);
-    assert.equal(await page.getByText(/지난 세션\s*16/).count(),1);
+    assert.equal(await shown(),16);
     console.log("PASS waiting for room leaves nothing in the lists");
     const {lease} = await server.api("sessionClaim",{project,id:kept[0].id,client});
     await server.api("sessionStop",{project,id:kept[0].id,client,lease});

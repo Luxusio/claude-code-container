@@ -43,11 +43,12 @@ sandbox(async t => {
             if (sum > allowed) failed.push(name + " (" + late + " ms): " + sum.toFixed(4) + "\n  " + moves.map(m => m.value.toFixed(4) + " " + m.what.join(" | ")).join("\n  "));
         };
         await step("홈",() => page.reload().then(() => l('.home [data-job], .tiles-board .tile').first().waitFor()));
-        await step("세션",() => l(`aside [data-key*="${first}"]`).first().click());
-        await step("다른 세션",() => l(`aside [data-key*="${second}"]`).first().click());
+        await step("프로젝트",() => l('.tree .project button').first().click());
+        await step("세션",() => t.show(page,first));
+        await step("다른 세션",() => t.show(page,second));
         await step("변경",() => t.tool(page,"git"));
         await step("파일",() => t.tool(page,"files"));
-        await step("새 세션 창",async () => { await page.getByLabel("shop-api에 새 세션").click(); await l("dialog .further").waitFor(); });
+        await step("새 세션 창",async () => { await t.newSession(page,"shop-api"); await l("dialog .further").waitFor(); });
         await step("창 닫기",() => page.keyboard.press("Escape"));
         await step("설정",() => l("#settings").click());
         for (const id of ["accounts","integrations","environments","system","settings-file"]) await step("설정 " + id,() => section(page,id));

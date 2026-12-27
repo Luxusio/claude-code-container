@@ -19,7 +19,7 @@ sandbox(async t => {
     const server = await t.serve(one);
     await turnOn(server.api,kit);
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url), l = s => page.locator(s), tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
+    const page = await t.page(context,server.url,{search:"one"}), l = s => page.locator(s), tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
     await t.start(page,"one");
     await t.tool(page,"plugin:kit/board");
     const panel = l('[data-panel="plugin:kit/board"]'), frame = viewIn(page,'[data-panel="plugin:kit/board"]');

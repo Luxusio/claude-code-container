@@ -16,6 +16,9 @@ sandbox(async t => {
     for (const project of projects) for (let i = 0; i < 6; i++) await start(project,project.name + " " + i);
     const {browser} = await t.browser(), page = await browser.newPage({viewport:{width:1280,height:640}});
     await page.goto(server.url);
+    // With a search the sessions of every project stand in the list.
+    const all = "a";
+    await t.search(page,all);
     const last = projects.at(-1).name + " 5", tree = page.locator(".tree"), row = title => tree.locator(`[data-key="s:${sessions.get(title)}"]`);
     const seen = title => row(title).evaluate(e => {
         const own = e.getBoundingClientRect(), list = e.closest(".tree").getBoundingClientRect();
@@ -36,6 +39,7 @@ sandbox(async t => {
     console.log("PASS a session opened by search comes into sight in the list");
 
     await page.reload();
+    await t.search(page,all);
     await row(last).waitFor();
     await shown(last);
     await t.delay(1500);
@@ -48,7 +52,7 @@ sandbox(async t => {
     assert.equal(await tree.evaluate(e => e.scrollTop),0);
     await page.locator(".filter input").fill("다른 이름");
     await row(last).waitFor({state:"detached"});
-    await page.locator(".filter input").fill("");
+    await t.search(page,all);
     await shown(last);
     console.log("PASS news about sessions does not move a list that the user scrolled");
 
@@ -72,6 +76,7 @@ sandbox(async t => {
 
     const phone = await browser.newPage({viewport:{width:390,height:640}});
     await phone.goto(page.url());
+    await t.search(phone,all);
     await phone.locator(`.tree [data-key="s:${sessions.get(last)}"][aria-current]`).waitFor({state:"attached"});
     await t.delay(500);
     const moved = await phone.evaluate(() => [...document.querySelectorAll("*")].filter(e => e.scrollLeft).map(e => e.tagName + "." + e.className));

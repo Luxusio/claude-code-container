@@ -124,7 +124,7 @@ await sandbox(async t => {
     await status(/unlisted 브랜치로 만들었습니다.*CCC가 저장한 상태를 읽을 수 없습니다/);
     assert.equal(await service("unlisted").count(),0);
     broken = false;
-    await panel.locator(".repos-status").getByRole("button",{name:"다시 시도"}).click();
+    await panel.getByRole("button",{name:"새로고침"}).first().click();
     await service("unlisted").waitFor();
     assert.match(await panel.locator(".repos-status").textContent(),/^unlisted 브랜치로 만들었습니다[^]*고르세요\.$/);
     // One cause that stops both is said once.

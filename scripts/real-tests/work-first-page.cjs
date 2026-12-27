@@ -70,7 +70,7 @@ sandbox(async t => {
     console.log("PASS from nothing to the first session with the keyboard");
 
     // The page opens where the user was. The Inbox opens if the address says so.
-    await l(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     const again = await t.page(context,server.url);
     await t.until(() => again.evaluate(id => location.hash.endsWith(id),session.id),"the last session");
     await again.goto(server.url + "#v/inbox");
@@ -107,7 +107,7 @@ sandbox(async t => {
     console.log("PASS named tools and the number of changes");
 
     // Everything is one search away, also while a Korean word is being composed.
-    await l(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     await l(center + " .xterm-helper-textarea").focus();
     await press("Meta+k");
     const found = () => l(".commands li .clip").allTextContents(), field = l(".commands input");
@@ -143,7 +143,7 @@ sandbox(async t => {
     console.log("PASS the command list");
 
     // A commit opens below the list in a narrow panel and beside it in a wide one. The tab stays.
-    await l(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     await l('[data-tool="git"]').click();
     await page.getByRole("tab",{name:"기록"}).click();
     await l(".git-graph .subject",{hasText:"commit 1"}).waitFor();

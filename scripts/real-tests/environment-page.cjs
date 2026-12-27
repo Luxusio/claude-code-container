@@ -50,7 +50,7 @@ sandbox(async t => {
     // The saved environment and profile reach the dialog. Everything but the state of the container is real.
     const dialog = page.locator("dialog"), pick = name => dialog.locator(`select[name=${name}]`), saved = key => panel.locator(`[data-key="${key}"]`);
     const chosen = async () => [await pick("environment").inputValue(),await pick("profile").inputValue()];
-    const create = async () => { await page.getByLabel("app에 새 세션").first().click(); await dialog.waitFor(); };
+    const create = async () => { await t.newSession(page,"app"); await dialog.waitFor(); };
     const settings = async () => { await page.locator("#settings").click(); await section(page,"environments"); await saved("own-environment").waitFor(); };
     const [{id:project}] = (await server.api("projectList")).projects;
     const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };

@@ -20,7 +20,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     let server = await t.serve(one);
     let {browser,kill} = await t.browser();
     let context = await browser.newContext({viewport:{width:1360,height:860}});
-    let page = await t.page(context,server.url);
+    let page = await t.page(context,server.url,{search:"o"});
     const tree = page => page.evaluate(() => [...document.querySelectorAll(".tree .session")].map(b => [Number(b.getAttribute("aria-level") ?? 0),b.textContent]));
     const session = (page, title) => page.locator(".tree .session").filter({hasText:title}).first();
 
@@ -37,7 +37,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
     await page.keyboard.press("Escape");
     await page.locator("dialog").waitFor({state:"detached"});
-    await page.locator(".overview h1").getByText("two").waitFor();
+    await page.locator(".tree .project button[aria-current]").getByText("two",{exact:true}).waitFor();
     await t.start(page,"one");
     // This computer is the usual place. The dialog has said what it allows, and the screen has the room for the terminal.
     assert.equal(await page.locator(center + " .bar").isVisible(),false);
@@ -53,7 +53,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     const id = name => projects.find(p => p.name === name).id;
     const all = async () => [...(await server.api("sessionList",{project:id("one")})).sessions,...(await server.api("sessionList",{project:id("two")})).sessions];
     const [s1,s2,s3] = await all();
-    const show = async (page, s) => { await page.locator(`.tree [data-key="s:${s.id}"]`).click(); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + s.id); };
+    const show = async (page, s) => { await t.show(page,s.id); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + s.id); };
 
     // Composition while output arrives, the tree is redrawn and a message appears.
     await show(page,s1);
@@ -110,7 +110,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     console.log("PASS 30 switches with 24000 lines, terminal follows the window:",cols + "x" + rows);
 
     // A second window watches, takes the input right and gives it back.
-    const second = await t.page(await browser.newContext(),server.url + "#p/" + id("two") + "/" + s3.id);
+    const second = await t.page(await browser.newContext(),server.url + "#p/" + id("two") + "/" + s3.id,{search:"o"});
     await t.sees(second,"done:3");
     assert.equal(await second.locator(center + " .stage").getAttribute("data-owner"),"false");
     await second.keyboard.insertText("echo wrong > \"$HOME/wrong\"\n");
@@ -138,7 +138,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         before = server.url;
         await server.end(signal);
         const lost = page.locator(center + " .note .ui-notice",{has:page.getByText("서버 연결이 끊겼습니다",{exact:true})});
-        await lost.getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다.",{exact:true}).waitFor();
+        await lost.getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 자동으로 확인하니 기다리세요.",{exact:true}).waitFor();
         await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
         await page.keyboard.insertText("\x03echo late > \"$HOME/late\"\n");
         await page.locator(center + " .note").getByText(/입력을 보내지 않았습니다/).waitFor();
@@ -191,7 +191,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await t.delay(300);
     ({browser,kill} = await t.browser());
     context = await browser.newContext({viewport:{width:1360,height:860}});
-    page = await t.page(context,server.url + "#p/" + id("two") + "/" + s3.id);
+    page = await t.page(context,server.url + "#p/" + id("two") + "/" + s3.id,{search:"o"});
     await t.until(async () => await latest() > 30,"earlier output");
     await t.claim(page,center);
     await t.line(page,"echo survived-$TAB > \"$HOME/survived\"");
@@ -228,7 +228,10 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
     await t.inMenu(page,"archive").click();
+    // A search still finds it, below its own heading.
+    await t.search(page,"");
     await page.locator(`.tree [data-key="s:${s2.id}"]`).waitFor({state:"detached"});
+    await t.search(page,"o");
     await page.locator(".ui-toast").getByRole("button",{name:"보관한 대화 보기"}).click();
     await page.locator(`.put-list [data-session="${s2.id}"]`).click();
     assert(alive(s2.pid),"archiving ends nothing");

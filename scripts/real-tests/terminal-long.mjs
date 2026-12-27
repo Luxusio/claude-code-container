@@ -36,7 +36,7 @@ await sandbox(async t => {
     };
     const failed = [];
     async function picture(name, change) {
-        const page = await t.page(context,server.url);
+        const page = await t.page(context,server.url,{search:"one"});
         await run(page,name);
         const before = await t.screen(page);
         await page.reload();
@@ -71,7 +71,7 @@ await sandbox(async t => {
             await server.api("sessionStop",{project,id,client});
         }
         await t.until(async () => !(await running()).length,"room for the shells");
-        const page = await t.page(context,server.url), owner = () => t.ownerPid();
+        const page = await t.page(context,server.url,{search:"one"}), owner = () => t.ownerPid();
         const pid = Number(execFileSync("/usr/bin/pgrep",["-P",String(process.pid),"-f","agent serve"],{encoding:"utf8"}).trim());
         const renderer = async () => {
             const session = await browser.newBrowserCDPSession(), {processInfo} = await session.send("SystemInfo.getProcessInfo");

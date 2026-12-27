@@ -78,7 +78,7 @@ if (process.env.CCC_HELD && process.argv[1]?.endsWith("index.js")) {
     console.log("first output with a server after " + (Date.now() - mine.began) + " ms");
     const session = await t.until(async () => (await list()).find(s => s.state === "running"),"the session in the list");
     assert.deepEqual([session.refs.runtime,session.refs.environment,session.origin,session.source],["codex","docker","user","ccc"]);
-    await page.locator(`.tree [data-key="s:${session.id}"]`).click();
+    await t.show(page,session.id);
     await t.sees(page,"inside codex");
     mine.child.write("from the window\r");
     await t.sees(page,"heard <from the window>");
