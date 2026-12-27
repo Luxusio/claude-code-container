@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Environment } from "./environment.js";
 import type { Programs } from "./program.js";
 
-export interface Address { id: string; port: number; key: string; url: string; release: string; /** Missing if no app brought it, or an app of before. */ build?: string; identity: {pid: number} }
+export interface Address { id: string; port: number; key: string; url: string; release: string; /** From its answer. Missing if no app brought it, or an app of before. */ build?: string; identity: {pid: number} }
 export interface Session { project: string; id: string; title: string; projectName: string }
 export interface State { sessions: Session[]; login: string }
 export interface Options {
@@ -47,9 +47,13 @@ async function post(url: string, headers: Record<string,string>, body: object, p
     return value;
 }
 /** A file alone proves nothing: another program may have the port of a server that crashed. */
-async function answers({id,port,key}: Address) {
-    try { return (await post("http://127.0.0.1:" + port + "/control",{Authorization:"Bearer " + key},{action:"hello"},5000) as {id?: string}).id === id; }
-    catch { return false; }
+async function answers(address: Address) {
+    const {id,port,key} = address;
+    try {
+        const answer = await post("http://127.0.0.1:" + port + "/control",{Authorization:"Bearer " + key},{action:"hello"},5000) as {id?: string; build?: string};
+        address.build = answer.build;
+        return answer.id === id;
+    } catch { return false; }
 }
 /** A request as the page sends it. */
 export const request = <T>({url}: Address, action: string, params: object = {}) =>

@@ -119,7 +119,7 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"project.changed"});
     }
     const api = sessionApi({projects,owner,sessions,events,closing:ends,features,agents:project => hosted(project)?.coordinator.registry,changed});
-    const outside = outsideRequests({server:{id,key},features,repair,report,async open(path) {
+    const outside = outsideRequests({server:{id,key,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
         await changed();
     },async start(session) {
@@ -130,7 +130,7 @@ async function become(entry: string, folder?: string) {
     page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects,sessions),outside});
     const {server} = page;
 
-    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION,...buildOf(entry)};
+    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {

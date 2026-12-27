@@ -23,8 +23,6 @@ const savedFile = (project: string) => join(serverDirectory(),"coordinator-" + p
 
 export const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1).max(65535),key:z.string().regex(/^[a-f0-9]{64}$/),
     url:z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}$/),release:z.string(),
-    /** Which copy of that version, if it came with the app. */
-    build:z.string().optional(),
     identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string(),stable:z.string().optional()})});
 export type ServerDescriptor = z.infer<typeof descriptor>;
 

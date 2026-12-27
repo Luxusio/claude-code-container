@@ -153,10 +153,12 @@ try {
     await app.main.run("answers.push(0); 0");
     await app.quit();
     const before = server(), mark = join(dirname(program),"resources","runtime","build");
-    assert.equal(before.build,readFileSync(mark,"utf8").trim());
+    const build = async ({port,key}) => (await (await fetch("http://127.0.0.1:" + port + "/control",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer " + key},body:'{"action":"hello"}'})).json()).build;
+    assert.equal(await build(before),readFileSync(mark,"utf8").trim());
     writeFileSync(mark,"another-build");
     app = await open();
-    await until("the server of this build",() => server()?.build === "another-build" && !alive(before.identity.pid));
+    await until("the server of this build",() => server() && server().id !== before.id && !alive(before.identity.pid));
+    assert.equal(await build(server()),"another-build");
     assert.deepEqual(await app.asked(),[]);
     pids.add(server().identity.pid);
     const same = server();
