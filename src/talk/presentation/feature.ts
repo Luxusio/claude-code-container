@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
 import { AgentError } from "../../agent/domain/session.js";
@@ -6,8 +7,14 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { finder } from "../domain/entry.js";
 import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
-import { isPicture } from "../domain/files.js";
-import { attached } from "../adapters/attachments.js";
+import { isPicture, nameOf } from "../domain/files.js";
+import { shownLimits } from "../domain/shown.js";
+import { createShown } from "../application/shown.js";
+import { runningContainer } from "../../server/adapters/containers.js";
+import { attached, keepFile, keptFile } from "../adapters/attachments.js";
+import { NotShown, readShown, shownStore, type Ground } from "../adapters/shown.js";
+import { createHandover } from "./attach.js";
+import { registerFileTools } from "./tools.js";
 import { keptTalks } from "../adapters/kept.js";
 import { talkFiles, type TalkPlace } from "../adapters/files.js";
 
@@ -26,7 +33,28 @@ const plain = <T>(run: () => T) => {
 };
 
 /** The conversation of a session as its CLI keeps it, and what the user adds to it. The session goes on in its terminal all the while. */
-export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) => {
+export const createTalkFeature: FeatureFactory = ({projects,sessions,services,events}) => {
+    const handover = createHandover(projects);
+    const conversationOf = (id: string) => services.accounts?.conversationsOf?.([id]).get(id);
+    async function groundOf(project: string, id: string): Promise<Ground> {
+        const refs = (await sessions.list(project)).sessions.find(s => s.id === id)?.refs, own = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
+        if (!refs || !("cwdRef" in refs)) throw new NotShown("This session is not in the list of CCC");
+        const at = (id: string, below?: string) => own.filter(c => c.id === id).map(c => ({root:c.path,below}));
+        const folders = [...at(refs.cwdRef,"folder" in refs ? refs.folder : undefined),...(refs.checkouts ?? []).flatMap(id => at(id))], root = folders[0]?.root;
+        return {folders,...(refs.environment === "docker" && root ? {container:await runningContainer(root,root,refs.profile === "default" ? undefined : refs.profile)} : {})};
+    }
+    const keptOne = (project: string, path: string) => { const found = keptFile(project,path); return found && {id:found.own,name:found.name,size:found.size}; };
+    const shown = createShown({store:shownStore,now:Date.now,id:randomUUID,conversation:conversationOf,kept:keptOne,
+        async take(project,id,path) {
+            const {name,bytes} = await readShown(await groundOf(project,id),path), {own,path:copy} = keepFile(project,name,bytes);
+            return {id:own,name:nameOf(copy),size:bytes.length};
+        },
+        changed:(project,session) => { events.publish({type:"talk.shown",project,session}); }});
+    services.talk = {
+        tools:(server,project,session) => registerFileTools(server,shown,project,session),
+        shown:(project,of) => shown.of(project,of),
+        since:(project,session,at) => shown.since(project,session,at).flatMap(f => keptFile(project,f.id + "/" + f.name)?.path ?? []),
+    };
     const names = projectFiles();
     const files = talkFiles(), kept = keptTalks();
     async function placeOf(project: string, id: string) {
@@ -52,9 +80,10 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) 
                 if (talk && outbox?.read(id).said.some(s => s.reach !== "waiting")) outbox.settle(id,finder(talk.entries));
                 const said = outbox?.read(id);
                 services.delegation?.asks(project)?.settle(id,ask => !!ask.use && talk?.entries.some(e => e.id === ask.use && e.kind === "step" && e.state !== "running") === true);
-                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
+                const given = shown.of(project,{session:id,conversation});
+                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 if (state === known && Date.now() < until) { await pause(lookMs); continue; }
-                return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,asks:asksOf(project,id)}),
+                return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
                     listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? []};
             }
         }),
@@ -65,7 +94,9 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) 
             // Its program ends in a moment, and the work on this message with it. The user can take the closing back first.
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);
             if (found && "closed" in found && found.closed !== undefined) throw new ServerError("exited","닫는 중인 세션입니다. 되살린 뒤 보내세요.");
-            plain(() => { saidIn(project).say(id,requestId,words); });
+            const {environment = "",profile,checkout} = found?.source === "ccc" ? {...found.refs,checkout:found.refs.cwdRef} : {};
+            const handed = await handover(project,{environment,profile,checkout},words);
+            plain(() => { saidIn(project).say(id,requestId,handed); });
         }),
         /** Decides what the CLI asks. The terminal shows the same question, and the first answer counts. */
         talkAnswer:action(z.strictObject({...session,id:z.uuid(),allow:z.boolean(),answers:z.record(z.string().max(4000),z.string().max(8000)).optional()}),({project,session:own,id,allow,answers}) => plain(() => {
@@ -84,6 +115,14 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) 
             const bytes = isPicture(path) ? attached(project,path) : undefined;
             return bytes ? {data:bytes.toString("base64")} : {};
         }),
+        /** Any file that CCC keeps for this project, to look at it or to save it. */
+        talkFile:reading(z.strictObject({project:z.uuid(),path:z.string().max(4096)}),({project,path}) => {
+            const bytes = attached(project,path);
+            return bytes ? {data:bytes.toString("base64")} : {};
+        }),
+        /** Keeps what the user said about places in a picture. The words themselves go to a session as any others. */
+        talkMark:action(z.strictObject({project:z.uuid(),file:z.uuid(),pins:z.array(z.strictObject({x:z.number().min(0).max(100),y:z.number().min(0).max(100),text:z.string().trim().min(1).max(shownLimits.words)})).min(1).max(shownLimits.pins)}),
+            ({project,file,pins}) => { shown.mark(project,file,pins); }),
         talkStop:action(z.strictObject(session),({project,session:id}) => plain(() => { saidIn(project).stop(id); })),
     }};
 };

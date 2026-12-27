@@ -1,0 +1,64 @@
+import { shownLimits, type Pin, type Shown, type ShownFile, type ShownState } from "../domain/shown.js";
+
+interface Ports {
+    store(project: string): {read(): ShownState; update<R>(change: (state: ShownState) => R): R};
+    /** A file that CCC keeps already, by the path of any copy. */
+    kept(project: string, path: string): ShownFile | undefined;
+    /** Copies a file of this session. Throws why not. */
+    take(project: string, session: string, path: string): Promise<ShownFile>;
+    /** The conversation that a session shows. */
+    conversation(session: string): string | undefined;
+    changed(project: string, session: string): void;
+    now(): number;
+    id(): string;
+}
+/** For the page: with what the user said about each picture. */
+export type ShownNow = Omit<Shown,"files"> & {files: (ShownFile & {pins?: Pin[]})[]};
+
+/** Files that sessions give the user, beside the words of their conversations. The records of the CLIs know nothing of them. */
+export function createShown(ports: Ports) {
+    /** Only this server writes the file, and a page that waits asks for it again and again. */
+    const known = new Map<string,ShownState>();
+    function stateOf(project: string) {
+        const state = known.get(project) ?? ports.store(project).read();
+        known.set(project,state);
+        return state;
+    }
+    function update(project: string, change: (state: ShownState) => void) {
+        try { ports.store(project).update(change); } finally { known.delete(project); }
+    }
+    return {
+        async show(project: string, session: string, paths: string[], caption: string | undefined, id = ports.id()) {
+            const again = stateOf(project).shown.find(s => s.id === id);
+            if (again) return again;
+            const files: ShownFile[] = [], origins = new Set<string>();
+            for (const path of paths) {
+                const have = ports.kept(project,path);
+                files.push(have ?? await ports.take(project,session,path));
+                const first = have && stateOf(project).shown.find(s => s.files.some(f => f.id === have.id));
+                if (first && first.session !== session) origins.add(first.by ?? first.session);
+            }
+            const conversation = ports.conversation(session);
+            const made: Shown = {id,at:ports.now(),session,...(conversation === undefined ? {} : {conversation}),...(caption ? {caption} : {}),files,...(origins.size === 1 ? {by:[...origins][0]} : {})};
+            update(project,s => {
+                s.shown.push(made);
+                s.shown.splice(0,Math.max(0,s.shown.length - shownLimits.kept));
+            });
+            ports.changed(project,session);
+            return made;
+        },
+        /** Of one conversation, whichever sessions showed it. */
+        of(project: string, {session,conversation}: {session?: string; conversation?: string}): ShownNow[] {
+            const {shown,pins} = stateOf(project);
+            return shown.filter(s => s.session === session || conversation !== undefined && (s.conversation ?? ports.conversation(s.session)) === conversation)
+                .map(s => ({...s,/* The conversation outlives the session. */ ...(s.by === undefined ? {} : {by:ports.conversation(s.by) ?? s.by}),files:s.files.map(f => ({...f,...(pins[f.id]?.length ? {pins:pins[f.id]} : {})}))}));
+        },
+        since:(project: string, session: string, at: number) => stateOf(project).shown.filter(s => s.session === session && s.at >= at).flatMap(s => s.files),
+        /** What the user said about a picture stays on it wherever it is shown. */
+        mark(project: string, file: string, pins: Pin[]) {
+            update(project,s => { s.pins[file] = [...s.pins[file] ?? [],...pins].slice(-100); });
+            for (const session of new Set(stateOf(project).shown.filter(s => s.files.some(f => f.id === file)).map(s => s.session))) ports.changed(project,session);
+        },
+    };
+}
+export type ShownFiles = ReturnType<typeof createShown>;

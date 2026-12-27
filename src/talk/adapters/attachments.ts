@@ -39,13 +39,18 @@ export async function copyIntoContainer({invocation,containerId}: PreparedDocker
     if (code !== 0) throw new ServerError("attachment-undelivered","The file could not be copied into the container. Check that it still runs.");
     return [attachedInContainer,own,plainName(name)].join("/");
 }
-/** An attached file for the page. Only what CCC keeps for this project: any other path in a conversation stays a name. */
-export function attached(project: string, path: string) {
+/** A file that CCC keeps for this project, by the path of any of its copies. Any other path in a conversation stays a name. */
+export function keptFile(project: string, path: string) {
     const [own,name] = path.split(/[/\\]/).slice(-2);
     if (!own || !name || !id.test(own) || plainName(name) !== name) return undefined;
     const file = join(attachmentFolder(project),own,name);
     try {
         const stat = lstatSync(file);
-        return stat.isFile() && stat.size <= maxFileBytes ? readFileSync(file) : undefined;
+        return stat.isFile() && stat.size <= maxFileBytes ? {path:file,own,name,size:stat.size} : undefined;
     } catch { return undefined; }
+}
+/** The same for the page. */
+export function attached(project: string, path: string) {
+    const found = keptFile(project,path);
+    try { return found && readFileSync(found.path); } catch { return undefined; }
 }

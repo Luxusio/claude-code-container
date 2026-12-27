@@ -1,11 +1,12 @@
 import type { Reach, Said } from "../../src/agent/application/said.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
+import type { ShownNow } from "../../src/talk/application/shown.js";
 import { finder, type TalkEntry } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: Ask[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: Ask[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -24,7 +25,7 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
 const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
     [/^(Bash|shell|exec|exec_command|local_shell|write_stdin|wait)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
     [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"],
-    [/thread_(list|read)$/,"스레드 보기"],[/thread_(start|message)$/,"스레드에 맡기기"],[/thread_done$/,"스레드 정리"],[/decision_(add|list)$/,"결정 사항"],[/task_(add|update|list)$/,"할 일 정리"]];
+    [/thread_(list|read)$/,"스레드 보기"],[/thread_(start|message)$/,"스레드에 맡기기"],[/thread_done$/,"스레드 정리"],[/decision_(add|list)$/,"결정 사항"],[/task_(add|update|list)$/,"할 일 정리"],[/file_show$/,"파일 보여 주기"]];
 export const verbOf = (tool: string) => verbs.find(([names]) => names.test(tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {

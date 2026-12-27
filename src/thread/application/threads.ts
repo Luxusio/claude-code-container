@@ -4,6 +4,7 @@ import { mainAgent, operator } from "../../agent/domain/message.js";
 import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { KeptPlace, KeptTalk } from "../../talk/domain/entry.js";
+import { withFiles } from "../../talk/domain/files.js";
 import { automaticTurns, briefing, contradicted, inWords, limits, pageOf, quietMs, wordsOf, type Note, type State, type Thread, type ThreadState, type Words } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -37,6 +38,10 @@ interface Ports {
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
     begin(request: {project: string; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
+    /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. Without `from`: a new thread. */
+    hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | undefined, text: string): Promise<string>;
+    /** Files that a session showed the user since then, as CCC keeps them. */
+    shown(project: string, session: string, since: number): string[];
     later(ms: number, run: () => void): void;
     changed(project: string): void;
     now(): number;
@@ -107,7 +112,8 @@ export function createThreads(ports: Ports) {
             const standing = standingOf({project,session:s.id,...(known?.work?.session === s.id ? {at:known.work.at} : {})},seen[i],now());
             const activity = runs(s) ? s.activity?.state : undefined, isNew = known?.work?.session === s.id && !s.activity && now() - known.work.at < startup;
             const works = runs(s) && (activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
-            const waits = runs(s) && (activity === "waiting" || standing.state === "attention");
+            // A question of its agent stays one after the session ended. The answer opens it again.
+            const waits = runs(s) && (activity === "waiting" || standing.state === "attention") || standing.state === "attention" && standing.why === "blocked";
             const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs;
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
@@ -162,10 +168,12 @@ export function createThreads(ports: Ports) {
                 if (hasStopped) await fill([t]);
                 const what = hasStopped ? "ended its turn without a report on its task" : {done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report",doing:""}[standing.state];
                 const text = hasStopped ? t.words?.answer : standing.text;
+                const files = ports.shown(project,t.session,work.at).slice(-limits.files);
                 try {
-                    registry.tell(main.session.id,"The thread " + JSON.stringify(t.title) + " (id " + t.id + ") " + what + (text ? ": " + JSON.stringify(text.slice(0,3000)) : ".")
+                    registry.tell(main.session.id,await ports.hand(project,{session:main.session},withFiles("The thread " + JSON.stringify(t.title) + " (id " + t.id + ") " + what + (text ? ": " + JSON.stringify(text.slice(0,3000)) : ".")
                         + (standing.evidence?.length ? " Evidence: " + JSON.stringify(standing.evidence).slice(0,2000) : "")
-                        + "\nTell the user in one or two sentences what this means for them, and go on with what they asked for if something is left to do.",ports.id());
+                        + "\nTell the user in one or two sentences what this means for them, and go on with what they asked for if something is left to do."
+                        + (files.length ? " The thread showed the files below. Show those that help the user here too, with file_show." : ""),files)),ports.id());
                 } catch (error) { report(error); continue; } // its inbox is full, so the next look tries again
             }
             store(project).update(s => { const own = noteOf(s,t.keys)?.work; if (own && own.session === t.session) own.told = meaning; });
@@ -255,7 +263,7 @@ export function createThreads(ports: Ports) {
         /** The main session gives a new thread its task. */
         async start(project: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}) {
             await room(project);
-            const session = await ports.begin({project,title,text:task,tool,requestId});
+            const session = await ports.begin({project,title,text:await ports.hand(project,undefined,task),tool,requestId});
             store(project).update(s => { Object.assign(note(s,keysOf(session)),{byMain:true,work:{session,at:now()}}); });
             ports.later(startup + 1000,() => notice(project));
             ports.changed(project);
@@ -270,11 +278,12 @@ export function createThreads(ports: Ports) {
             if (thread.state !== "working") await room(project);
             const registry = ports.registry(project);
             if (!registry) throw new ThreadError("not-found","Sessions of this project cannot be reached now.");
+            const handed = await ports.hand(project,thread.from,text);
             const session = thread.runs ? thread.session! : await ports.resume(project,thread.from,message);
             // What it said before is no answer to this.
             const told = thread.runs && thread.standing ? meaningOf(thread.standing) : undefined;
             store(project).update(s => { const own = note(s,thread.keys); own.work = {session,at:now(),...(told === undefined ? {} : {told})}; delete own.done; });
-            registry.instruct(session,text,message);
+            registry.instruct(session,handed,message);
             ports.later(startup + 1000,() => notice(project));
             ports.changed(project);
             return {thread:thread.id,state:thread.runs ? "sent" : "opened again and sent"};
@@ -332,7 +341,7 @@ export function createThreads(ports: Ports) {
     };
     async function room(project: string) {
         const {threads} = await look(project), state = store(project).read();
-        const busy = threads.filter(t => (t.state === "working" || t.state === "waiting") && noteOf(state,t.keys)?.work?.session === t.session).length;
+        const busy = threads.filter(t => t.runs && (t.state === "working" || t.state === "waiting") && noteOf(state,t.keys)?.work?.session === t.session).length;
         if (busy >= state.most) throw new ThreadError("limit",busy + " of your threads are at work, and the user allows " + state.most + " at a time. Nothing was started. Wait until CCC reports that one is done, and tell the user that this waits.");
     }
 }

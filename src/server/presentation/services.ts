@@ -1,3 +1,4 @@
+import type { ShownNow } from "../../talk/application/shown.js";
 import type { RunState, SessionWork } from "../../board/domain/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Blocked } from "../../account/domain/index.js";
@@ -25,6 +26,7 @@ export interface Services {
     assistant?: AssistantService;
     applets?: AppletService;
     threads?: ThreadService;
+    talk?: TalkService;
 }
 
 /** src/applet. The small apps on 홈. */
@@ -50,6 +52,13 @@ export interface AssistantService {
     /** For its next prompt: the conversation so far, if its CLI does not have it. */
     context(): string;
     link(path: string, session: string, data: unknown, signal: AbortSignal): Promise<unknown>;
+}
+/** src/talk. Files that sessions show the user beside their words. */
+export interface TalkService {
+    tools(server: McpServer, project: string, session: string): void;
+    shown(project: string, of: {session?: string; conversation?: string}): ShownNow[];
+    /** Paths of the copies that CCC keeps of what a session showed since then. */
+    since(project: string, session: string, at: number): string[];
 }
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {
