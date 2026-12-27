@@ -139,11 +139,14 @@ it("reads again when one was archived elsewhere on the page, also while it reads
     await vi.waitFor(() => expect(keys(projects())).toEqual([]));
 });
 
-it("groups what is archived by project, the newest first, and leaves out the rest", () => {
+it("groups what is archived by project, sessions of CCC too, the newest first, and leaves out the rest", () => {
     const put = {archived:true}, folders = [folder("/w/a",talk("1","일",{...put,at:1}),talk("x","일")),{...folder("/w/shop",talk("2","일",{...put,at:3})),project:"p"},
         {...folder("/w/shop2",talk("3","일",{...put,at:5})),project:"p"},{...folder("/tmp/q",talk("4","일",{...put,at:4})),loose:true}];
-    expect(groupsOf(folders as never,[{id:"p",name:"가게"}]).map(g => [g.id,g.name,g.path,g.talks.map(t => t.talk.id)])).toEqual([
-        ["p","가게",undefined,["3","2"]],["loose","프로젝트 없음",undefined,["4"]],["/w/a","a","/w/a",["1"]]]);
+    const session = (id: string, more = {}) => ({id,project:"p",title:id,state:"exited",source:"ccc",refs:{runtime:"claude"},createdAt:4,...more});
+    // One that only ended was not archived.
+    const sessions = [session("done",{completed:true}),session("ended"),session("closed",{closed:9}),session("free",{project:"q",completed:true,createdAt:2})];
+    expect(groupsOf(folders as never,[{id:"p",name:"가게"},{id:"q",name:"q",loose:true}],sessions as never).map(g => [g.id,g.name,g.path,g.items.map(i => "talk" in i ? i.talk.id : i.session.id)])).toEqual([
+        ["p","가게",undefined,["3","done","2"]],["loose","프로젝트 없음",undefined,["4","free"]],["/w/a","a","/w/a",["1"]]]);
 });
 
 it("has a mark of its own for every tool, and the one of plugins for all others", () => {

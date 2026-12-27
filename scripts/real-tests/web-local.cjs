@@ -228,7 +228,9 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");
     await show(page,s2);
     await t.inMenu(page,"archive").click();
-    await page.locator(".tree .fold").getByText("지난 세션 1").waitFor();
+    await page.locator(`.tree [data-key="s:${s2.id}"]`).waitFor({state:"detached"});
+    await page.locator(".ui-toast").getByRole("button",{name:"보관한 대화 보기"}).click();
+    await page.locator(`.put-list [data-session="${s2.id}"]`).click();
     assert(alive(s2.pid),"archiving ends nothing");
 
     // The process that holds the terminals dies.

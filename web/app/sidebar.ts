@@ -5,7 +5,7 @@ import { shortcut } from "./keys";
 import { found } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
-import { relations, waits as waiting, workShown, type Row } from "./tree";
+import { put as isPut, relations, waits as waiting, workShown, type Row } from "./tree";
 import { renameSession } from "../sessions/name";
 import { createTalks, foldLine, keepOrder } from "../sessions/talks";
 import { skeleton } from "../ui/molecules/empty";
@@ -46,10 +46,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function folded(key: string, title: string, rows: HTMLElement[], count: number) {
         if (!rows.length) return [];
         const shown = open.has(key);
-        const toggle = foldLine("a:" + key,title + " " + count,shown,() => { if (shown) open.delete(key); else open.add(key); draw(); });
+        const toggle = foldLine("a:" + key,title + " " + count + "개",shown,() => { if (shown) open.delete(key); else open.add(key); draw(); });
         return shown ? [toggle,...rows] : [toggle];
     }
-    /** Active and archived sessions of a project that the search leaves. */
+    /** Sessions of a project that the search leaves: those in use, those that are over, and those that the user archived. */
     function sessionsOf(p: Project, query: string) {
         const named = !p.loose && p.name.toLowerCase().includes(query);
         const matches = (s?: Session) => !query || named || !!s && found(s,query);
@@ -60,13 +60,13 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             if (!matches(row.session)) return;
             for (let i = index, depth = row.depth + 1; i >= 0 && depth > 0; i--) if (active[i].depth < depth) { kept.add(active[i]); depth = active[i].depth; }
         });
-        const rows = active.filter(row => kept.has(row)), old = archived.filter(row => matches(row.session));
+        const rows = active.filter(row => kept.has(row)), done = archived.filter(row => matches(row.session)), old = done.filter(row => !isPut(row.session)), away = query ? done.filter(row => isPut(row.session)) : [];
         if (query) {
             // The work of agents is not in the list, but whoever looks for it finds it.
             const {listed} = relations(store.sessions(p.id)), there = new Set([...active,...archived].map(row => row.id));
             for (const s of store.sessions(p.id)) if (!listed(s) && !there.has(s.id) && found(s,query)) rows.push({session:s,id:s.id,depth:0,work:{running:0,waiting:0}});
         }
-        return {rows,old,named};
+        return {rows,old,away,named};
     }
     /** Sessions without a project, the newest first. Whatever waits for the user stays above. */
     function recentRows(projects: Project[], query: string) {
@@ -150,7 +150,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
         const put = query ? [...hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
-            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),...talks.archived(query)] : [];
+            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),
+            ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         if (!all.length && !put.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recentRows(loose,query));
         if (put.length) tree.append(h("div",{class:"group"},h("span",{},"보관")),...put);

@@ -31,18 +31,18 @@ const paths: Record<string,string[]> = {
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };
-/** Drawn for CCC. They must not look like the logos of these products, whose owners allow nobody else to use or imitate them. */
+/** Drawn for CCC. The color and the plain shape remind of the tool. None is a copy of the logo, which belongs to the owner of the product. */
 const tools: Record<string,string[]> = {
-    // A quill.
-    claude:["M4 20 14.500 9.500M20 4C11 4 7 8.500 7 17c8.500 0 13-4 13-13z"],
-    // A bound book, which is what the word means.
-    codex:["M19 16.500V3.500H7.500A2.500 2.500 0 0 0 5 6v12.500M19 16.500H7a2 2 0 0 0 0 4H19zM9.500 8h5.500"],
-    // A balloon.
-    antigravity:["M18.500 9c0 3.800-3.500 7-6.500 7s-6.500-3.200-6.500-7a6.500 6.500 0 0 1 13 0z","M12 16c0 2-2.500 1.500-2.500 3.200s2.500 1.300 2.500 3.300"],
-    // The sign of the twins.
-    gemini:["M5 4c4.500 2 9.500 2 14 0M5 20c4.500-2 9.500-2 14 0M9 5.500v13M15 5.500v13"],
-    // Code.
-    opencode:["m8 7-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14"],
+    // A burst.
+    claude:["M14.96 13.22L20.87 15.67M13.22 14.96L15.67 20.87M10.78 14.96L8.33 20.87M9.04 13.22L3.13 15.67M9.04 10.78L3.13 8.33M10.78 9.04L8.33 3.13M13.22 9.04L15.67 3.13M14.96 10.78L20.87 8.33"],
+    // A prompt in a hexagon.
+    codex:["M12.00 1.70L20.92 6.85L20.92 17.15L12.00 22.30L3.08 17.15L3.08 6.85z","m7.500 8.300 3.700 3.700-3.700 3.700M12.700 15.700h4"],
+    // An arch.
+    antigravity:["M3.500 19.500C8 19.500 8.500 5 12 5","M12 5c3.500 0 4 14.500 8.500 14.500"],
+    // A sparkle.
+    gemini:["M12 1.500C12.900 8 16 11.100 22.500 12 16 12.900 12.900 16 12 22.500 11.100 16 8 12.900 1.500 12 8 11.100 11.100 8 12 1.500z"],
+    // A frame.
+    opencode:["M5.500 4h13v16h-13z"],
     shell:paths.prompt,
     plugin:paths.plugin,
 };

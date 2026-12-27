@@ -3,33 +3,46 @@ import { createReading } from "../app/reading";
 import type { PanelModule } from "../app/contract";
 import { folderName } from "../app/dom";
 import { page } from "../app/page";
-import type { Project } from "../app/store";
+import type { Project, Session } from "../app/store";
+import { put } from "../app/tree";
 import { button, empty, h, input, row, section, select, setOptions, time } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
-import { archiveProject } from "./menu";
+import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
-import { talkName, toolName } from "./parts/state";
+import { nameOf, sessionState, talkName, toolName } from "./parts/state";
 import { archiveTalk } from "./talk-archive";
 import { onArchive, openTalk, type TalkFolder } from "./talks";
 
 interface Answer { folders: TalkFolder[]; incomplete: boolean }
-/** The conversations of one project. */
-interface Group { id: string; name: string; path?: string; talks: {folder: TalkFolder; talk: FoundTalk}[] }
+/** One thing that was archived: a conversation that a CLI keeps, or a session of CCC. */
+type Item = {at: number; name: string} & ({folder: TalkFolder; talk: FoundTalk} | {session: Session});
+/** What was archived of one project. */
+interface Group { id: string; name: string; path?: string; items: Item[] }
 /** So many of one project stand there before the user asks for all. */
 const first = 10;
 
 /** By project, the one with the newest conversation first. */
-export function groupsOf(folders: TalkFolder[], projects: Pick<Project,"id" | "name">[]): Group[] {
+export function groupsOf(folders: TalkFolder[], projects: Pick<Project,"id" | "name" | "loose">[], sessions: Session[]): Group[] {
     const groups = new Map<string,Group>();
-    for (const folder of folders) for (const talk of folder.talks) if (talk.archived) {
-        const project = !folder.loose && projects.find(p => p.id === folder.project), id = folder.loose ? "loose" : project ? project.id : folder.path;
-        const group = groups.get(id) ?? {id,name:folder.loose ? "프로젝트 없음" : project ? project.name : folderName(folder.path),...(folder.loose || project ? {} : {path:folder.path}),talks:[]};
-        group.talks.push({folder,talk});
+    function add(id: string, named: Omit<Group,"id" | "items">, item: Item) {
+        const group = groups.get(id) ?? {id,...named,items:[]};
+        group.items.push(item);
         groups.set(id,group);
     }
+    const loose = {name:"프로젝트 없음"};
+    for (const session of sessions) if (put(session)) {
+        const project = projects.find(p => p.id === session.project), item = {at:session.activity?.since ?? session.createdAt ?? 0,name:nameOf(session).name,session};
+        if (project) add(project.loose ? "loose" : project.id,project.loose ? loose : {name:project.name},item);
+    }
+    for (const folder of folders) for (const talk of folder.talks) if (talk.archived) {
+        const project = !folder.loose && projects.find(p => p.id === folder.project), item = {at:talk.at,name:talkName(talk),folder,talk};
+        if (folder.loose) add("loose",loose,item);
+        else if (project) add(project.id,{name:project.name},item);
+        else add(folder.path,{name:folderName(folder.path),path:folder.path},item);
+    }
     const all = [...groups.values()];
-    for (const {talks} of all) talks.sort((a,b) => b.talk.at - a.talk.at);
-    return all.sort((a,b) => b.talks[0].talk.at - a.talks[0].talk.at);
+    for (const {items} of all) items.sort((a,b) => b.at - a.at);
+    return all.sort((a,b) => b.items[0].at - a.items[0].at);
 }
 
 /** Everything that was archived, to find it again and to bring it back. */
@@ -49,25 +62,30 @@ export const mount: PanelModule["mount"] = (root,app) => {
         busy = true;
         try { await work(); } catch (error) { app.failed(error); } finally { busy = false; }
     }
-    const rowOf = ({folder,talk}: Group["talks"][number]) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
+    // Archived is everything here, so it says how the session is otherwise.
+    const sessionOf = (s: Session, at: number) => row({lead:toolIcon(s.refs.runtime),title:nameOf(s).name,tip:s.title,data:{session:s.id},open:() => app.select({project:s.project,session:s.id}),
+        detail:h("span",{},[toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
+        actions:[button("보관 해제",() => doing(() => complete(app,s,false)),{data:{key:"a:" + s.id}})]});
+    const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
         detail:h("span",{},[toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
         actions:[button("보관 해제",() => doing(() => archiveTalk(app,talk,{},() => void doing(() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
-        const shown = all || open.has(group.id) ? group.talks : group.talks.slice(0,first), left = group.talks.length - shown.length;
-        const made = section(group.name,[...shown.map(rowOf),left > 0 && button("모두 보기 " + group.talks.length,() => { open.add(group.id); draw(); },{kind:"quiet"})],group.path ? {hint:group.path} : {});
+        const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;
+        const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(); },{kind:"quiet"})],group.path ? {hint:group.path} : {});
         made.dataset.group = group.id;
         return made;
     }
     /** What it draws of the page. A list that is drawn anew under the pointer loses the click. */
-    const known = () => JSON.stringify(store.projects().map(p => [p.id,p.name,p.archived,p.checkouts.map(c => c.path)]));
+    const sessions = () => store.projects().flatMap(p => store.sessions(p.id)).filter(put);
+    const known = () => JSON.stringify([sessions(),store.projects().map(p => [p.id,p.name,p.archived,p.checkouts.map(c => c.path)])]);
     function draw() {
         drawn = known();
         tools.hidden = !answer;
         if (!answer) return list.replaceChildren();
-        const query = search.value.trim().toLowerCase(), groups = groupsOf(answer.folders,store.projects());
+        const query = search.value.trim().toLowerCase(), groups = groupsOf(answer.folders,store.projects(),sessions());
         setOptions(chosen,[{value:"",label:"모든 프로젝트"},...groups.map(({id,name}) => ({value:id,label:name}))]);
         const wanted = groups.filter(g => !chosen.value || g.id === chosen.value)
-            .map(g => ({...g,talks:!query || g.name.toLowerCase().includes(query) ? g.talks : g.talks.filter(({talk}) => talkName(talk).toLowerCase().includes(query))})).filter(g => g.talks.length);
+            .map(g => ({...g,items:!query || g.name.toLowerCase().includes(query) ? g.items : g.items.filter(({name}) => name.toLowerCase().includes(query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && p.name.toLowerCase().includes(query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
         const held = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;

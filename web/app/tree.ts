@@ -31,6 +31,8 @@ const left = (s: TreeSession) => s.state === "exited" && s.mode === "pty" && s.o
 const handed = (s: TreeSession) => s.origin === "automation" && s.state === "exited" && s.agent?.job === true;
 /** Nothing more to do in it: closed or archived by the user, ended by them, or a task that is over. */
 export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || handed(s) || (s.source === "external" && s.state === "exited");
+/** The user archived it. It stands with everything archived in the settings, not on the left. */
+export const put = (s: TreeSession | undefined) => s?.completed === true;
 const live = (s: TreeSession) => s.state === "running" || s.state === "unknown";
 /** Archiving a session says that the user does not want to be asked. */
 export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";

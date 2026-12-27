@@ -9,7 +9,9 @@ export function placeOf(s: Session, p: Project) {
     const folder = checkout && folderName(checkout.path), named = !p.loose && folder && (folder !== p.name || others.length);
     return {
         text:[!p.loose && p.name,own && (environment === "docker" ? "Docker" : environment !== "local" && environment),
-            own && profile !== "default" && profile,named && folder + (others.length ? " 외 " + others.length + "개 폴더" : "")].filter(Boolean).join(" · "),
+            own && profile !== "default" && profile,named && folder + (others.length ? " 외 " + others.length + "개 폴더" : ""),
+            // It is not in the list on the left, so nothing else tells.
+            s.completed && "보관됨"].filter(Boolean).join(" · "),
         title:checkout ? [checkout,...others].map(c => c.path).join("\n") : "",
     };
 }
