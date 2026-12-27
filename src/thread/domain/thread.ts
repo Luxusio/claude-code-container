@@ -1,4 +1,5 @@
 import { wakingWords } from "../../agent/domain/message.js";
+import type { PlacedFolder } from "../../project/domain/home.js";
 import type { TalkEntry } from "../../talk/domain/entry.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -57,7 +58,11 @@ export interface Thread {
     open?: true;
     words?: Words;
     /** Where a conversation from before goes on. */
-    talk?: {runtime: string; environment: "local" | "docker"; profile: string; checkout: string};
+    talk?: {runtime: string; environment: "local" | "docker"; profile: string; checkout?: string};
+    /** The project of its session or its folder, if that is one for another working tree. */
+    project?: string;
+    /** Where a conversation from before was held, if that is not the main folder of the project. */
+    folder?: PlacedFolder;
 }
 
 const line = (text: string, most: number) => { const one = text.trim().replace(/\s+/g," "); return one.length > most ? one.slice(0,most - 1) + "…" : one; };

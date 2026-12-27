@@ -34,6 +34,14 @@ describe("a line of a conversation file", () => {
         expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
         for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);
     });
+    it("of a project of Claude is the message in its envelope, and none if the user wrote nothing there", () => {
+        const said = (content: string) => claudeLine({type:"user",uuid:"u",timestamp:"2026-01-01T00:00:00Z",message:{role:"user",content}}).map(t => "text" in t ? t.text : t);
+        expect(said('<wake reason="mention">\n<message from="human" id="1">earlier</message>\n<message trigger="true" from="human" id="2">a &lt; b &amp; c</message>\n</wake>')).toEqual(["a < b & c"]);
+        expect(said('<coordinator-relay><relay><cited author="coordinator">note</cited><cited id="1" author="user" name="A">고쳐 줘</cited></relay></coordinator-relay>')).toEqual(["고쳐 줘"]);
+        expect(said('<wake reason="timer"></wake>')).toEqual([]);
+        expect(said("<wake up> is a tag")).toEqual(["<wake up> is a tag"]);
+        expect(said("Explain <wake> to me")).toEqual(["Explain <wake> to me"]);
+    });
     it("of Codex has the same meanings", () => {
         const line = (payload: object, type = "response_item") => codexLine({timestamp:at,type,payload},7);
         expect(line({type:"message",role:"user",content:[{type:"input_text",text:"<environment_context>x"}]})).toEqual([]);

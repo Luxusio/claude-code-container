@@ -98,9 +98,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         return mark && h("i",{class:"dot " + mark,title:label,attrs:{role:"img","aria-label":label!}});
     }
     /** Its conversations stand beside its main one, on its page. Here they only come up in a search.
-     *  `trees`: projects of its other working trees, which have a page of their own. `known`: every project that is listed. */
+     *  `trees`: projects of its other working trees. `known`: every project that is listed. */
     function projectRows(p: Project, trees: Project[], known: Project[], query: string) {
-        const named = sessionsOf(p,query).named, {active,old} = partsOf(query ? [p,...trees] : trees,query);
+        const named = sessionsOf(p,query).named, {active,old} = partsOf(query ? [p,...trees] : [],query);
         const before = query ? talks.of(p,known,query,named) : [];
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");

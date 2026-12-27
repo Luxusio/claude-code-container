@@ -7,6 +7,7 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { finder } from "../domain/entry.js";
 import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
+import { family, homeId } from "../../project/domain/index.js";
 import { isPicture, nameOf } from "../domain/files.js";
 import { shownLimits } from "../domain/shown.js";
 import { createShown } from "../application/shown.js";
@@ -34,7 +35,8 @@ const plain = <T>(run: () => T) => {
 
 /** The conversation of a session as its CLI keeps it, and what the user adds to it. The session goes on in its terminal all the while. */
 export const createTalkFeature: FeatureFactory = ({projects,sessions,services,events}) => {
-    const handover = createHandover(projects);
+    const related = (project: string) => { const all = projects.shown(); return family(homeId(project,all),all); };
+    const handover = createHandover(projects,related);
     const conversationOf = (id: string) => services.accounts?.conversationsOf?.([id]).get(id);
     async function groundOf(project: string, id: string): Promise<Ground> {
         const refs = (await sessions.list(project)).sessions.find(s => s.id === id)?.refs, own = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
@@ -44,7 +46,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         return {folders,...(refs.environment === "docker" && root ? {container:await runningContainer(root,root,refs.profile === "default" ? undefined : refs.profile)} : {})};
     }
     const keptOne = (project: string, path: string) => { const found = keptFile(project,path); return found && {id:found.own,name:found.name,size:found.size}; };
-    const shown = createShown({store:shownStore,now:Date.now,id:randomUUID,conversation:conversationOf,kept:keptOne,
+    const shown = createShown({store:shownStore,now:Date.now,id:randomUUID,family:related,conversation:conversationOf,kept:keptOne,
         async take(project,id,path) {
             const {name,bytes} = await readShown(await groundOf(project,id),path), {own,path:copy} = keepFile(project,name,bytes);
             return {id:own,name:nameOf(copy),size:bytes.length};

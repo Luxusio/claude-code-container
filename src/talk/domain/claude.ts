@@ -6,6 +6,16 @@ const about = (input: Record<string,unknown>) => cut((telling.map(key => word(in
 /** Claude writes what its commands and hooks add into the prompts of the user, in tags of its own. */
 const own = /^\s*<(command-(name|message|args)|local-command-[a-z]+|system-reminder|task-notification|bash-(input|stdout|stderr))\b/;
 
+const plain = (text: string) => text.replace(/&(lt|gt|quot|apos|#39|amp);/g,(_,name: string) => ({lt:"<",gt:">",quot:'"',amp:"&"})[name] ?? "'");
+/** The projects of Claude hand each message over in an envelope, with others that only lead there. What the user wrote in it is the message.
+ *  Undefined: nothing in it is from them. */
+function unwrapped(text: string) {
+    if (!/^\s*<(wake reason="|coordinator-relay>)/.test(text)) return text;
+    const all = [...text.matchAll(/<(message|cited)\b([^>]*)>([\s\S]*?)<\/\1>/g)].filter(([,tag,given]) => tag === "message" ? /\bfrom="human"/.test(given) : /\bauthor="user"/.test(given));
+    const own = all.filter(([,,given]) => given.includes('trigger="true"'));
+    return (own.length ? own : all).map(([,,,said]) => plain(said).trim()).join("\n\n") || undefined;
+}
+
 /** One line of a conversation file of Claude Code. A line that is no part of the conversation says nothing.
  *  The format is not promised: what is not understood in a message is counted, never guessed. Other kinds of lines are notes of Claude for itself. */
 const quiet = new Set(["thinking","redacted_thinking","fallback"]), files = new Set(["image","document"]);
@@ -29,6 +39,6 @@ export function claudeLine(value: unknown): Told[] {
     const texts = parts.filter(p => p.type === "text").map(p => word(p.text)), given = parts.filter(p => files.has(word(p.type))).length;
     const strange = parts.filter(p => p.type !== "text" && !files.has(word(p.type))).map(() => unknown);
     if (texts.some(t => t.startsWith("[Request interrupted by user"))) return [{id,at,kind:"note",what:"stopped"}];
-    const text = texts.filter(t => !own.test(t)).join("\n").trim();
+    const text = texts.filter(t => !own.test(t)).flatMap(t => unwrapped(t) ?? []).join("\n").trim();
     return text || given ? [...strange,{id,at,kind:"user",text:cut(text,longest.text),...(given ? {files:given} : {})}] : strange;
 }

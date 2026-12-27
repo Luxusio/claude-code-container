@@ -3,6 +3,7 @@ import { talkRuntimes } from "../../agent/domain/conversation.js";
 import { mainAgent, operator } from "../../agent/domain/message.js";
 import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
+import type { PlacedFolder } from "../../project/domain/home.js";
 import type { KeptPlace, KeptTalk } from "../../talk/domain/entry.js";
 import { withFiles } from "../../talk/domain/files.js";
 import { automaticTurns, briefing, contradicted, inWords, limits, pageOf, quietMs, wordsOf, type Note, type State, type Thread, type ThreadState, type Words } from "../domain/index.js";
@@ -12,11 +13,14 @@ export class ThreadError extends CccError {
 }
 /** What this needs to know about a session of the list. */
 export interface ListedSession {
+    /** Missing: the one that was asked about. */
+    project?: string;
     id: string; title: string; label?: string; source: string; state: string; mode?: string; origin?: string; completed?: boolean; closed?: number; createdAt?: number; restored?: string;
     activity?: {state: string; since: number}; subagents?: {state: string}[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
-export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout: string; app?: true; open?: true; archived?: true }
+/** `checkout` is missing while its folder is not connected. `folder`: it is not the main one of the project. */
+export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
     askedByUser(id: string): boolean;
@@ -25,13 +29,14 @@ interface Reached {
     notifications(): {session: string; status: string; kind: string; text: string}[];
 }
 interface Ports {
+    /** A project here is the one that the user sees. Its sessions can belong to one that was made for another working tree. */
     store(project: string): {read(): State; update<R>(change: (state: State) => R): R};
     list(project: string): Promise<ListedSession[]>;
     past(project: string): Promise<{talks: PastTalk[]; incomplete: boolean}>;
     /** The conversation that each session showed last. */
     conversations(sessions: string[]): Map<string,string>;
     kept: {read(place: KeptPlace, id: string): Promise<KeptTalk | undefined>};
-    work(project: string, sessions: string[]): Promise<Seen[]>;
+    work(project: string, sessions: ListedSession[]): Promise<Seen[]>;
     registry(project: string): Reached | undefined;
     /** What the CLI of a session wants to know from the user now. */
     asks(project: string, session: string): Ask[];
@@ -105,11 +110,11 @@ export function createThreads(ports: Ports) {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
             return best.completed || best.closed !== undefined && !runs(best) ? [] : [{key,best,keys:[key,...all.map(s => s.id).filter(id => id !== key)]}];
         });
-        const [seen,past] = await Promise.all([ports.work(project,chosen.map(c => c.best.id)),ports.past(project)]);
-        const registry = ports.registry(project), asked = registry?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? [];
+        const [seen,past] = await Promise.all([ports.work(project,chosen.map(c => c.best)),ports.past(project)]);
+        const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
         const threads = chosen.map(({key,best:s,keys},i): Found => {
-            const known = noteOf(state,keys), at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,registry?.prompted(s.id) ?? 0);
-            const standing = standingOf({project,session:s.id,...(known?.work?.session === s.id ? {at:known.work.at} : {})},seen[i],now());
+            const known = noteOf(state,keys), at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0);
+            const standing = standingOf({project:s.project ?? project,session:s.id,...(known?.work?.session === s.id ? {at:known.work.at} : {})},seen[i],now());
             const activity = runs(s) ? s.activity?.state : undefined, isNew = known?.work?.session === s.id && !s.activity && now() - known.work.at < startup;
             const works = runs(s) && (activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
             // A question of its agent stays one after the session ended. The answer opens it again.
@@ -118,14 +123,14 @@ export function createThreads(ports: Ports) {
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words;
-            return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,
+            return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(s.project === undefined ? {} : {project:s.project}),
                 ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {})};
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk) continue;
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
-            threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},
+            threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
                 ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : {}),threads:threads.sort((a,b) => b.at - a.at),incomplete:past.incomplete};
@@ -159,7 +164,7 @@ export function createThreads(ports: Ports) {
         for (const t of threads) {
             const work = noteOf(state,t.keys)?.work, {standing,activity} = t;
             if (!work || !standing || t.session === undefined || work.session !== t.session) continue;
-            const hasStopped = standing.state === "doing" && activity?.state === "ready" && activity.since > work.at && !registry.askedByUser(t.session);
+            const hasStopped = standing.state === "doing" && activity?.state === "ready" && activity.since > work.at && !ports.registry(t.project ?? project)?.askedByUser(t.session);
             if (hasStopped && now() - activity!.since < quiet) { ports.later(quiet + 1000,() => notice(project)); continue; }
             const meaning = hasStopped ? "quiet|" + activity!.since : meaningOf(standing);
             if (meaning === work.told) continue;
@@ -168,7 +173,7 @@ export function createThreads(ports: Ports) {
                 if (hasStopped) await fill([t]);
                 const what = hasStopped ? "ended its turn without a report on its task" : {done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report",doing:""}[standing.state];
                 const text = hasStopped ? t.words?.answer : standing.text;
-                const files = ports.shown(project,t.session,work.at).slice(-limits.files);
+                const files = ports.shown(t.project ?? project,t.session,work.at).slice(-limits.files);
                 try {
                     registry.tell(main.session.id,await ports.hand(project,{session:main.session},withFiles("The thread " + JSON.stringify(t.title) + " (id " + t.id + ") " + what + (text ? ": " + JSON.stringify(text.slice(0,3000)) : ".")
                         + (standing.evidence?.length ? " Evidence: " + JSON.stringify(standing.evidence).slice(0,2000) : "")
@@ -242,7 +247,7 @@ export function createThreads(ports: Ports) {
                 void fill(newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
-            const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(project,t.session)] as const] : []));
+            const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
             return {main:main && {session:main.session.id,tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
@@ -276,9 +281,10 @@ export function createThreads(ports: Ports) {
             if (!takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
             if (thread.state !== "working") await room(project);
-            const registry = ports.registry(project);
-            if (!registry) throw new ThreadError("not-found","Sessions of this project cannot be reached now.");
             const handed = await ports.hand(project,thread.from,text);
+            // The folder of an earlier conversation may only be connected now.
+            const registry = ports.registry(thread.from.session?.project ?? thread.from.talk?.project ?? project);
+            if (!registry) throw new ThreadError("not-found","Sessions of this project cannot be reached now.");
             const session = thread.runs ? thread.session! : await ports.resume(project,thread.from,message);
             // What it said before is no answer to this.
             const told = thread.runs && thread.standing ? meaningOf(thread.standing) : undefined;

@@ -72,7 +72,7 @@ it("reads the temporary files of a container inside of it, and never those of th
 
 const projects = {resolve:() => ({checkout:{path:folder}})} as never;
 it("brings the files of a message to where its agent works", async () => {
-    const {path,own} = keepFile(project,"화면.png",Buffer.from("PNG")), found = vi.fn(async () => container), hand = createHandover(projects,found), words = withFiles("고쳐 줘",[path,"/etc/passwd"]);
+    const {path,own} = keepFile(project,"화면.png",Buffer.from("PNG")), found = vi.fn(async () => container), hand = createHandover(projects,undefined,found), words = withFiles("고쳐 줘",[path,"/etc/passwd"]);
     expect(await hand(project,{environment:"local"},words)).toBe(words);
     expect(found).not.toHaveBeenCalled();
     answers(0);
@@ -89,7 +89,7 @@ it("brings the files of a message to where its agent works", async () => {
 });
 
 const talks = new Map<string,string>();
-const start = () => { let n = 0; return createShown({store:shownStore,now:() => ++n,id:() => "id" + n,conversation:id => talks.get(id),changed() { /* nobody looks */ },
+const start = () => { let n = 0; return createShown({store:shownStore,now:() => ++n,id:() => "id" + n,family:id => [id],conversation:id => talks.get(id),changed() { /* nobody looks */ },
     kept:(project,path) => { const f = keptFile(project,path); return f && {id:f.own,name:f.name,size:f.size}; },
     take:async (project,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(project,name,bytes); return {id:own,name,size:bytes.length}; }}); };
 

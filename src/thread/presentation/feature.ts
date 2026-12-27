@@ -7,6 +7,7 @@ import type { StartSession } from "../../server/composition/sessions.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
+import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
 import { keptFile } from "../../talk/adapters/attachments.js";
 import { keptTalks } from "../../talk/adapters/kept.js";
 import { createHandover } from "../../talk/presentation/attach.js";
@@ -24,44 +25,75 @@ const opensWithin = 90_000;
 
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
-    const {projects,sessions,services,events,report} = context, handover = createHandover(projects), client = randomUUID(), stores = new Map<string,ThreadStore>();
+    const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), client = randomUUID(), stores = new Map<string,ThreadStore>();
+    /** Every event asks where its project belongs, and Git tells that from files. */
+    let listed: {at: number; all: ReturnType<typeof projects.shown>} | undefined;
+    const known = () => { if (!listed || Date.now() - listed.at > 3000) listed = {at:Date.now(),all:projects.shown()}; return listed.all; };
+    const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);
     const threads = createThreads({store,registry,report,now:Date.now,id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
         changed:project => { events.publish({type:"thread.changed",project}); },
-        list:async project => (await sessions.list(project)).sessions as ListedSession[],
-        past:project => sessions.past(project),
+        list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
+        async past(project) {
+            const {folders,incomplete} = await sessions.pastFolders(), all = known();
+            const own = folders.filter(f => { const at = f.loose ? undefined : homeOfFolder(f,all); return f.loose ? f.project === project : at && "project" in at && at.project.id === project; });
+            return {incomplete,talks:own.flatMap(({talks,loose:_loose,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
+                ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))};
+        },
         conversations:ids => services.accounts?.conversationsOf?.(ids) ?? new Map<string,string>(),
-        async work(project,ids) {
-            const known = ids.length ? await services.tasks?.work(project,ids).catch((error: unknown): SessionWork[] => { report(error); return []; }) ?? [] : [], agents = registry(project);
-            return ids.map((session,i) => ({...(known[i] ?? {session,project,asks:false,tasks:[]}),begun:agents?.prompted(session) !== undefined}));
+        async work(project,all) {
+            const of = (s: ListedSession) => s.project ?? project, found = new Map<string,SessionWork>();
+            await Promise.all([...new Set(all.map(of))].map(async id => {
+                const ids = all.filter(s => of(s) === id).map(s => s.id);
+                for (const [i,work] of (await services.tasks?.work(id,ids).catch((error: unknown): SessionWork[] => { report(error); return []; }) ?? []).entries()) found.set(ids[i],work);
+            }));
+            return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),begun:registry(of(s))?.prompted(s.id) !== undefined}));
         },
         begin:async request => (await startWork(context,{...request,client})).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
-        hand:(project,from,text) => handover(project,from ? placeOf(from) : usual(project),text),
+        hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
     });
     services.threads = {
-        tools(server,project,session) { if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),kept:path => keptFile(project,path)?.path}); },
-        briefing:threads.briefing,
-        wakes:threads.wakes,
+        tools(server,own,session) {
+            const project = home(own);
+            if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),kept:path => family(project,known()).flatMap(id => keptFile(id,path)?.path ?? [])[0]});
+        },
+        briefing:(project,session,first) => threads.briefing(home(project),session,first),
+        wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
     };
     const hasMain = (project: string) => store(project).read().main !== undefined;
     const usual = (project: string) => services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
-    const placeOf = ({session,talk}: {session?: ListedSession; talk?: PastTalk}) => talk ?? {environment:session!.refs.environment,profile:session!.refs.profile,checkout:session!.refs.cwdRef};
+    /** Connects the folder of a conversation if it is no part of any project yet, as when the user opens it. */
+    function connect(talk: PastTalk) {
+        if (talk.checkout !== undefined || !talk.folder) return;
+        const {path,origin,inner} = talk.folder;
+        if (inner && origin !== undefined) {
+            const {project} = projects.open(origin);
+            Object.assign(talk,{project:project.id,checkout:projects.connect(project.id,path).checkouts.find(c => c.path === path)?.id});
+        } else { const {project,checkout} = projects.open(path); Object.assign(talk,{project:project.id,checkout:checkout.id}); }
+        listed = undefined;
+        events.publish({type:"project.changed",project:talk.project!});
+    }
+    function placeOf(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}) {
+        if (!talk) return {project:session!.project ?? project,environment:session!.refs.environment,profile:session!.refs.profile,checkout:session!.refs.cwdRef};
+        connect(talk);
+        return {project:talk.project ?? project,environment:talk.environment,profile:talk.profile,checkout:talk.checkout};
+    }
     /** Goes on in an earlier conversation, in a new session. */
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
-        const at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
+        const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await sessions.start({project,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more});
+        const {id} = await sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more});
         return id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
         const goesOn = earlier?.tool === tool && !!services.accounts?.conversationsOf?.([earlier.session.id]).size, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
-        const text = await handover(project,goesOn ? placeOf(earlier) : {environment,profile},words), more = {title:mainTitle,...given(text)};
+        const text = await handover(project,goesOn ? placeOf(project,earlier) : {project,environment,profile},words), more = {title:mainTitle,...given(text)};
         let id: string;
         if (goesOn) id = await again(project,{session:earlier.session},requestId,more);
         else {
@@ -77,12 +109,12 @@ export const createThreadFeature: FeatureFactory = context => {
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
-        const text = await handover(project,placeOf(found.from),words);
-        if (found.runs) { await enter(project,found.session!,text,requestId); return found.session!; }
+        const at = placeOf(project,found.from), text = await handover(project,at,words);
+        if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
         opened.set(session,Date.now());
-        if (!fitsCommand(text)) await enter(project,session,text,requestId);
-        return session;
+        if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
+        return {session,project:at.project};
     }
     /** Says it in the session that runs, also if its CLI is still opening. */
     async function enter(project: string, id: string, text: string, requestId: string) {
@@ -100,18 +132,18 @@ export const createThreadFeature: FeatureFactory = context => {
         }
     }
     /** When a main session was opened here, and what each request led to. A repeated request says nothing twice. */
-    const opened = new Map<string,number>(), done = new Map<string,Promise<{session: string}>>(), turns = new Map<string,Promise<unknown>>();
+    const opened = new Map<string,number>(), done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
     /** One after the other: the second message must not open a second main session. */
     function say(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here = false) {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
         const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(async () => {
-            if (thread !== undefined) return {session:await inThread(project,thread,text,requestId)};
+            if (thread !== undefined) return inThread(project,thread,text,requestId);
             const earlier = await threads.earlier(project);
-            if (earlier?.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(earlier),text),requestId); return {session:earlier.session.id}; }
+            if (earlier?.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
             const session = await begin(project,tool,text,requestId,earlier,here);
-            return {session};
+            return {session,project};
         });
         turns.set(place,own);
         done.set(requestId,own);
@@ -132,7 +164,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here}) => say(project,thread,tool,text,requestId,here)),
             /** What was said in a thread that is not open. */
             threadTalk:reading(z.strictObject({project,thread}),async ({project,thread}) => {
-                const talk = await threads.talk(project,thread), shown = services.talk?.shown(project,{conversation:thread}) ?? [];
+                const talk = await threads.talk(project,thread), shown = family(project,known()).flatMap(id => services.talk?.shown(id,{conversation:thread}) ?? []).sort((a,b) => a.at - b.at);
                 return {...talk,...(shown.length ? {shown} : {})};
             }),
             threadFinish:action(z.strictObject({project,thread,done:z.boolean()}),({project,thread,done}) => threads.finish(project,thread,done)),
@@ -142,7 +174,7 @@ export const createThreadFeature: FeatureFactory = context => {
             threadForget:action(z.strictObject({project,decision:z.string().max(200)}),({project,decision}) => { threads.drop(project,decision); }),
         },
         start() {
-            stop = events.subscribe(e => { if (e.project && facts.has(e.type) && has(e.project)) threads.notice(e.project); });
+            stop = events.subscribe(e => { if (e.project && facts.has(e.type) && has(home(e.project))) threads.notice(home(e.project)); });
         },
         stop() { stop?.(); },
     };

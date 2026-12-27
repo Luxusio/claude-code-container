@@ -1,5 +1,8 @@
+import { family, homeId } from "../../src/project/domain/home.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import type { App } from "../app/contract";
+import { placeIn, placeOfCheckout } from "../app/family";
+import { placeMark } from "../sessions/parts/session";
 import { register } from "../app/errors";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
@@ -8,7 +11,7 @@ import { lastChoice } from "../sessions/last-choice";
 import type { FoundTalk } from "../sessions/past";
 import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/state";
 import { archiveTalk } from "../sessions/talk-archive";
-import { onArchive } from "../sessions/talks";
+import { onArchive, openTalk } from "../sessions/talks";
 import { complete, sessionMenu } from "../sessions/menu";
 import { askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
@@ -38,8 +41,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
-    const sessionOf = (id?: string): Session | undefined => project && store.session(project.id,id);
-    const inTerminal = (id?: string) => { if (!project || !id) return; choose(id,"terminal"); app.select({project:project.id,session:id}); };
+    /** The project itself, and those that were made for other working trees of its repository. */
+    const all = () => project ? family(project.id,store.projects()) : [];
+    const sessionOf = (id?: string): Session | undefined => all().map(p => store.session(p,id)).find(s => s);
+    const inTerminal = (id?: string) => { const own = sessionOf(id); if (!id || !own) return; choose(id,"terminal"); app.select({project:own.project,session:id}); };
+    const placeOf = (thread: ShownThread) => { const own = sessionOf(thread.session); return own ? placeOfCheckout(store.project(own.project),own.refs.cwdRef) : thread.folder && placeIn(thread.folder); };
 
     const preparing = h("div",{class:"thread-prepare",hidden:true}), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
     const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },cards(steps) {
@@ -69,7 +75,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         of:() => project?.id,place:failedPlace,waiting:"",
         read:(id,signal) => app.request<Read>("threadRead",{project:id},signal),
         draw(value) { read = value; draw(); },
-        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || e.project === project?.id,
+        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
         // Conversations that began in another program report nothing.
         every:60_000,
     });
@@ -97,15 +103,19 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     /** The user goes on in a conversation. The answer names the session that shows it from now on. */
     async function say(of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
-        const run = (here = false) => app.change<{session: string}>({about:"보낸 말",of:{project:of},shown:() => project?.id === of,done:() => undefined,
+        const run = (here = false) => app.change<{session: string; project: string}>({about:"보낸 말",of:{project:of},shown:() => project?.id === of,done:() => undefined,
             run:send => send("threadSay",{project:of,...params,requestId,text,...(here ? {here} : {})})}).then(({value}) => value);
-        const {session} = await run().catch(async (error: unknown) => {
-            const own = store.project(of), thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread);
-            if ((error as {code?: string}).code !== "environment-not-ready" || !own) throw error;
+        const {session,project:opened} = await run().catch(async (error: unknown) => {
+            if ((error as {code?: string}).code !== "environment-not-ready") throw error;
+            // The folder of the thread may only be connected now.
+            if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
+            const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
+            if (!own) throw error;
             const refs = sessionOf(thread?.session ?? (params.thread === undefined ? read?.main?.session : undefined))?.refs;
             return run(await prepared(own,thread?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !read?.main));
         });
-        await store.loadSessions(of);
+        if (!store.project(opened)) await store.load();
+        await store.loadSessions(opened);
         if (project?.id === of) await threads.refresh();
         return session;
     }
@@ -116,8 +126,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function show(thread: ShownThread) {
         if (!talksHere(thread)) {
-            if (thread.session) return app.select({project:project!.id,session:thread.session});
-            return void import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...thread.talk!,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})})).catch(error => { app.failed(error); });
+            if (thread.session) return app.select({project:thread.project ?? project!.id,session:thread.session});
+            const {folder} = thread, talk = {...thread.talk!,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})};
+            return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
         }
         Object.assign(place(),{thread:thread.id,side:true});
         draw(true);
@@ -129,7 +140,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
             {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
-                if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:project!.id,checkout:thread.talk!.checkout});
+                if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:thread.project ?? project!.id,...(thread.talk!.checkout === undefined ? {} : {checkout:thread.talk!.checkout})});
                 await threads.refresh();
             }},
             ...more,
@@ -137,9 +148,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function threadRow(thread: ShownThread) {
         const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
-        const row = contextMenu(h("div",{class:"thread-row",data:{state}},
-            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,toolName(thread.tool),stateWords[state],line].filter(Boolean).join(", "),onclick:() => show(thread)},
-                toolIcon(thread.tool),h("b",{class:"clip"},title),
+        const at = placeOf(thread), row = contextMenu(h("div",{class:"thread-row",data:{state}},
+            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),stateWords[state],line].filter(Boolean).join(", "),onclick:() => show(thread)},
+                toolIcon(thread.tool),h("span",{class:"thread-name"},h("b",{class:"clip"},title),placeMark(at)),
                 state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
                 h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more),() => actions(thread));
         menu(more,() => actions(thread));
@@ -148,12 +159,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     /** Sessions that hold no conversation, and those in other terminals. */
     function terminals() {
         const open = new Set(read?.threads.filter(t => t.open).map(t => t.tool));
-        return store.rows(project!.id).active.flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
+        return all().flatMap(p => store.rows(p).active).flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
     }
     const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},h("button",{type:"button",class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
         toolIcon(s.refs.runtime),h("b",{class:"clip"},nameOf(s).name),h("small",{},s.source === "external" ? "다른 터미널" : sessionState(s).label))),() => sessionMenu(app,s));
     function drawList() {
-        const {done} = place(), others = project ? terminals() : [], now = JSON.stringify([project?.id,done,others,read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
+        const {done} = place(), others = project ? terminals() : [], now = JSON.stringify([project?.id,done,others,read?.threads.map(t => placeOf(t)?.text),read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
         if (now === listed) return;
         listed = now;
         const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".thread-list [data-thread]")?.dataset.thread;
@@ -189,7 +200,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         asked.dataset.shown = now;
         asked.replaceChildren(...waiting.map(thread => {
             const [ask] = thread.asks ?? [], from = h("button",{type:"button",class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)));
-            return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => void change("물음에 답하기","talkAnswer",{session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
+            return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => void change("물음에 답하기","talkAnswer",{project:thread.project ?? project!.id,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
                 : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
         }));
     }
@@ -223,12 +234,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
             const more = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}});
-            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",title:thread.title},thread.title || toolName(thread.tool) + " 대화"),
+            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",title:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
                 h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},stateWords[thread.state]),more,h("span",{class:"thread-narrow"},back()));
             menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
         }
         if (!own && !known) void app.request<Kept>("threadTalk",{project:of.id,thread:thread.id}).then(answer => { kept.set(thread.id,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
-        beside.show(own,true,focus,{key:"thread " + thread.id,project:of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
+        beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
             ...(thread.open && !thread.runs ? {cannot:"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요."} : {}),
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{thread:thread.id},id,text)});
     }
@@ -255,8 +266,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         root,
         /** `chosen`: the user went there just now. */
         show(next: Project | undefined, chosen: boolean) {
-            const other = next?.id !== project?.id;
-            project = next;
+            // One that was made for another working tree has no page of its own.
+            const home = next && store.project(homeId(next.id,store.projects())) || next, other = home?.id !== project?.id;
+            project = home;
             if (other) { read = undefined; listed = drawnAbout = ""; reading.moved(); life.setScope({}); }
             focusMain ||= chosen;
             draw();

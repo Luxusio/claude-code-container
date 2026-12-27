@@ -8,6 +8,8 @@ interface Ports {
     take(project: string, session: string, path: string): Promise<ShownFile>;
     /** The conversation that a session shows. */
     conversation(session: string): string | undefined;
+    /** It, and the projects of the other working trees of its repository. */
+    family(project: string): string[];
     changed(project: string, session: string): void;
     now(): number;
     id(): string;
@@ -35,7 +37,7 @@ export function createShown(ports: Ports) {
             for (const path of paths) {
                 const have = ports.kept(project,path);
                 files.push(have ?? await ports.take(project,session,path));
-                const first = have && stateOf(project).shown.find(s => s.files.some(f => f.id === have.id));
+                const first = have && ports.family(project).flatMap(p => stateOf(p).shown).filter(s => s.files.some(f => f.id === have.id)).sort((a,b) => a.at - b.at)[0];
                 if (first && first.session !== session) origins.add(first.by ?? first.session);
             }
             const conversation = ports.conversation(session);
@@ -55,10 +57,13 @@ export function createShown(ports: Ports) {
         },
         since:(project: string, session: string, at: number) => stateOf(project).shown.filter(s => s.session === session && s.at >= at).flatMap(s => s.files),
         /** What the user said about a picture stays on it wherever it is shown. */
-        mark(project: string, file: string, pins: Pin[]) {
-            update(project,s => { s.pins[file] = [...s.pins[file] ?? [],...pins].slice(-100); });
-            for (const session of new Set(stateOf(project).shown.filter(s => s.files.some(f => f.id === file)).map(s => s.session))) ports.changed(project,session);
+        mark(from: string, file: string, pins: Pin[]) {
+            for (const project of ports.family(from)) if (stateOf(project).shown.some(s => s.files.some(f => f.id === file))) markIn(project,file,pins);
         },
     };
+    function markIn(project: string, file: string, pins: Pin[]) {
+        update(project,s => { s.pins[file] = [...s.pins[file] ?? [],...pins].slice(-100); });
+        for (const session of new Set(stateOf(project).shown.filter(s => s.files.some(f => f.id === file)).map(s => s.session))) ports.changed(project,session);
+    }
 }
 export type ShownFiles = ReturnType<typeof createShown>;

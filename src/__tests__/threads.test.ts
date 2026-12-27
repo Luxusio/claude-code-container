@@ -10,11 +10,11 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real rules and the real file. Stand-ins: the sessions, their tasks, their messages and the files of the tools. */
 const project = "p1", day = 86400000;
-let home: string, now: number, sessions: ListedSession[], past: PastTalk[], talks: Map<string,string>, work: Map<string,Partial<Seen>>, byUser: Map<string,number>, showed: Map<string,string[]>, later: {ms: number; run: () => void}[];
+let home: string, now: number, sessions: ListedSession[], past: PastTalk[], talks: Map<string,string>, work: Map<string,Partial<Seen>>, byUser: Map<string,number>, showed: Map<string,string[]>, asked: string[], later: {ms: number; run: () => void}[];
 const told = vi.fn(), instructed = vi.fn(), begun = vi.fn(), resumed = vi.fn(), report = vi.fn(), read = vi.fn();
 beforeEach(() => {
     home = temporaryHome(); vi.stubEnv("HOME",home);
-    now = 100 * day; sessions = []; past = []; talks = new Map(); work = new Map(); byUser = new Map(); showed = new Map(); later = [];
+    now = 100 * day; sessions = []; past = []; talks = new Map(); work = new Map(); byUser = new Map(); showed = new Map(); asked = []; later = [];
     for (const mock of [told,instructed,begun,resumed,report,read]) mock.mockReset();
     read.mockResolvedValue(undefined);
 });
@@ -29,8 +29,8 @@ const talk = (id: string, more: Partial<PastTalk> = {}): PastTalk => ({id,at:now
 const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,id:text}) as TalkEntry;
 const start = () => createThreads({store:threadStore,now:() => now,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
-    kept:{read},asks:() => [],work:async (_,ids) => ids.map(id => ({session:id,project,asks:false,tasks:[],begun:true,...work.get(id)}) as Seen),
-    registry:() => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:instructed,tell:told,notifications:() => []}),
+    kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
+    registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
@@ -100,6 +100,15 @@ it("hands the files that a thread showed to the main conversation with its resul
     const t = withMain(); await t.start(project,{title:"화면",task:"고쳐 줘",tool:"claude",requestId:"r1"});
     showed.set("new1",["/kept/a/after.png"]); now += 60_000; done("new1"); await news(t);
     expect(told.mock.calls[0][1]).toMatch(/file_show\.\n\nAttached files:\n- \/kept\/a\/after\.png$/);
+});
+
+it("reaches a thread of another working tree in the project that holds its session", async () => {
+    const t = withMain(); session("away",{project:"p2"});
+    expect((await t.read(project)).threads).toMatchObject([{id:"away",project:"p2"}]);
+    await t.message(project,"away","고쳐 줘","m1");
+    expect([asked,instructed.mock.calls[0]]).toEqual([["p2"],["away","고쳐 줘","m1"]]);
+    now += 60_000; done("away"); await news(t);
+    expect(told.mock.calls[0]?.[0]).toBe("main");
 });
 
 it("starts no more threads than the user allows, and lets the user start as many as they want", async () => {

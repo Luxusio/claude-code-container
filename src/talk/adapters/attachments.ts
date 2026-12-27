@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
@@ -48,6 +48,13 @@ export function keptFile(project: string, path: string) {
         const stat = lstatSync(file);
         return stat.isFile() && stat.size <= maxFileBytes ? {path:file,own,name,size:stat.size} : undefined;
     } catch { return undefined; }
+}
+/** Keeps a file of another project here too. */
+export function copyKept(project: string, {path,own,name,size}: NonNullable<ReturnType<typeof keptFile>>) {
+    const folder = join(attachmentFolder(project),own), to = join(folder,name);
+    mkdirSync(folder,{recursive:true,mode:0o700});
+    copyFileSync(path,to);
+    return {path:to,own,name,size};
 }
 /** The same for the page. */
 export function attached(project: string, path: string) {
