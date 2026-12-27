@@ -488,7 +488,12 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts",
+        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
+            // Reads the links between working trees and starts nothing.
+            "project/composition/native.ts",
+            "repository/adapters/git.ts","repository/adapters/safe-git.ts",
+            // Reads the same links.
+            "server/composition/past-talks.ts",
             // Makes a repository in the empty folder of a new project.
             "server/presentation/api.ts","talk/adapters/find.ts",
             // Uses only the rule about commands.
