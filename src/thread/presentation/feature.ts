@@ -26,9 +26,13 @@ const opensWithin = 90_000;
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
     const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), client = randomUUID(), stores = new Map<string,ThreadStore>();
-    /** Every event asks where its project belongs, and Git tells that from files. */
-    let listed: {at: number; all: ReturnType<typeof projects.shown>} | undefined;
-    const known = () => { if (!listed || Date.now() - listed.at > 3000) listed = {at:Date.now(),all:projects.shown()}; return listed.all; };
+    /** Every event asks where its project belongs, and Git tells that from files. Another project or folder counts at once: the user has just opened it. */
+    let listed: {at: number; key: string; all: ReturnType<typeof projects.shown>} | undefined;
+    const known = () => {
+        const key = JSON.stringify(projects.list(true).map(p => [p.id,p.archived,p.loose,p.checkouts.map(c => c.path)]));
+        if (listed?.key !== key || Date.now() - listed.at > 3000) listed = {at:Date.now(),key,all:projects.shown()};
+        return listed.all;
+    };
     const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);

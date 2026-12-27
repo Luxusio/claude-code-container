@@ -5,7 +5,9 @@ import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
 import { automaticTurns, pageOf, quietMs } from "../thread/domain/index.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
+import { createThreadFeature } from "../thread/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real rules and the real file. Stand-ins: the sessions, their tasks, their messages and the files of the tools. */
@@ -176,4 +178,15 @@ it("gives the newest part of a long conversation first, and the part before it n
     const all = Array.from({length:5},(_,i) => said(i % 2 ? "answer" : "user",String(i).repeat(6000),i)), first = pageOf(all,0), next = pageOf(all,first.before!);
     expect(first.said.map(s => s.text[0])).toEqual(["3","4"]); expect(next.said.map(s => s.text[0])).toEqual(["1","2"]);
     expect(pageOf([said("user","x".repeat(99999))],0)).toMatchObject({said:[{text:expect.stringMatching(/…$/)}]});
+});
+
+it("shows the conversations of a folder at once when it has just become a project", async () => {
+    const at = (id: string, path: string) => ({id,name:id,archived:false,checkouts:[{id:"c-" + id,path,state:"ready"}]}), all = [at("a","/w/a")];
+    const folders = [{path:"/w/a",talks:[talk("one")]},{path:"/w/b",talks:[talk("two")]}];
+    const feature = createThreadFeature({projects:{list:() => all,shown:() => [...all]},services:{},report,events:{publish() {},subscribe:() => () => undefined,since:() => ({events:[]})},
+        sessions:{list:async () => ({sessions:[]}),pastFolders:async () => ({incomplete:false,folders})}} as unknown as FeatureContext);
+    const threads = async (id: string) => ((await feature.actions!.threadRead.run({project:id} as never) as {threads: {id: string}[]}).threads).map(t => t.id);
+    expect(await threads("a")).toEqual(["one"]);
+    all.push(at("b","/w/b"));
+    expect(await threads("b")).toEqual(["two"]);
 });
