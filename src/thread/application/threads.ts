@@ -1,11 +1,9 @@
-import type { Ask } from "../../agent/application/asks.js";
-import { talkRuntimes } from "../../agent/domain/conversation.js";
-import { mainAgent, operator } from "../../agent/domain/message.js";
+import type { Ask } from "../../agent/application/index.js";
+import { mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
 import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
-import type { PlacedFolder } from "../../project/domain/home.js";
-import type { KeptPlace, KeptTalk } from "../../talk/domain/entry.js";
-import { withFiles } from "../../talk/domain/files.js";
+import type { PlacedFolder } from "../../project/domain/index.js";
+import { withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, contradicted, inWords, limits, pageOf, quietMs, wordsOf, type Note, type State, type Thread, type ThreadState, type Words } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -50,6 +48,8 @@ interface Ports {
     later(ms: number, run: () => void): void;
     changed(project: string): void;
     now(): number;
+    /** For an agent, to the minute. */
+    time(at: number): string;
     id(): string;
     report(error: unknown): void;
 }
@@ -257,13 +257,13 @@ export function createThreads(ports: Ports) {
             const {threads} = await look(project), wanted = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
             const found = threads.filter(t => wanted.every(w => [t.title,t.text,t.words?.said,t.words?.answer].join(" ").toLocaleLowerCase().includes(w))), page = found.slice(skip,skip + limits.index);
             await fill(page);
-            return {threads:page.map(inWords),...(found.length > skip + page.length ? {more:found.length - skip - page.length} : {})};
+            return {threads:page.map(t => inWords(t,ports.time)),...(found.length > skip + page.length ? {more:found.length - skip - page.length} : {})};
         },
         async open(project: string, id: string, before: number) {
             const thread = await find(project,id), talk = await ports.kept.read(placeOf(thread),thread.id);
             if (!talk) throw new ThreadError("unsupported","CCC cannot read this conversation. The user can open it, or tell you what it was about.");
             const page = pageOf(talk.entries,before);
-            return {id:thread.id,title:thread.title,...page,...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
+            return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
         },
         /** The main session gives a new thread its task. */
         async start(project: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}) {

@@ -1,6 +1,6 @@
-import { wakingWords } from "../../agent/domain/message.js";
-import type { PlacedFolder } from "../../project/domain/home.js";
-import type { TalkEntry } from "../../talk/domain/entry.js";
+import { wakingWords } from "../../agent/domain/index.js";
+import type { PlacedFolder } from "../../project/domain/index.js";
+import type { TalkEntry } from "../../talk/domain/index.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
 export const automaticTurns = 20;
@@ -74,7 +74,7 @@ export function wordsOf(entries: readonly TalkEntry[]): Words {
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
-    const all = entries.flatMap(e => e.kind === "user" || e.kind === "answer" ? [{who:e.kind === "user" ? "user" as const : "agent" as const,at:new Date(e.at).toISOString(),text:e.text}] : []);
+    const all = entries.flatMap(e => e.kind === "user" || e.kind === "answer" ? [{who:e.kind === "user" ? "user" as const : "agent" as const,at:e.at,text:e.text}] : []);
     const end = Math.max(0,all.length - before), page: typeof all = [];
     let left: number = limits.page, i = end;
     for (; i > 0; i--) {
@@ -89,7 +89,7 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 
 const quoted = (text: string) => JSON.stringify(text);
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
-export const inWords = (t: Thread) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:new Date(t.at).toISOString().slice(0,16),
+export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
     ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
     ...(t.app ? {only_in_its_app:true} : {}),...(t.open ? {open_in_another_program:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});

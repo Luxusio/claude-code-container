@@ -32,7 +32,7 @@ export const createThreadFeature: FeatureFactory = context => {
     const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);
-    const threads = createThreads({store,registry,report,now:Date.now,id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
+    const threads = createThreads({store,registry,report,now:Date.now,time:at => new Date(at).toISOString().slice(0,16),id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
         changed:project => { events.publish({type:"thread.changed",project}); },
         list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
         async past(project) {
