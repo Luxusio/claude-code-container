@@ -33,6 +33,7 @@ const start = () => createThreads({store:threadStore,now:() => now,time:String,i
     registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
+    ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
@@ -109,6 +110,21 @@ it("reaches a thread of another working tree in the project that holds its sessi
     expect([asked,instructed.mock.calls[0]]).toEqual([["p2"],["away","고쳐 줘","m1"]]);
     now += 60_000; done("away"); await news(t);
     expect(told.mock.calls[0]?.[0]).toBe("main");
+});
+
+it("asks a conversation of Antigravity one thing at a time, and tells the main conversation its answer", async () => {
+    past = [talk("agy",{runtime:"antigravity"})]; const t = withMain();
+    await t.message(project,"agy","살펴봐 줘","m1"); past = [];
+    expect(begun).toHaveBeenCalledWith("살펴봐 줘");
+    expect(await shown(t)).toEqual([["agy","working"]]);
+    await expect(t.message(project,"agy","또","m2")).rejects.toMatchObject({code:"conflict"});
+    now += 5000; Object.assign(sessions[1],{state:"exited",exitCode:0}); read.mockResolvedValue({entries:[said("answer","괜찮습니다")],more:false});
+    await news(t); await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls[0][1]).toMatch(/answered: "괜찮습니다"/);
+    expect(await shown(t)).toEqual([["agy","resting"]]);
+    Object.assign(sessions[1],{exitCode:1});
+    expect((await t.read(project)).threads[0].failed).toBe(true);
 });
 
 it("starts no more threads than the user allows, and lets the user start as many as they want", async () => {

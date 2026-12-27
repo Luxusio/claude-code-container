@@ -13,7 +13,7 @@ export class ThreadError extends CccError {
 export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
-    id: string; title: string; label?: string; source: string; state: string; mode?: string; origin?: string; completed?: boolean; closed?: number; createdAt?: number; restored?: string;
+    id: string; title: string; label?: string; source: string; state: string; mode?: string; exitCode?: number; origin?: string; completed?: boolean; closed?: number; createdAt?: number; restored?: string;
     activity?: {state: string; since: number}; subagents?: {state: string}[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
@@ -45,6 +45,8 @@ interface Ports {
     hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | undefined, text: string): Promise<string>;
     /** Files that a session showed the user since then, as CCC keeps them. */
     shown(project: string, session: string, since: number): string[];
+    /** The same for a tool that takes words from outside only as a run of its own, which ends with the answer. */
+    ask(project: string, from: {session?: ListedSession; talk?: PastTalk}, text: string, requestId: string): Promise<string>;
     later(ms: number, run: () => void): void;
     changed(project: string): void;
     now(): number;
@@ -62,6 +64,8 @@ const together = 3000;
 const tries = 2;
 const inbox = new Set(["input","conflict","limit"]);
 const isTalk = (runtime: string) => (talkRuntimes as readonly string[]).includes(runtime);
+/** One question to a tool that ends with its answer. */
+const isRun = (s: ListedSession) => s.mode === "pipe" && s.refs.runtime === "antigravity";
 const takesMessages = (tool: string) => tool === "claude" || tool === "codex";
 const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown";
 /** Without the name and the number of the tool. */
@@ -93,8 +97,8 @@ export function createThreads(ports: Ports) {
     }
     /** All threads as they are now, the newest first. Nothing of it is stored. */
     async function look(project: string): Promise<Look> {
-        const sessions = (await ports.list(project)).filter(s => s.source === "ccc" && isTalk(s.refs.runtime) && s.mode !== "pipe" && s.origin !== "agent");
-        const talks = ports.conversations(sessions.map(s => s.id));
+        const listed = (await ports.list(project)).filter(s => s.source === "ccc" && isTalk(s.refs.runtime) && s.origin !== "agent"), talks = ports.conversations(listed.map(s => s.id));
+        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
         let state = store(project).read();
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
         if (main && state.main && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
@@ -116,7 +120,7 @@ export function createThreads(ports: Ports) {
             const known = noteOf(state,keys), at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0);
             const standing = standingOf({project:s.project ?? project,session:s.id,...(known?.work?.session === s.id ? {at:known.work.at} : {})},seen[i],now());
             const activity = runs(s) ? s.activity?.state : undefined, isNew = known?.work?.session === s.id && !s.activity && now() - known.work.at < startup;
-            const works = runs(s) && (activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
+            const works = runs(s) && (isRun(s) || activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
             // A question of its agent stays one after the session ended. The answer opens it again.
             const waits = runs(s) && (activity === "waiting" || standing.state === "attention") || standing.state === "attention" && standing.why === "blocked";
             const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs;
@@ -124,7 +128,7 @@ export function createThreads(ports: Ports) {
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words;
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {})};
+                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk) continue;
@@ -136,14 +140,16 @@ export function createThreads(ports: Ports) {
         return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : {}),threads:threads.sort((a,b) => b.at - a.at),incomplete:past.incomplete};
     }
     const placeOf = ({from:{session,talk}}: Found): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
+    /** Another one after something was said, and after a run has ended, which has no later time of its own. */
+    const stampOf = (t: Found) => t.at * 2 + Number(t.state === "working");
     /** Reads the last words of these conversations where they are not known yet. True if there was something new. */
     async function fill(threads: Found[]) {
-        const missing = threads.filter(t => words.get(t.id)?.at !== t.at), queue = missing.values();
+        const missing = threads.filter(t => words.get(t.id)?.at !== stampOf(t)), queue = missing.values();
         await Promise.all(Array.from({length:4},async () => {
             for (const t of queue) try {
                 const talk = await ports.kept.read(placeOf(t),t.id);
-                words.set(t.id,{at:t.at,words:talk ? wordsOf(talk.entries) : {}});
-            } catch (error) { report(error); words.set(t.id,{at:t.at,words:{}}); }
+                words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk.entries) : {}});
+            } catch (error) { report(error); words.set(t.id,{at:stampOf(t),words:{}}); }
         }));
         for (const old of [...words.keys()].slice(0,-2000)) words.delete(old);
         for (const t of missing) { const known = words.get(t.id)?.words; if (known) t.words = known; }
@@ -164,14 +170,15 @@ export function createThreads(ports: Ports) {
         for (const t of threads) {
             const work = noteOf(state,t.keys)?.work, {standing,activity} = t;
             if (!work || !standing || t.session === undefined || work.session !== t.session) continue;
-            const hasStopped = standing.state === "doing" && activity?.state === "ready" && activity.since > work.at && !ports.registry(t.project ?? project)?.askedByUser(t.session);
-            if (hasStopped && now() - activity!.since < quiet) { ports.later(quiet + 1000,() => notice(project)); continue; }
-            const meaning = hasStopped ? "quiet|" + activity!.since : meaningOf(standing);
+            const run = t.from.session, isOver = run !== undefined && isRun(run) && !t.runs;
+            const hasStopped = isOver || standing.state === "doing" && activity?.state === "ready" && activity.since > work.at && !ports.registry(t.project ?? project)?.askedByUser(t.session);
+            if (hasStopped && !isOver && now() - activity!.since < quiet) { ports.later(quiet + 1000,() => notice(project)); continue; }
+            const meaning = hasStopped ? "quiet|" + (isOver ? run.id : activity!.since) : meaningOf(standing);
             if (meaning === work.told) continue;
             const isNews = hasStopped || standing.state !== "doing" && !(standing.state === "attention" && forUserOnly.has(standing.why));
             if (isNews) {
                 if (hasStopped) await fill([t]);
-                const what = hasStopped ? "ended its turn without a report on its task" : {done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report",doing:""}[standing.state];
+                const what = isOver ? t.failed ? "could not answer" : "answered" : hasStopped ? "ended its turn without a report on its task" : {done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report",doing:""}[standing.state];
                 const text = hasStopped ? t.words?.answer : standing.text;
                 const files = ports.shown(t.project ?? project,t.session,work.at).slice(-limits.files);
                 try {
@@ -278,10 +285,18 @@ export function createThreads(ports: Ports) {
         async message(project: string, id: string, text: string, message: string) {
             const thread = await find(project,id);
             if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
-            if (!takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
+            const isAsked = thread.tool === "antigravity";
+            if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
+            if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
             if (thread.state !== "working") await room(project);
             const handed = await ports.hand(project,thread.from,text);
+            if (isAsked) {
+                const session = await ports.ask(project,thread.from,handed,message);
+                store(project).update(s => { const own = note(s,thread.keys); own.work = {session,at:now()}; delete own.done; });
+                ports.changed(project);
+                return {thread:thread.id,state:"asked. CCC wakes you with its answer"};
+            }
             // The folder of an earlier conversation may only be connected now.
             const registry = ports.registry(thread.from.session?.project ?? thread.from.talk?.project ?? project);
             if (!registry) throw new ThreadError("not-found","Sessions of this project cannot be reached now.");

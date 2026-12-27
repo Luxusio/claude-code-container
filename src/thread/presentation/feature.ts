@@ -48,12 +48,13 @@ export const createThreadFeature: FeatureFactory = context => {
                 const ids = all.filter(s => of(s) === id).map(s => s.id);
                 for (const [i,work] of (await services.tasks?.work(id,ids).catch((error: unknown): SessionWork[] => { report(error); return []; }) ?? []).entries()) found.set(ids[i],work);
             }));
-            return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),begun:registry(of(s))?.prompted(s.id) !== undefined}));
+            return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
         begin:async request => (await startWork(context,{...request,client})).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
+        ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
     });
     services.threads = {
@@ -89,6 +90,13 @@ export const createThreadFeature: FeatureFactory = context => {
         const {id} = await sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more});
         return id;
     }
+    /** One turn of Antigravity in its conversation. */
+    async function asked(project: string, from: {session?: ListedSession; talk?: PastTalk}, text: string, requestId: string) {
+        const at = placeOf(project,from), {session,talk} = from, id = talk?.id ?? services.accounts?.conversationsOf?.([session!.id]).get(session!.id);
+        if (id === undefined) throw new ServerError("conversation-gone","The conversation of this session is not known.");
+        const place = {project:at.project,checkout:at.checkout,environment:at.environment as "local" | "docker",...(at.environment === "docker" ? {profile:at.profile} : {})};
+        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",client,...size,requestId,prompt:{text,mode:"job"}})).id;
+    }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
@@ -108,6 +116,11 @@ export const createThreadFeature: FeatureFactory = context => {
     /** The user writes in a thread. One that is not open goes on in its conversation. */
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
+        if (!found.app && found.tool === "antigravity") {
+            if (found.runs) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
+            const at = placeOf(project,found.from);
+            return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
+        }
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }

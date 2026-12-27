@@ -56,6 +56,8 @@ export interface Thread {
     /** Only its desktop app opens it, or another program has it open now. */
     app?: true;
     open?: true;
+    /** Its last run ended without an answer. */
+    failed?: true;
     words?: Words;
     /** Where a conversation from before goes on. */
     talk?: {runtime: string; environment: "local" | "docker"; profile: string; checkout?: string};

@@ -154,7 +154,9 @@ export function createSessions(ports: SessionPorts) {
         const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
         // Work of a feature may go on in the conversation of its earlier work, and any earlier one with the next words of the user.
-        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal";
+        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal"
+            // Antigravity takes words from outside only as a run of its own, which ends with the answer.
+            || runtime === "antigravity" && conversation !== undefined && request.prompt.mode === "job";
         const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");

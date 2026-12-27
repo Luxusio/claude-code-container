@@ -21,7 +21,7 @@ import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
 import { tabs } from "../ui/molecules/tabs";
-import { groups, lineOf, madeBy, stateWords, talksHere, type Read, type ShownThread, type State } from "./model";
+import { groups, lineOf, isAsked, madeBy, stateWords, talksHere, type Read, type ShownThread, type State } from "./model";
 import "./view.css";
 
 register("threadSay",{
@@ -37,7 +37,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On 
 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
-    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>();
+    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>();
     let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
@@ -55,7 +55,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const thread = read?.threads.find(t => t.session === session || t.id === session), of = project;
         return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id,text) => say(of.id,{thread:thread.id},id,text)} : undefined;
     }});
-    const beside = createTalk(app,{terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
+    const askedNote = h("p",{class:"ui-quiet thread-other",hidden:true},"Antigravity는 여기서 한 번에 한 가지만 답하고, 허락이 필요한 일은 하지 않습니다. 그런 일은 터미널에서 이어가세요.");
+    const beside = createTalk(app,{below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
     const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
     const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t]})),{label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
     const toSide = button("스레드",() => { place().side = true; draw(); },{kind:"quiet",data:{action:"threads"}});
@@ -124,12 +125,17 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return h("button",{type:"button",class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
             thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + stateWords[thread.state] : "시작함"));
     }
+    /** Goes on in the program itself. */
+    function openThere(thread: ShownThread) {
+        const own = sessionOf(thread.session);
+        if (thread.session && !thread.talk && !isAsked(thread)) return app.select({project:thread.project ?? project!.id,session:thread.session});
+        if (!thread.talk && !own) return;
+        const at = thread.talk ?? {runtime:own!.refs.runtime,environment:own!.refs.environment as "local" | "docker",profile:own!.refs.profile ?? "default",checkout:own!.refs.cwdRef};
+        const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})};
+        return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
+    }
     function show(thread: ShownThread) {
-        if (!talksHere(thread)) {
-            if (thread.session) return app.select({project:thread.project ?? project!.id,session:thread.session});
-            const {folder} = thread, talk = {...thread.talk!,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})};
-            return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
-        }
+        if (!talksHere(thread)) return openThere(thread);
         Object.assign(place(),{thread:thread.id,side:true});
         draw(true);
     }
@@ -138,7 +144,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {})} as FoundTalk | undefined;
         return [
             {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
-            ...(thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
+            ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
             {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
                 if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:thread.project ?? project!.id,...(thread.talk!.checkout === undefined ? {} : {checkout:thread.talk!.checkout})});
                 await threads.refresh();
@@ -229,7 +235,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         open.hidden = !isOpen;
         if (!isOpen) delete place().thread;
         if (!thread) return void beside.show(undefined,false);
-        const own = sessionOf(thread.session), known = kept.get(thread.id), leave = () => { delete place().thread; draw(); };
+        const own = isAsked(thread) ? undefined : sessionOf(thread.session), known = kept.get(thread.id), leave = () => { delete place().thread; draw(); };
         const words = JSON.stringify([thread.id,thread.title,thread.state,thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
@@ -238,9 +244,13 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},stateWords[thread.state]),more,h("span",{class:"thread-narrow"},back()));
             menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
         }
-        if (!own && !known) void app.request<Kept>("threadTalk",{project:of.id,thread:thread.id}).then(answer => { kept.set(thread.id,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
+        askedNote.hidden = !isAsked(thread);
+        // Nothing follows the file of a run. It is read again when the run has ended.
+        const version = thread.state + thread.at, isOld = isAsked(thread) && version !== readAt.get(thread.id);
+        readAt.set(thread.id,version);
+        if (!own && (!known || isOld)) void app.request<Kept>("threadTalk",{project:of.id,thread:thread.id}).then(answer => { kept.set(thread.id,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
         beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
-            ...(thread.open && !thread.runs ? {cannot:"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요."} : {}),
+            ...(isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : thread.open && !thread.runs ? {cannot:"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요."} : {}),
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {
