@@ -15,6 +15,8 @@ export interface Folders {
     /** Makes a new empty folder for a project that begins with nothing. */
     named(name: string): string;
     empty(path: string): boolean;
+    /** Set for another working tree of a repository, as Git recorded it. `origin`: the folder it was made from. `sure`: that knows it too. */
+    tree(path: string): {origin: string; branch?: string; sure: boolean} | undefined;
     observe(path: string): FolderIdentity | undefined;
     /** Resolves a relative folder. Fails if it leaves the root, including through a link. */
     within(root: string, relative: string): string;

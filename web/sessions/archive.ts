@@ -2,6 +2,7 @@ import "./archive.css";
 import { createReading } from "../app/reading";
 import type { PanelModule } from "../app/contract";
 import { folderName } from "../app/dom";
+import { homeOf, homeOfFolder, placeIn, placeOfCheckout, type Home } from "../app/family";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
@@ -22,7 +23,7 @@ interface Group { id: string; name: string; path?: string; items: Item[] }
 const first = 10;
 
 /** By project, the one with the newest conversation first. */
-export function groupsOf(folders: TalkFolder[], projects: Pick<Project,"id" | "name" | "loose">[], sessions: Session[]): Group[] {
+export function groupsOf(folders: TalkFolder[], projects: Project[], sessions: Session[]): Group[] {
     const groups = new Map<string,Group>();
     function add(id: string, named: Omit<Group,"id" | "items">, item: Item) {
         const group = groups.get(id) ?? {id,...named,items:[]};
@@ -30,15 +31,16 @@ export function groupsOf(folders: TalkFolder[], projects: Pick<Project,"id" | "n
         groups.set(id,group);
     }
     const loose = {name:"프로젝트 없음"};
+    const addTo = (home: Home, item: Item) => "path" in home ? add(home.path,{name:folderName(home.path),path:home.path},item)
+        : home.project.loose ? add("loose",loose,item) : add(home.project.id,{name:home.project.name},item);
     for (const session of sessions) if (put(session)) {
         const project = projects.find(p => p.id === session.project), item = {at:session.activity?.since ?? session.createdAt ?? 0,name:nameOf(session).name,session};
-        if (project) add(project.loose ? "loose" : project.id,project.loose ? loose : {name:project.name},item);
+        if (project) addTo(homeOf(project,projects),item);
     }
     for (const folder of folders) for (const talk of folder.talks) if (talk.archived) {
-        const project = !folder.loose && projects.find(p => p.id === folder.project), item = {at:talk.at,name:talkName(talk),folder,talk};
+        const item = {at:talk.at,name:talkName(talk),folder,talk};
         if (folder.loose) add("loose",loose,item);
-        else if (project) add(project.id,{name:project.name},item);
-        else add(folder.path,{name:folderName(folder.path),path:folder.path},item);
+        else addTo(homeOfFolder(folder,projects),item);
     }
     const all = [...groups.values()];
     for (const {items} of all) items.sort((a,b) => b.at - a.at);
@@ -64,10 +66,10 @@ export const mount: PanelModule["mount"] = (root,app) => {
     }
     // Archived is everything here, so it says how the session is otherwise.
     const sessionOf = (s: Session, at: number) => row({lead:toolIcon(s.refs.runtime),title:nameOf(s).name,tip:s.title,data:{session:s.id},open:() => app.select({project:s.project,session:s.id}),
-        detail:h("span",{},[toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
+        detail:h("span",{},[placeOfCheckout(store.project(s.project),s.refs.cwdRef)?.text,toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
         actions:[button("보관 해제",() => doing(() => complete(app,s,false)),{data:{key:"a:" + s.id}})]});
     const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
-        detail:h("span",{},[toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
+        detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
         actions:[button("보관 해제",() => doing(() => archiveTalk(app,talk,{},() => void doing(() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;

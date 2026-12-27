@@ -35,6 +35,8 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .tree .fold{color:var(--muted);padding-left:47px}.fold>svg{width:14px;height:14px;flex:none}
 .fold>svg:last-child{margin-left:auto}.fold[aria-expanded=true]>svg:last-child{rotate:180deg}
 .project small.clip{flex:0 1 auto;margin-left:auto;max-width:45%}
+/* The branch of another working tree. The name of the session needs the room more. */
+.session .place{display:inline-flex;align-items:center;gap:3px;flex:0 1 auto;max-width:33%;min-width:30px;margin-left:auto;color:var(--muted)}.place>svg{width:12px;height:12px;flex:none}.session .place~small{margin-left:0}
 .session small{margin-left:auto;font-size:var(--size-small);white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:var(--size-small);background:var(--yellow-soft);color:var(--yellow);padding:0 6px;border-radius:var(--radius-small)}
 body>aside #settings{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:50%;color:var(--text-side)}#settings>svg{width:19px;height:19px}

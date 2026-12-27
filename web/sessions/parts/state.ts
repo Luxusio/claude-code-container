@@ -19,6 +19,8 @@ export interface ShownSession {
     refs: {runtime: string};
     agent?: {phase: string; job?: boolean; queued: number};
 }
+/** A folder that is not the main one of its project. */
+export interface Place { icon: "git" | "folder"; text: string; branch?: string; tip: string }
 export interface Helper { id: string; type: string; state: "running" | "ended" }
 /** Sessions and helpers below a session, at any depth, that still run, and how many of them wait for the user. */
 export interface Work { running: number; waiting: number }

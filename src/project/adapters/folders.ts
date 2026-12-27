@@ -38,7 +38,7 @@ export function revealFolder(path: string): Promise<void> {
         child.once("spawn",() => { child.unref(); done(); });
     });
 }
-export const nativeFolders: Folders = {
+export const nativeFolders: Omit<Folders,"tree"> = {
     observe,
     fresh(at) {
         const day = new Date(at), two = (n: number) => String(n).padStart(2,"0"), name = [day.getFullYear(),two(day.getMonth() + 1),two(day.getDate())].join("-");

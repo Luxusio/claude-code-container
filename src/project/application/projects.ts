@@ -1,4 +1,4 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, release, relink } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, openTree, projectOf, ProjectError, release, relink } from "../domain/registry.js";
 import type { FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
@@ -6,6 +6,11 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
+        /** The same for the page, which shows another working tree of a repository with the project of that repository. */
+        shown: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe).map(project => ({...project,checkouts:project.checkouts.map(c => {
+            const tree = c.state === "ready" && !project.loose ? folders.tree(c.path) : undefined;
+            return {...c,...(tree ? {origin:tree.origin,...(tree.branch === undefined ? {} : {branch:tree.branch})} : {})};
+        })})),
         /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
          *  is now at or below one of `places`. `recorded` is the path that the project still has, `earlier` are those before it. */
         located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
@@ -23,11 +28,14 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it.
          *  `name` and `loose` are for a project that begins with this. One that is there already keeps its own. */
         open(path: string, name?: string, loose = false) {
-            const folder = folders.canonical(path);
+            const folder = folders.canonical(path), tree = loose ? undefined : folders.tree(folder.path);
+            // A folder alone can claim anything. Only one that its repository knows gets into the project of that.
+            const origin = tree?.sure ? folders.canonical(tree.origin) : undefined;
             return store.update(registry => {
-                const known = registry.projects.length, found = open(registry,folder,folders.observe,clock.id,clock.now());
+                const known = registry.projects.length;
+                const found = origin ? openTree(registry,folder,origin,folders.observe,clock.id,clock.now()) : open(registry,folder,folders.observe,clock.id,clock.now());
                 const isNew = registry.projects.length > known;
-                if (name && isNew) found.project.name = name;
+                if (name && isNew && !origin) found.project.name = name;
                 if (!loose) delete found.project.loose;
                 else if (isNew) found.project.loose = true;
                 return found;

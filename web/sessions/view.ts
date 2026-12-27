@@ -43,7 +43,8 @@ function overview(app: App, project: Project, shown: () => boolean) {
         } catch (error) { app.failed(error); }
     };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
-        h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
+        h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),
+            c.origin && h("small",{class:"ui-quiet"},folderName(c.origin) + "의 워크트리" + (c.branch ? " · 브랜치 " + c.branch : "")),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
         c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet"}),
         c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id)),
         project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c)));

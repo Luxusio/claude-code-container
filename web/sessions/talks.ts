@@ -1,16 +1,17 @@
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
+import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
 import { load, page } from "../app/page";
 import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
-import { indented } from "./parts/session";
+import { indented, placeMark } from "./parts/session";
 import { openElsewhere, shortAgo, talkName, toolName } from "./parts/state";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
-export interface TalkFolder { path: string; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
+export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
 interface Answer { folders: TalkFolder[]; unplaced: number; incomplete: boolean }
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
@@ -38,8 +39,13 @@ export function onArchive(changed: () => void) {
     archiveEvents.addEventListener("change",changed);
     return () => archiveEvents.removeEventListener("change",changed);
 }
-async function connected(app: App, {path,loose}: TalkFolder): Promise<Project> {
-    const {value:project} = await app.change({about:path + (loose ? " 폴더 열기" : " 프로젝트 열기"),done:() => undefined,run:send => send<Project>("projectOpen",{path,...(loose ? {loose} : {})})});
+/** The server knows where another working tree belongs. A folder inside of a project is connected to that, so that it does not become another one. */
+async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<TalkFolder,"path" | "loose" | "project" | "origin" | "inner">): Promise<Project> {
+    const {value:project} = await app.change({about:path + (loose ? " 폴더 열기" : " 프로젝트 열기"),done:() => undefined,async run(send) {
+        if (own || origin === undefined || !inner) return send<Project>("projectOpen",{path,...(loose ? {loose} : {})});
+        const {id} = await send<Project>("projectOpen",{path:origin});
+        return send<Project>("checkoutConnect",{project:id,path});
+    }});
     await page().store.load();
     return project;
 }
@@ -97,15 +103,15 @@ export function createTalks(app: App, changed: () => void) {
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk));
     const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
     function talkRow({folder,talk}: Placed, alone = false) {
-        const name = talkName(talk), words = [name,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
+        const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         const line = h("button",{type:"button",class:"session talk",title:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
-            toolIcon(talk.runtime),h("span",{class:"clip name"},name),
+            toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
         return h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}}));
     }
     const flip = (key: string) => { if (!open.delete(key)) open.add(key); changed(); };
     const placed = (folders: TalkFolder[]): Placed[] => folders.flatMap(folder => folder.talks.map(talk => ({folder,talk}))).sort((a,b) => b.talk.at - a.talk.at);
-    const matches = (query: string) => ({folder,talk}: Placed) => !query || talkName(talk).toLowerCase().includes(query) || !folder.loose && folder.path.toLowerCase().includes(query);
+    const matches = (query: string) => ({folder,talk}: Placed) => !query || talkName(talk).toLowerCase().includes(query) || !folder.loose && (folder.path + "\n" + (folder.branch ?? "")).toLowerCase().includes(query);
     /** The newest of them, and the others when the user asks. `named`: the search found the project itself. */
     function rows(key: string, folders: TalkFolder[], query: string, {named = false,alone = false} = {}) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
@@ -126,20 +132,25 @@ export function createTalks(app: App, changed: () => void) {
         },
         read,
         every,
-        /** Below the sessions of a project. */
-        of:(project: string, query: string, named: boolean) => rows(project,folders().filter(f => f.project === project && !f.loose),query,{named}),
+        /** Below the sessions of a project, also those in other working trees of its repository. */
+        of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */
         loose:(query: string) => rows("loose",folders().filter(f => f.loose),query,{alone:true}),
-        /** Folders that are not connected. They look like the others. `taken`: names that a project has already. */
-        projects(query: string, taken: string[], newSession: (project: string) => void): {blocks: Block[]; more?: HTMLElement} {
-            const others = folders().filter(f => !f.project && !f.loose), names = [...taken,...others.map(f => folderName(f.path))];
-            const found = others.flatMap(folder => {
-                const name = folderName(folder.path), named = !!query && folder.path.toLowerCase().includes(query), below = rows(folder.path,[folder],query,{named});
+        /** Folders that are not connected. They look like the others. `all`: every project, `held`: rows of sessions that stand with such a folder. */
+        projects(query: string, all: Project[], newSession: (project: string) => void, held = new Map<string,HTMLElement[]>()): {blocks: Block[]; more?: HTMLElement} {
+            const others = new Map<string,TalkFolder[]>([...held.keys()].map(path => [path,[]]));
+            for (const folder of folders()) {
+                const home = folder.loose ? undefined : homeOfFolder(folder,all);
+                if (home && "path" in home) others.set(home.path,[...others.get(home.path) ?? [],folder]);
+            }
+            const names = [...all.filter(p => !p.loose).map(p => p.name),...[...others.keys()].map(folderName)];
+            const found = [...others].flatMap(([path,parts]) => {
+                const name = folderName(path), named = !!query && path.toLowerCase().includes(query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
-                const twice = names.filter(n => n === name).length > 1 && folderName(folder.path.slice(0,-name.length));
-                return [{path:folder.path,rows:[h("div",{class:"project"},h("button",{type:"button",title:folder.path,data:{key:"f:" + folder.path},onclick:() => void doing(async () => app.select({project:(await connected(app,folder)).id}))},
+                const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
+                return [{path,rows:[h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:() => void doing(async () => app.select({project:(await open()).id}))},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
-                    iconButton("plus",name + "에 새 세션",() => doing(async () => newSession((await connected(app,folder)).id)),{data:{key:"n:" + folder.path}})),...below]}];
+                    iconButton("plus",name + "에 새 세션",() => doing(async () => newSession((await open()).id)),{data:{key:"n:" + path}})),...below]}];
             });
             const isAll = !!query || open.has("folders"), left = found.length - first;
             return {blocks:isAll ? found : found.slice(0,first),...(!query && left > 0 ? {more:foldLine("o:folders",isAll ? "프로젝트 접기" : "프로젝트 " + left + "개 더 보기",isAll,() => flip("folders"))} : {})};

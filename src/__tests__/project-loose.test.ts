@@ -15,7 +15,7 @@ vi.mock("node:os",async original => ({...await original<typeof import("node:os")
 describe("the folder of a session without a project",() => {
     let home = "", made = 0;
     const file = () => join(home,"state","projects.json");
-    const open = () => createProjects(nativeProjectStore(file()),nativeFolders,
+    const open = () => createProjects(nativeProjectStore(file()),{...nativeFolders,tree:() => undefined},
         {id:() => `00000000-0000-4000-8000-${String(++made).padStart(12,"0")}`,now:() => new Date(2026,11,3,9).getTime()});
     beforeEach(() => {
         home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-loose-")));

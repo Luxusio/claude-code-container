@@ -9,6 +9,7 @@ import { inPage, standInPage, type StandInElement } from "./helpers/page-element
 
 // The conversations in the list on the left: below which project they stand, and what a click on one asks the server for.
 const talk = (id: string, title: string | undefined, more = {}) => ({id,at:1,title,runtime:"codex",environment:"local",profile:"default",...more});
+const connected = (id: string, name = id, more = {}) => ({id,name,archived:false,checkouts:[],...more});
 const folder = (path: string, ...talks: object[]) => ({path,talks});
 const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일 " + i,{at:100 - i}));
 vi.mock("../../web/ui/molecules/toast.js",() => ({toast:() => () => undefined}));
@@ -21,7 +22,7 @@ beforeEach(() => {
     const send = async (action: string, params: Record<string,unknown> = {}) => {
         if (action === "conversationFolders") { if (answer instanceof Error) throw answer; return answer; }
         sent.push([action,params]);
-        if (action === "projectOpen") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
+        if (action === "projectOpen" || action === "checkoutConnect") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
         return {id:"s",project:"p"};
     };
     app = {request:send,failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
@@ -36,7 +37,7 @@ async function shown() {
     const keys = (rows: HTMLElement[]) => buttons(rows).map(b => b.dataset.key).filter(k => !/^[an]:/.test(k));
     const press = (rows: HTMLElement[], key: string) => buttons(rows).find(b => b.dataset.key === key)!.press();
     return {list,keys,press,
-        projects(query = "",taken: string[] = []) { const {blocks,more} = list.projects(query,taken,newSession); return [...blocks.flatMap(b => b.rows),...(more ? [more] : [])]; }};
+        projects(query = "",taken: string[] = []) { const {blocks,more} = list.projects(query,taken.map(name => connected(name,name)),newSession); return [...blocks.flatMap(b => b.rows),...(more ? [more] : [])]; }};
 }
 
 it("shows a folder with conversations as a project, with the newest of them below it and the others when asked", async () => {
@@ -60,11 +61,27 @@ it("opens with some folders, and all when the user asks", async () => {
 it("puts those of a project below that project, and those without one apart", async () => {
     answer = {folders:[{...folder("/w/shop",talk("a","결제")),project:"p1",checkout:"c"},{...folder("/w/shop-2",talk("b","배포",{at:5})),project:"p1",checkout:"d"},
         {...folder("/scratch",talk("l","질문")),loose:true},{...folder("/scratch2",talk("m","둘째 질문")),loose:true,project:"p9"}],unplaced:0,incomplete:false};
-    const {list,keys,projects} = await shown();
-    expect(keys(list.of("p1","",false))).toEqual(["t:b","t:a"]);
-    expect(keys(list.of("p9","",false))).toEqual([]);
+    const {list,keys} = await shown(), all = [connected("p1"),connected("p9","p9",{loose:true})];
+    expect(keys(list.of(all[0],all,"",false))).toEqual(["t:b","t:a"]);
+    expect(keys(list.of(all[1],all,"",false))).toEqual([]);
     expect(keys(list.loose(""))).toEqual(["t:l","t:m"]);
-    expect(projects()).toEqual([]);
+    expect(list.projects("",all,newSession).blocks).toEqual([]);
+});
+
+it("puts another working tree with the folder of its repository, marked with its branch, and opens it there", async () => {
+    answer = {folders:[{...folder("/w/shop--pay",talk("a","결제",{at:5})),origin:"/w/shop",tree:true,branch:"feature/card"},{...folder("/w/shop/web",talk("b","화면",{at:4})),origin:"/w/shop",inner:true}],unplaced:0,incomplete:false};
+    const {keys,press,projects} = await shown();
+    expect(keys(projects())).toEqual(["f:/w/shop","t:a","t:b"]);
+    expect(projects().slice(1).map(r => inPage(r).all.find(e => e.className === "place")?.textContent)).toEqual(["pay","web"]);
+    expect(keys(projects("feature/"))).toEqual(["f:/w/shop","t:a"]);
+    press(projects(),"t:a");
+    await vi.waitFor(() => { expect(selected).toHaveLength(2); },5000);
+    await new Promise(done => setTimeout(done,20));
+    press(projects(),"t:b");
+    await vi.waitFor(() => { expect(selected).toHaveLength(4); },5000);
+    // The server finds the project of a working tree. One inside of a project is connected to that.
+    expect(sent.filter(([action]) => action !== "sessionStart")).toEqual([["projectOpen",{path:"/w/shop--pay"}],["projectOpen",{path:"/w/shop"}],["checkoutConnect",{project:"p",path:"/w/shop/web"}]]);
+    expect(failed).toEqual([]);
 });
 
 it("keeps a project in its place when a click connects it", () => {
@@ -145,7 +162,7 @@ it("groups what is archived by project, sessions of CCC too, the newest first, a
     const session = (id: string, more = {}) => ({id,project:"p",title:id,state:"exited",source:"ccc",refs:{runtime:"claude"},createdAt:4,...more});
     // One that only ended was not archived.
     const sessions = [session("done",{completed:true}),session("ended"),session("closed",{closed:9}),session("free",{project:"q",completed:true,createdAt:2})];
-    expect(groupsOf(folders as never,[{id:"p",name:"가게"},{id:"q",name:"q",loose:true}],sessions as never).map(g => [g.id,g.name,g.path,g.items.map(i => "talk" in i ? i.talk.id : i.session.id)])).toEqual([
+    expect(groupsOf(folders as never,[connected("p","가게"),connected("q","q",{loose:true})],sessions as never).map(g => [g.id,g.name,g.path,g.items.map(i => "talk" in i ? i.talk.id : i.session.id)])).toEqual([
         ["p","가게",undefined,["3","done","2"]],["loose","프로젝트 없음",undefined,["4","free"]],["/w/a","a","/w/a",["1"]]]);
 });
 

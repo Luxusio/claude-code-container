@@ -1,6 +1,7 @@
 import { h, icon, iconButton } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
+import { homeOf, keyOf, placeOfCheckout } from "./family";
 import { shortcut } from "./keys";
 import { found } from "./labels";
 import { panels } from "./panels";
@@ -41,7 +42,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
         const open = () => go({project,session:s.id});
-        return drawRow(s,{depth,work,project,alone:!!store.project(project)?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
+        const own = store.project(project), place = placeOfCheckout(own,s.refs.cwdRef);
+        return drawRow(s,{depth,work,project,place,alone:!!own?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
     function folded(key: string, title: string, rows: HTMLElement[], count: number) {
         if (!rows.length) return [];
@@ -78,16 +80,23 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
             ...rows,...talks.loose(query),...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
     }
-    function projectRows(p: Project, query: string) {
-        const {rows,old,named} = sessionsOf(p,query);
-        const before = talks.of(p.id,query,named);
-        if (query && !rows.length && !old.length && !before.length && !named) return [];
+    /** Sessions of projects that stand together: a project, and those that were made for other working trees of its repository. */
+    function partsOf(all: Project[], query: string) {
+        const parts = all.map(p => ({p,...sessionsOf(p,query)}));
+        return {active:parts.flatMap(({p,rows}) => rows.flatMap(row => sessionRow(p.id,row))),old:parts.flatMap(({p,old}) => old.map(row => ({p,row})))};
+    }
+    const past = (key: string, old: {p: Project; row: Row<Session>}[]) => folded(key,"지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length);
+    /** `trees`: projects of its other working trees. `known`: every project that is listed. */
+    function projectRows(p: Project, trees: Project[], known: Project[], query: string) {
+        const named = sessionsOf(p,query).named, {active,old} = partsOf([p,...trees],query);
+        const before = talks.of(p,known,query,named);
+        if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
-            ...rows.flatMap(row => sessionRow(p.id,row)),...before,...folded(p.id,"지난 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
+            ...active,...before,...past(p.id,old)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
      *  So does a double click. The first one opens the session, whose line below would move the rows before the second. */
@@ -128,6 +137,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
             const row = relations(store.sessions(view.project)).row(view.session);
             tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
+        } else if ("project" in view && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
+            // One that was made for another working tree has no line of its own either.
+            const own = store.project(view.project), home = own && keyOf(homeOf(own,store.projects()));
+            if (home) tree.querySelector(`[data-key="${CSS.escape(home)}"]`)?.setAttribute("aria-current","true");
         }
     }
     function draw() {
@@ -143,8 +156,16 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         // Whoever searches means everything.
-        const elsewhere = query ? [] : store.home().elsewhere, list = projects.filter(p => !p.archived && !elsewhere.includes(p.id)).map(p => ({path:p.checkouts[0]?.path ?? p.id,rows:projectRows(p,query)})).filter(b => b.rows.length);
-        const {blocks,more} = talks.projects(query,projects.map(p => p.name),actions.newSession), all = [...list,...blocks];
+        const elsewhere = query ? [] : store.home().elsewhere, seen = projects.filter(p => !p.archived && !elsewhere.includes(p.id));
+        const homes = seen.map(p => ({p,home:homeOf(p,seen)})), treesFor = (own: Project) => homes.filter(({p,home}) => p !== own && "project" in home && home.project === own).map(({p}) => p);
+        const list = homes.flatMap(({p,home}) => "project" in home && home.project === p ? [{path:p.checkouts[0]?.path ?? p.id,rows:projectRows(p,treesFor(p),seen,query)}] : []).filter(b => b.rows.length);
+        // The user opened only another working tree. Its sessions stand with the folder of the repository all the same.
+        const held = new Map<string,HTMLElement[]>();
+        for (const path of new Set(homes.flatMap(({home}) => "path" in home ? [home.path] : []))) {
+            const {active,old} = partsOf(homes.flatMap(({p,home}) => "path" in home && home.path === path ? [p] : []),query);
+            held.set(path,[...active,...past(path,old)]);
+        }
+        const {blocks,more} = talks.projects(query,projects,actions.newSession,held), all = [...list,...blocks];
         // A search shows a part of them, and says nothing about their places.
         tree.replaceChildren(...(query ? all : ordered(all)).flatMap(b => b.rows));
         if (more) tree.append(more);

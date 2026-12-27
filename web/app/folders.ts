@@ -11,7 +11,7 @@ import "./folders.css";
 interface Listing { path: string; parent?: string; entries: {name: string; repository: boolean; project?: string}[]; cut?: true }
 
 /** Folders in which the user worked with an AI tool, also without CCC. */
-interface Used { path: string; project?: string; loose?: true }
+interface Used { path: string; project?: string; origin?: string; loose?: true }
 /** The list does not wait longer for them. */
 const patience = 3000, most = 6;
 
@@ -32,6 +32,12 @@ export function typedFolder(text: string, home?: string): {path: string} | {bloc
     if (!inside) return {blocked:home && /^[A-Za-z]:|^\\\\/.test(home) ? "D:\\작업처럼 드라이브부터 전체 경로를 입력하세요." : "/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요."};
     if (home === undefined) return {blocked:"홈 폴더를 확인하지 못했습니다. 전체 경로를 입력하세요."};
     return {path:inside[1] ? below(home,inside[1]) : home};
+}
+
+/** A working tree and a folder inside of a project stand for the main folder of it. */
+function mainOnes(folders: Used[]) {
+    const paths = [...new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))];
+    return paths.map((path): Used => folders.find(f => f.path === path) ?? {path});
 }
 
 /** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
@@ -106,7 +112,7 @@ export function createFolders(app: App, changed: () => void) {
         try {
             const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
                 ? Promise.race([app.request<{folders: Used[]}>("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
-            if (to === undefined) [home,used] = [next.path,before?.folders.filter(f => !f.loose).slice(0,most) ?? []];
+            if (to === undefined) [home,used] = [next.path,mainOnes(before?.folders ?? []).slice(0,most)];
             if (mine !== turn) return;
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
             const focused = list.contains(document.activeElement);

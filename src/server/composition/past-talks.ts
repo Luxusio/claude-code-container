@@ -4,9 +4,10 @@ import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/conversation.js";
+import { around, treeOf, treesOf } from "../../git/adapters/origins.js";
 import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import type { Projects } from "../../project/application/projects.js";
-import { realPathAsync, sameSpelling } from "../../real-path.js";
+import { realPath, realPathAsync, sameSpelling } from "../../real-path.js";
 import { getProjectId } from "../../utils.js";
 import { archivedTalks, isArchived } from "../adapters/archived-talks.js";
 import { ServerError } from "../adapters/errors.js";
@@ -22,8 +23,9 @@ type Place = Pick<PastTalk,"runtime" | "environment" | "profile" | "checkout">;
 export type TalkPlace = Omit<Place,"checkout">;
 /** `inTool`: its CLI has it archived. `archives`: that has a command for it. */
 export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string }
-/** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user. */
-export interface TalkFolder { path: string; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
+/** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user.
+ *  `origin`: it belongs to the project of this folder, as another working tree of its repository (`tree`) or as a folder inside of one (`inner`). */
+export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
 
 /** Where a CLI on this computer keeps its files. */
 const ownFolders = () => ({claude:process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude"),codex:process.env.CODEX_HOME || join(homedir(),".codex")});
@@ -37,6 +39,16 @@ type Shared = keyof typeof sharedFolders;
 const isShared = (runtime: TalkRuntime): runtime is Shared => Object.hasOwn(sharedFolders,runtime);
 /** The apps of Claude and Codex make a new folder for every conversation that begins without a project. Those hold nothing that the user chose. */
 const isScratch = (path: string) => /[\\/]scratch-workspaces(?:[\\/][0-9a-f-]{36}){2}[\\/][^\\/]+$/i.test(path) || /[\\/]Documents[\\/]Codex[\\/]\d{4}-\d\d-\d\d[\\/][^\\/]+$/i.test(path);
+/** Where a folder belongs that is not the main folder of a project itself. Only Git tells. */
+function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "inner"> {
+    const own = treeOf(path), outer = own || isScratch(path) ? undefined : around(path);
+    const tree = own ?? (outer && treeOf(outer.root));
+    // Opening this one connects it there without another question, so both sides have to say so.
+    if (tree && outer && !tree.sure) return {};
+    if (tree) return {origin:tree.origin,tree:true,...(outer ? {inner:true} : {}),...(tree.branch === undefined ? {} : {branch:tree.branch})};
+    // Some keep their whole home folder in Git. What is in it are projects all the same.
+    return outer && !sameSpelling(outer.root,realHome()) ? {origin:outer.root,inner:true} : {};
+}
 const isInside = (cwd: string) => /^\/project\/[^/]+-[0-9a-f]{12}(?:\/|$)/.test(cwd);
 const shown = 200;
 const inContainer = (path: string) => "/project/" + getProjectId(path);
@@ -45,6 +57,9 @@ function newest<T extends FoundTalk>(talks: T[]) {
     const sorted = talks.sort((a,b) => b.at - a.at);
     return [...sorted.filter(t => !t.archived).slice(0,shown),...sorted.filter(t => t.archived).slice(0,shown)];
 }
+/** A connected folder inside of a repository is what the user chose as a project. */
+const placeOf = (path: string) => treeOf(path) ? belongs(path) : {};
+const realHome = () => { try { return realPath(homedir()); } catch { return homedir(); } };
 interface Ports {
     projects: Pick<Projects,"list">;
     profiles(): string[];
@@ -183,16 +198,27 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
          *  `unplaced`: how many a container keeps for a folder that nothing here names. Its path in the container does not tell where it is. */
         async folders({kept,incomplete}: Awaited<ReturnType<typeof everywhere>>, except: ReadonlySet<string>) {
             const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], at = new Map<string,TalkFolder>();
+            const isHidden = (path?: string) => path !== undefined && hidden.some(h => sameSpelling(h,path));
+            function add(path: string) {
+                if (isHidden(path)) return undefined;
+                const known = folders.find(f => sameSpelling(f.path,path));
+                if (known) return known;
+                const place = belongs(path), folder: TalkFolder = {path,...place,...(!place.origin && isScratch(path) ? {loose:true} : {}),talks:[]};
+                if (isHidden(place.origin)) { hidden.push(path); return undefined; }
+                folders.push(folder);
+                return folder;
+            }
             for (const {id:project,loose,archived:put,checkouts} of projects.list(true)) for (const {id:checkout,path,state} of checkouts) {
                 if (put && !loose) hidden.push(path);
-                else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : {}),talks:[]});
+                else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : placeOf(path)),talks:[]});
             }
             for (const [cwd,path] of real) {
-                if (path === undefined || hidden.some(h => sameSpelling(h,path))) continue;
-                let folder = folders.find(f => sameSpelling(f.path,path));
-                if (!folder) folders.push(folder = {path,...(isScratch(path) ? {loose:true} : {}),talks:[]});
-                at.set(cwd,folder);
+                const folder = path === undefined ? undefined : add(path);
+                if (folder) at.set(cwd,folder);
             }
+            // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.
+            for (const source of new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))) for (const path of [source,...treesOf(source)]) add(path);
+            for (const source of [...hidden]) hidden.push(...treesOf(source));
             const inside = new Map(folders.map(f => [inContainer(f.path),f])), hiddenInside = new Set(hidden.map(inContainer));
             let unplaced = 0;
             for (const {talk,cwd} of kept) {

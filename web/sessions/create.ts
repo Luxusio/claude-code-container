@@ -35,7 +35,7 @@ async function chooseFolder(app: App, options: {title: string; note: string; sub
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Project | undefined, main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Opened | undefined, main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -53,18 +53,20 @@ export async function createProject(app: App, back?: Element | null) {
         async submit() {
             const path = source.folder(), called = name.value.trim();
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
-                run:send => path ? send<Project>("projectOpen",{path,name:called}) : send<Project>("projectCreate",{name:called})})).value;
+                run:send => path ? send<Opened>("projectOpen",{path,name:called}) : send<Opened>("projectCreate",{name:called})})).value;
             await page().store.load();
         }});
     if (!made) return;
     // Whoever adds a project wants to work in it.
     app.select({project:made.id});
-    await createSession(app,made.id);
+    await createSession(app,made.id,undefined,undefined,made.opened);
 }
 
+/** `opened`: the folder that the user chose. It can be another working tree in a project that is there already. */
+type Opened = Project & {opened?: string};
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
-    const {value:project} = await app.change({about:path + " 프로젝트 만들기",done:() => "만들었습니다.",run:send => send<Project>("projectOpen",{path})});
+    const {value:project} = await app.change({about:path + " 프로젝트 만들기",done:() => "만들었습니다.",run:send => send<Opened>("projectOpen",{path})});
     await page().store.load();
     return project;
 }
@@ -112,8 +114,8 @@ type Offers = Awaited<ReturnType<typeof offers>>;
 
 /** The dialog is there at once, and its choices as soon as they are known. A slow answer neither looks like a click that
  *  did nothing nor opens something later. `like`: starts with the choices of an earlier session. Otherwise with the saved
- *  environment of the project. `back` gets the focus if no session comes out of it. */
-export async function createSession(app: App, projectId: string, like?: Session, back?: Element | null) {
+ *  environment of the project. `checkout`: the folder that is chosen at first. `back` gets the focus if no session comes out of it. */
+export async function createSession(app: App, projectId: string, like?: Session, back?: Element | null, checkout?: string) {
     const {store} = page();
     const project = store.project(projectId);
     if (!project) return;
@@ -125,7 +127,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const read = () => offers(app,projectId).then(offered => {
         if (closed) return;
         const held = waiting.contains(document.activeElement);
-        choice = sessionChoice(app,project,offered,like,update);
+        choice = sessionChoice(app,project,offered,like,update,checkout);
         body.replaceChildren(...choice.nodes);
         choice.draw();
         if (held) choice.focus();
@@ -149,7 +151,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
 }
 
 /** Everything that is chosen for a new session, and its start. */
-function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void) {
+function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void, at?: string) {
     const {profiles,defaultTool,missing = [],usual,extended} = offered;
     const more = (list: Choice[]) => list.map(c => ({value:c.id,label:c.title}));
     const usualTool = defaultTool === "agy" ? "antigravity" : defaultTool, base = {tool:usualTool,...usual};
@@ -174,7 +176,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
     const ready = project.checkouts.filter(c => c.state === "ready");
     const checkout = select(project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"})),
-        {value:like?.refs.cwdRef});
+        {value:like?.refs.cwdRef ?? at});
     const usualCheckout = ready[0]?.id;
     const others = new Map(ready.map(c => {
         const row = checkbox(c.path,{checked:!!like && c.id !== like.refs.cwdRef && !!like.refs.checkouts?.includes(c.id)});
