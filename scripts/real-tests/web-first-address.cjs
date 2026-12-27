@@ -19,7 +19,7 @@ sandbox(async t => {
         const page = await t.page(context,server.url);
         page.setDefaultTimeout(8000);
         await page.locator(".tree .project").first().waitFor();
-        await page.getByText("프로젝트를 불러오는 중입니다.").waitFor();
+        await page.getByText("프로젝트를 불러오는 중").waitFor({state:"attached"});
         await run(page,() => release());
         await context.close();
     }

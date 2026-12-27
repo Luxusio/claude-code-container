@@ -1,7 +1,7 @@
 // Installs, updates and removes CCC with the built installer, for this user of Windows, and shows no window. Windows only.
-// Run: node test/installer.mjs
+// Run: node test/installer.mjs, after build/build.mjs --test-installer. That installer has an ID of its own, so a CCC of the user can be installed and open.
 // Real: installer, registry, CCC.exe, server, cmd.exe. Files and shortcut go to a temporary home folder, because Windows finds
-// the folders of a user through USERPROFILE. Only the entry of installed programs is in the usual place, so CCC must not be installed.
+// the folders of a user through USERPROFILE. Only the entry of installed programs is in the usual place.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -10,11 +10,11 @@ import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { debug, freePort, until } from "./control.mjs";
 
-const out = join(dirname(import.meta.dirname),"out"), setup = readdirSync(out).filter(name => name.startsWith("CCC-Setup-") && name.endsWith("-" + process.arch + ".exe")).map(name => join(out,name));
+const out = join(dirname(import.meta.dirname),"out"), setup = readdirSync(out).filter(name => name.startsWith("CCC-Test-Setup-") && name.endsWith("-" + process.arch + ".exe")).map(name => join(out,name));
 assert.equal(setup.length,1,"one installer in " + out);
-const entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.github.luxusio.ccc";
+const entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.github.luxusio.ccc.test";
 const registered = () => spawnSync("reg",["query",entry],{windowsHide:true}).status === 0;
-assert(!registered(),"CCC is installed");
+assert(!registered(),"an earlier test left its entry");
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(),"cccs-"))), project = join(home,"가게 shop"), roaming = join(home,"AppData","Roaming"), local = join(home,"AppData","Local");
 // The folder of the `ccc` command. Windows does not tell it from "CCC".
@@ -62,11 +62,12 @@ try {
     step("install");
     assert.equal(await run(setup[0],"/S"),0);
     for (const file of [program,uninstaller,join(app,"resources/runtime/node.exe"),link]) assert(existsSync(file),file);
-    assert.deepEqual(readdirSync(root),["app"]);
+    // The programs beside the app are in their place already, so that the first start does not wait for them.
+    assert.deepEqual(readdirSync(root).sort(),["app","runtime"]);
     const values = execFileSync("reg",["query",entry],{encoding:"utf8",windowsHide:true});
     for (const name of ["DisplayName","DisplayVersion","UninstallString","EstimatedSize"]) assert(values.includes(name),name);
     const id = `(New-Object -ComObject Shell.Application).NameSpace('${dirname(link)}').ParseName('CCC.lnk')`;
-    assert.equal(execFileSync("powershell",["-NoProfile","-Command",`${id}.ExtendedProperty('System.AppUserModel.ID'); ${id}.GetLink.Path`],{encoding:"utf8",windowsHide:true}).trim().replace(/\r?\n/g,"|"),"com.github.luxusio.ccc|" + program);
+    assert.equal(execFileSync("powershell",["-NoProfile","-Command",`${id}.ExtendedProperty('System.AppUserModel.ID'); ${id}.GetLink.Path`],{encoding:"utf8",windowsHide:true}).trim().replace(/\r?\n/g,"|"),"com.github.luxusio.ccc.test|" + program);
 
     step("a session");
     let ccc = await open();

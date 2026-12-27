@@ -162,6 +162,8 @@ async function become(entry: string, folder?: string) {
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
         saveAddress(page.address);
         publishServer(descriptor);
+        // The page asks for them as soon as it opens, and the first look goes through all files.
+        void past.everywhere();
         ends.resume();
         // The page is there meanwhile and shows them one by one.
         void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);

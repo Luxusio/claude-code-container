@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { App } from "../../web/app/contract.js";
+import { setPage } from "../../web/app/page.js";
+import { createTalks, keepOrder } from "../../web/sessions/talks.js";
+import { inPage, standInPage, type StandInElement } from "./helpers/page-elements.js";
+
+// The conversations in the list on the left: below which project they stand, and what a click on one asks the server for.
+const talk = (id: string, title: string | undefined, more = {}) => ({id,at:1,title,runtime:"codex",environment:"local",profile:"default",...more});
+const folder = (path: string, ...talks: object[]) => ({path,talks});
+const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일 " + i,{at:100 - i}));
+let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
+const newSession = vi.fn();
+beforeEach(() => {
+    standInPage();
+    newSession.mockClear();
+    [sent,selected,failed] = [[],[],[]];
+    const send = async (action: string, params: Record<string,unknown> = {}) => {
+        if (action === "conversationFolders") { if (answer instanceof Error) throw answer; return answer; }
+        sent.push([action,params]);
+        if (action === "projectOpen") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
+        return {id:"s",project:"p"};
+    };
+    app = {request:send,failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
+    setPage({store:{load:async () => undefined,loadSessions:async () => undefined,add() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+async function shown() {
+    const list = createTalks(app,() => undefined);
+    await list.read();
+    /** Every button with a key, from top to bottom, without those that stand at the end of a row. */
+    const buttons = (rows: HTMLElement[]) => rows.flatMap(r => { const e = inPage(r); return e.dataset.key ? [e] : e.all.filter(c => c.dataset.key); });
+    const keys = (rows: HTMLElement[]) => buttons(rows).map(b => b.dataset.key).filter(k => !/^[an]:/.test(k));
+    const press = (rows: HTMLElement[], key: string) => buttons(rows).find(b => b.dataset.key === key)!.press();
+    return {list,keys,press,
+        projects(query = "",taken: string[] = []) { const {blocks,more} = list.projects(query,taken,newSession); return [...blocks.flatMap(b => b.rows),...(more ? [more] : [])]; }};
+}
+
+it("shows a folder with conversations as a project, with the newest of them below it and the others when asked", async () => {
+    answer = {folders:[folder("C:\\w\\shop",...numbered(5)),folder("C:\\w\\one",talk("x","하나"))],unplaced:0,incomplete:false};
+    const {keys,press,projects} = await shown(), more = "o:C:\\w\\shop";
+    expect(keys(projects())).toEqual(["f:C:\\w\\shop","t:t0","t:t1","t:t2",more,"f:C:\\w\\one","t:x"]);
+    const line = projects().find(r => r.dataset.key === more) as unknown as StandInElement;
+    expect([line.textContent,line.getAttribute("aria-expanded")]).toEqual(["대화 2개 더 보기","false"]);
+    press(projects(),more);
+    expect(keys(projects()).slice(0,8)).toEqual(["f:C:\\w\\shop","t:t0","t:t1","t:t2","t:t3","t:t4",more,"f:C:\\w\\one"]);
+});
+
+it("opens with some folders, and all when the user asks", async () => {
+    answer = {folders:Array.from({length:10},(_,n) => folder("/w/f" + n,talk("t" + n,"일"))),unplaced:0,incomplete:false};
+    const {keys,press,projects} = await shown(), named = () => keys(projects()).filter(k => !k?.startsWith("t:"));
+    expect(named()).toHaveLength(9);
+    press(projects(),"o:folders");
+    expect(named()).toHaveLength(11);
+});
+
+it("puts those of a project below that project, and those without one apart", async () => {
+    answer = {folders:[{...folder("/w/shop",talk("a","결제")),project:"p1",checkout:"c"},{...folder("/w/shop-2",talk("b","배포",{at:5})),project:"p1",checkout:"d"},
+        {...folder("/scratch",talk("l","질문")),loose:true},{...folder("/scratch2",talk("m","둘째 질문")),loose:true,project:"p9"}],unplaced:0,incomplete:false};
+    const {list,keys,projects} = await shown();
+    expect(keys(list.of("p1","",false))).toEqual(["t:b","t:a"]);
+    expect(keys(list.of("p9","",false))).toEqual([]);
+    expect(keys(list.loose(""))).toEqual(["t:l","t:m"]);
+    expect(projects()).toEqual([]);
+});
+
+it("keeps a project in its place when a click connects it", () => {
+    const order = keepOrder(), shown = (...paths: string[]) => order(paths.map(path => ({path,rows:[]}))).map(b => b.path).join("");
+    expect(shown("a","b","c")).toBe("abc");
+    // The server lists connected ones first.
+    expect(shown("c","a","b")).toBe("abc");
+    expect(shown("c","n","a","b")).toBe("abcn");
+    expect(shown("n","a")).toBe("an");
+});
+
+it("tells two folders with one name apart, also from a project", async () => {
+    answer = {folders:[folder("C:\\ChatGPT\\Enne",talk("a","일")),folder("C:\\w\\other",talk("b","일"))],unplaced:0,incomplete:false};
+    const {projects} = await shown(), text = (taken: string[]) => projects("",taken).map(r => r.textContent);
+    expect(text(["Enne"])[0]).toBe("EnneChatGPT");
+    expect(text([])[0]).toBe("Enne");
+});
+
+it("finds a conversation by its title or its folder", async () => {
+    answer = {folders:[folder("/w/shop",talk("a","결제 오류"),talk("b",undefined,{at:new Date(2026,11,23).getTime()})),folder("/w/other",talk("c","문서"))],unplaced:0,incomplete:false};
+    const {keys,projects} = await shown();
+    expect(keys(projects("결제"))).toEqual(["f:/w/shop","t:a"]);
+    expect(keys(projects("shop"))).toEqual(["f:/w/shop","t:b","t:a"]);
+    // One without a name is known by its tool and day.
+    expect(keys(projects("codex 대화 12월 23일"))).toEqual(["f:/w/shop","t:b"]);
+    expect(keys(projects("없음"))).toEqual([]);
+});
+
+it("connects the folder and goes on with exactly that conversation there", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일",{environment:"docker",profile:"work"}))],unplaced:0,incomplete:false};
+    const {press,projects} = await shown();
+    press(projects(),"t:t");
+    await vi.waitFor(() => { expect(failed).toEqual([]); expect(selected).toHaveLength(2); },5000);
+    expect(sent[0]).toEqual(["projectOpen",{path:"/w/b"}]);
+    expect(sent[1]).toEqual(["sessionStart",expect.objectContaining({project:"p",checkout:"c",runtime:"codex",environment:"docker",profile:"work",conversation:"t"})]);
+    expect([selected.at(-1),failed]).toEqual([{project:"p",session:"s"},[]]);
+});
+
+it("connects the folder when the user opens it or wants a session there, and none for a conversation without a project", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일")),{...folder("/scratch",talk("l","질문")),loose:true}],unplaced:0,incomplete:false};
+    const {list,press,projects} = await shown();
+    press(projects(),"f:/w/b");
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p"}]));
+    press(projects(),"n:/w/b");
+    await vi.waitFor(() => expect(newSession).toHaveBeenCalledWith("p"));
+    press(list.loose(""),"t:l");
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p"},{project:"p",session:"s"}]),5000);
+    expect(sent.filter(([action]) => action === "projectOpen").map(([,params]) => params)).toEqual([{path:"/w/b"},{path:"/w/b"},{path:"/scratch",loose:true}]);
+});
+
+it("keeps archived conversations apart, and archives or restores one with its button", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일"),talk("old","옛 일",{archived:true})),folder("/w/c",talk("older","더 옛 일",{archived:true,at:0}))],unplaced:0,incomplete:false};
+    const {list,keys,press,projects} = await shown();
+    expect(keys(projects())).toEqual(["f:/w/b","t:t"]);
+    press(list.archived(""),"o:archived");
+    expect(keys(list.archived(""))).toEqual(["o:archived","t:old","t:older"]);
+    press(projects(),"a:t");
+    await vi.waitFor(() => { expect(sent).toHaveLength(1); },5000);
+    await new Promise(done => setTimeout(done,20));
+    press(list.archived(""),"a:old");
+    await vi.waitFor(() => { expect(sent).toHaveLength(2); },5000);
+    const of = {runtime:"codex",environment:"local",profile:"default"};
+    expect([sent,failed]).toEqual([[["conversationArchive",{...of,conversation:"t",archived:true}],["conversationArchive",{...of,conversation:"old",archived:false}]],[]]);
+});
+
+it("connects nothing for a conversation that only its app opens", async () => {
+    answer = {folders:[folder("/w/b",talk("t","일",{runtime:"antigravity",app:true}))],unplaced:0,incomplete:false};
+    const {press,projects} = await shown(), asked = vi.fn(async () => true);
+    Object.assign(app,{confirm:asked});
+    press(projects(),"t:t");
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalledOnce(); },5000);
+    expect([sent,failed]).toEqual([[],[]]);
+});
+
+it("lets the list wait for the first answer, but not for long, and says when something is missing", async () => {
+    vi.useFakeTimers();
+    try {
+        const changed = vi.fn(), list = createTalks(app,changed);
+        expect(list.settled()).toBe(false);
+        vi.advanceTimersByTime(3000);
+        expect([list.settled(),changed.mock.calls.length]).toEqual([true,1]);
+    } finally { vi.useRealTimers(); }
+    answer = new Error("offline");
+    const {list} = await shown();
+    expect([list.settled(),inPage(list.warning()).textContent]).toEqual([true,"일부 대화 못 읽음"]);
+    answer = {folders:[],unplaced:0,incomplete:false};
+    expect((await shown()).list.warning()).toBeFalsy();
+});

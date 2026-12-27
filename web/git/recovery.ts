@@ -1,5 +1,5 @@
 import type { LostCommit, ReflogEntry } from "../../src/git/domain/model";
-import { badge, button, empty, h, iconButton, loading } from "../ui";
+import { badge, button, empty, h, iconButton, loading, working } from "../ui";
 import type { Git } from "./git";
 import { short, when } from "./words";
 
@@ -55,7 +55,7 @@ export class Recovery {
     }
     /** Deleted branches and removed working copies leave no trace in the list of moves. */
     private async find() {
-        this.lost.replaceChildren(loading("저장소 전체를 찾는 중입니다. 큰 저장소에서는 시간이 걸립니다."));
+        this.lost.replaceChildren(working("저장소 전체를 찾는 중입니다. 큰 저장소에서는 시간이 걸립니다."));
         const found = await this.git.attempt("lost",async current => {
             const {entries,truncated} = await this.git.folder.read<{entries: LostCommit[]; truncated: boolean}>("gitLost");
             if (!current()) return;

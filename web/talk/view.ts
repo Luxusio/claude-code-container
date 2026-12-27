@@ -10,6 +10,7 @@ import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
+import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
 import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
@@ -162,7 +163,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function draw(toEnd = false) {
         if (!session || root.hidden) return;
         const mine = room(), now = mine.answer, wanted: HTMLElement[] = [], used = new Set<string>();
-        if (!now) { log.replaceChildren(); setText(status,"대화를 불러오는 중"); look.hidden = stop.hidden = true; return; }
+        if (!now) { if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
                 const isOpen = cards.get(id)?.element.querySelector("details")?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id}},build());

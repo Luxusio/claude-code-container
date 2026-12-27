@@ -26,7 +26,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const problem = h("div"), nothing = h("div",{class:"live-nothing",hidden:true});
     const canvas = h("canvas",{width:1280,height:800}), mark = h("i",{class:"live-mark",hidden:true});
     const field = h("textarea",{class:"live-keys",ariaLabel:"앱 화면. 키보드 입력이 앱으로 갑니다. Shift와 Escape를 함께 누르면 나옵니다.",autocapitalize:"off",autocomplete:"off",spellcheck:false});
-    const surface = h("div",{class:"live-screen"},canvas,mark,field), wait = h("div",{class:"live-wait"},loading("화면을 여는 중")), ground = h("div",{class:"live-ground"},surface,wait);
+    const surface = h("div",{class:"live-screen"},canvas,mark,field), wait = h("div",{class:"live-wait"},loading("화면을 여는 중","fill")), ground = h("div",{class:"live-ground"},surface,wait);
     const screens = select([],{label:"앱 화면 선택",onchange(id) { chosen = id; over = ""; look(); }});
     const only = h("strong",{class:"live-name ui-clip"}), computer = sizeButton("computer","컴퓨터"), phone = sizeButton("phone","휴대폰");
     const size = h("span",{class:"live-sizes",hidden:true,attrs:{role:"group","aria-label":"화면 크기"}},computer,phone);

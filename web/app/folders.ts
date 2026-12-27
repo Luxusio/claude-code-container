@@ -1,5 +1,5 @@
 import type { App } from "./contract";
-import { button, h, icon, iconButton, input, setButton } from "../ui";
+import { button, h, icon, iconButton, input, loading, setButton } from "../ui";
 import { newId } from "../ui/element";
 import { folderName, setText } from "./dom";
 import { failure } from "./failure";
@@ -9,6 +9,11 @@ import "./folders.css";
 
 /** Answer of `folderBrowse`. `project` is set for a folder that is connected already. */
 interface Listing { path: string; parent?: string; entries: {name: string; repository: boolean; project?: string}[]; cut?: true }
+
+/** Folders in which the user worked with an AI tool, also without CCC. */
+interface Used { path: string; project?: string; loose?: true }
+/** The list does not wait longer for them. */
+const patience = 3000, most = 6;
 
 const absolute = (path: string) => /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
 /** The folder below `path`, written the way the server writes that path. */
@@ -33,7 +38,7 @@ export function typedFolder(text: string, home?: string): {path: string} | {bloc
 export function createFolders(app: App, changed: () => void) {
     const path = input({code:true,placeholder:"폴더를 고르거나 전체 경로를 입력하세요",label:"폴더의 전체 경로"});
     const up = iconButton("up","상위 폴더",() => { if (shown?.parent !== undefined) void go(shown.parent,true); });
-    const list = h("ul",{ariaLabel:"폴더"},h("li",{},h("p",{},"폴더를 불러오는 중입니다."))), note = h("small",{class:"ui-quiet",attrs:{role:"status"}});
+    const list = h("ul",{ariaLabel:"폴더"},h("li",{},loading("폴더를 불러오는 중","folders"))), note = h("small",{class:"ui-quiet",attrs:{role:"status"}});
     /** What is wrong with the typed path, and why a folder could not be read. */
     const wrong = h("small",{class:"ui-problem",id:newId(),attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"});
     const again = button("다시 시도",() => void go(undefined));
@@ -54,9 +59,13 @@ export function createFolders(app: App, changed: () => void) {
     const buttons = () => [...list.querySelectorAll("button")];
     /** The list is one stop of the Tab key. The arrow keys move inside of it. */
     function rove(current: HTMLElement | undefined) { for (const b of buttons()) b.tabIndex = b === current ? 0 : -1; }
+    let used: Used[] = [];
     function draw({path:at,entries,cut}: Listing) {
+        // The home folder is full of what programs put there. What the user works in stands above that.
+        const known = at === home ? used : [];
         const open = (name: string) => ({type:"button" as const,title:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
-        list.replaceChildren(...entries.map(entry => h("li",{},h("button",open(entry.name),
+        list.replaceChildren(...(known.length ? [h("li",{class:"part"},"전에 쓴 폴더"),...known.map(({path,project}) => h("li",{},h("button",{type:"button",title:path,onclick:(event: MouseEvent) => void go(path,true,event.currentTarget as HTMLElement)},
+            icon("folder"),h("span",{class:"clip"},folderName(path)),h("small",{class:"ui-quiet clip"},project ? "연결됨" : path)))),h("li",{class:"part"},"홈 폴더")] : []),...entries.map(entry => h("li",{},h("button",open(entry.name),
             icon("folder"),h("span",{class:"clip"},entry.name),
             (entry.project || entry.repository) && h("small",{class:"ui-quiet"},entry.project ? "연결됨" : "Git")))));
         if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다.")));
@@ -95,8 +104,9 @@ export function createFolders(app: App, changed: () => void) {
         trouble.replaceChildren();
         if (chosen && to !== undefined) choose(to);
         try {
-            const next = await app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to});
-            if (to === undefined) home = next.path;
+            const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
+                ? Promise.race([app.request<{folders: Used[]}>("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
+            if (to === undefined) [home,used] = [next.path,before?.folders.filter(f => !f.loose).slice(0,most) ?? []];
             if (mine !== turn) return;
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
             const focused = list.contains(document.activeElement);

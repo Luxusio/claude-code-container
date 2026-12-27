@@ -74,7 +74,7 @@
 /* As in a drawing of the history: whose commit it is, then the line, then what it says. A thin line leads from the name to its commit. */
 @container graph (min-width:560px){.git-graph .labels,.git-graph .labels:empty{order:0;display:flex;flex:0 0 150px;justify-content:flex-end}.git-graph .lanes{order:1;margin-left:-7px}.git-graph .link{display:block;stroke-width:1}}
 /* The names of branches give way first. */
-.git-graph .subject{min-width:80px}.git-graph .changes .git-sign{align-items:center;gap:2px;font-size:var(--size-small)}.git-graph .loading{color:var(--muted);padding-left:12px}.git-graph .changes .subject{color:var(--yellow)}
+.git-graph .subject{min-width:80px}.git-graph .changes .git-sign{align-items:center;gap:2px;font-size:var(--size-small)}.git-graph .ui-skeleton{flex:1;order:1}.git-graph .changes .subject{color:var(--yellow)}
 
 .git-commit{flex:none;border-top:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:6px}/* As high as the message, so the list above keeps the rest. */
 .git-commit-run{display:flex;gap:4px}.git-commit-run .main{flex:1;min-width:0}

@@ -8,7 +8,7 @@ import { createFolders } from "../app/folders";
 import { runtimes } from "../app/labels";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
-import { button, checkbox, choice, details, field, form, h, icon, input, select, setOptions } from "../ui";
+import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions } from "../ui";
 import { createContainer, said } from "./container";
 import "./create.css";
 import { lastChoice, rememberChoice } from "./last-choice";
@@ -117,7 +117,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {store} = page();
     const project = store.project(projectId);
     if (!project) return;
-    const waiting = h("div",{class:"choices-loading",tabIndex:-1,autofocus:true,attrs:{role:"status"}},"선택할 항목을 불러오는 중입니다.");
+    const waiting = h("div",{class:"choices-loading",tabIndex:-1,autofocus:true},loading("선택할 항목을 불러오는 중","choices"));
     const body = h("div",{class:"choices"},waiting);
     let main: (state: Main) => void = () => { /* until the dialog is there */ }, closed = false;
     const update = () => main(choice?.main() ?? {label:"시작",blocked:"불러오는 중"});

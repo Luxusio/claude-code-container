@@ -181,7 +181,7 @@ async function sandbox(run, extra = {}) {
         },
         /** Unfolds the sessions that the user has done with. */
         async past(page) {
-            const fold = page.locator(".tree .archive").filter({hasText:"지난 세션"}).first();
+            const fold = page.locator(".tree .fold").filter({hasText:"지난 세션"}).first();
             await fold.waitFor();
             if (await fold.getAttribute("aria-expanded") === "false") await fold.click();
         },

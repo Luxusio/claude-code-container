@@ -83,7 +83,7 @@ try {
     /** The panel that was opened shows what it has. */
     const loaded = () => page.waitForFunction(() => {
         const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
-        return seen(".panel-body") && !seen(".ui-spinner");
+        return seen(".panel-body") && !seen(".ui-loading");
     });
     async function visitAll() {
         await page.locator("aside .session").first().click();

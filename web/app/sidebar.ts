@@ -7,10 +7,11 @@ import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import { relations, waits as waiting, workShown, type Row } from "./tree";
 import { renameSession } from "../sessions/name";
-import { createElsewhere } from "../sessions/elsewhere";
+import { createTalks, foldLine, keepOrder } from "../sessions/talks";
+import { skeleton } from "../ui/molecules/empty";
 import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
 
-const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
@@ -24,7 +25,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
-    const open = new Set<string>(), others = createElsewhere(app,() => draw());
+    const open = new Set<string>(), talks = createTalks(app,() => draw());
+    const ordered = keepOrder();
     let drawn = "";
 
     function go(view: Parameters<Store["show"]>[0]) {
@@ -41,11 +43,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const open = () => go({project,session:s.id});
         return drawRow(s,{depth,work,project,alone:!!store.project(project)?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); }});
     }
-    function folded(key: string, title: string, rows: HTMLElement[], count = rows.length) {
+    function folded(key: string, title: string, rows: HTMLElement[], count = rows.length, mark?: string) {
         if (!rows.length) return [];
         const shown = open.has(key);
-        const toggle = h("button",{type:"button",class:"archive",data:{key:"a:" + key},onclick:() => { if (shown) open.delete(key); else open.add(key); draw(); }},(shown ? "▾ " : "▸ ") + title + " " + count);
-        toggle.setAttribute("aria-expanded",String(shown));
+        const toggle = foldLine("a:" + key,title + " " + count,shown,() => { if (shown) open.delete(key); else open.add(key); draw(); },mark);
         return shown ? [toggle,...rows] : [toggle];
     }
     /** Active and archived sessions of a project that the search leaves. */
@@ -75,17 +76,18 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const lost = projects.some(p => store.listed(p.id) === "failed");
         return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
-            ...rows,...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
+            ...rows,...talks.loose(query),...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
     }
     function projectRows(p: Project, query: string) {
         const {rows,old,named} = sessionsOf(p,query);
-        if (query && !rows.length && !old.length && !named) return [];
+        const before = talks.of(p.id,query,named);
+        if (query && !rows.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
-            ...rows.flatMap(row => sessionRow(p.id,row)),...folded(p.id,"지난 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
+            ...rows.flatMap(row => sessionRow(p.id,row)),...before,...folded(p.id,"지난 세션",old.flatMap(row => sessionRow(p.id,row)),old.length)];
     }
     /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is.
      *  So does a double click. The first one opens the session, whose line below would move the rows before the second. */
@@ -131,29 +133,39 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function draw() {
         if (pressed) return;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],others.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
+        // Until everything that belongs into the list is known, the rows would only move.
+        const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
+        if (waits) return tree.replaceChildren(skeleton("tree"));
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         // Whoever searches means everything.
-        const elsewhere = query ? [] : store.home().elsewhere, list = projects.filter(p => !p.archived && !elsewhere.includes(p.id)).flatMap(p => projectRows(p,query));
-        tree.replaceChildren(...list,...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
-            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
-        if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
-        tree.append(...recentRows(loose,query),...others.rows(query));
+        const elsewhere = query ? [] : store.home().elsewhere, list = projects.filter(p => !p.archived && !elsewhere.includes(p.id)).map(p => ({path:p.checkouts[0]?.path ?? p.id,rows:projectRows(p,query)})).filter(b => b.rows.length);
+        const {blocks,more} = talks.projects(query,projects.map(p => p.name),actions.newSession), all = [...list,...blocks];
+        // A search shows a part of them, and says nothing about their places.
+        tree.replaceChildren(...(query ? all : ordered(all)).flatMap(b => b.rows));
+        if (more) tree.append(more);
+        if (!all.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
+        tree.append(...recentRows(loose,query));
+        const put = [...folded("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
+            h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name))),undefined,"archive"),...talks.archived(query)];
+        if (put.length) tree.append(h("div",{class:"put"},...put));
+        const missing = talks.warning();
+        if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
     store.on(() => {
         draw();
         // Before the first list nobody knows which folders are projects.
-        if (store.listed() === "read") others.follow(JSON.stringify(store.projects().flatMap(p => p.checkouts.map(c => c.path))));
+        if (store.listed() === "read") talks.follow(JSON.stringify(store.projects().flatMap(p => p.checkouts.map(c => c.path))));
     });
     draw();
-    setInterval(() => void others.read(),others.every);
-    document.addEventListener("visibilitychange",() => void others.read());
+    setInterval(() => void talks.read(),talks.every);
+    document.addEventListener("visibilitychange",() => void talks.read());
     setInterval(() => { if (!document.hidden) tellTimes(tree); },30_000);
     document.addEventListener("visibilitychange",() => tellTimes(tree));
     function attention(count: number) {

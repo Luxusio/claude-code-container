@@ -28,8 +28,8 @@ const conversation = z.string().regex(conversationId);
 const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
-    /** `name`: for a new project. Without it the project is named like its folder. */
-    projectOpen:z.strictObject({...path,name:projectName.optional()}),
+    /** `name`: for a new project. Without it the project is named like its folder. `loose`: only to go on with a conversation that was held without a project. */
+    projectOpen:z.strictObject({...path,name:projectName.optional(),loose:z.literal(true).optional()}),
     /** A project with a new empty folder. */
     projectCreate:z.strictObject({name:projectName}),
     /** A folder for a session without a project. */
@@ -44,8 +44,8 @@ const schemas = {
     sessionList:z.strictObject(project),
     /** Conversations that the CLIs keep for the folders of a project, and that no listed session has. */
     conversationList:z.strictObject(project),
-    /** The same for all folders that are no project. */
-    conversationElsewhere:z.strictObject({}),
+    /** All of them by folder, whether it is a project or not. */
+    conversationFolders:z.strictObject({}),
     /** Its own CLI does the same, where that has a way. */
     conversationArchive:z.strictObject({runtime:z.enum(talkRuntimes),environment:z.enum(["local","docker"]),profile:z.string().max(64),conversation,archived:z.boolean()}),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
@@ -74,7 +74,7 @@ const schemas = {
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationElsewhere","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
@@ -141,7 +141,7 @@ export function sessionApi(ports: {
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
         eventList,
         projectList:({archived}) => ({projects:projects.list(archived)}),
-        projectOpen:({path,name}) => { const {project} = projects.open(path,name); return published(projects.list(true).find(p => p.id === project.id)); },
+        projectOpen:({path,name,loose}) => { const {project} = projects.open(path,name,loose); return published(projects.list(true).find(p => p.id === project.id)); },
         async projectCreate({name}) {
             const project = projects.create(name);
             // Then 변경 shows from the start what the agents do in there. Without Git it is a folder like any other.
@@ -170,7 +170,7 @@ export function sessionApi(ports: {
         },
         sessionList:({project}) => sessions.list(project),
         conversationList:({project}) => { known(project); return sessions.past(project); },
-        conversationElsewhere:() => sessions.pastElsewhere(),
+        conversationFolders:() => sessions.pastFolders(),
         conversationArchive:({runtime,environment,profile,conversation,archived}) => sessions.archiveTalk({runtime,environment,profile},conversation,archived),
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),

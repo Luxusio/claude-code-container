@@ -62,7 +62,7 @@ await sandbox(async t => {
                 if (name === "graph") { await l(".graph-canvas .node:visible").first().click(); await l(".graph-side").waitFor(); }
                 // The page sizes every svg like an icon.
                 if (name === "graph" || name === "dashboard") assert((await l(".graph-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
-                await t.until(async () => await l(".ui-spinner:visible").count() === 0,name + " has read everything");
+                await t.until(async () => await l(".ui-loading:visible").count() === 0,name + " has read everything");
                 // Widgets get their data one after the other. Only what stopped changing can be compared.
                 let now = await look();
                 for (let quiet = 0; quiet < 3;) {

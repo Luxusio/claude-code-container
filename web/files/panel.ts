@@ -101,7 +101,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         abort = new AbortController();
         loaded = scope.project + "/" + scope.checkout;
         if (!scope.checkout) return clear(empty(scope.project ? "이 프로젝트에 연결된 폴더가 없습니다." : "프로젝트를 고르면 파일이 여기에 보입니다."));
-        clear(loading());
+        clear(loading(undefined,"folders"));
         await list("",tree);
     }
     /** Shells and other programs change files too. Reads what is open again and draws only what is different. */

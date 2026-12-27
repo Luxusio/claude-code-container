@@ -72,7 +72,7 @@ function codex(at: number, prompt: string, {folder = join(home,".codex"),cwd = r
         {type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:prompt}]}}],at);
     return id;
 }
-const elsewhere = () => sessions.pastElsewhere();
+const folders = () => sessions.pastFolders();
 const list = async () => (await sessions.past(project)).talks;
 const start = (extra: Partial<StartSession>) => sessions.start({project,checkout,environment:"local",runtime:"claude",origin:"user",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
 
@@ -120,18 +120,64 @@ it("finds a conversation of the user behind thousands of files of agents, and no
     expect((await list()).map(t => t.title)).toEqual(["첫 글","내 대화"]);
 },60_000);
 
-it("lists those of folders that are no project, also from a container, until the folder is one", async () => {
+it("lists all by folder, also from a container, and says which folders are projects", async () => {
     const other = join(home,"other"); mkdirSync(other);
     const inside = (path: string) => "/project/" + getProjectId(path), profile = join(home,".ccc/profiles/work/codex");
     claude(1,"여기 것"); claude(9,"없는 폴더",{cwd:join(home,"gone")});
     const a = claude(2,"다른 폴더 일",{cwd:other}), b = codex(3,"컨테이너 일",{folder:profile,cwd:inside(other)});
     codex(4,"모르는 폴더",{folder:profile,cwd:"/project/unknown-0123456789ab"}); codex(5,"등록한 폴더",{folder:profile,cwd:inside(root)});
-    const {folders,unplaced,incomplete} = await elsewhere();
-    expect(folders.map(f => [f.path,f.talks.map(t => [t.id,t.environment,t.profile])])).toEqual([[other,[[b,"docker","work"],[a,"local","default"]]]]);
-    expect([unplaced,incomplete]).toEqual([1,false]);
+    const found = await folders(), place = (f: (typeof found.folders)[number]) => [f.path,f.project,f.checkout,f.loose];
+    expect(found.folders.map(place)).toEqual([[root,project,checkout,undefined],[other,undefined,undefined,undefined]]);
+    expect(found.folders[1].talks.map(t => [t.id,t.environment,t.profile])).toEqual([[b,"docker","work"],[a,"local","default"]]);
+    expect([found.unplaced,found.incomplete]).toEqual([1,false]);
+    // Looking at a folder connects nothing.
+    expect(nativeProjects().list(true)).toHaveLength(1);
     const opened = nativeProjects().open(other);
-    expect((await elsewhere()).folders).toEqual([]);
+    expect((await folders()).folders.map(place)).toContainEqual([other,opened.project.id,opened.checkout.id,undefined]);
     expect((await sessions.past(opened.project.id)).talks.map(t => t.id)).toEqual([b,a]);
+    nativeProjects().archive(opened.project.id,true);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root]);
+    // A session shows its conversation itself.
+    await start({conversation:b,runtime:"codex",environment:"docker",profile:"work"}).catch(() => undefined);
+    await start({conversation:(await list()).at(-1)!.id});
+    expect((await folders()).folders[0].talks.map(t => t.title)).toEqual(["등록한 폴더"]);
+});
+
+it("knows the folders that apps make for a conversation without a project", async () => {
+    const codexMade = join(home,"Documents/Codex/2026-12-24/new-chat"), id = randomUUID();
+    const claudeMade = join(home,"Claude-Data/x/scratch-workspaces",id,id,"scratch-2026-12-22-d5ccf3"), mine = join(home,"Documents/Codex/notes");
+    for (const cwd of [codexMade,claudeMade,mine]) { mkdirSync(cwd,{recursive:true}); codex(1,"일",{cwd}); }
+    const loose = async () => new Map((await folders()).folders.map(f => [f.path,f.loose]));
+    expect(await loose()).toEqual(new Map([[codexMade,true],[claudeMade,true],[mine,undefined]]));
+    // Going on with one makes no project of the user either.
+    expect(nativeProjects().open(codexMade,undefined,true).project.loose).toBe(true);
+    expect((await loose()).get(codexMade)).toBe(true);
+    nativeProjects().open(codexMade);
+    expect((await loose()).get(codexMade)).toBeUndefined();
+    expect(nativeProjects().open(codexMade,undefined,true).project.loose).toBeUndefined();
+});
+
+it("leaves out what Codex copied from Claude, until somebody goes on with the copy", async () => {
+    const original = claude(1,"원래 대화"), copied = codex(2,"원래 대화"), orphan = codex(3,"원본이 없는 사본"), path = join(home,".codex/sessions/2026/12/22","rollout-2026-12-21T00-00-00-" + copied + ".jsonl");
+    const records = [[original,copied],[randomUUID(),orphan]].map(([from,to]) => ({source_path:"\\\\?\\C:\\x\\" + from + ".jsonl",imported_thread_id:to}));
+    writeFileSync(join(home,".codex/external_agent_session_imports.json"),JSON.stringify({records}));
+    const more = (turn_id: string) => writeFileSync(path,JSON.stringify({type:"event_msg",payload:{type:"task_complete",turn_id}}) + "\n",{flag:"a"});
+    more("external-import-turn-1");
+    expect((await list()).map(t => t.id).sort()).toEqual([original,orphan].sort());
+    more(randomUUID());
+    expect((await list()).map(t => t.id).sort()).toEqual([original,orphan,copied].sort());
+});
+
+it("finds the words of the user in what an app wraps around them, and no conversation where there are none", async () => {
+    claude(1,'<wake reason="mention">\n <message trigger="true" from="human" id="x">지금 목록 &lt;- 이상해\n둘째 줄</message>\n</wake>');
+    claude(2,'<relay from="coordinator">\n<cited id="a" author="coordinator">남의 말</cited>\n<cited id="b" author="user" name="x">사용자의 말</cited>\n</relay>');
+    claude(3,"<system-reminder>\n앱의 말 <b>\n</system-reminder>\n그 아래의 말");
+    codex(4,"# Files mentioned by the user:\n\n## a.png: C:/a.png\n\n## My request for Codex:\n이 그림 봐 줘\n");
+    claude(5,"ㅇㅇ",{more:[{type:"user",cwd:root,message:{role:"user",content:"계속할 일"}}]});
+    claude(7,"해",{more:[{type:"user",isMeta:true,cwd:root,message:{role:"user",content:'<relay><cited author="user">앞에서 말한 일</cited></relay>'}}]});
+    write(join(home,".claude/projects/x",randomUUID() + ".jsonl"),[{type:"user",cwd:root,message:{role:"user",content:"<command-name>/login</command-name>"}},
+        {type:"user",cwd:root,message:{role:"user",content:"<local-command-stdout>Login successful</local-command-stdout>"}}],6);
+    expect((await list()).map(t => t.title)).toEqual(["앞에서 말한 일","계속할 일","이 그림 봐 줘","그 아래의 말","사용자의 말","지금 목록 <- 이상해"]);
 });
 
 it.runIf(process.platform === "win32")("knows a folder in other letter case", async () => {

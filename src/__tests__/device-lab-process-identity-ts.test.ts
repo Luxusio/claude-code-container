@@ -344,6 +344,8 @@ describe("native process identity remaining allowance", () => {
         first.startToken = "changed by a caller";
         expect(sync(process.pid)).toEqual(before);
         expect(await async(process.pid)).toEqual(before);
+        // Its start alone is part of what is known.
+        if (sync === readDeviceRuntimeProcessIdentity) expect([readStableProcessStart(process.pid), await readStableProcessStartAsync(process.pid)]).toEqual([before.startToken, before.startToken]);
         for (const spy of started) expect(spy).not.toHaveBeenCalled();
         // Another process is looked at every time: its number can belong to a new one.
         sync(process.ppid);

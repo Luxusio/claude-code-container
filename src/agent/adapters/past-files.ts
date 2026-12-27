@@ -20,6 +20,8 @@ export interface PastConversation {
     archives?: true;
     /** It belongs to a desktop app, and no command opens it. */
     app?: true;
+    /** The conversation of Claude that Codex copied here. Missing once somebody has gone on with the copy. */
+    copyOf?: string;
 }
 export type Conversation = Omit<PastConversation,"at" | "archivedAt">;
 /** What the beginning of a file says. `settled`: more text at its end changes nothing of that. Without `found` it is no conversation of a user. */
@@ -61,19 +63,44 @@ export function parsed(line: string) {
 export const lines = (text: string) => text.split("\n").map(parsed).filter(line => line !== undefined);
 
 const content = z.union([z.string(),z.array(z.object({text:z.string().optional()}))]);
+/** What a person wrote in a chat that Claude answers from. The message that the CLI gets wraps it, and quotes of others stand beside it. */
+const wrapped = /<message\b[^>]*\sfrom="human"[^>]*>([\s\S]*?)<\/message>|<cited\b[^>]*\sauthor="user"[^>]*>([\s\S]*?)<\/cited>/g;
+const marks: Record<string,string> = {lt:"<",gt:">",quot:'"',amp:"&"};
+const plain = (text: string) => text.replace(/&(lt|gt|quot|amp);/g,(_,name: string) => marks[name]);
+/** Codex lists attached files above the words of the user. */
+const request = /^\s*# [\s\S]*?^## My request for Codex:\s*$/m;
+/** The parts of a prompt that can be words of the user, the likeliest first. */
+function words(text: string): string[] {
+    if (/^\s*#/.test(text)) { const found = request.exec(text); return found ? [text.slice(found.index + found[0].length)] : []; }
+    if (!/^\s*</.test(text)) return [text];
+    const said = quoted(text);
+    // What an app adds stands in whole tags above the prompt.
+    let rest = text;
+    for (let tag; (tag = /^\s*<([\w-]+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/.exec(rest)); rest = rest.slice(tag[0].length));
+    return /^\s*</.test(rest) ? said : [...said,rest];
+}
+/** The quoted words of the user in something that no user sent. */
+export const quoted = (value: unknown) => typeof value === "string" ? [...value.matchAll(wrapped)].map(([,message,cited]) => plain(message ?? cited)) : [];
+/** The user only gave commands to the CLI itself, such as `/login`. */
+export const isCommand = (value: unknown) => typeof value === "string" && /^\s*<(?:command-|local-command-)/.test(value);
 /** The first line of a prompt that can be a name. What a CLI adds by itself begins with a tag or a heading. */
 function promptName(value: unknown) {
     const found = content.safeParse(value).data;
-    for (const text of typeof found === "string" ? [found] : found?.map(part => part.text ?? "") ?? []) {
-        if (/^\s*[<#]/.test(text)) continue;
+    for (const text of (typeof found === "string" ? [found] : found?.map(part => part.text ?? "") ?? []).flatMap(words)) {
         const name = nameFrom(text.split("\n").find(line => line.trim()) ?? "");
         if (name) return name;
     }
     return undefined;
 }
 export function firstName(prompts: Iterable<unknown>) {
-    for (const prompt of prompts) { const name = promptName(prompt); if (name) return name; }
-    return undefined;
+    let short: string | undefined;
+    for (const prompt of prompts) {
+        const name = promptName(prompt);
+        // A mere yes says nothing about the conversation, if something else does.
+        if (name && name.length > 3) return name;
+        short ??= name;
+    }
+    return short;
 }
 
 /** A folder that is not there holds nothing. */

@@ -6,7 +6,7 @@ import { page } from "../app/page";
 import type { Project } from "../app/store";
 import { button, h, loading, row, time } from "../ui";
 import { toolMark } from "./parts/session";
-import { toolName } from "./parts/state";
+import { talkName, toolName } from "./parts/state";
 import { startSession } from "./start";
 import { archiveTalk, inApp, showInApp } from "./talk-archive";
 
@@ -81,7 +81,7 @@ export function createPast(app: App) {
         const {incomplete} = answer, talks = answer.talks.filter(t => !t.archived), put = answer.talks.filter(t => t.archived), several = project.checkouts.length > 1;
         root.hidden = !answer.talks.length && !incomplete;
         const folder = (id: string) => several && folderName(project!.checkouts.find(c => c.id === id)?.path ?? "");
-        const rowOf = (talk: Talk) => row({lead:toolMark(talk.runtime),title:talk.title ?? "이름 없는 대화",
+        const rowOf = (talk: Talk) => row({lead:toolMark(talk.runtime),title:talkName(talk),
             tip:talk.app ? inApp(talk.runtime) : "새 세션에서 이어가기",data:{talk:talk.id},
             detail:h("span",{},[toolName(talk.runtime),talk.app && "앱",placeText(talk),folder(talk.checkout)].filter(Boolean).join(" · ") + " · ",talk.open ? "다른 곳에서 실행 중" : time(talk.at)),
             open:() => resume(talk),actions:[button(talk.archived ? "보관 해제" : "보관",() => archive(talk),{kind:"quiet"})]});
@@ -97,7 +97,7 @@ export function createPast(app: App) {
             answer = undefined;
             all = old = false;
             root.hidden = false;
-            root.replaceChildren(h("h2",{},"지난 대화"),loading("지난 대화를 찾는 중입니다."));
+            root.replaceChildren(h("h2",{},"지난 대화"),loading("지난 대화를 찾는 중"));
         }
         project = next;
         if (now === asked) return;

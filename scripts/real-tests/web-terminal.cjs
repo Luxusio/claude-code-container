@@ -168,7 +168,7 @@ sandbox(async t => {
         const blind = await browser.newPage({viewport:{width:1360,height:860}});
         await blind.goto(page.url().replace(/^[^#]*/,server.url));
         await blind.locator(".tree .project").waitFor();
-        await blind.getByText("세션 목록을 불러오는 중입니다.").waitFor();
+        await blind.getByText("세션 목록을 불러오는 중").waitFor({state:"attached"});
         await blind.getByText("세션은 아직 실행 중일 수 있습니다.").first().waitFor({timeout:40000});
         assert.equal(await blind.getByText("종료 후 제거되었습니다").count(),0);
         process.kill(t.ownerPid(),"SIGCONT");

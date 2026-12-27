@@ -14,14 +14,16 @@ import { archiveInTool, type ToolArchive } from "../adapters/tool-archive.js";
 import type { FindContainer } from "./agent-start.js";
 
 /** A conversation, and all but the folder that opens it again. `open`: its CLI has it open now. */
-export interface FoundTalk extends Omit<PastConversation,"cwd" | "archivedAt" | "archives"> { runtime: TalkRuntime; environment: "local" | "docker"; profile: string; open?: true; archived?: true }
+export interface FoundTalk extends Omit<PastConversation,"cwd" | "archivedAt" | "archives" | "copyOf"> { runtime: TalkRuntime; environment: "local" | "docker"; profile: string; open?: true; archived?: true }
 /** One that a CLI keeps for a folder of a project. */
 export interface PastTalk extends FoundTalk { checkout: string }
 type Place = Pick<PastTalk,"runtime" | "environment" | "profile" | "checkout">;
 /** Which conversation of which CLI, without the folder. */
 export type TalkPlace = Omit<Place,"checkout">;
 /** `inTool`: its CLI has it archived. `archives`: that has a command for it. */
-export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean }
+export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string }
+/** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user. */
+export interface TalkFolder { path: string; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
 
 /** Where a CLI on this computer keeps its files. */
 const ownFolders = () => ({claude:process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude"),codex:process.env.CODEX_HOME || join(homedir(),".codex")});
@@ -33,6 +35,8 @@ const sharedFolders = {
 };
 type Shared = keyof typeof sharedFolders;
 const isShared = (runtime: TalkRuntime): runtime is Shared => Object.hasOwn(sharedFolders,runtime);
+/** The apps of Claude and Codex make a new folder for every conversation that begins without a project. Those hold nothing that the user chose. */
+const isScratch = (path: string) => /[\\/]scratch-workspaces(?:[\\/][0-9a-f-]{36}){2}[\\/][^\\/]+$/i.test(path) || /[\\/]Documents[\\/]Codex[\\/]\d{4}-\d\d-\d\d[\\/][^\\/]+$/i.test(path);
 const isInside = (cwd: string) => /^\/project\/[^/]+-[0-9a-f]{12}(?:\/|$)/.test(cwd);
 const shown = 200;
 const inContainer = (path: string) => "/project/" + getProjectId(path);
@@ -57,9 +61,9 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
     const changing = new Map<string,Promise<unknown>>();
     function kept(found: PastConversation[], placeOf: (cwd: string) => TalkPlace, opened?: ReadonlySet<string>) {
         const noted = archived.read();
-        return found.map(({cwd,archivedAt,archives,...talk}): Kept => {
+        return found.map(({cwd,archivedAt,archives,copyOf,...talk}): Kept => {
             const place = placeOf(cwd), hidden = isArchived({at:talk.at,archivedAt},noted(place.runtime,talk.id));
-            return {cwd,inTool:archivedAt !== undefined,archives:archives === true,
+            return {cwd,inTool:archivedAt !== undefined,archives:archives === true,...(copyOf === undefined ? {} : {copyOf}),
                 talk:{...talk,...place,...(opened?.has(talk.id) ? {open:true as const} : {}),...(hidden ? {archived:true as const} : {})}};
         });
     }
@@ -93,7 +97,9 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             incomplete = true;
             return [];
         })));
-        return {kept:all.flat(),incomplete};
+        // A copy that nobody went on with says the same as its original, which is in the list.
+        const found = all.flat(), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
+        return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete};
     }
     /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */
     async function realPaths(kept: Kept[]) {
@@ -173,21 +179,28 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             const talks = await Promise.all(ready(project).map(async ({id:checkout,path}) => (await of(path,left)).map((talk): PastTalk => ({...talk,checkout}))));
             return {talks:newest(talks.flat()),incomplete};
         },
-        /** Those of folders that are no project, by folder, the one with the newest first. `unplaced`: how many a container keeps for a folder
-         *  that nothing here names. Its path in the container does not tell where it is. */
-        async elsewhere({kept,incomplete}: Awaited<ReturnType<typeof everywhere>>) {
-            const real = await realPaths(kept);
-            const known = projects.list(true).flatMap(p => p.checkouts.map(c => c.path)), folders = new Map<string,FoundTalk[]>();
-            for (const path of real.values()) if (path !== undefined && !known.some(k => sameSpelling(k,path))) folders.set(path,[]);
-            const inside = new Map([...folders.keys()].map(path => [inContainer(path),path])), knownInside = new Set(known.map(inContainer));
+        /** All by folder, the one with the newest first, whether it is a project or not. Those of archived projects are left out. `except`: sessions show them.
+         *  `unplaced`: how many a container keeps for a folder that nothing here names. Its path in the container does not tell where it is. */
+        async folders({kept,incomplete}: Awaited<ReturnType<typeof everywhere>>, except: ReadonlySet<string>) {
+            const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], at = new Map<string,TalkFolder>();
+            for (const {id:project,loose,archived:put,checkouts} of projects.list(true)) for (const {id:checkout,path,state} of checkouts) {
+                if (put && !loose) hidden.push(path);
+                else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : {}),talks:[]});
+            }
+            for (const [cwd,path] of real) {
+                if (path === undefined || hidden.some(h => sameSpelling(h,path))) continue;
+                let folder = folders.find(f => sameSpelling(f.path,path));
+                if (!folder) folders.push(folder = {path,...(isScratch(path) ? {loose:true} : {}),talks:[]});
+                at.set(cwd,folder);
+            }
+            const inside = new Map(folders.map(f => [inContainer(f.path),f])), hiddenInside = new Set(hidden.map(inContainer));
             let unplaced = 0;
             for (const {talk,cwd} of kept) {
-                const path = talk.environment === "docker" ? inside.get(cwd) : real.get(cwd);
-                if (path !== undefined) folders.get(path)?.push(talk);
-                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !knownInside.has(cwd)) unplaced++;
+                const folder = talk.environment === "docker" ? inside.get(cwd) : at.get(cwd);
+                if (folder) { if (!except.has(talk.id)) folder.talks.push(talk); }
+                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !hiddenInside.has(cwd)) unplaced++;
             }
-            const all = [...folders].map(([path,talks]) => ({path,talks:newest(talks)})).filter(f => f.talks.length);
-            return {folders:all.sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
+            return {folders:folders.filter(f => f.talks.length).map(f => ({...f,talks:newest(f.talks)})).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
         },
         /** The one that the page names, if it is really there. */
         async find(project: string, {checkout,...place}: Place, id: string): Promise<PastTalk | undefined> {

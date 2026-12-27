@@ -21,13 +21,15 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
         keep: () => store.update(() => undefined),
         /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it.
-         *  `name` is for a project that begins with this. One that is there already keeps its own. */
-        open(path: string, name?: string) {
+         *  `name` and `loose` are for a project that begins with this. One that is there already keeps its own. */
+        open(path: string, name?: string, loose = false) {
             const folder = folders.canonical(path);
             return store.update(registry => {
                 const known = registry.projects.length, found = open(registry,folder,folders.observe,clock.id,clock.now());
-                if (name && registry.projects.length > known) found.project.name = name;
-                delete found.project.loose;
+                const isNew = registry.projects.length > known;
+                if (name && isNew) found.project.name = name;
+                if (!loose) delete found.project.loose;
+                else if (isNew) found.project.loose = true;
                 return found;
             });
         },

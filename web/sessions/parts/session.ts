@@ -39,7 +39,7 @@ export interface RowOptions {
     /** Shows the list of the work below. */
     openWork(): void;
 }
-function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
+export function indented<T extends HTMLElement>(element: T, depth: number, more = 0) {
     element.style.paddingLeft = 24 + 14 * Math.min(depth,8) + more + "px";
     return element;
 }

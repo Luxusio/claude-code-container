@@ -8,7 +8,7 @@ node desktop/build/build.mjs          # out/CCC-darwin-arm64/CCC.app
 node desktop/build/build.mjs darwin-arm64 win32-x64 --built   # several targets; --built skips building CCC itself
 node desktop/test/app.mjs             # macOS, shows no window
 node desktop/test/windows.mjs         # Windows, shows no window
-node desktop/test/installer.mjs       # Windows, installs, updates and removes in a temporary home
+node desktop/build/build.mjs --test-installer && node desktop/test/installer.mjs       # Windows, installs, updates and removes in a temporary home
 ```
 
 ## Why Electron

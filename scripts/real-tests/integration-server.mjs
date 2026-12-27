@@ -257,7 +257,7 @@ async function page({connection,project,close}) {
         /** The panel that was opened shows what it has. */
         const loaded = () => p.waitForFunction(() => {
             const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
-            return seen(".panel-body") && !seen(".ui-spinner");
+            return seen(".panel-body") && !seen(".ui-loading");
         });
         for (const id of ["home","inbox","dashboard","automation"]) { await p.evaluate(to => { location.hash = to; },"#v/" + id); await loaded(); }
         await p.evaluate(() => { location.hash = "#v/graph"; }); await loaded();

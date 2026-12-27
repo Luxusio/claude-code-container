@@ -345,12 +345,15 @@ export function createSessions(ports: SessionPorts) {
             }
         } catch (error) { ports.report?.(error); } // the conversations are listed all the same
     }
-    /** Those of folders that are no project yet. */
-    async function pastElsewhere() {
+    /** Those that no session shows, by folder. */
+    async function pastFolders() {
         if (!ports.past) return {folders:[],unplaced:0,incomplete:false};
-        const all = await ports.past.everywhere();
-        for (const {id} of projects.list()) await follow(id,all.kept);
-        return ports.past.elsewhere(all);
+        const all = await ports.past.everywhere(), shown = new Set<string>();
+        for (const {id} of projects.list()) {
+            await follow(id,all.kept);
+            for (const talk of talks.of((await list(id)).sessions).values()) shown.add(talk);
+        }
+        return ports.past.folders(all,shown);
     }
     /** The user archived a session, or took it back, or one that was archived has ended. Its CLI hears of the conversation.
      *  Undefined: there is none, or it is still in use. */
@@ -363,7 +366,7 @@ export function createSessions(ports: SessionPorts) {
         archiveTalk:(place: TalkPlace, id: string, archived: boolean) => ports.past?.setArchived(place,id,archived),
         list,
         past,
-        pastElsewhere,
+        pastFolders,
         remove,
         ...folders,
         async rename(project: string, session: string, title: string) {

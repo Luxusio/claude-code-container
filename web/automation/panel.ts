@@ -325,7 +325,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 keep:w => actions.save(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),failed});
             return body.replaceChildren(shown.root,webhook.root);
         }
-        body.replaceChildren(webhook.root,catalog ? form : loading());
+        body.replaceChildren(webhook.root,catalog ? form : loading(undefined,"form"));
         if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
         body.scrollTop = scroll;
     }

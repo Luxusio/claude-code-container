@@ -4,7 +4,10 @@
 ; %LOCALAPPDATA%\Programs\ccc is the folder of the `ccc` command (scripts/install.js), so the app has another one.
 !define ROOT "$LOCALAPPDATA\CCC"
 !define APP "${ROOT}\app"
+; test/installer.mjs has another one, so that it never meets a CCC that the user installed.
+!ifndef ID
 !define ID "com.github.luxusio.ccc"
+!endif
 !define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 !define LINK "$SMPROGRAMS\CCC.lnk"
 
@@ -54,8 +57,8 @@ SetFont /LANG=${LANG_KOREAN} "Malgun Gothic" 9
 
 LangString welcome ${LANG_KOREAN} "CCC ${VERSION} 버전을 설치합니다. 관리자 권한은 필요하지 않습니다.$\r$\n$\r$\n이미 설치되어 있으면 이 버전으로 바꿉니다. 프로젝트, 대화, 설정은 그대로 둡니다.$\r$\n$\r$\n계속하려면 [설치]를 누르세요."
 LangString welcome ${LANG_ENGLISH} "This installs CCC ${VERSION}. It needs no administrator rights.$\r$\n$\r$\nA version that is already installed is replaced. Projects, conversations and settings stay.$\r$\n$\r$\nClick Install to continue."
-LangString installed ${LANG_KOREAN} "시작 메뉴에서 CCC를 열 수 있습니다. 처음 열 때는 준비하는 데 시간이 조금 걸립니다."
-LangString installed ${LANG_ENGLISH} "CCC is in the Start menu. The first start takes a little longer."
+LangString installed ${LANG_KOREAN} "시작 메뉴에서 CCC를 열 수 있습니다."
+LangString installed ${LANG_ENGLISH} "CCC is in the Start menu."
 LangString leaves ${LANG_KOREAN} "CCC를 이 컴퓨터에서 제거합니다. 프로젝트 파일은 지우지 않습니다. 대화 기록, 계정, 설정이 있는 %USERPROFILE%\.ccc 폴더도 남습니다."
 LangString leaves ${LANG_ENGLISH} "This removes CCC from this computer. Project files are not deleted. The folder %USERPROFILE%\.ccc with conversations, accounts and settings stays too."
 LangString system ${LANG_KOREAN} "CCC에는 64비트 Windows 10 이상이 필요합니다."
@@ -212,6 +215,8 @@ Section
     WriteRegDWORD HKCU "${ENTRY}" "EstimatedSize" ${SIZE}
     WriteRegDWORD HKCU "${ENTRY}" "NoModify" 1
     WriteRegDWORD HKCU "${ENTRY}" "NoRepair" 1
+    ; Copies the programs that run beside the app and starts them once. Windows examines new programs then, while the user expects to wait. If it fails, the app does it itself.
+    ExecWait '"${APP}\CCC.exe" --prepare'
 SectionEnd
 
 Section Uninstall

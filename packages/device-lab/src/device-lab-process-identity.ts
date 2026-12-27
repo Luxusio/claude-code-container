@@ -83,6 +83,7 @@ function windowsProcessStartScript(pid: number): string {
 }
 
 function windowsProcessStartToken(pid: number, remainingMs?: () => number): string | null {
+    if (ownOnWindows && isOwnOnWindows(pid)) return ownOnWindows.startToken;
     const powershell = canonicalWindowsPowerShellPath();
     if (!powershell) return null;
     const script = windowsProcessStartScript(pid);
@@ -514,6 +515,7 @@ export async function readStableProcessStartAsync(pid: number): Promise<string |
         const value = await execFileText("/bin/ps", psArgs(pid, "lstart="), undefined, stablePsEnvironment);
         return value ? `utc:${value}` : null;
     }
+    if (ownOnWindows && isOwnOnWindows(pid)) return ownOnWindows.startToken;
     const powershell = await canonicalWindowsPowerShellPathAsync();
     const value = powershell && await execFileText(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", windowsProcessStartScript(pid)]));
     return value ? `windows:${value}` : null;

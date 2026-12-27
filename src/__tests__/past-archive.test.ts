@@ -156,7 +156,7 @@ it("keeps an ended session and its conversation alike, whichever side the user c
     await list();
     expect([shown.completed,told]).toEqual([false,[session.id]]);
     moveRollout(id,true);
-    await sessions.pastElsewhere();
+    await sessions.pastFolders();
     expect([shown.completed,told]).toEqual([true,[session.id,session.id]]);
     // Nothing is new any more.
     await list();

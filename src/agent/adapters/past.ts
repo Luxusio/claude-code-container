@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { cleanName } from "../domain/name.js";
-import { beginning, chunk, each, fileAt, firstName, headCache, lines, longestLine, names, object, parsed, read, reading, titleLength,
+import { beginning, chunk, each, fileAt, firstName, headCache, isCommand, lines, longestLine, names, object, parsed, quoted, read, reading, titleLength,
     type File, type Head, type PastConversation } from "./past-files.js";
 import { antigravityConversations, geminiConversations, openCodeConversations } from "./past-tools.js";
 
@@ -14,8 +14,9 @@ async function claudeHead(path: string): Promise<Head> {
     const cwd = all.find(l => typeof l.cwd === "string")?.cwd as string | undefined;
     // `claude -p` works for a program, not for the user.
     if (all.some(l => l.entrypoint === "sdk-cli")) return {settled:true};
-    if (!prompts.length || cwd === undefined) return {settled:false};
-    const title = firstName(prompts);
+    if (cwd === undefined || prompts.every(isCommand)) return {settled:false};
+    // An app can put what was said before into the conversation as its own words.
+    const title = firstName([...prompts,...all.filter(l => l.type === "user" && l.isMeta).flatMap(l => quoted(object.safeParse(l.message).data?.content))]);
     return {found:{cwd,id:basename(path,".jsonl"),title},settled:title !== undefined};
 }
 const mark = z.object({archived:z.literal(true),at:z.string()});
@@ -51,7 +52,11 @@ async function claudeTitle({path,size}: File) {
 
 const meta = z.object({type:z.literal("session_meta"),payload:z.object({id:z.uuid(),cwd:z.string(),originator:z.string().optional(),
     source:z.unknown(),parent_thread_id:z.string().nullish()})});
+/** Work with many agents leaves thousands of files. What they are stands right at the beginning, long before the instructions.
+ *  Inside of a text the quotes of this name would be escaped. */
+const ofAgent = (text: string) => /[{,]"parent_thread_id":"/.test(text.split("\n",1)[0]);
 async function codexHead(path: string): Promise<Head> {
+    if (ofAgent(await beginning(path,4096))) return {settled:true};
     let text = await beginning(path,chunk);
     for (let length = 4 * chunk; !text.includes("\n") && length <= longestLine; length *= 4) text = await beginning(path,length);
     const end = text.indexOf("\n"), first = meta.safeParse(parsed(end < 0 ? text : text.slice(0,end))).data?.payload;
@@ -74,6 +79,25 @@ async function codexTitles(folder: string) {
             if (typeof id === "string" && typeof name === "string" && name.trim()) found.set(id,cleanName(name,titleLength));
     } catch { /* there are no names */ }
     return found;
+}
+
+const copies = z.object({records:z.array(z.object({source_path:z.string(),imported_thread_id:z.string()}))});
+/** Codex copies the conversations of Claude on this computer into its own files, and notes which. */
+async function codexCopies(folder: string) {
+    const path = join(folder,"external_agent_session_imports.json");
+    try {
+        const {size} = await stat(path), found = copies.parse(JSON.parse(await reading(path,file => read(file,0,size))));
+        return new Map(found.records.flatMap(({source_path:from,imported_thread_id:id}) => {
+            const original = /([^\\/]+)\.jsonl$/.exec(from)?.[1];
+            return original === undefined ? [] : [[id,original] as const];
+        }));
+    } catch { return new Map<string,string>(); } // it copied none
+}
+/** Whether somebody went on with a copy. Codex gives the turns that it copied a name of their own. */
+async function isContinued({path,size}: File) {
+    if (path.endsWith(".zst")) return true;
+    const last = lines(await reading(path,file => read(file,Math.max(0,size - chunk),chunk)));
+    return last.some(l => { const turn = object.safeParse(l.payload).data?.turn_id; return typeof turn === "string" && !turn.startsWith("external-import-turn-"); });
 }
 
 const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
@@ -109,7 +133,7 @@ async function claudePaths(folder: string) {
 }
 export function pastConversations() {
     const headOf = headCache(), titles = new Map<string,File & {title?: string}>();
-    const marks = new Map<string,{key: string; since?: number}>();
+    const marks = new Map<string,{key: string; since?: number}>(), continued = new Map<string,File & {is: boolean}>();
     /** Several panels can ask at once, and the first look goes through every file. */
     const looking = new Map<string,Promise<PastConversation[]>>();
     async function titleOf(file: File) {
@@ -129,6 +153,13 @@ export function pastConversations() {
         marks.set(file.path,{key,since});
         return since;
     }
+    async function continuedOf(file: File) {
+        const known = continued.get(file.path);
+        if (known?.at === file.at && known.size === file.size) return known.is;
+        const is = await isContinued(file);
+        continued.set(file.path,{...file,is});
+        return is;
+    }
     function once(key: string, look: () => Promise<PastConversation[]>) {
         const task = looking.get(key) ?? look().finally(() => looking.delete(key));
         looking.set(key,task);
@@ -143,14 +174,15 @@ export function pastConversations() {
             return {...head,at:file.at,title:await titleOf(file) ?? head.title,...(archivedAt === undefined ? {} : {archivedAt})};
         })),
         codex:(folder: string) => once("codex " + folder,async () => {
-            const names = await codexTitles(folder);
+            const [names,copied] = await Promise.all([codexTitles(folder),codexCopies(folder)]);
             return each(await codexRollouts(folder),async ({first,all,archived}) => {
                 const head = first === undefined ? undefined : await headOf(first,codexHead);
                 if (!head) return undefined;
                 const files = await Promise.all(all.map(fileAt));
+                const original = copied.get(head.id), copy = original !== undefined && !(await Promise.all(files.map(continuedOf))).includes(true) && original;
                 // Moving a file changes this time and leaves the other one alone.
                 const moved = archived ? {archivedAt:Math.round(Math.max(...(await Promise.all(all.map(path => stat(path)))).map(s => s.ctimeMs)))} : {};
-                return {...head,at:Math.max(...files.map(f => f.at)),title:names.get(head.id) ?? head.title,archives:true as const,...moved};
+                return {...head,at:Math.max(...files.map(f => f.at)),title:names.get(head.id) ?? head.title,archives:true as const,...moved,...(copy ? {copyOf:copy} : {})};
             });
         }),
         /** `folder`: the `.gemini` folder, which both tools share. */

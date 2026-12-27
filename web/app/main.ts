@@ -8,6 +8,7 @@ import { explain, setBuild } from "./errors";
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
+import { loading } from "../ui/molecules/empty";
 import { leaveDialog } from "../ui/molecules/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/molecules/toast";
@@ -200,7 +201,7 @@ function loadDock() {
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
-const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 /** Sessions that got a message from another session since the user last saw their messages. */
 const news = new Set<string>();
 function drawNews() {
@@ -265,7 +266,9 @@ function draw() {
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
     const usable = !!project && !unread;
     welcome.hidden = page !== undefined || usable || starting;
-    if (!welcome.hidden) setText(welcome,unread ? "세션 목록을 불러오는 중입니다." : lists[opening && known ? "loading" : store.listed()]);
+    const reading = unread || opening && known || store.listed() === "loading", why = reading ? unread ? "세션 목록을 불러오는 중" : "프로젝트를 불러오는 중" : lists[store.listed() as "read" | "failed"];
+    // The same words stay, so that the time they have been there counts.
+    if (!welcome.hidden && welcome.textContent !== why) welcome.replaceChildren(reading ? loading(why) : why);
     dockRoot.hidden = !usable;
     if (toolbar) toolbar.root.hidden = !usable;
     toolbar?.session(!!session);

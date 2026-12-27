@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, nativeTheme, screen, session, shell } from "electron";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -209,13 +210,23 @@ async function remove() {
     app.exit(code);
 }
 
+/** For the installer: everything that a first start would have to wait for. Changes nothing of the user. */
+async function prepareStart() {
+    try {
+        const {node,server} = await ready();
+        await new Promise<void>(done => { execFile(node,[server,"check"],{cwd:homedir(),timeout:60000,windowsHide:true},() => done()); });
+    } catch { /* the first start tries again, and says what is wrong */ }
+    app.exit(0);
+}
+
 app.setName(name);
 // The shortcut that the installer makes carries the same one. Windows joins notices and the button in the taskbar by it.
 if (process.platform === "win32") app.setAppUserModelId("com.github.luxusio.ccc");
 const removing = process.argv.includes("--remove"), closing = process.argv.includes("--quit");
 if (unseen) app.setActivationPolicy?.("accessory");
+if (process.argv.includes("--prepare")) void prepareStart();
 // The app that is open hears of `--quit` through the attempt to get the lock.
-if (!app.requestSingleInstanceLock()) app.exit(removing ? removal.busy : 0);
+else if (!app.requestSingleInstanceLock()) app.exit(removing ? removal.busy : 0);
 else if (closing) app.exit(0);
 else {
     // Its window is gone already, but it waits for the server to end. The user wants CCC to be open.

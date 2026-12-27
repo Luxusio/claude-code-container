@@ -48,7 +48,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const none = empty("파일 목록에서 파일을 고르면 여기에서 편집할 수 있습니다.",{title:"열린 파일이 없습니다",
         action:{label:"파일 목록 열기",run() { page().open("files"); }}});
     const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
-    const coming = loading("파일을 여는 중");
+    const coming = loading("파일을 여는 중","text");
     let told = "";
     /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;

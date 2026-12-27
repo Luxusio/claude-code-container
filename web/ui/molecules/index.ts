@@ -5,7 +5,7 @@ export { draftOf } from "./draft";
 export { form, type FormOptions } from "./form";
 export { field, type Field } from "./field";
 export { leaveDialog } from "./held";
-export { empty, loading } from "./empty";
+export { empty, loading, skeleton, working, type Shape } from "./empty";
 export { details, effects, row, section, table } from "./layout";
 export { menu, type MenuItem } from "./menu";
 export { notice, type NoticeActions, type NoticeContent, type NoticeKind, type NoticeStep } from "./notice";

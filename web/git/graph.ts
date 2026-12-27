@@ -1,5 +1,5 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
-import { h, icon, iconButton } from "../ui";
+import { h, icon, iconButton, skeleton } from "../ui";
 import type { Choice, Choices } from "./choices";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
@@ -290,7 +290,7 @@ export class GraphView {
                 space,h("span",{class:"subject"},changes ? `작업 중인 변경 ${changes}개` : "작업 중인 변경 없음"),
                 count("edit","수정한 파일",edited),count("plus","새 파일",added),count("minus","삭제한 파일",removed));
         }
-        if (!data) return h("div",{attrs:{role:"option","aria-selected":"false"}},h("span",{class:"loading"},"불러오는 중…"));
+        if (!data) return h("div",{attrs:{role:"option","aria-selected":"false"}},skeleton("rows",1));
         const {refs} = data, more = iconButton("more","커밋 메뉴",event => {
             event.stopPropagation();
             this.host.menu(data,more);

@@ -1,5 +1,5 @@
 import { RequestError, type App } from "../app/contract";
-import { button, h, loading, notice, select } from "../ui";
+import { button, h, notice, select, working } from "../ui";
 
 export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; runtime: "claude" | "codex" }
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }
@@ -29,7 +29,7 @@ export function setupView({text,project,runtime}: Asked, {app,projects,made,agai
     function draw(s: State) {
         title.textContent = s.state === "running" || s.state === undefined ? "자동화를 만들고 있습니다" : "새 자동화";
         if (s.state === "running" || s.state === undefined) return body.replaceChildren(s.waiting
-            ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 자동화를 만들고 지난 일로 시험하고 있습니다. 다른 화면을 봐도 계속합니다."),
+            ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : working("AI가 자동화를 만들고 지난 일로 시험하고 있습니다. 다른 화면을 봐도 계속합니다."),
         h("div",{class:"auto-actions"},seeSession()));
         body.replaceChildren(notice({kind:"state",title:"자동화를 만들지 않았습니다",text:s.answer ?? s.reason ?? "AI가 결과를 알리지 않고 끝났습니다."}),offers());
     }

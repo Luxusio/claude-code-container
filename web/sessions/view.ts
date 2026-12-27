@@ -12,7 +12,7 @@ import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
-import { button, empty, h } from "../ui";
+import { button, empty, h, loading } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
@@ -28,7 +28,6 @@ const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 
 /** Why a session is not in the list. Only a list that was read can tell that it is gone. */
 const absent = {
     read:"이 세션은 목록에 없습니다. 종료 후 제거되었습니다.",
-    loading:"세션 목록을 불러오는 중입니다.",
     failed:"세션 목록을 읽지 못했습니다. 세션은 아직 실행 중일 수 있습니다. 목록을 자동으로 다시 읽습니다.",
 };
 
@@ -129,7 +128,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             work.show();
             bar.hidden = true;
             body.hidden = false;
-            body.replaceChildren(empty(absent[store.listed(scope.project)]));
+            const listed = store.listed(scope.project);
+            body.replaceChildren(listed === "loading" ? loading("세션 목록을 불러오는 중") : empty(absent[listed]));
             return;
         }
         if (changed) sessionBar(s);

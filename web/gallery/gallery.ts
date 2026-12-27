@@ -19,7 +19,7 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, button, checkbox, choice, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
+import { badge, button, checkbox, choice, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, working, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -99,7 +99,7 @@ const molecules = [
         ...[false,true].map(expanded => row({title:"src",expanded,open() { /* example */ }}))),
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),
-    part("loading",loading()),
+    part("loading",...(["rows","tree","folders","text","form","choices","talk","fill"] as const).map(shape => wide(loading(undefined,shape))),working("AI가 만드는 중")),
     part("section",section("실행 환경",[row({title:"app",detail:"준비됨",tone:"good",state:"준비됨"})],{hint:"프로젝트마다 하나씩 있습니다.",actions:[button("추가")]})),
     part("details",details("자세히",[h("p",{},"필요한 사람만 보는 내용")])),
     part("table",table(["이름","상태","마지막 사용"],[["app",badge("실행 중","good"),time(Date.UTC(2026,11,22,3,4))],[long,badge("종료됨"),"없음"]],"컨테이너")),
