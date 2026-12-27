@@ -5,7 +5,7 @@ import type { Tone } from "../ui/atoms/badge";
 /** The server words its refusals for agents. */
 register("task",{
     changed:"그 사이에 작업이 바뀌었습니다. 바뀐 내용을 확인하고 다시 시도하세요.",
-    "not-found":"이 작업은 삭제되었습니다.",
+    "not-found":"이 작업은 이미 삭제되었습니다. 더 할 일은 없습니다.",
     limit:"작업이 너무 많습니다. 끝난 작업을 완료로 표시하거나 필요 없는 작업을 삭제하세요.",
     invalid:"작업을 이렇게 바꿀 수 없습니다. 바뀐 내용을 확인하고 다시 시도하세요.",
 });

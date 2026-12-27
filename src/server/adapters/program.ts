@@ -36,8 +36,8 @@ export function program(name: string, env: Record<string,string>, windows = isWi
             if (!windows || !/\.(cmd|bat)$/i.test(path)) return {file:path,args:[]};
             const real = behind(path);
             if (real) return real;
-            throw new ServerError("runtime-missing",path + " is a command file that CCC cannot start. Install " + name + " with its own installer or npm.");
+            throw new ServerError("runtime-missing",path + " is a command file that CCC cannot start. Install " + name + " with its own installer or npm.",{tool:name});
         }
     }
-    throw new ServerError("runtime-missing",name + " is not installed on this computer.");
+    throw new ServerError("runtime-missing",name + " is not installed on this computer.",{tool:name});
 }

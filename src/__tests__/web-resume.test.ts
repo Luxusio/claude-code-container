@@ -17,7 +17,7 @@ it("explains a refused conversation by where and with what it was started", () =
     expect(shown("conversation-open",last)?.text).toMatch(/Antigravity 세션이 마지막 대화를/);
     // The next step stays, and so do the words for everything that is no matter of the conversation.
     expect(shown("account-login",docker,"outside")).toMatchObject({text:expect.stringMatching(/^이 대화를 시작한 계정이/),next:{panel:"accounts"}});
-    expect(shown("runtime-missing",local)?.text).toBe("선택한 도구가 이 컴퓨터에 설치되어 있지 않습니다.");
+    expect(shown("runtime-missing",local)?.text).toMatch(/^고른 도구가 이 컴퓨터에 없습니다/);
 });
 
 it("keeps the request that failed in the report of a defect", () => {

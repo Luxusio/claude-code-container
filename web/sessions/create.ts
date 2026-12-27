@@ -5,10 +5,12 @@ import { folderName, setText } from "../app/dom";
 import { pluginRuntimes, type Choice } from "../app/plugins";
 import { failure } from "../app/failure";
 import { createFolders } from "../app/folders";
+import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions } from "../ui";
+import { leaveDialog } from "../ui/molecules/held";
 import { createContainer, said } from "./container";
 import "./create.css";
 import { lastChoice, rememberChoice } from "./last-choice";
@@ -162,11 +164,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     /** The tool the user wants. Until the user has named one, a tool that is not installed gives way to one that is. */
     let tool = runtime.value, named = !!like;
     const toolNote = h("p",{hidden:true});
-    // Shown to whoever wants Claude or has no agent at all. The command is the one that its maker names, and the user runs it.
-    // Many have only the Claude app. It keeps its Claude Code to itself, in a folder that changes with every update.
-    const command = navigator.userAgent.includes("Windows") ? 'powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"' : "curl -fsSL https://claude.ai/install.sh | bash";
-    const install = h("div",{hidden:true},h("p",{},"이 컴퓨터에 Claude Code 명령이 없습니다. Claude 앱에 들어 있는 것은 그 앱만 쓸 수 있어 따로 설치해야 합니다. Shell을 시작해 아래 명령을 실행하고, 끝나면 새 세션에서 Claude를 고르세요. 로그인을 물으면 한 번만 로그인하면 됩니다."),
-        h("p",{},h("code",{},command)),button("명령 복사",() => navigator.clipboard.writeText(command).then(() => app.say("복사했습니다."),() => app.say("복사하지 못했습니다. 명령을 직접 선택해 복사하세요."))));
+    /** For the wanted tool, or for the first one if there is no agent at all. */
+    const install = h("div",{hidden:true});
     const environment = select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
     // What the user wants, also while another choice does not allow it. Otherwise a look at another tool would end in Local.
     const wanted = like?.refs.environment ? {environment:like.refs.environment,profile:like.refs.profile ?? "default"} : {...usual,...last.place};
@@ -260,7 +259,11 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         if (named || !environment.value.includes("/")) runtime.value = named || !lacks(tool) ? tool : [...agents,"shell"].find(id => !lacks(id))!;
         setText(toolNote,lacks(runtime.value) ? absent() : runtime.value === tool ? "" : "이 컴퓨터에 " + names.get(tool) + "가 없어 " + names.get(runtime.value) + (runtime.value === "shell" ? "을" : "를") + " 골랐습니다.");
         toolNote.hidden = !toolNote.textContent;
-        install.hidden = environment.value !== "local" || !(agents.every(lacks) || tool === "claude" && lacks(tool));
+        const wants = [tool,...agents].find(id => Object.hasOwn(installs,id) && lacks(id)), offered = lacks(tool) || agents.every(lacks) ? wants : undefined;
+        install.hidden = offered === undefined;
+        if (offered !== undefined) install.replaceChildren(h("p",{},lacking(offered)),button(installs[offered].name + " 설치",() => { if (leaveDialog(install)) app.open("install",{tool:offered}); }));
+        // One text about the same thing is enough.
+        if (offered === runtime.value) toolNote.hidden = true;
     }
     /** Only combinations that the server can start. */
     function limitPlaces() {

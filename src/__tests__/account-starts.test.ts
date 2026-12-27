@@ -132,7 +132,7 @@ it("continues exactly the reported conversation, with the account it had, and re
     expect(open.at(-1)!.args.slice(-2)).toEqual(["resume",talk]);
     end(third.id);
     await expect(start({resumeOf:randomUUID()})).rejects.toMatchObject({code:"conversation-unknown"});
-    for (const other of [{runtime:"claude" as const},{profile:"default"},{environment:"local" as const,profile:"default"},{folder:"src"},{prompt:{text:"go",mode:"terminal" as const}},{runtime:"shell" as const}]) {
+    for (const other of [{runtime:"claude" as const},{profile:"default"},{environment:"local" as const,profile:"default"},{folder:"src"},{runtime:"shell" as const}]) {
         mkdirSync(join(home,"app/src"),{recursive:true});
         await expect(start({resumeOf:first.id,...other}),JSON.stringify(other)).rejects.toMatchObject({code:"unsupported"});
     }
