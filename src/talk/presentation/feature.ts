@@ -8,6 +8,7 @@ import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
 import { isPicture } from "../domain/files.js";
 import { attached } from "../adapters/attachments.js";
+import { keptTalks } from "../adapters/kept.js";
 import { talkFiles, type TalkPlace } from "../adapters/files.js";
 
 const session = {project:z.uuid(),session:z.uuid()};
@@ -27,7 +28,7 @@ const plain = <T>(run: () => T) => {
 /** The conversation of a session as its CLI keeps it, and what the user adds to it. The session goes on in its terminal all the while. */
 export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) => {
     const names = projectFiles();
-    const files = talkFiles();
+    const files = talkFiles(), kept = keptTalks();
     async function placeOf(project: string, id: string) {
         const found = (await sessions.list(project)).sessions.find(s => s.id === id);
         if (!found || found.source !== "ccc") throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
@@ -57,6 +58,9 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services}) 
                     listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? []};
             }
         }),
+        /** A conversation as its tool keeps it, wherever it was held. Needs no session, no project and no sign-in. */
+        talkKept:reading(z.strictObject({runtime:z.string().max(40),environment:z.enum(["local","docker"]),profile:z.string().regex(/^[\w.-]{1,64}$/),conversation:z.string().regex(/^[\w-]{1,100}$/)}),
+            async ({conversation,...place}) => { const found = await kept.read(place,conversation); return {entries:found?.entries ?? [],more:found?.more ?? false,readable:found !== undefined}; }),
         talkSay:action(z.strictObject({...session,requestId:z.uuid(),text}),async ({project,session:id,requestId,text:words}) => {
             // Its program ends in a moment, and the work on this message with it. The user can take the closing back first.
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);

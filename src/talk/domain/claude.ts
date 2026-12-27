@@ -1,7 +1,7 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
 
 /** The one argument that tells a person what a tool was used for. */
-const telling = ["file_path","notebook_path","path","command","pattern","query","url","description","skill","prompt"];
+const telling = ["file_path","notebook_path","path","command","pattern","query","url","description","skill","prompt","title","thread"];
 const about = (input: Record<string,unknown>) => cut((telling.map(key => word(input[key])).find(Boolean) ?? word(record(list(input.questions)[0]).question)).trim().split("\n")[0],longest.about);
 /** Claude writes what its commands and hooks add into the prompts of the user, in tags of its own. */
 const own = /^\s*<(command-(name|message|args)|local-command-[a-z]+|system-reminder|task-notification|bash-(input|stdout|stderr))\b/;

@@ -1,0 +1,31 @@
+.threads{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,32%,400px);height:100%;min-height:0;container-type:inline-size}
+.threads:has(.thread-open:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.threads [hidden]{display:none!important}
+.thread-main,.thread-side,.thread-overview,.thread-open{display:flex;flex-direction:column;min-width:0;min-height:0}
+.thread-main{background:var(--bg)}.thread-side{border-left:1px solid var(--border-faint);background:var(--bg)}.thread-overview,.thread-open{flex:1}
+.threads .session-talk{flex:1}.thread-narrow{display:none}
+.thread-overview>header{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px}.thread-overview>header .ui-tabs{flex:1;min-width:0;margin:0;border:0}
+.thread-panel{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 16px}
+.thread-list>h2,.thread-list>.ui-button{margin:14px 0 2px;padding:0 8px;color:var(--muted);font-size:var(--size-small);font-weight:550}
+.thread-row{position:relative;border-radius:8px}.thread-row:hover,.thread-row:focus-within{background:var(--hover)}
+.thread-main-button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:2px 9px;width:100%;padding:8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left}
+.thread-main-button b,.thread-card b{font-weight:550}.thread-row small{color:var(--muted)}.thread-main-button>.dot{margin:0 3px}
+.thread-line{grid-column:2/-1}.thread-row[data-state=waiting] .thread-line{color:var(--text-soft)}
+.thread-row>.ui-button{position:absolute;inset:2px 2px auto auto;opacity:0;background:var(--hover)}.thread-row:hover>.ui-button,.thread-row:focus-within>.ui-button,.thread-row>.ui-button[aria-expanded=true]{opacity:1}
+@media(hover:none){.thread-row>.ui-button{opacity:1;background:none}.thread-main-button{padding-right:44px}}
+.thread-head{flex:none;display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 10px;border-bottom:1px solid var(--border-faint)}
+.thread-head strong{flex:1;min-width:0;font-weight:600}.thread-head small{flex:none;color:var(--muted)}
+.threads .thread-waits{color:var(--yellow)}
+.thread-card{display:flex;align-items:center;gap:10px;width:min(100%,560px);min-height:var(--target);padding:8px 12px;border:1px solid var(--edge-field);border-radius:10px;background:none;color:inherit;font:inherit;text-align:left}
+.thread-card:not(:disabled):hover{background:var(--hover)}.thread-card small{flex:none;margin-left:auto;color:var(--muted)}
+.threads .talk-made{display:grid;gap:8px}.threads .talk-first{margin:auto 0;white-space:pre-line;font-size:inherit;line-height:1.7}.threads .talk-log:has(.talk-first){justify-content:center}
+.threads .talk-tools{flex:none}.threads .talk-tools select{min-height:30px;border:0;background:none;color:var(--text-soft)}
+.thread-asks{flex:none;display:grid;gap:8px;max-height:45%;margin-bottom:10px;overflow:auto}
+.thread-ask{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--edge-field);border-radius:10px}
+.thread-from{display:flex;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:none;color:var(--muted);font:inherit;font-size:var(--size-small);text-align:left}.thread-from:hover{color:inherit}
+.thread-words{display:flex;align-items:center;gap:12px}.thread-words p{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+.thread-other{margin:8px 8px 0}.thread-missing{padding:0 8px}
+.thread-decision{display:flex;gap:8px;padding:10px 8px;border-bottom:1px solid var(--border-faint)}.thread-decision>div{flex:1;min-width:0}.thread-decision b{font-weight:550}.thread-decision p{margin:2px 0 4px;overflow-wrap:anywhere}
+.thread-about .overview{padding:8px 8px 0}.thread-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+@container(max-width:760px){.thread-main,.thread-side{grid-column:1/-1;grid-row:1}.thread-side{border:0}.thread-narrow{display:flex}.thread-main>.thread-narrow{padding:6px 12px 0}
+    .threads[data-side=main]>.thread-side,.threads[data-side=threads]>.thread-main{display:none}}

@@ -20,6 +20,13 @@ export class StandInElement extends EventTarget {
         for (const n of nodes) n.parent = this.parent;
         this.parent.children.splice(this.parent.children.indexOf(this) + 1,0,...nodes);
     }
+    insertBefore(node: StandInElement, next: StandInElement | null) {
+        node.parent = this;
+        const others = this.children.filter(c => c !== node), at = next ? others.indexOf(next) : -1;
+        others.splice(at < 0 ? others.length : at,0,node);
+        this.children = others;
+        return node;
+    }
     remove() {
         this.isConnected = false;
         if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);

@@ -1,0 +1,240 @@
+import type { App } from "../app/contract";
+import { register } from "../app/errors";
+import { page } from "../app/page";
+import { createReading } from "../app/reading";
+import type { Project, Session } from "../app/store";
+import { lastChoice } from "../sessions/last-choice";
+import type { FoundTalk } from "../sessions/past";
+import { shortAgo, toolName } from "../sessions/parts/state";
+import { archiveTalk } from "../sessions/talk-archive";
+import { onArchive } from "../sessions/talks";
+import { complete } from "../sessions/menu";
+import { askCard } from "../talk/ask";
+import { choose } from "../talk/choice";
+import { createTalk, type Opening } from "../talk/view";
+import { button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
+import { toggle } from "../ui/atoms/toggle";
+import { toolIcon } from "../ui/atoms/icon";
+import { tabs } from "../ui/molecules/tabs";
+import { groups, lineOf, madeBy, stateWords, talksHere, type Read, type ShownThread, type State } from "./model";
+import "./view.css";
+
+register("threadSay",{
+    "conversation-open":"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.",
+    "conversation-gone":"이 대화의 기록이 더 이상 없습니다.",
+    "not-found":"이 스레드를 찾을 수 없습니다. 목록을 새로 읽으세요.",
+});
+type Tab = "threads" | "decisions" | "about";
+type Tool = "claude" | "codex";
+interface Kept { entries: Opening["entries"]; more: boolean; readable: boolean }
+/** What the user looks at in one project. It stays while they look at another one. */
+interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On a narrow screen only one of the two sides fits. */ side: boolean }
+
+/** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
+export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
+    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>();
+    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false;
+    const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
+    const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
+    const sessionOf = (id?: string): Session | undefined => project && store.session(project.id,id);
+    const inTerminal = (id?: string) => { if (!project || !id) return; choose(id,"terminal"); app.select({project:project.id,session:id}); };
+
+    const asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
+    const talk = createTalk(app,{above:asked,below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },cards(steps) {
+        const made = madeBy(steps,read?.threads ?? []);
+        return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
+    }});
+    const beside = createTalk(app,{terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
+    const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
+    const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t]})),{label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
+    const toSide = button("스레드",() => { place().side = true; draw(); },{kind:"quiet",data:{action:"threads"}});
+    const failedPlace = h("div",{hidden:true});
+    const main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),talk.root);
+
+
+    const list = h("div",{class:"thread-list"}), decisions = h("div",{class:"thread-list",hidden:true}), folder = h("div",{class:"thread-about",hidden:true}), panel = h("div",{class:"thread-panel"},failedPlace,list,decisions,folder);
+    const choice = tabs("프로젝트",[{id:"threads",label:"스레드"},{id:"decisions",label:"결정 사항"},{id:"about",label:"정보"}],{panel,onselect(id) { place().tab = id as Tab; draw(); }});
+    const back = () => iconButton("messages","메인 대화 보기",() => { place().side = false; draw(); },{data:{action:"main"}});
+    const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
+    const head = h("header",{class:"thread-head"}), open = h("div",{class:"thread-open",hidden:true},head,beside.root);
+    const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
+    const root = h("div",{class:"threads"},main,side);
+
+    const reading = createReading(app), threads = reading.reader<string,Read>({
+        of:() => project?.id,place:failedPlace,waiting:"",
+        read:(id,signal) => app.request<Read>("threadRead",{project:id},signal),
+        draw(value) { read = value; draw(); },
+        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || e.project === project?.id,
+        // Conversations that began in another program report nothing.
+        every:60_000,
+    });
+    const life = reading.panel({});
+    const change = async (what: string, action: string, params: object) => {
+        const of = {project:project!.id};
+        try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => send(action,{...of,...params})})); }
+        catch (error) { app.failed(error); }
+    };
+    /** The user goes on in a conversation. The answer names the session that shows it from now on. */
+    async function say(of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
+        const {session} = await app.change<{session: string}>({about:"보낸 말",of:{project:of},done:() => undefined,
+            run:send => send("threadSay",{project:of,...params,requestId,text})}).then(({value}) => value);
+        await store.loadSessions(of);
+        if (project?.id === of) await threads.refresh();
+        return session;
+    }
+
+    function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
+        return h("button",{type:"button",class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
+            thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + stateWords[thread.state] : "시작함"));
+    }
+    function show(thread: ShownThread) {
+        if (!talksHere(thread)) {
+            if (thread.session) return app.select({project:project!.id,session:thread.session});
+            return void import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...thread.talk!,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})})).catch(error => { app.failed(error); });
+        }
+        Object.assign(place(),{thread:thread.id,side:true});
+        draw(true);
+    }
+    function actions(thread: ShownThread): MenuItem[] {
+        const own = sessionOf(thread.session), isDone = thread.state === "done";
+        const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {})} as FoundTalk | undefined;
+        return [
+            {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" || thread.state === "waiting" ? "일하는 중입니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
+            ...(thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),
+            {label:"보관",data:{action:"archive"},title:"목록에서 빼고 설정의 보관한 대화로 옮깁니다.",run:async () => {
+                if (own) await complete(app,own,true); else if (talkOf) await archiveTalk(app,talkOf,{project:project!.id,checkout:thread.talk!.checkout});
+                await threads.refresh();
+            }},
+        ];
+    }
+    function threadRow(thread: ShownThread) {
+        const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
+        const row = h("div",{class:"thread-row",data:{state}},
+            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,toolName(thread.tool),stateWords[state],line].filter(Boolean).join(", "),onclick:() => show(thread)},
+                toolIcon(thread.tool),h("b",{class:"clip"},title),
+                state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
+                h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more);
+        menu(more,() => actions(thread));
+        return row;
+    }
+    function drawList() {
+        const {done} = place(), now = JSON.stringify([project?.id,done,read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
+        if (now === listed) return;
+        listed = now;
+        const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".thread-list [data-thread]")?.dataset.thread;
+        if (!read) return void list.replaceChildren(threads.failure() ? "" : h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중")));
+        list.replaceChildren(...(read.threads.length ? groups(read.threads).flatMap(({state,threads:own}) => {
+            const isFolded = state === "done" && !done;
+            const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state as State]);
+            return [heading,...(isFolded ? [] : own.map(threadRow))];
+        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(read.incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []));
+        if (focused) list.querySelector<HTMLElement>(`[data-thread="${CSS.escape(focused)}"]`)?.focus();
+    }
+    function drawDecisions() {
+        decisions.replaceChildren(...(read?.decisions.length ? read.decisions.map(d => h("article",{class:"thread-decision"},h("div",{},h("b",{},d.topic),h("p",{},d.text),
+            h("small",{class:"ui-quiet"},d.thread ? d.thread + " · " : "",time(d.at))),iconButton("close","‘" + d.topic + "’ 결정 지우기",async () => {
+            if (await app.confirm({title:"이 결정을 지울까요?",text:"다른 스레드가 더는 이 결정을 따르지 않습니다. 이미 읽은 스레드에는 직접 말해 주세요.",action:"지우기"})) await change("결정 지우기","threadForget",{decision:d.id});
+        }))) : [empty("대화에서 정한 것이 여기에 모입니다. 다른 스레드도 읽고 따릅니다.")]));
+    }
+    function drawAbout() {
+        if (!project) return;
+        const now = JSON.stringify([project,read?.most,read?.stopped]);
+        if (now === drawnAbout) return;
+        drawnAbout = now;
+        const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:String(read?.most ?? 3),label:"메인 대화가 동시에 맡기는 스레드",onchange:value => void change("스레드 수","threadLimit",{most:Number(value)})});
+        folder.replaceChildren(about(project),h("div",{class:"overview"},h("h2",{},"메인 대화"),h("label",{class:"thread-setting"},h("span",{},"동시에 맡기는 스레드"),most),
+            toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:!read?.stopped,onchange:on => change("스스로 이어서 일하기","threadStop",{stopped:!on})}),
+            h("p",{class:"ui-quiet"},"내가 말하지 않아도 이어서 일하는 것은 20번까지입니다. 메인 대화에 말하면 다시 20번이 됩니다.")));
+    }
+    /** What threads ask, so that the user need not look for them. */
+    function drawAsks() {
+        const waiting = read?.threads.filter(t => t.state === "waiting") ?? [], now = JSON.stringify(waiting.map(t => [t.id,t.title,t.text,t.why,t.asks]));
+        asked.hidden = !waiting.length;
+        if (asked.dataset.shown === now) return;
+        asked.dataset.shown = now;
+        asked.replaceChildren(...waiting.map(thread => {
+            const [ask] = thread.asks ?? [], from = h("button",{type:"button",class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)));
+            return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => void change("물음에 답하기","talkAnswer",{session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
+                : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
+        }));
+    }
+    /** The tool that the next words go to: what the user chose here, that of the main conversation, or what they used last. */
+    function toolNow(): Tool {
+        const {defaultTool,missing} = store.options(), known = (t?: string): t is Tool => t === "claude" || t === "codex";
+        const usual = lastChoice(project!.id,{tool:defaultTool,environment:"",profile:""}).runtime;
+        const wanted = [place().tool,read?.main?.tool,usual,defaultTool].find(known) ?? "claude";
+        return missing.includes(wanted) && !read?.main ? (["claude","codex"] as const).find(t => !missing.includes(t)) ?? wanted : wanted;
+    }
+    function drawMain(focus: boolean) {
+        const of = project!, now = toolNow(), key = "main " + of.id;
+        tool.value = now;
+        const other = read?.main && read.main.tool !== now;
+        warning.hidden = !other;
+        if (other) warning.textContent = "보내면 " + names[now] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
+        talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool,
+            empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 오른쪽에서 그대로 이어갈 수 있습니다." : ""),
+            ...(read && !read.main ? {entries:[]} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
+    }
+    function drawThread(focus: boolean) {
+        const thread = current(), of = project!;
+        // It is still being read, or it left the list.
+        const isOpen = place().thread !== undefined && (!!thread || !read);
+        overview.hidden = isOpen;
+        open.hidden = !isOpen;
+        if (!isOpen) delete place().thread;
+        if (!thread) return void beside.show(undefined,false);
+        const own = sessionOf(thread.session), known = kept.get(thread.id), leave = () => { delete place().thread; draw(); };
+        const words = JSON.stringify([thread.id,thread.title,thread.state,thread.session]);
+        if (head.dataset.shown !== words) {
+            head.dataset.shown = words;
+            const more = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}});
+            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",title:thread.title},thread.title || toolName(thread.tool) + " 대화"),
+                h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},stateWords[thread.state]),more,h("span",{class:"thread-narrow"},back()));
+            menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
+        }
+        if (!own && !known) void app.request<Kept>("threadTalk",{project:of.id,thread:thread.id}).then(answer => { kept.set(thread.id,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
+        beside.show(own,true,focus,{key:"thread " + thread.id,project:of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
+            ...(thread.open && !thread.runs ? {cannot:"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요."} : {}),
+            ...(known ? {entries:known.entries,more:known.more} : {}),say:(id,text) => say(of.id,{thread:thread.id},id,text)});
+    }
+    function draw(intoThread = false) {
+        if (!project || !visible) return;
+        const {tab,side:isSide} = place(), waiting = read?.threads.filter(t => t.state === "waiting").length ?? 0;
+        root.dataset.side = isSide ? "threads" : "main";
+        toSide.querySelector(".ui-label")!.textContent = "스레드" + (read ? " " + read.threads.length : "") + (waiting ? " · " + stateWords.waiting + " " + waiting : "");
+        choice.select(tab);
+        list.hidden = tab !== "threads";
+        decisions.hidden = tab !== "decisions";
+        folder.hidden = tab !== "about";
+        drawList();
+        if (tab === "decisions") drawDecisions();
+        if (tab === "about") drawAbout();
+        drawAsks();
+        const focus = focusMain;
+        focusMain = false;
+        drawMain(focus && !intoThread);
+        drawThread(intoThread);
+    }
+    const offArchive = onArchive(() => { if (visible) void threads.refresh(); });
+    return {
+        root,
+        /** `chosen`: the user went there just now. */
+        show(next: Project | undefined, chosen: boolean) {
+            const other = next?.id !== project?.id;
+            project = next;
+            if (other) { read = undefined; listed = drawnAbout = ""; reading.moved(); life.setScope({}); }
+            focusMain ||= chosen;
+            draw();
+        },
+        setVisible(next: boolean) {
+            if (next === visible) return;
+            visible = next;
+            talk.setVisible(next);
+            beside.setVisible(next);
+            life.setVisible(next);
+            if (next) draw();
+        },
+        dirty:() => talk.dirty() || beside.dirty(),
+        dispose() { offArchive(); talk.dispose(); beside.dispose(); life.dispose(); },
+    };
+}

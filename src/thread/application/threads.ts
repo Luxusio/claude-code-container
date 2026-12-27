@@ -1,3 +1,4 @@
+import type { Ask } from "../../agent/application/asks.js";
 import { talkRuntimes } from "../../agent/domain/conversation.js";
 import { mainAgent, operator } from "../../agent/domain/message.js";
 import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
@@ -25,12 +26,14 @@ interface Reached {
 interface Ports {
     store(project: string): {read(): State; update<R>(change: (state: State) => R): R};
     list(project: string): Promise<ListedSession[]>;
-    past(project: string): Promise<PastTalk[]>;
+    past(project: string): Promise<{talks: PastTalk[]; incomplete: boolean}>;
     /** The conversation that each session showed last. */
     conversations(sessions: string[]): Map<string,string>;
     kept: {read(place: KeptPlace, id: string): Promise<KeptTalk | undefined>};
     work(project: string, sessions: string[]): Promise<Seen[]>;
     registry(project: string): Reached | undefined;
+    /** What the CLI of a session wants to know from the user now. */
+    asks(project: string, session: string): Ask[];
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
     begin(request: {project: string; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
@@ -55,7 +58,7 @@ const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown
 const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
 
 interface Found extends Thread { keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
-interface Look { main?: {session: ListedSession; tool: string; runs: boolean}; threads: Found[] }
+interface Look { main?: {session: ListedSession; tool: string; runs: boolean}; threads: Found[]; incomplete: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -112,14 +115,14 @@ export function createThreads(ports: Ports) {
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,
                 ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {})};
         });
-        for (const talk of past) {
+        for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk) continue;
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},
                 ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
-        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : {}),threads:threads.sort((a,b) => b.at - a.at)};
+        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : {}),threads:threads.sort((a,b) => b.at - a.at),incomplete:past.incomplete};
     }
     const placeOf = ({from:{session,talk}}: Found): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
     /** Reads the last words of these conversations where they are not known yet. True if there was something new. */
@@ -225,14 +228,15 @@ export function createThreads(ports: Ports) {
         },
         /** For the page. The last words follow with the next reading. */
         async read(project: string) {
-            const {main,threads} = await look(project), state = refill(project,store(project).read()), newest = threads.slice(0,limits.index);
+            const {main,threads,incomplete} = await look(project), state = refill(project,store(project).read()), newest = threads.slice(0,limits.index);
             if (!filling.has(project)) {
                 filling.add(project);
                 void fill(newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
-            return {main:main && {session:main.session.id,tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,
-                threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {})})),
+            const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(project,t.session)] as const] : []));
+            return {main:main && {session:main.session.id,tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
+                threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },
         /** For the main session: a part of the list, with the last words. */
@@ -274,6 +278,13 @@ export function createThreads(ports: Ports) {
             ports.later(startup + 1000,() => notice(project));
             ports.changed(project);
             return {thread:thread.id,state:thread.runs ? "sent" : "opened again and sent"};
+        },
+        /** What the page needs to go on in a thread itself. */
+        thread:find,
+        /** What was said in a thread that no session shows, for the page. */
+        async talk(project: string, id: string) {
+            const thread = await find(project,id), talk = await ports.kept.read(placeOf(thread),thread.id);
+            return {entries:talk?.entries ?? [],more:talk?.more ?? false,readable:talk !== undefined};
         },
         async finish(project: string, id: string, is: boolean) {
             const thread = await find(project,id);
@@ -325,4 +336,5 @@ export function createThreads(ports: Ports) {
         if (busy >= state.most) throw new ThreadError("limit",busy + " of your threads are at work, and the user allows " + state.most + " at a time. Nothing was started. Wait until CCC reports that one is done, and tell the user that this waits.");
     }
 }
+export type FoundThread = Found;
 export type Threads = ReturnType<typeof createThreads>;

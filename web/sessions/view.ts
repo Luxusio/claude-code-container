@@ -2,7 +2,7 @@ import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
-import { load, page } from "../app/page";
+import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
@@ -16,9 +16,9 @@ import { button, empty, h, loading } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
-import { createPast } from "./past";
 import { reopens, reopenSession } from "./stop";
 import { createWork } from "./work";
+import { createProjectTalk } from "../threads/view";
 import { createTalk } from "../talk/view";
 import { choose, choice, offer, watchChoice } from "../talk/choice";
 import "./view.css";
@@ -32,7 +32,7 @@ const absent = {
 };
 
 /** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
-function overview(app: App, project: Project, past: HTMLElement, shown: () => boolean) {
+function overview(app: App, project: Project, shown: () => boolean) {
     const {store} = page();
     /** `about` is what changes in the project, and `done` how it ended. */
     const run = async (about: string, done: string, action: string, params: object) => {
@@ -54,24 +54,22 @@ function overview(app: App, project: Project, past: HTMLElement, shown: () => bo
     const name = button(project.name,() => void renameProject(app,project),{kind:"quiet"});
     name.title = "이름 변경";
     return h("div",{class:"overview"},h("div",{class:"overview-head"},h("h1",{},name),
-            project.archived ? button("복원",() => void archiveProject(app,project)) : button("새 세션",() => page().newSession(project.id),{kind:"main",data:{action:"new-session"}})),
+            project.archived && button("복원",() => void archiveProject(app,project))),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
         button("폴더 연결",() => void connectFolder(app,project),{icon:"plus"}),
         ...(hasAutomation() ? [h("h2",{},"자동화"),toggle("이 프로젝트에서 자동화 허용",{checked:!!project.trusted,onchange:trusted =>
             run("자동화 허용",trusted ? "허용했습니다." : "거두었습니다. 실행 중인 자동화는 다음 AI 블록 앞에서 기다립니다.","projectTrust",{trusted})}),
-        h("p",{class:"ui-quiet"},trustMeaning)] : []),
-        // Last, because it comes later than the rest and may turn out to be empty.
-        past);
+        h("p",{class:"ui-quiet"},trustMeaning)] : []));
 }
 
-/** The middle of the session screen: the terminal of a session, or the overview of a project. */
+/** The middle of the session screen: the terminal of a session, or the main conversation of a project. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
     const surface = createSurface(app);
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
-    const path = h("div",{hidden:true}), work = createWork(app), past = createPast(app);
+    const path = h("div",{hidden:true}), work = createWork(app);
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
     const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
@@ -82,7 +80,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // What the user is typing right now stays in front of them.
         return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id);
     }
-    const project = h("div",{class:"project-view",hidden:true});
+    const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
+    const project = h("div",{class:"project-view",hidden:true},threads.root,missing);
     root.append(terminal,project);
 
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
@@ -117,11 +116,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!scope.session || !s) { talk.show(undefined,false); offer(undefined); }
         if (!scope.session) {
             surface.show(undefined);
-            const onScreen = (id: string) => scope.project === id && !scope.session;
-            if (changed) project.replaceChildren(p ? overview(app,p,past.root,() => onScreen(p.id)) : empty("이 프로젝트를 찾을 수 없습니다."));
-            if (p) past.show(p);
+            threads.root.hidden = !p;
+            missing.hidden = !!p;
+            threads.show(p,chosen);
+            threads.setVisible(visible);
             return;
         }
+        threads.setVisible(false);
         if (!s) {
             surface.show(undefined);
             path.hidden = true;
@@ -153,9 +154,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const off = store.on(draw), offChoice = watchChoice(() => { shown = undefined; draw(); });
     return {
-        setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); },
+        setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); else threads.setVisible(false); },
         setScope(next) { scope = next; draw(); },
-        dirty:talk.dirty,
-        dispose() { off(); offChoice(); talk.dispose(); work.dispose(); past.dispose(); surface.dispose(); },
+        dirty:() => talk.dirty() || threads.dirty(),
+        dispose() { off(); offChoice(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
     };
 };

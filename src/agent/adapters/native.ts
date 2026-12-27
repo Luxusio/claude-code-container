@@ -58,7 +58,7 @@ const asking: HookGroup = {hook: {name:"asking", timeout: stoppingLimit}};
 const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
 const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
-    // The user agreed to these when they started a main session. They act through CCC only.
+    // They hand out work and write down decisions, inside CCC only. Each thread asks for its own permissions.
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add"];
 /** Claude writes a path of Windows in its rules as `//c/folder`. */
 const rulePath = (path: string) => path.replace(/^([A-Za-z]):(?=\\)/,(_,drive: string) => "/" + drive.toLowerCase()).replaceAll(sep,"/");

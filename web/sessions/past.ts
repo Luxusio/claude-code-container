@@ -1,28 +1,20 @@
 import { RequestError, type App } from "../app/contract";
-import { folderName } from "../app/dom";
 import { ownText, register } from "../app/errors";
-import { failure } from "../app/failure";
 import { page } from "../app/page";
 import type { Project } from "../app/store";
-import { button, h, loading, row, time } from "../ui";
-import { toolIcon } from "../ui/atoms/icon";
-import { talkName, toolName } from "./parts/state";
+import { toolName } from "./parts/state";
 import { startSession } from "./start";
-import { archiveTalk, inApp, showInApp } from "./talk-archive";
-import { onArchive } from "./talks";
+import { showInApp } from "./talk-archive";
 
 /** A conversation that a CLI keeps. `open`: its CLI has it open now, in CCC or not. `app`: only its desktop app opens it. */
 export interface FoundTalk { id: string; at: number; title?: string; runtime: string; environment: string; profile: string; open?: true; archived?: true; app?: true }
 /** One of a folder of the project. */
 interface Talk extends FoundTalk { checkout: string }
-interface Answer { talks: Talk[]; incomplete: boolean }
 
 register("past",{
     "conversation-gone":"이 대화의 기록이 더 이상 없습니다. 목록을 다시 읽었습니다.",
     "conversation-open":"이 대화는 다른 곳에서 이미 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.",
 });
-const first = 8;
-const placeText = ({environment,profile}: Talk) => environment === "docker" ? "Docker" + (profile === "default" ? "" : " · " + profile) : "";
 
 /** Another terminal may have it open. Where its CLI does not tell, only the user knows. */
 async function isWanted(app: App, project: Project, talk: Talk) {
@@ -47,63 +39,4 @@ export async function continueTalk(app: App, project: Project, talk: Talk) {
         app.failed(error,{scope,why:why(error)});
         return false;
     }
-}
-
-/** Conversations of a project from before, also those that began outside of CCC. Read when somebody looks, and never kept. */
-export function createPast(app: App) {
-    const {store,connection} = page(), root = h("section",{class:"past",hidden:true});
-    let project: Project | undefined, answer: Answer | undefined, all = false, busy = false, asked = "", turn = 0;
-
-    async function read(of: Project) {
-        const mine = ++turn;
-        try {
-            const next = await connection.request<Answer>("conversationList",{project:of.id});
-            if (mine !== turn) return;
-            answer = next;
-            draw();
-        } catch (error) {
-            if (mine !== turn) return;
-            asked = "";
-            root.hidden = false;
-            root.replaceChildren(h("h2",{},"지난 대화"),failure(app,error,{again:() => show(of)}) ?? "");
-        }
-    }
-    async function resume(talk: Talk) {
-        const of = project!;
-        if (busy) return;
-        busy = true;
-        try { if (!await continueTalk(app,of,talk)) void read(of); } finally { busy = false; }
-    }
-    async function archive(talk: Talk) {
-        await archiveTalk(app,talk,{project:project!.id,checkout:talk.checkout});
-    }
-    function draw() {
-        if (!project || !answer) return;
-        const {incomplete} = answer, talks = answer.talks.filter(t => !t.archived), several = project.checkouts.length > 1;
-        root.hidden = !talks.length && !incomplete;
-        const folder = (id: string) => several && folderName(project!.checkouts.find(c => c.id === id)?.path ?? "");
-        const rowOf = (talk: Talk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),
-            tip:talk.app ? inApp(talk.runtime) : "새 세션에서 이어가기",data:{talk:talk.id},
-            detail:h("span",{},[toolName(talk.runtime),talk.app && "앱",placeText(talk),folder(talk.checkout)].filter(Boolean).join(" · ") + " · ",talk.open ? "다른 곳에서 실행 중" : time(talk.at)),
-            open:() => resume(talk),actions:[button("보관",() => archive(talk),{kind:"quiet"})]});
-        const rows = (all ? talks : talks.slice(0,first)).map(rowOf);
-        root.replaceChildren(h("h2",{},"지난 대화"),...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),...rows,
-            ...(!all && talks.length > first ? [button("모두 보기 " + talks.length,() => { all = true; draw(); },{kind:"quiet"})] : []));
-    }
-    function show(next: Project) {
-        // A session that began or ended since has changed the list.
-        const now = JSON.stringify([next.id,next.checkouts,store.sessions(next.id).map(s => [s.id,s.state])]);
-        if (next.id !== project?.id) {
-            answer = undefined;
-            all = false;
-            root.hidden = false;
-            root.replaceChildren(h("h2",{},"지난 대화"),loading("지난 대화를 찾는 중"));
-        }
-        project = next;
-        if (now === asked) return;
-        asked = now;
-        void read(next);
-    }
-    const off = onArchive(() => { if (project) void read(project); });
-    return {root,show,dispose() { off(); turn++; }};
 }

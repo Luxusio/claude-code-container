@@ -18,8 +18,8 @@ beforeEach(() => {
     standInPage();
     [away,sent,toasts,said] = [false,[],[],[]];
     const request = (action: string) => {
-        // The overview reads this by itself.
-        if (action === "conversationList") return Promise.resolve({talks:[],incomplete:false});
+        // The page of a project reads this by itself.
+        if (action === "threadRead") return Promise.resolve({turns:0,stopped:false,most:3,threads:[],decisions:[]});
         sent.push(action);
         return new Promise((done,failed) => { answer = {done,failed}; });
     };
@@ -31,7 +31,7 @@ beforeEach(() => {
     const change = createChange({allow:async () => false,failed,say,send:request as never,tell() {},projectName:id => id === "p1" ? "shop" : undefined});
     app = {failed,say,request,confirm:async () => true,select() {},onEvents:() => () => undefined,change} as unknown as App;
     const store = {on:() => () => undefined,project:() => project,session:() => undefined,sessions:() => [],listed:() => "read",visits:() => 0,
-        load:async () => undefined,loadSessions:async () => undefined,add() {}};
+        options:() => ({defaultTool:"claude",missing:[]}),load:async () => undefined,loadSessions:async () => undefined,add() {}};
     setPage({store,connection:{request,reachable:async () => true},terminal:{client:"c"}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -78,6 +78,8 @@ async function overview() {
     const host = createHost({id:"session",load:async () => view},root as unknown as HTMLElement,app,{project:"p1"});
     host.setVisible(true);
     const button = () => root.all.filter(e => e.tag === "button" && e.textContent === "연결 해제")[1];
+    await vi.waitFor(() => expect(root.all.some(e => e.dataset.tab === "about")).toBe(true));
+    root.all.find(e => e.dataset.tab === "about")!.press();
     await vi.waitFor(() => expect(button()).toBeDefined());
     button().press();
     await vi.waitFor(() => expect(sent).toEqual(["checkoutDisconnect"]));

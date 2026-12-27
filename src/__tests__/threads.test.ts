@@ -28,8 +28,8 @@ const session = (id: string, more: Partial<ListedSession> = {}) => {
 const talk = (id: string, more: Partial<PastTalk> = {}): PastTalk => ({id,at:now - day,title:id,runtime:"claude",environment:"local",profile:"default",checkout:"c1",...more});
 const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,id:text}) as TalkEntry;
 const start = () => createThreads({store:threadStore,now:() => now,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
-    list:async () => sessions,past:async () => past,conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
-    kept:{read},work:async (_,ids) => ids.map(id => ({session:id,project,asks:false,tasks:[],begun:true,...work.get(id)}) as Seen),
+    list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
+    kept:{read},asks:() => [],work:async (_,ids) => ids.map(id => ({session:id,project,asks:false,tasks:[],begun:true,...work.get(id)}) as Seen),
     registry:() => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:instructed,tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});

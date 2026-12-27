@@ -1,4 +1,4 @@
-.project-view{height:100%;overflow:auto}
+.project-view{height:100%}
 .overview{padding:28px clamp(16px,4vw,56px);max-width:860px}
 .overview-head{display:flex;align-items:center;gap:12px;margin:0 0 14px}
 .overview h1{flex:1;min-width:0;font-size:var(--size-head);margin:0}

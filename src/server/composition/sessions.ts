@@ -153,8 +153,8 @@ export function createSessions(ports: SessionPorts) {
     async function check(request: StartSession, project: string, others: number) {
         const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
-        // Work of a feature may go on in the conversation of its earlier work, and the main conversation of a project with the next words of the user.
-        const says = request.prompt === undefined || resumeOf !== undefined && (request.prompt.reports === true || request.prompt.mode === "terminal");
+        // Work of a feature may go on in the conversation of its earlier work, and any earlier one with the next words of the user.
+        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal";
         const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
         if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
@@ -257,7 +257,8 @@ export function createSessions(ports: SessionPorts) {
         const {title,prompt,signIn,runtime,resumeOf,forkOf} = request;
         // A rule or an issue has named it already.
         if (title) return;
-        if (prompt) names?.given(project.id,id,prompt.text);
+        // An earlier conversation has its name already.
+        if (prompt && !resumed) names?.given(project.id,id,prompt.text);
         else if (!signIn && runtime !== "antigravity") names?.expect(project.id,id,forkOf ?? resumeOf,resumed?.about !== undefined);
     }
     async function open(request: StartSession) {
