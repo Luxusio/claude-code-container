@@ -5,6 +5,7 @@ vi.mock("os", async (importOriginal) => ({
     totalmem: () => 64 * 1024 ** 3,
     freemem: () => 48 * 1024 ** 3,
 }));
+import { HYPER_V_DEFAULT_SWITCH_ID } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-default-switch.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
@@ -2152,7 +2153,7 @@ describe("device-lab Hyper-V broker", () => {
         }
     });
 
-    it("runs create, cloud-init, SSH, transfer, snapshot, and cleanup through one owner-fenced backend", async () => {
+    it.each(["Default Switch", "기본 스위치"])("runs create, cloud-init, SSH, transfer, snapshot, and cleanup through one owner-fenced backend where Windows calls its switch %s", async (defaultSwitchName) => {
         const consolePngChunk = (type: string, body: Buffer) => {
             const bytes = Buffer.alloc(12 + body.length);
             bytes.writeUInt32BE(body.length, 0);
@@ -2361,8 +2362,8 @@ describe("device-lab Hyper-V broker", () => {
                     vmId,
                     vmName,
                     name: "CCC Bootstrap DHCP",
-                    switchId: null,
-                    switchName: "Default Switch",
+                    switchId: HYPER_V_DEFAULT_SWITCH_ID,
+                    switchName: defaultSwitchName,
                     status: "Ok",
                     managementOperatingSystem: false,
                     macAddress: bootstrapMacAddress ? bootstrapMacAddress.replaceAll(":", "").toUpperCase() : null,
@@ -2374,7 +2375,7 @@ describe("device-lab Hyper-V broker", () => {
                             ...bootstrapAdapter,
                             vmId: null,
                             vmName: null,
-                            name: "Default Switch",
+                            name: defaultSwitchName,
                             managementOperatingSystem: true,
                             macAddress: "00155D000001",
                             ipAddresses: ["172.20.0.1"],
@@ -2552,6 +2553,7 @@ describe("device-lab Hyper-V broker", () => {
         });
         configureTypedHyperVNetworkOperations(commandRunner, {
             simulateVmCreate: "until-readback",
+            defaultSwitchName,
             // The device's own VM is this test's to model: the fabric simulator only knows the
             // VMs that hold network allocations, and the bootstrap path proves ownership
             // against this one by name, id and marker.
@@ -2561,8 +2563,8 @@ describe("device-lab Hyper-V broker", () => {
                     if (!vmExists || bootstrapAdapterRemoved || bootstrapAdapterMissing) return hyperVWindowsOperationSuccess("Get-VMNetworkAdapter", []);
                     if (typedCreateSteps.length >= 5 && ++hostWidePostCreateReads > 1) {
                         return hyperVWindowsOperationSuccess("Get-VMNetworkAdapter", [{
-                            vmId, vmName, name: "CCC Bootstrap DHCP", switchId: null,
-                            switchName: "Default Switch", status: "Ok", managementOperatingSystem: false,
+                            vmId, vmName, name: "CCC Bootstrap DHCP", switchId: HYPER_V_DEFAULT_SWITCH_ID,
+                            switchName: defaultSwitchName, status: "Ok", managementOperatingSystem: false,
                             macAddress: bootstrapMacAddress, ipAddresses: [],
                         }]);
                     }
@@ -2664,7 +2666,7 @@ describe("device-lab Hyper-V broker", () => {
             expect(typedCreateSteps.map((step) => step.operation)).toEqual([
                 "New-VM", "Rename-VMNetworkAdapter", "Set-VMNetworkAdapter", "Add-VMNetworkAdapter", "Set-VMNetworkAdapter",
             ]);
-            expect(typedCreateSteps[0]).toMatchObject({ switchName: "Default Switch" });
+            expect(typedCreateSteps[0]).toMatchObject({ switchName: defaultSwitchName });
             expect(typedCreateSteps[1]).toMatchObject({ newName: "CCC Bootstrap DHCP" });
             expect(typedCreateSteps[3]).toMatchObject({ name: "CCC Device Network", switchName: "CCC Device Lab" });
             expect(typedCreateSteps[4]).toMatchObject({ staticMacAddress: allocatedMac.replaceAll(":", "").toUpperCase() });
@@ -2684,6 +2686,7 @@ describe("device-lab Hyper-V broker", () => {
                 .map(([command]) => hyperVWindowsOperationRequest(command))
                 .find((request) => request?.operation === "Configure-VMGuestBoot");
             expect(typedSeedAttach).toMatchObject({ guestKind: "linux", expectedName: vmName,
+                expectedBootstrapSwitchName: defaultSwitchName,
                 expectedBootstrapMacAddress: `06${allocatedMac.replaceAll(":", "").slice(2)}`.toUpperCase(),
                 bootSettings: { generation: HYPER_V_IMAGE_CATALOG["ubuntu-lts"].generation,
                     secureBoot: { enabled: false } } });

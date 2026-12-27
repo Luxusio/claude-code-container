@@ -1374,6 +1374,8 @@ describe("Hyper-V provider adapter", () => {
         expect(linuxScript).toContain("Generation = $VmGeneration");
         expect(linuxScript).toContain("if ($VmGeneration -eq 2)");
         expect(linuxScript).toContain("Set-VMBios -VM $CreatedVm -StartupOrder @('IDE','CD','LegacyNetworkAdapter','Floppy')");
+        // Its id first: Windows translates the name.
+        expect(linuxScript).toContain("$BootstrapSwitches = @(Get-VMSwitch -ErrorAction Stop | Where-Object { [string]$_.Id -eq 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444' })");
         expect(linuxScript).toContain("Get-VMSwitch -Name 'Default Switch'");
         expect(linuxScript).toContain("hyper-v-bootstrap-dhcp-switch-unavailable");
         expect(linuxScript).toContain("Rename-VMNetworkAdapter -VMNetworkAdapter $BootstrapAdapters[0] -NewName 'CCC Bootstrap DHCP'");

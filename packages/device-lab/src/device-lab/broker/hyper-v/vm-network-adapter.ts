@@ -15,20 +15,22 @@ import {
     parseHyperVVMNetworkAdapterName,
     type HyperVMacAddress,
     type HyperVVirtualMachineSelector,
+    type HyperVVMNetworkAdapter,
     type HyperVWindowsNetworkClient,
 } from "@ccc/hyper-v/low-level/index.js";
 import { HyperVOperationDeadlineError } from "./deadline.js";
+import { HYPER_V_DEFAULT_SWITCH_NAME, isOnHyperVDefaultSwitch } from "../../domain/lifecycle/hyper-v-default-switch.js";
 
 // Device Lab's names for the two adapters it puts on a Linux guest, and the switch the
 // bootstrap one rides. These are consumer policy and live here rather than in the library,
 // which knows only that an adapter has a name and a switch.
 const BOOTSTRAP_ADAPTER_NAME = "CCC Bootstrap DHCP";
-const BOOTSTRAP_SWITCH_NAME = "Default Switch";
-const BOOTSTRAP_EXPECTATION: HyperVBootstrapAdapterExpectation = {
-    adapterName: BOOTSTRAP_ADAPTER_NAME,
-    switchName: BOOTSTRAP_SWITCH_NAME,
-    managementInterfaceAlias: `vEthernet (${BOOTSTRAP_SWITCH_NAME})`,
-};
+/** Windows translates the name of the switch, so it comes from the adapter that is on it. */
+function bootstrapExpectation(vmAdapters: readonly HyperVVMNetworkAdapter[]): HyperVBootstrapAdapterExpectation {
+    const switchName = vmAdapters.find((adapter) => adapter.name === BOOTSTRAP_ADAPTER_NAME && isOnHyperVDefaultSwitch(adapter))?.switchName
+        ?? HYPER_V_DEFAULT_SWITCH_NAME;
+    return { adapterName: BOOTSTRAP_ADAPTER_NAME, switchName, managementInterfaceAlias: `vEthernet (${switchName})` };
+}
 
 export type DeviceLabHyperVOwnedVm = {
     readonly vmId: string;
@@ -121,10 +123,11 @@ async function resolveOwnedVm(
 async function observeForDiscovery(
     client: DeviceLabHyperVVmNetworkClient,
     selector: HyperVVirtualMachineSelector,
-): Promise<HyperVBootstrapHostObservation> {
-    const switchName = parseHyperVVirtualSwitchName(BOOTSTRAP_SWITCH_NAME);
-    const [vmAdapters, managementAdapters, hostIPv4Addresses] = await Promise.all([
-        client.getVMNetworkAdapters({ selector }),
+): Promise<{ observation: HyperVBootstrapHostObservation; expectation: HyperVBootstrapAdapterExpectation }> {
+    const vmAdapters = await client.getVMNetworkAdapters({ selector });
+    const expectation = bootstrapExpectation(vmAdapters);
+    const switchName = parseHyperVVirtualSwitchName(expectation.switchName);
+    const [managementAdapters, hostIPv4Addresses] = await Promise.all([
         client.getManagementNetworkAdapters({ managementSwitchName: switchName }),
         client.getNetIPAddresses({ kind: "all-ipv4" }),
     ]);
@@ -135,7 +138,7 @@ async function observeForDiscovery(
     const interfaceIndexes = [...new Set(selectHyperVBootstrapHostAddresses(
         managementAdapters,
         hostIPv4Addresses,
-        BOOTSTRAP_EXPECTATION.managementInterfaceAlias,
+        expectation.managementInterfaceAlias,
     )
         .map((entry) => entry.interfaceIndex))];
     if (interfaceIndexes.length > MAXIMUM_BOOTSTRAP_HOST_INTERFACES) {
@@ -151,10 +154,13 @@ async function observeForDiscovery(
         throw new DeviceLabHyperVVmNetworkAdapterError("hyper-v-bootstrap-neighbor-inspection-failed");
     }
     return {
-        vmAdapters,
-        managementAdapters,
-        hostIPv4Addresses,
-        neighbors: neighborBatches.flat(),
+        observation: {
+            vmAdapters,
+            managementAdapters,
+            hostIPv4Addresses,
+            neighbors: neighborBatches.flat(),
+        },
+        expectation,
     };
 }
 
@@ -170,10 +176,8 @@ export async function discoverDeviceLabHyperVBootstrapNetwork(
     vm: DeviceLabHyperVOwnedVm,
 ): Promise<DeviceLabHyperVBootstrapNetworkObservation> {
     const selector = await resolveOwnedVm(client, vm);
-    const outcome = discoverHyperVBootstrapAddresses(
-        await observeForDiscovery(client, selector),
-        BOOTSTRAP_EXPECTATION,
-    );
+    const { observation, expectation } = await observeForDiscovery(client, selector);
+    const outcome = discoverHyperVBootstrapAddresses(observation, expectation);
     return {
         ok: true,
         addresses: [...outcome.addresses],
@@ -196,9 +200,10 @@ export async function teardownDeviceLabHyperVBootstrapNetwork(
 ): Promise<DeviceLabHyperVBootstrapCleanupObservation> {
     const expectedMacAddress = deviceLabHyperVBootstrapMacAddress(managedMacAddress);
     const selector = await resolveOwnedVm(client, vm);
+    const vmAdapters = await client.getVMNetworkAdapters({ selector });
     const decision = planHyperVBootstrapTeardown(
-        await client.getVMNetworkAdapters({ selector }),
-        BOOTSTRAP_EXPECTATION,
+        vmAdapters,
+        bootstrapExpectation(vmAdapters),
         expectedMacAddress,
     );
     if (decision.kind === "refuse") throw new DeviceLabHyperVVmNetworkAdapterError(decision.diagnosticCode);
