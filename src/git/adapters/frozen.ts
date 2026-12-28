@@ -97,7 +97,7 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         const {base} = used, planted = used.folder !== undefined && base !== undefined ? plantHooks({...used,folder:used.folder,base},path => scripts.get(path)!,place) : undefined;
         for (const hook of used.list) {
             const at = join(folder,hook.name);
-            writeFileSync(at,starter(planted?.programs.get(hook) ?? hook.path,{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {})}),{mode:0o700});
+            writeFileSync(at,starter(planted?.programs.get(hook) ?? hook.path,{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {}),...(planted?.first ? {first:planted.first} : {})}),{mode:0o700});
             // The mask of this process may have taken the right to run it.
             for (const path of [at,...(planted ? [planted.programs.get(hook)!] : [])]) chmodSync(path,0o700);
         }

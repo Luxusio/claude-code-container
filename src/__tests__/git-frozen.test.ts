@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
@@ -214,6 +214,44 @@ describe("a hook that uses more than its own folder", () => {
         const at = (name: string) => join(box.root,".git/hooks",name);
         expect([readFileSync(at("count"),"utf8"),readFileSync(at("note"),"utf8"),existsSync(at("old"))]).toEqual(["1\n","new\n",false]);
         expect(left()).toEqual([]);
+    });
+
+    describe.skipIf(windows)("and goes up to the top of the project",() => {
+        const up = '#!/bin/sh -e\ncd "$(dirname "$0")/../.."\n', top = () => readdirSync(box.root).sort();
+        // Husky and others have theirs in the project.
+        const inProject = () => { box.git("config","core.hooksPath","tools/hooks"); return "tools/hooks"; };
+
+        it.each([["the folder of Git",() => ".git/hooks"],["a folder of the project",inProject]])("commits a file that it changes and one that it makes, from %s", async (_,folder) => {
+            save("version","1\n");
+            plant("pre-commit",up + "sed s/1/2/ version > next\nmv -f next version\necho made > made\nmkdir more\necho x > more/x\necho t > passing\ngit add version made more a\nrm passing\n",folder());
+            await allow();
+            expect(await commit("2\n")).toBe("done");
+            expect(box.git("show","--format=","--name-status","HEAD").split("\n").sort()).toEqual(["A\tmade","A\tmore/x","M\ta","M\tversion"]);
+            expect([box.git("show","HEAD:version"),box.git("status","--porcelain","--untracked-files=no"),lstatSync(join(box.root,"version")).isFile(),top().includes("passing"),left()]).toEqual(["2","",true,false,[]]);
+        });
+
+        it.each(["git",'"$(git --exec-path)/git"'])("keeps the branch, the setting and the file that it makes with %s", async git => {
+            plant("post-commit",up + `git=${git}\necho 1 > .git/counter\n"$git" config my.key val\n"$git" config core.abbrev 9\n"$git" switch -q -c next\n`);
+            await allow();
+            const before = box.git("config","--list","--local");
+            expect(await commit("2\n")).toBe("done");
+            expect([box.git("branch","--show-current"),box.git("config","--list","--local").split("\n").filter(line => !before.split("\n").includes(line)).sort()]).toEqual(["next",["core.abbrev=9","my.key=val"]]);
+            expect([readFileSync(join(box.root,".git/counter"),"utf8"),box.git("log","--format=%s","next"),left()]).toEqual(["1\n",box.git("log","--format=%s","main"),[]]);
+        });
+
+        it("finds the same repository by any way, and another one as before", async () => {
+            const seen = join(box.home,"seen"), other = join(box.home,"other");
+            mkdirSync(other);
+            plant("pre-commit",`#!/bin/sh\nhere=$(dirname "$0")\nfor way in "$here" "$here/../.." "$here/../../sub"; do git -C "$way" rev-parse --show-toplevel --absolute-git-dir; done >> "${seen}"\n`
+                + `(cd "$here/../../sub" && git rev-parse --show-prefix) >> "${seen}"\ngit --git-dir="$here/.." rev-parse --absolute-git-dir >> "${seen}"\ncd "${other}" && git init -q && git rev-parse --show-toplevel >> "${seen}"\n`);
+            save("sub/x","1\n");
+            await allow();
+            // Git itself has run it for the commit of `save`.
+            const usual = readFileSync(seen,"utf8");
+            expect(await commit("2\n")).toBe("done");
+            expect(usual.split("\n")).toContain("sub/");
+            expect(readFileSync(seen,"utf8").slice(usual.length)).toBe(usual);
+        });
     });
 });
 

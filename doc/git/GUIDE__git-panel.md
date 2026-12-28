@@ -288,7 +288,9 @@ connects follow the same rule, because Git on this computer would send the user'
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
   directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
   files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
-  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards. Filters,
+  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards.
+  Except on Windows the hook finds a `git` of CCC first (`hook-git.ts`), which takes along the files that the hook has changed on its way
+  up and then starts the usual one in the real folder. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
