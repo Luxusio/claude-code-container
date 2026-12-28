@@ -29,6 +29,8 @@ export class Review {
     /** By folder. They stay while the user looks at other commits and folders. */
     private readonly all = new Map<string,Note[]>();
     private place: Place | undefined;
+    /** The folder of that line. */
+    private of = "";
     /** The sessions that can get a message now. Undefined: not known. */
     private receivers: string[] | undefined;
     /** The identity of a message whose answer may have been lost. The server recognizes it if the same is sent again. */
@@ -57,7 +59,8 @@ export class Review {
         });
     }
     private get folder() { return this.git.folder.checkout ?? ""; }
-    private get notes() { return this.all.get(this.folder) ?? []; }
+    private notesOf(folder: string) { return this.all.get(folder) ?? []; }
+    private get notes() { return this.notesOf(this.folder); }
     get dirty() { return !!this.words.value.trim() || [...this.all.values()].some(notes => notes.length > 0); }
     has(place: Place) { return this.notes.some(note => same(note,place)); }
 
@@ -65,6 +68,7 @@ export class Review {
     write(place: Place) {
         this.keep(false);
         this.place = place;
+        this.of = this.folder;
         this.words.value = this.notes.find(note => same(note,place))?.words ?? "";
         this.draw();
         this.words.focus();
@@ -72,8 +76,8 @@ export class Review {
     private keep(back = true) {
         const {place} = this, words = this.words.value.trim();
         if (!place || !words) return;
-        const {notes} = this, at = notes.findIndex(note => same(note,place)), note = {...place,words};
-        this.all.set(this.folder,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
+        const {of} = this, notes = this.notesOf(of), at = notes.findIndex(note => same(note,place)), note = {...place,words};
+        this.all.set(of,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
         this.leave(back);
         void this.refresh();
     }
@@ -126,6 +130,8 @@ export class Review {
     }
     /** The user turned to another session or folder. */
     follow() {
+        // A line of the earlier folder. What was typed for it stays there.
+        if (this.place && this.of !== this.folder) { this.keep(false); this.leave(false); }
         this.receivers = undefined;
         this.draw();
         void this.refresh();

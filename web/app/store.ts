@@ -1,6 +1,7 @@
 import type { Connection } from "./connection";
 import type { Scope } from "./contract";
 import type { Events } from "./events";
+import { continued } from "./drafts";
 import { treeRows } from "./tree";
 import type { Helper } from "../sessions/parts/state";
 import type { ShownActivity } from "../../src/agent/domain/index.js";
@@ -106,6 +107,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loadSessions = (project: string) => once(project,async () => {
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
         sessions.set(project,answer.sessions);
+        for (const s of answer.sessions) if (s.restored !== undefined) continued(s.restored,s.id);
         // The session that the user looks at was opened again under a new ID.
         const next = "project" in view && view.project === project && !answer.sessions.some(s => s.id === (view as {session?: string}).session)
             ? answer.sessions.find(s => s.restored !== undefined && s.restored === (view as {session?: string}).session) : undefined;
