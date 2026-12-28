@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { resultForUser } from "../../agent/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { agentNotices } from "../adapters/agents.js";
@@ -70,7 +71,7 @@ export const createInboxFeature: FeatureFactory = context => {
                 const notice = inbox.list().find(n => n.id === id);
                 const result = notice?.source.feature === "agent" ? agents.result(notice.project,notice.session) : undefined;
                 if (result === undefined) throw new ServerError("not-found","이 작업의 결과는 더 이상 보관되지 않습니다. 세션에서 확인하세요.");
-                return {result};
+                return {result:resultForUser(result)};
             }),
         },
         async start() {
