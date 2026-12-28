@@ -14,6 +14,7 @@ import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { getToolByName, getDefaultTool } from "../../tool-registry.js";
 import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from "../../worktree.js";
 import {
@@ -109,7 +110,10 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "broker-failed": console.warn(`[ccc] WARNING: device broker auto-start failed (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Host-backed device MCP tools may be unavailable.`); return;
         case "restore-failed": console.warn(`[ccc] Unable to restore Codex config access after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "ownership-unconfirmed": console.warn("[ccc] Unable to confirm session ownership after setup failure."); return;
-        case "cleanup-failed": console.warn(`[ccc] Session cleanup failed after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
+        case "cleanup-failed":
+            // The command ends with this one, which has the words for the user.
+            if (report.cause instanceof ContainerEngineUnavailableError) return;
+            console.warn(`[ccc] Session cleanup failed after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "restarted": console.error("Container became unavailable during setup, restarting..."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;

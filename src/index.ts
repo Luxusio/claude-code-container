@@ -1301,7 +1301,8 @@ export function runCli(): Promise<void> {
     if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
         try { cleanupSession(); } catch (cleanupError) {
-            console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+            // Often the same failure once more.
+            if (!(cleanupError instanceof Error && err instanceof Error && cleanupError.message === err.message)) console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
         }
         console.error(formatContainerStartupError(err, Boolean(process.env.DEBUG)));
         process.exit(1);
