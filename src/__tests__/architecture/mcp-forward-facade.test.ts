@@ -164,9 +164,14 @@ describe("private native facade, real lock and direct filesystem publication", (
     });
     it("does not know what an earlier CCC copied, and still takes its former servers away", () => {
         const { claude } = prepare("before");
-        writeFileSync(claude, JSON.stringify({ mcpServers: { playwright: { command: "npx" }, mine: { command: "npx" }, retired: { command: "/opt/ccc/x11-mcp/server.mjs" } } }));
+        const before = (playwright: object) => { writeFileSync(claude, JSON.stringify({ mcpServers: { playwright, mine: { command: "npx" }, retired: { command: "/opt/ccc/x11-mcp/server.mjs" } } })); };
+        before({ command: "npx", args: ["-y", "@playwright/mcp@latest", "--headless", "--caps=vision", "--executable-path", "/usr/bin/chromium"] });
         api.buildMcpConfig("before");
         expect(servers(claude)).toEqual(["chrome-devtools", "device-lab", "host", "mine"]);
+        const other = prepare("other").claude;
+        writeFileSync(other, JSON.stringify({ mcpServers: { playwright: { command: "npx", args: ["@playwright/mcp"] } } }));
+        api.buildMcpConfig("other");
+        expect(servers(other)).toEqual(["chrome-devtools", "device-lab", "host", "playwright"]);
     });
     it("reads a state that Claude is still saving again, and never shows an empty or cut off one", () => {
         const { claude } = prepare();
@@ -199,6 +204,24 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(text).toContain('http_headers = { Authorization = "Bearer x" }');
         expect(text).not.toMatch(/^(headers|type) =/m);
         expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers.api).toMatchObject({ type: "http", headers: { Authorization: "Bearer x" } });
+    });
+    it("tells Codex which variables hold the headers and the environment of a server", () => {
+        const { claude, codex } = prepare();
+        const home = {
+            api: { type: "http", url: "https://a.test/mcp", headers: { Authorization: "Bearer ${A_TOKEN}", "X-Key": "${A_KEY}", "X-Plain": "b", "X-Mixed": "id-${A_ID}" } },
+            tool: { command: "npx", args: ["tool"], env: { T_KEY: "${T_KEY}", MODE: "x", OTHER: "${T_KEY}" } },
+        };
+        atHome(home);
+        api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8"), table = (name: string) => text.split(`[mcp_servers.${name}]\n`)[1].split("\n\n")[0].split("\n");
+        expect(table("api")).toEqual(['url = "https://a.test/mcp"', 'bearer_token_env_var = "A_TOKEN"', 'env_http_headers = { X-Key = "A_KEY" }', 'http_headers = { X-Plain = "b", X-Mixed = "id-${A_ID}" }']);
+        expect(table("tool")).toEqual(['command = "npx"', 'args = ["tool"]', 'env = { MODE = "x", OTHER = "${T_KEY}" }', 'env_vars = ["T_KEY"]']);
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers).toMatchObject(home);
+        // A block of an earlier CCC has the variable among the fixed headers, and does not name its servers.
+        writeFileSync(codex, '# ccc-managed-mcp begin\n\n[mcp_servers.api]\nurl = "https://a.test/mcp"\nhttp_headers = { Authorization = "Bearer ${A_TOKEN}", X-Key = "${A_KEY}", X-Plain = "b", X-Mixed = "id-${A_ID}" }\n\n# ccc-managed-mcp end\n');
+        atHome({});
+        api.buildMcpConfig();
+        expect(readFileSync(codex, "utf8")).not.toContain("mcp_servers.api");
     });
     it.each(["[mcp_servers.host]\nurl = \"https://mine\"\n", "[mcp_servers]\nhost = { url = \"https://mine\" }\n", "mcp_servers.host.url = \"https://mine\"\n", "[mcp_servers.'host'.env]\nA = \"1\"\n"])("keeps the server that the user gave Codex under the same name: %s", own => {
         const { codex } = prepare(); mkdirSync(dirname(codex), { recursive: true });
