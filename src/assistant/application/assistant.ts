@@ -49,6 +49,8 @@ export function createAssistant(ports: Ports) {
     let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
     /** The last start came to nothing: the CLI did not open, or has not asked for anything yet. Another one would do the same, so only the user or a new server tries again. */
     let isUnproven = false;
+    /** The last start went on with the conversation of the CLI before it. If that one ends before it asks for anything, a new one gets the conversation from CCC. */
+    let isResumed = false;
     let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, isTimed = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
@@ -73,7 +75,7 @@ export function createAssistant(ports: Ports) {
         return all.findIndex(e => e.id === note) < all.map(e => isOfUser(e) && isWaiting(e.id)).lastIndexOf(true);
     }
 
-    function ensure() {
+    function ensure(isAnew = false) {
         return opening ??= (async () => {
             const earlier = state.read().engine;
             // Heard a moment ago is not alive: only the terminal knows.
@@ -82,8 +84,9 @@ export function createAssistant(ports: Ports) {
             opened = now();
             link = undefined;
             changed();
-            const {place,continued} = await engine.open(earlier);
+            const {place,continued} = await engine.open(isAnew ? undefined : earlier);
             isUnproven = true;
+            isResumed = continued;
             state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
             // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
             settle();
@@ -93,6 +96,7 @@ export function createAssistant(ports: Ports) {
         })().catch(error => {
             opened = 0;
             isUnproven = true;
+            isResumed = false;
             report(error);
             // Every start of the server tries again. The same failure is said once, not once for each try.
             const code = ports.codeOf(error), {notice} = state.read();
@@ -224,6 +228,7 @@ export function createAssistant(ports: Ports) {
         if (!wanted()) return;
         // It had worked, so a new one may take what waits. Otherwise the user hears that it does not.
         if (!isUnproven) void ensure();
+        else if (isResumed) void ensure(true);
         else if (hasNoWord()) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
     }
     /** The works and what their sessions do. A session that was opened again has another ID, and its work goes on under that one. */

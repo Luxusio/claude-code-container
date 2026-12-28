@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { assistantState, conversationLog } from "../assistant/adapters/store.js";
+import { claudeEngine } from "../assistant/adapters/engine.js";
 import { createAssistant, type Order } from "../assistant/application/index.js";
 import { createAssistantFeature } from "../assistant/presentation/feature.js";
 import { automaticTurns, handover, nextPrompt, type Entry, type Place } from "../assistant/domain/index.js";
@@ -192,6 +193,22 @@ it("starts the CLI again after it ended, and gives the conversation to one that 
     expect(await a.isMain(first)).toBe(false);
     const told = a.context(); expect(told).toContain("첫 답"); expect(told).not.toContain("두 번째"); expect(a.context()).toBe("");
     expect(await handed(a)).toMatchObject({text:"두 번째"});
+});
+
+it("begins anew with what CCC knows when a CLI ends at once with its earlier conversation", async () => {
+    const a = await begin(); await turn(a,"첫 답");
+    alive.clear(); now += 60000; a.say(randomUUID(),"두 번째"); await vi.waitFor(() => expect(opened).toHaveLength(2)); await a.isMain("");
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(opened).toHaveLength(3)); expect(opened[2]).toBeUndefined(); await a.isMain("");
+    expect(a.context()).toContain("첫 답"); expect(await turn(a,"다시 왔습니다")).toMatchObject({text:"두 번째"});
+    expect(talk(a).filter(e => e.kind === "system")).toMatchObject([{what:"fresh"}]);
+});
+
+it("goes on with a conversation only while Claude still has its file", async () => {
+    const id = randomUUID(), folder = join(home,"claude/projects/x"), begun = vi.fn<(request: {resumeOf?: string}) => void>(); vi.stubEnv("CLAUDE_CONFIG_DIR",join(home,"claude"));
+    const engine = claudeEngine({report,projects:{own:() => "home"},sessions:{start:async (request: object) => { begun(request); return {id:"new"}; }},services:{accounts:{conversationsOf:() => new Map([["old",id]])}}} as never,"");
+    expect(await engine.open({project:"home",session:"old"})).toMatchObject({continued:false}); expect(begun.mock.calls[0][0].resumeOf).toBeUndefined();
+    mkdirSync(folder,{recursive:true}); writeFileSync(join(folder,id + ".jsonl"),"{}");
+    expect(await engine.open({project:"home",session:"old"})).toMatchObject({continued:true}); expect(begun.mock.calls[1][0].resumeOf).toBe("old");
 });
 
 it("never repeats words of the user that a dead CLI may have acted on", async () => {
@@ -397,11 +414,12 @@ it("says again that a CLI ended when the user wrote after the earlier note", asy
     const a = await begin(); await turn(a,"물어볼게요");
     const id = a.ask("어느 쪽?",["왼쪽"]); a.answer(id,"왼쪽"); await handed(a);
     alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
-    // The next one ends before it asks for anything.
+    // The next one ends before it asks for anything, and so does the one after it that begins anew.
     a.say(randomUUID(),"거기 있어?"); await vi.waitFor(() => expect(opened).toHaveLength(2)); await a.isMain("");
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(opened).toHaveLength(3)); await a.isMain("");
     alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
-    expect((await a.status()).notice).toBe(talk(a).at(-1)!.id); expect(opened).toHaveLength(2);
-    a.follow(); await a.isMain(""); expect(talk(a).filter(e => e.kind === "system")).toHaveLength(2);
+    expect((await a.status()).notice).toBe(talk(a).at(-1)!.id);
+    a.follow(); await a.isMain(""); expect(opened).toHaveLength(3); expect(talk(a).filter(e => e.kind === "system")).toMatchObject([{what:"failed"},{what:"fresh"},{what:"failed"}]);
 });
 
 it("knows the turn of a message that the CLI begins with after another one ended", async () => {
