@@ -24,8 +24,8 @@ vi.mock("../docker.js",async original => ({...await original<object>(),isDockerD
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
 let home: string, project: string, checkout: string, more: string;
 const servers: {stop(): void}[] = [];
-/** Without an app server, like an earlier Codex, so it starts as it always did. */
-const standIn = `const fs=require("node:fs"),args=process.argv.slice(2),text=args.at(-1);
+/** Without an app server, like an earlier Codex, so it starts as it always did. A single word comes with an empty line before it, which keeps it from being a command. */
+const standIn = `const fs=require("node:fs"),args=process.argv.slice(2),text=args.at(-1).trim();
 if(args[0]==="app-server")process.exit(2);
 fs.appendFileSync(process.env.HOME+"/runs",JSON.stringify({args,cwd:process.cwd(),pid:process.pid,env:process.env})+"\\n");
 const end=()=>{if(args.includes("-p"))return console.log(JSON.stringify({result:"answer: "+text}));console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"answer: "+text}}));};
