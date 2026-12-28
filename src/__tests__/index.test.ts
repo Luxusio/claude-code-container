@@ -703,6 +703,10 @@ it('takes --workspace of ccc only before another program, and without a branch a
 it('quotes the mark of a workspace where PowerShell would drop it', () => {
   expect(workspaceMark('feature', 'win32')).toBe('"@feature"')
   expect(workspaceMark('feature', 'linux')).toBe('@feature')
+  expect(workspaceMark('<branch>', 'win32')).toBe('"@<branch>"')
+  expect(workspaceMark('<branch>', 'linux')).toBe('@<branch>')
+  // A name that a shell would take apart.
+  for (const platform of ['win32', 'linux'] as const) expect(workspaceMark('a;b$(c)', platform)).toBe("'@a;b$(c)'")
 })
 
 describe('informationalCommand', () => {

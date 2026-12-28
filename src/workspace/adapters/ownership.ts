@@ -103,7 +103,7 @@ export function assertWorkspaceBranch(
     const other = [...branches].find(branch => folderOf(branch) === folderOf(expectedBranch));
     if (options.allowAnyBranch && other !== undefined && !branches.has(expectedBranch)) {
         throw new Error(`This workspace belongs to the branch '${other}', which has the same folder as '${expectedBranch}'.`
-            + ` To delete it: ccc ${pasteableArgument("@" + other)} rm -f`);
+            + ` To delete it: ccc ${workspaceMark(other)} rm -f`);
     }
 }
 
@@ -363,8 +363,8 @@ export function assertWorkspaceOwnership(
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
                 + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, places)}`
-                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm @<branch>`
-                    : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
+                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm ${workspaceMark("<branch>")}`
+                    : `\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm ${workspaceMark("<branch>")}`),
             );
         }
         if (!isValidWorktree(destination, source.path)) {
