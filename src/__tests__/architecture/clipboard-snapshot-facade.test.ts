@@ -101,9 +101,9 @@ describe("Clipboard snapshot actual public facade composition", () => {
         mod.createClipboardServer("secret", "linux-x11");
         const result = await request(0, "/clipboard/image/png");
         expect(result.status).toBe(204);
-        expect(native.stat).toHaveBeenCalledWith("/missing.png"); expect(native.read).not.toHaveBeenCalledWith("/text.png");
+        expect(native.stat).toHaveBeenCalledWith("/missing.png",{bigint:true}); expect(native.read).not.toHaveBeenCalledWith("/text.png");
         const text = await request(0, "/clipboard/text"); expect(text.body).toEqual(Buffer.from("/text.png"));
-        expect(native.stat).not.toHaveBeenCalledWith("/later-uri.png");
+        expect(native.stat).not.toHaveBeenCalledWith("/later-uri.png",expect.anything());
         expect(native.ask.mock.calls.some(([, args]) => args.includes("x-special/gnome-copied-files"))).toBe(false);
     });
     it("captures legacy Darwin data and places converted image targets ahead of text", async () => {
