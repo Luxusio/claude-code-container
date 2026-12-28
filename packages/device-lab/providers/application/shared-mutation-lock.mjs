@@ -1,4 +1,5 @@
 import { admitMutationLock, mutationBootProvesReboot, mutationLockIsLocal, mutationLockRemedy } from '../domain/shared-mutation-lock.mjs';
+import { processAnswerMs } from '../domain/process-identity.mjs';
 /** Local ownership diagnoses blocking waits; it never authorizes file removal.
  * @type {Map<string,Set<string>>} */
 const ownedClaims = new Map();
@@ -146,7 +147,8 @@ export function createSharedMutationLock(ports) {
         const facts = staleFacts(file,lock,staleMs,false);
         wait?.check();
         if (!facts.probe) return facts.stale;
-        const status = observation(facts.probe,wait);
+        const probe = facts.probe;
+        const status = wait ? wait.looking(() => observation(probe,wait)) : observation(probe);
         wait?.check();
         return status === 'mismatch' || status === 'exited';
     }
@@ -164,6 +166,9 @@ export function createSharedMutationLock(ports) {
         const waitMs = options.waitMs ?? 5000;
         let deadline = ports.monotonic()+waitMs;
         const timed = waitMs > 0 || !!options.waitBudget;
+        // Asking Windows about a process can take longer than the whole wait. That is not time in which somebody else
+        // held the lock, so up to this much of it is added to the wait. A caller with a budget of its own gets no more than that.
+        let extraMs = timed && !options.waitBudget && ports.platform() === 'win32' ? 2*processAnswerMs('win32') : 0;
         function remaining() {
             const now = ports.monotonic();
             if (options.waitBudget) deadline = Math.min(deadline,now+options.waitBudget.remaining());
@@ -175,23 +180,34 @@ export function createSharedMutationLock(ports) {
             if (!(milliseconds > 0)) throw timedOut(file);
             return milliseconds;
         }
-        return {remaining,check,pauseMs,timed,expired:() => remaining() <= 0};
+        function look() {
+            const started = ports.monotonic(), given = extraMs;
+            deadline += given;
+            return () => { extraMs = Math.max(0,given-(ports.monotonic()-started)); deadline -= extraMs; };
+        }
+        /** @template T @param {()=>T} observe */
+        function looking(observe) { const end = look(); try { return observe(); } finally { end(); } }
+        return {remaining,check,pauseMs,look,looking,timed,expired:() => remaining() <= 0};
     }
-    /** @template T @param {ReturnType<typeof waitFor>} wait @param {()=>Promise<T>} observe @returns {Promise<T>} */
-    async function waitForObservation(wait,observe) {
+    /** The answer, or null once `settled` says that it is no longer needed.
+     * @template T @param {ReturnType<typeof waitFor>} wait @param {()=>Promise<T>} observe @param {()=>boolean} [settled] @returns {Promise<T|null>} */
+    async function waitForObservation(wait,observe,settled) {
         wait.check();
+        const end = wait.look();
+        const polled = settled && ports.platform() === 'win32' ? settled : null;
         const cancellation = new AbortController();
-        /** @returns {Promise<never>} */
+        /** @returns {Promise<null>} */
         async function expire() {
             while (true) {
-                await ports.pause(Math.max(1,Math.min(2147483647,Math.ceil(wait.remaining()))),cancellation.signal);
+                await ports.pause(Math.max(1,Math.min(polled ? 100 : 2147483647,Math.ceil(wait.remaining()))),cancellation.signal);
                 wait.check();
+                if (polled?.()) return null;
             }
         }
         // Observation is read-only and may settle after this caller has expired.
         try {
             const result = await Promise.race([observe(),expire()]); wait.check(); return result;
-        } finally { cancellation.abort(); }
+        } finally { cancellation.abort(); end(); }
     }
     /** @param {unknown[]} failures @param {string} [codeOverride] */
     function throwFailures(failures,codeOverride) {
@@ -297,7 +313,7 @@ export function createSharedMutationLock(ports) {
         let result;
         try {
             wait.check();
-            const identity = currentIdentity(!options.waitBudget,options.waitBudget ? wait : null);
+            const identity = options.waitBudget ? currentIdentity(false,wait) : wait.looking(() => currentIdentity(true));
             wait.check();
             const value = record(token,identity);
             while (true) {
@@ -383,7 +399,7 @@ export function createSharedMutationLock(ports) {
                     wait.check();
                     const observed = readObservation(file), staleMs = options.staleMs ?? 30000;
                     const existing = observed.kind === 'value' ? observed.value : null;
-                    if (existing && (wait.timed ? await waitForObservation(wait,() => staleAsync(file,existing,staleMs,wait)) : await staleAsync(file,existing,staleMs))) {
+                    if (existing && (wait.timed ? await waitForObservation(wait,() => staleAsync(file,existing,staleMs,wait),() => readLock(file)?.token !== existing.token) : await staleAsync(file,existing,staleMs))) {
                         if (wait.timed) {
                             check(); wait.check();
                             if (readLock(file)?.token !== existing.token) continue;
