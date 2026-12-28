@@ -173,7 +173,8 @@ describe.each(["one","several"])("a workspace folder that somebody deleted (%s)"
         else if (state === "detached") { git(checkout,"checkout","--quiet","--detach"); git(checkout,"commit","--quiet","--allow-empty","-m","mine"); }
         const lost = commit(checkout);
         // Made in a container, where the folder has another name.
-        const place = state === "moved" ? "/project/elsewhere" : checkout;
+        // Git writes the paths of Windows with /.
+        const known = process.platform === "win32" ? checkout.replaceAll("\\","/") : checkout, place = state === "moved" ? "/project/elsewhere" : known;
         if (state === "moved") writeFileSync(join(repo,".git","worktrees",readdirSync(join(repo,".git","worktrees"))[0],"gitdir"),place + "/.git\n");
         rmSync(path,{recursive:true});
         // On a drive that is not connected now.

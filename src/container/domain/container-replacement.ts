@@ -20,7 +20,7 @@ export class ContainerReplacementDeclinedError extends Error {
 /** A place in a container of an earlier CCC says little to the user as "unexpected mount". */
 const told = (reason: string) => reason.replace(/^unexpected mount (?=\/)/, "it still has a folder that CCC no longer shares, ");
 
-export const replacementQuestion = ({ containerId, reason }: ContainerReplacement): string =>
+export const replacementQuestion = ({ containerId, running, reason }: ContainerReplacement): string =>
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${told(reason)}).\n`
     + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"

@@ -255,3 +255,19 @@ inContainer("takes the settings from where a link leads", () => {
     start();
     expect([value("user.name"),warned]).toEqual(["Me",[]]);
 });
+
+inContainer("brings the settings in as the root of a container, who becomes its user for the file and must come back", () => {
+    // Whoever is not root must not set the groups.
+    change = script => script.replace("home = os.stat(os.path.dirname(own))",`now = [0]
+def only_root(*_):
+    if now[0]: raise PermissionError("only root may do this")
+os.geteuid, os.setgroups, os.setegid = lambda: now[0], only_root, only_root
+os.seteuid = lambda user: now.__setitem__(0, user)
+class home: st_uid = st_gid = 1000`);
+    for (const name of ["Me","Me","Myself"]) {
+        host(`[user]\n\tname = ${name}\n`);
+        start();
+        expect([value("user.name"),warned,readdirSync(inside("home/ccc")).filter(file => file.startsWith(".gitconfig"))]).toEqual([name,[],[".gitconfig"]]);
+        expect(git("config","--global","alias.st","status").status).toBe(0);
+    }
+});
