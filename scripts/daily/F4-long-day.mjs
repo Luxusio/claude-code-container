@@ -1,6 +1,7 @@
 // F4: a full working day in short time. Ten sessions, long conversations, much output and a large repository, with the page open all the time.
 //   DAILY_HOURS  hours of the day, 3 by default. DAILY_TURNS  turns that every agent takes in an hour besides those typed here, 0 by default.
 // This computer may be busy, so an hour is compared with the first one of the same run.
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +13,7 @@ const hours = Number(process.env.DAILY_HOURS || 3), bulk = Number(process.env.DA
 const {newSession,search} = createRequire(import.meta.url)("../real-tests/page-moves.cjs");
 const middle = all => [...all].sort((a,b) => a - b)[Math.floor(all.length / 2)], quick = all => [...all].sort((a,b) => a - b)[Math.floor(all.length / 4)], high = all => [...all].sort((a,b) => a - b)[Math.floor(all.length * 0.95)];
 /** MiB that a process holds. */
-const held = pid => Math.round(Number(windows ? execFileSync("powershell.exe",["-NoProfile","-Command",`(Get-Process -Id ${pid}).WorkingSet64 / 1KB`],{encoding:"utf8",windowsHide:true}) : execFileSync("ps",["-o","rss=","-p",String(pid)],{encoding:"utf8"})) / 1024);
+const held = pid => Math.round(Number(windows ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + `; (Get-Process -Id ${pid}).WorkingSet64 / 1KB`],{encoding:"utf8",windowsHide:true}) : execFileSync("ps",["-o","rss=","-p",String(pid)],{encoding:"utf8"})) / 1024);
 
 await task("F4","오래 쓰기",async t => {
     const project = t.folder(name), write = (i, text) => writeFileSync(join(project,`src/part${i % 200}/file${i}.txt`),text);
@@ -78,7 +79,7 @@ await task("F4","오래 쓰기",async t => {
         await page.evaluate(([type,text]) => { globalThis.shown = new Promise((done,failed) => { addEventListener(type,({timeStamp}) => {
             const look = () => {
                 const places = [...document.querySelectorAll(".talk-log,.term-screen:not([hidden]) .xterm-rows")].filter(e => e.checkVisibility()), now = performance.now() - timeStamp;
-                if (places.some(e => [...e.children].slice(-60).some(c => c.textContent.replaceAll("\u00a0"," ").includes(text)))) done(now);
+                if (places.some(e => [...e.children].slice(-60).map(c => c.textContent).join("").replaceAll("\u00a0"," ").includes(text))) done(now);
                 else if (now > 10000) failed(new Error("Not on screen after 10 s: " + text));
                 else requestAnimationFrame(look);
             };
@@ -115,7 +116,7 @@ await task("F4","오래 쓰기",async t => {
             times.push(await time());
         }
         await page.keyboard.press("Control+c");
-        await line("clear; echo " + one.shows);
+        await line((t.windows ? "cls & echo " : "clear; echo ") + one.shows);
         await t.sees(page,one.shows);
         return times;
     }

@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 import { release, tmpdir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 
@@ -23,7 +25,7 @@ const { chromium } = createRequire(join(tools,"package.json"))("playwright-core"
 export { delay, windows };
 /** The key for copying, pasting and saving: Cmd on a Mac. */
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
-export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
+export const alive = pid => !!pid && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
         const value = await check();
@@ -45,7 +47,7 @@ export function kill(pid) {
 /** Command lines of this computer that name one of the folders. */
 function running(...folders) {
     const lines = windows
-        ? execFileSync("powershell.exe",["-NoProfile","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
+        ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
     return lines.split(/\r?\n/).map(l => /^\s*(\d+) (.*)$/.exec(l)).filter(m => m && Number(m[1]) !== process.pid && folders.some(f => m[2].includes(f))).map(m => ({pid:Number(m[1]),command:m[2]}));
 }
