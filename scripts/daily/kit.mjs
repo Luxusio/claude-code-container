@@ -76,7 +76,7 @@ export async function task(id, title, run, options = {}) {
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
     const base = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
-    const models = {claude:await claude.model(options.claude),codex:await codex.model()};
+    const models = {claude:await claude.model(options.claude),codex:await codex.model(options.codex)};
     const env = clean(home);
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
@@ -252,6 +252,8 @@ export async function task(id, title, run, options = {}) {
         /** The power goes off: everything of CCC ends at once, in no order. */
         async crash() { for (const {pid} of ownedBy(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix).length,"everything ended"); },
         running:() => ownedBy(home,prefix),
+        /** Those of the AI tools too, which are not named after this home. */
+        programs:() => running(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };
