@@ -1,6 +1,6 @@
 import "./work.css";
 import { helperWords } from "../../../src/agent/domain/index.js";
-import { badge, button, h, time } from "../../ui";
+import { badge, button, h, time, bare } from "../../ui";
 import { toolIcon } from "../../ui/atoms/icon";
 import { stateDot, workWords } from "./session";
 import { nameOf, sessionState, toolName, type Helper, type ShownSession, type Work } from "./state";
@@ -28,7 +28,7 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
         pin && button(s.pinned ? "왼쪽에서 빼기" : "왼쪽에 표시",() => pin(!s.pinned),{kind:"quiet",...key("pin",s.id)}));
     for (const action of actions.children) action.ariaLabel = name + " " + action.textContent;
     return h("li",{class:"work-card",data:{session:s.id}},stateDot(s),toolIcon(s.refs.runtime),
-        h("div",{class:"work-about"},h("b",{class:"ui-clip",title:name},name),facts),actions,
+        h("div",{class:"work-about"},h("b",{class:"ui-clip",tip:name},name),facts),actions,
         result !== undefined && h("div",{class:"work-result",tabIndex:0,attrs:{role:"region","aria-label":name + " 결과"}},result));
 }
 /** An agent inside the program of the session. CCC has no terminal for it. */
@@ -40,10 +40,10 @@ export function helperCard(helper: Helper) {
 }
 /** The line that opens and closes the list. It says that somebody waits also while it is closed. */
 export function workToggle(work: Work, open: boolean, toggle: () => void) {
-    return h("button",{type:"button",class:"work-toggle",onclick:toggle,data:{key:"work"},attrs:{"aria-expanded":String(open)}},
+    return bare({class:"work-toggle",onclick:toggle,data:{key:"work"},attrs:{"aria-expanded":String(open)}},
         h("span",{attrs:{"aria-hidden":"true"}},open ? "▾" : "▸"),...workWords(work));
 }
 /** The way from a session back to those it came from, the outermost first. */
 export const pathBack = (above: ShownSession[], here: ShownSession, open: (id: string) => void) => h("nav",{class:"work-path",ariaLabel:"이 작업을 맡긴 세션"},
-    ...above.flatMap(s => [h("button",{type:"button",class:"ui-clip",data:{key:"up:" + s.id},onclick:() => open(s.id)},nameOf(s).name),
+    ...above.flatMap(s => [bare({class:"ui-clip",data:{key:"up:" + s.id},onclick:() => open(s.id)},nameOf(s).name),
         h("span",{attrs:{"aria-hidden":"true"}},"›")]),h("span",{class:"ui-clip",attrs:{"aria-current":"page"}},nameOf(here).name));

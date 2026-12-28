@@ -12,6 +12,8 @@ import { ring } from "./ring";
 import { dot, type Tone } from "../ui/atoms/badge";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { meter } from "../ui/atoms/meter";
+import { bare } from "../ui/atoms/bare";
 
 export type RunningSession = ShownSession & TreeSession & {project: string; projectName?: string; subagents?: Helper[]};
 export interface OpenRun { id: string; name: string; status: string; wait?: Wait; project?: string; createdAt: number; sessions?: {project: string; session: string}[] }
@@ -74,8 +76,8 @@ export async function readJobs(app: App, signal: AbortSignal) {
 }
 function card(j: Job, app: App) {
     const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
-    return h("button",{type:"button",class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",title:j.title},j.title),
-        j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : h("meter",{min:0,max:j.steps.all,value:j.steps.done,ariaLabel:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
+    return bare({class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",tip:j.title},j.title),
+        j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : meter(j.steps.done,{max:j.steps.all,label:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
 }
 

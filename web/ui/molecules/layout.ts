@@ -11,7 +11,7 @@ export function row({title,detail,lead,tone,state,selected,expanded,tip,data,ope
     stacked?: boolean; actions?: Child[]}) {
     const content = [tone && dot(tone,state),lead,h("span",{class:"ui-row-text"},h("span",{class:"ui-clip"},title),
         detail && h("span",{class:"ui-quiet ui-clip"},detail))];
-    const common = {class:"ui-row-main",...(tip ? {title:tip} : {}),...(data ? {data} : {})};
+    const common = {class:"ui-row-main",...(tip ? {tip} : {}),...(data ? {data} : {})};
     const attrs = {...(selected ? {"aria-current":"true"} : {}),...(expanded === undefined ? {} : {"aria-expanded":String(expanded)})};
     const main = href && /^https?:\/\//i.test(href) ? h("a",{...common,href,target:"_blank",rel:"noopener noreferrer"},...content)
         : open ? h("button",{type:"button",...common,attrs,onclick:() => void open()},...content) : h("div",common,...content);
@@ -26,7 +26,7 @@ export function section(title: string, content: Child[], {hint,actions = []}: {h
         hint && h("p",{class:"ui-quiet"},hint),...content);
 }
 /** For what only some users need. */
-export const details = (summary: string, content: Child[], open = false) => h("details",{class:"ui-details",open},h("summary",{},summary),...content);
+export const details = (summary: string | Child[], content: Child[], open = false) => h("details",{class:"ui-details",open},h("summary",{},...[summary].flat()),...content);
 /** Scrolls sideways inside itself, so the page never does. */
 export const table = (columns: string[], rows: Child[][], label: string) => h("div",{class:"ui-table",tabIndex:0,attrs:{role:"region","aria-label":label}},
     h("table",{},h("thead",{},h("tr",{},...columns.map(c => h("th",{attrs:{scope:"col"}},c)))),

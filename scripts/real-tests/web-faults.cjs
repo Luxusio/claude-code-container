@@ -1,6 +1,7 @@
 // What goes wrong around a session: another program on the port of a stopped server, a reload, late and lost
 // answers, covered terminals, dangerous text from the clipboard, files that two programs change.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-faults.cjs
+const { offeredBy, pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFileSync, writeFileSync } = require("node:fs");
@@ -105,7 +106,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await show(s4); await editor();
     await arrive();
     await shown("에디터"); // nothing opened
-    assert.match(await l("[data-panel=files] .file-bar select option:checked").textContent(),/two-b$/);
+    assert.match(await l("[data-panel=files] .file-bar .ui-select").textContent(),/two-b$/);
     // Back at the session of the click before the answer: then the file is wanted.
     await show(s3);
     await slow(() => file("c.txt"));
@@ -115,7 +116,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.deepEqual([await bar(),(await text()).trim()],["two","two c.txt"]);
     // A copy chosen in the file panel, also while a session covers the editor.
     await show(s4); await show(s3);
-    await l("[data-panel=files] .file-bar select").selectOption({label:"two-b"});
+    await pickFrom(l("[data-panel=files] .file-bar .ui-select"),{label:"two-b"});
     await file("c.txt"); await shown("c.txt");
     await t.until(async () => /copy c/.test(await text()),"the chosen copy");
     assert.equal(await bar(),"two-b");
@@ -228,8 +229,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await open("two");
     assert.equal(await chosen(page,"runtime"),"codex");
     // Nobody is signed in with Codex in either.
-    await page.locator("dialog select[name=profile] option",{hasText:"work · 로그인 전"}).waitFor({state:"attached"});
-    assert.deepEqual(await l("dialog select[name=profile] option").allTextContents(),["default · 로그인 전","work · 로그인 전"]);
+    await t.until(async () => (await offeredBy(l("dialog .ui-select[name=profile]"))).includes("work · 로그인 전"),"who is signed in is known");
+    assert.deepEqual(await offeredBy(l("dialog .ui-select[name=profile]")),["default · 로그인 전","work · 로그인 전"]);
     // The profile decides which account it is. Only a Docker agent uses the login of a profile.
     const connected = {id:crypto.randomUUID(),alias:"회사",runtime:"codex"};
     await page.keyboard.press("Escape");
@@ -238,7 +239,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const json = (route, body, status = 200) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
     let blocked = {reason:"login"};
     answers.accountList = route => json(route,{accounts:[{...connected,blocked}],logins:[],real:[],profiles:[{name:"work",accounts:[connected.id]},{name:"default",accounts:[]}]});
-    const inWork = async () => { await open("two"); await choose(page,{environment:"docker"}); await unfold(page); await choose(page,{profile:"work"}); };
+    // The form may have begun with Docker, and it takes this computer by itself once the engine turns out to be missing.
+    const checked = async () => t.until(async () => !(await offeredBy(l("dialog .ui-select[name=environment]"))).some(o => o.includes("확인 중")),"the engine was asked");
+    const inWork = async () => { await open("two"); await checked(); await choose(page,{environment:"docker"}); await unfold(page); await choose(page,{profile:"work"}); };
     await inWork();
     // The form says why before the start.
     await l("dialog").getByText(/회사 계정/).waitFor();
@@ -302,7 +305,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     };
     const mark = l(`.tree [data-key="s:${s3.id}"] .count`);
     await mark.waitFor({timeout:15000});
-    assert.deepEqual([await mark.textContent(),/기다리는 메시지 2개/.test(await mark.getAttribute("title"))],["2",true]);
+    assert.deepEqual([await mark.textContent(),/기다리는 메시지 2개/.test(await mark.getAttribute("data-tip"))],["2",true]);
     queued = 0;
     await mark.waitFor({state:"detached",timeout:15000});
     await page.unroute("**/api");

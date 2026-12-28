@@ -418,16 +418,9 @@ describe("Hyper-V host setup CLI", () => {
                 stateRoot: join(root, "setup"),
                 commandRunner: readyRunner({ qemuImgAvailable: true, qemuImgTrusted: true, qemuImgSignatureStatus: "Valid", linuxImageMissing: [] }),
             });
-            const result = await diagnose();
+            // The next create removes what an interrupted one left.
+            expect((await diagnose()).text).toContain("linuxBaseImage: acquisition-required");
 
-            expect(result.text).toContain("linuxBaseImage: conflict");
-            expect(result.text).toContain("action: resolve hyper-v-base-image-artifact-owner-unknown in the ubuntu-lts base image cache");
-            // Those artifacts can belong to an acquisition that is still running.
-            expect(result.text).toContain("a Hyper-V Linux VM create that is still acquiring the image also leaves these artifacts, so first let any such create finish and rerun this diagnostic");
-            expect(result.text).not.toContain("SDK Manager");
-            expect(result.text).not.toContain("advisory:");
-
-            rmSync(join(profileRoot, "base.partial.vhdx"));
             writeFileSync(join(profileRoot, "base.vhdx"), cachedImage);
             const unmanaged = await diagnose();
             expect(unmanaged.text).toContain("action: resolve hyper-v-base-image-unmanaged-existing in the ubuntu-lts base image cache");

@@ -1,9 +1,10 @@
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, isObject, type Json, type JsonObject } from "../domain/json.js";
-import { reviewText, scope, withProfile, type Definition, type StepDefinition } from "../domain/rule.js";
+import { reviewText, scope, type Definition, type StepDefinition } from "../domain/rule.js";
 import type { RunEvent } from "../domain/run.js";
 import { holds, references, resolve } from "../domain/template.js";
 import type { CodeRunner, Operation } from "../ports/engine.js";
+import { accepted } from "./input.js";
 
 export interface PreviewStep {
     step: string;
@@ -58,11 +59,10 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
                     if (calls.length >= 50) throw new AutomationError("limit","코드가 작업을 너무 많이 요청했습니다.");
                     const operation = ports.operation(id);
                     if (!operation) throw new AutomationError("step-missing","단계를 찾을 수 없습니다: " + id);
-                    const problem = ports.invalid(operation.input,given);
-                    if (problem) throw new AutomationError("input",problem);
-                    if (isControl(id)) { calls.push({operation:id,effect:"read",input:given}); throw new Waits(); }
-                    const shows = await show(operation,given,step.id);
-                    calls.push({operation:id,effect:operation.effect,input:given,...(shows === undefined ? {} : {shows})});
+                    const whole = accepted(d,operation,given,ports.invalid);
+                    if (isControl(id)) { calls.push({operation:id,effect:"read",input:whole}); throw new Waits(); }
+                    const shows = await show(operation,whole,step.id);
+                    calls.push({operation:id,effect:operation.effect,input:whole,...(shows === undefined ? {} : {shows})});
                     // A real result does not exist yet. What the code would do with it cannot be known.
                     if (operation.effect === "write" || shows === undefined) throw new Unknown();
                     return shows;
@@ -101,9 +101,7 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
                 continue;
             }
             if (!operation) throw new AutomationError("step-missing","단계를 찾을 수 없습니다: " + step.type);
-            input = withProfile(d,input,operation);
-            const problem = ports.invalid(operation.input,input);
-            if (problem) throw new AutomationError("input",problem);
+            input = accepted(d,operation,input,ports.invalid);
             const shows = await show(operation,input,step.id);
             if (operation.effect === "read") outputs.set(step.id,shows);
             steps.push({...base,state:shows === undefined ? "unavailable" : "ready",input,...(shows === undefined ? {text:"이 단계는 미리보기를 제공하지 않습니다."} : {shows})});
