@@ -32,7 +32,7 @@ export function createEvents(connection: Connection) {
                 const first = after === undefined;
                 // What was missed is told now, not after the next event.
                 const from = {after:after ?? 0,...(waits && !first && !missed ? {wait:25000} : {})};
-                const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",from,abort.signal);
+                const answer = await connection.request("eventList",from,abort.signal);
                 after = answer.sequence;
                 const gap = missed || (answer.gap && !first);
                 missed = false;

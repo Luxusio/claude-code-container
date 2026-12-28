@@ -1,3 +1,4 @@
+import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
@@ -15,7 +16,7 @@ import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
 export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
-interface Answer { folders: TalkFolder[]; unplaced: number; incomplete: boolean }
+type Answer = Answers["conversationFolders"];
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
@@ -89,7 +90,7 @@ export function createTalks(app: App, changed: () => void) {
         reading = true;
         again = false;
         try {
-            answer = await app.request<Answer>("conversationFolders");
+            answer = await app.request("conversationFolders");
             failed = false;
         } catch { failed = true; } // the heading says so, and it is read again
         finally { reading = false; }

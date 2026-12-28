@@ -111,7 +111,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     /** Its container does not run. It is prepared here, or the user chooses this computer. Resolves with that choice. */
     const showPrepared = () => { for (const box of preparing.children) (box as HTMLElement).hidden = (box as HTMLElement).dataset.project !== project?.id; };
     async function prepared(of: Project, shownFor: string, at: Partial<{checkout: string; profile: string}>, canMove: boolean): Promise<boolean> {
-        const profile = at.profile ?? (await app.request<{effective: {profile?: string}}>("environmentList",{project:of.id})).effective.profile ?? "default", place = {project:of.id,checkout:at.checkout ?? of.checkouts[0].id,profile};
+        const profile = at.profile ?? (await app.request("environmentList",{project:of.id})).effective.profile ?? "default", place = {project:of.id,checkout:at.checkout ?? of.checkouts[0].id,profile};
         const {createContainer} = await import("../sessions/container");
         return new Promise<boolean>((done,failed) => {
             let tried = false;

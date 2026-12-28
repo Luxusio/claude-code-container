@@ -1,5 +1,6 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
+import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
 import { pluginRuntimes, type Choice } from "../app/plugins";
@@ -96,11 +97,6 @@ export async function createLoose(app: App, back?: Element | null) {
     return createSession(app,project.id,undefined,back);
 }
 
-interface Accounts {
-    accounts: {id: string; runtime: string; alias: string; blocked?: Blocked}[];
-    logins: {runtime: string; source: string; email?: string}[];
-    profiles: {name: string; accounts: string[]}[];
-}
 
 const agents = ["claude","codex","antigravity"];
 export const notes = {
@@ -114,7 +110,7 @@ export const notes = {
 async function offers(app: App, project: string) {
     const {store} = page();
     const [options,{effective:usual},extended] = await Promise.all([store.loadOptions(),
-        app.request<{effective: {environment: string; profile: string}}>("environmentList",{project}),
+        app.request("environmentList",{project}),
         pluginRuntimes(app).catch(() => ({runtimes:[],environments:[]}))]);
     return {...options,usual,extended};
 }
@@ -247,7 +243,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
 
     // Only for a choice that needs it. Without an answer the start finds out.
     const noAccount = h("p",{class:"ui-problem",hidden:true});
-    let connected: Accounts | undefined, looking = false, account: string | undefined;
+    let connected: Answers["accountList"] | undefined, looking = false, account: string | undefined;
     const agent = () => agents.includes(runtime.value);
     function drawAccounts(docker: boolean) {
         const own = docker ? connected?.profiles.find(p => p.name === profile.value)?.accounts ?? [] : [];
@@ -294,7 +290,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         profile.value = docker ? wanted.profile : "default";
         if (docker && agent() && !looking) {
             looking = true;
-            app.request<Accounts>("accountList").then(list => { connected = list; draw(); },() => undefined);
+            app.request("accountList").then(list => { connected = list; draw(); },() => undefined);
         }
         drawAccounts(docker);
         // Nothing can start with it, so the choice of another one is in sight at once.

@@ -308,13 +308,13 @@ function draw() {
 }
 store.on(draw);
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
-const readAttention = () => void app.request<{attention: number}>("inboxList").then(answer => {
+const readAttention = () => void app.request("inboxList").then(answer => {
     attention = answer.attention;
     sidebar.attention(attention);
     draw();
 }).catch(() => undefined);
 /** An agent that cannot go on without an answer has ended its turn, so its session alone does not show it. */
-const readWaiting = () => void app.request<{tasks: TaskRow[]}>("taskList").then(({tasks}) => {
+const readWaiting = () => void app.request("taskList").then(({tasks}) => {
     sidebar.waiting(tasks.filter(t => t.shown.state === "attention" && t.shown.why !== "ended").map(t => t.project));
 }).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);

@@ -103,7 +103,7 @@ export function createAttention(app: App, store: Store) {
         while (!signal.aborted) try {
             const first = after === undefined;
             const from = {after:after ?? 0,...(first ? {} : {wait:25000})};
-            const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",from,signal);
+            const answer = await connection.request("eventList",from,signal);
             after = answer.sequence;
             const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
             if (first || answer.gap) await store.load();

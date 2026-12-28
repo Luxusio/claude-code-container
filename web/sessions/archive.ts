@@ -1,4 +1,5 @@
 import "./archive.css";
+import type { Answers } from "../app/answers";
 import { createReading } from "../app/reading";
 import type { PanelModule } from "../app/contract";
 import { folderName, keepFocus } from "../app/dom";
@@ -14,7 +15,7 @@ import { nameOf, sessionState, talkName, toolName } from "./parts/state";
 import { archiveTalk } from "./talk-archive";
 import { onArchive, openTalk, type TalkFolder } from "./talks";
 
-interface Answer { folders: TalkFolder[]; incomplete: boolean }
+type Answer = Answers["conversationFolders"];
 /** One thing that was archived: a conversation that a CLI keeps, or a session of CCC. */
 type Item = {at: number; name: string} & ({folder: TalkFolder; talk: FoundTalk} | {session: Session});
 /** What was archived of one project. */
@@ -57,7 +58,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const own = h("div",{},h("p",{class:"ui-quiet"},"보관한 대화는 왼쪽 목록에 나오지 않습니다. 보관을 해제하면 원래 자리로 돌아갑니다."),tools,problem,list);
     root.append(own);
     const reading = createReading(app), talks = reading.reader({of:() => "all",place:problem,waiting:"보관한 대화를 찾는 중",every:60_000,
-        read:(_all,signal) => app.request<Answer>("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
+        read:(_all,signal) => app.request("conversationFolders",{},signal),draw(value) { answer = value; draw(); }});
 
     /** Each thing once at a time. One tool takes seconds, and the others need not wait for it. */
     async function doing(what: string, work: () => Promise<unknown>) {

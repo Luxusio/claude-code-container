@@ -186,8 +186,8 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     if (query === "issues") return mountIssues(body,app,entry,catalog);
     let current = scope;
     const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
-    function ask(at: {project?: string}, signal: AbortSignal) {
-        if (query === "attention") return app.request<Answer>("inboxList",at,signal);
+    function ask(at: {project?: string}, signal: AbortSignal): Promise<Answer> {
+        if (query === "attention") return app.request("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
     }
     reading.reader({place:problem,events:events[query],every:intervals[query],read:ask,

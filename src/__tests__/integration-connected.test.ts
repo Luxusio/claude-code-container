@@ -113,8 +113,8 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
     return {context,call,project,projects,sessions,starts,events,report,refusal,stop,end(id: string) { sessions.find(s => s.id === id)!.state = "exited"; events.publish({type:"session.ended",project,session:id}); }};
 }
 type World = Awaited<ReturnType<typeof serve>>;
-async function install(w: World) {
-    const {plugins:[{waiting}]} = await w.call("pluginConnect",{path:writePlugin(join(home,"forge"),forge,{name:"test.forge",title:"Forge",provides:["issueTrackers","repositoryProviders"],settings:[{key:"size",title:"개수",type:"number",default:7},{key:"address",title:"주소",type:"text"}]})});
+async function install(w: World, more: object[] = []) {
+    const {plugins:[{waiting}]} = await w.call("pluginConnect",{path:writePlugin(join(home,"forge"),forge,{name:"test.forge",title:"Forge",provides:["issueTrackers","repositoryProviders"],settings:[{key:"size",title:"개수",type:"number",default:7},{key:"address",title:"주소",type:"text"},...more]})});
     await w.call("pluginApprove",{plugin:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
 }
 const address = () => "https://forge.example" + service;
@@ -466,7 +466,7 @@ it("keeps values that were corrected or became secret out of the answers and out
         .rejects.toMatchObject({kind:"input",details:{field:"baseUrl"}});
     const first = await w.call("integrationConnectionSave",{...base,settings:{address,token:"OLD-token"}});
     await approve("secret","1.1.0");
-    const shown = ["address","baseUrl","id","kind","name","place","saved","settings","token","tracks"];
+    const shown = ["address","baseUrl","common","id","kind","name","place","saved","settings","token","tracks"];
     const answers = [await w.call("integrationState")];
     for (const settings of [{address},{address:"https://two.example"},{address}])
         answers.push(await w.call("integrationConnectionSave",{...base,id:first.id,settings}));
@@ -1142,7 +1142,7 @@ it.each(["during the creation","after the question"])("takes an older merge requ
 });
 it("names the secrets that a connection takes from the settings of the plugin", async () => {
     const w = await serve([]);
-    await install(w);
+    await install(w,[{key:"token",title:"토큰",type:"secret"}]);
     await w.call("pluginSettings",{plugin:"test.forge",values:{address:address()},secrets:{token:secret}});
     await w.call("integrationConnectionSave",{kind,name:"Same",settings:{}});
     await w.call("integrationConnectionSave",{kind,name:"Other",settings:{address:"https://other.example"}});

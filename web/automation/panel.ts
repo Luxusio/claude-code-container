@@ -186,7 +186,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
         const place = named ?? project ?? mentions ?? (projects.length === 1 ? projects[0].id : undefined), {solutions} = ground, asked = asking;
-        const standard = place && await app.request<{effective: {environment: string}}>("environmentList",{project:place}).catch(() => undefined);
+        const standard = place && await app.request("environmentList",{project:place}).catch(() => undefined);
         if (disposed || asking !== asked) return;
         const draft = {...blank(),...(trigger ? {trigger:structuredClone(trigger)} : {}),limit:1,notify:true};
         // The settings of the integrations choose for an issue as soon as they have a rule for that. A named project counts more.
@@ -361,7 +361,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     async function loadChoices() {
         const place = work?.project;
-        const [found,standard] = await Promise.all([offers.of(place),place && app.request<{effective: {environment: string}}>("environmentList",{project:place}).catch(() => undefined)]);
+        const [found,standard] = await Promise.all([offers.of(place),place && app.request("environmentList",{project:place}).catch(() => undefined)]);
         // Another project was chosen meanwhile, and its own answer comes.
         if (place !== work?.project) return;
         choices = found;
@@ -373,7 +373,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (more && !disposed && !main.contains(document.activeElement)) editor?.renew?.();
     }
     async function loadGround() {
-        const [page,links] = await Promise.all([app.request<{defaultTool: string}>("pageOptions").catch(() => undefined),
+        const [page,links] = await Promise.all([app.request("pageOptions").catch(() => undefined),
             app.request<{connections: unknown[]; mapping: {solutions: unknown[]}}>("integrationState").catch(() => undefined)]);
         if (disposed) return;
         ground = {environment:ground.environment,tool:page?.defaultTool === "codex" ? "codex" : "claude",...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {})};
@@ -384,7 +384,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         void loadAccounts();
         void loadGround();
         try {
-            const [given,known,carried] = await Promise.all([app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList"),
+            const [given,known,carried] = await Promise.all([app.request("projectList"),
                 app.request<Catalog>("automationCatalog"),
                 app.request<{automations: PreparedAutomation[]}>("pluginAutomations").catch(() => ({automations:[]})),list()]);
             if (disposed) return;

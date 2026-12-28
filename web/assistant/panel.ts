@@ -59,7 +59,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
         async read(_all,signal) {
             const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+                app.request("projectList",{archived:true},signal)]);
             came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
             // Which of them the user saw last changes nothing that is drawn.
             const {seen:_seen,missed:_missed,...shown} = now;

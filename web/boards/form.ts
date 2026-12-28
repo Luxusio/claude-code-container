@@ -61,7 +61,7 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
     const making = createStep<{id: string}>();
     async function made(send: Send) {
         const at = projects.find(p => p.id === project.value)!, [{effective},{repositories}] = await Promise.all([
-            app.request<{effective: {environment: string}}>("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
+            app.request("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
         const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id));
         const {id} = await making(rule,requestId => send("automationCreate",{requestId,...rule}));
         // It may be further than its creation, if something after that failed the last time.

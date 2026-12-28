@@ -71,8 +71,8 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
 }
 export async function readJobs(app: App, signal: AbortSignal) {
     const [{rows},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]}>("dashboardQuery",{query:"running"},signal),
-        hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request<{tasks: TaskRow[]}>("taskList",{},signal),
-        app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+        hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request("taskList",{},signal),
+        app.request("projectList",{archived:true},signal)]);
     return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
 }
 function card(j: Job, app: App) {
