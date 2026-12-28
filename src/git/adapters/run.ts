@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { devNull } from "node:os";
+import { foreseen } from "../../failure/adapters/incidents.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { names } from "./files.js";
@@ -25,6 +26,9 @@ export async function changing(work: () => Promise<Outcome>): Promise<Outcome> {
         return note ? {...outcome,note} : outcome;
     }
     catch (error) {
+        const failure = error instanceof ServerError || state.begun ? undefined : foreseen(error);
+        // Only a preparation in files of its own has failed.
+        if (failure?.code === "disk") throw new ServerError("disk","디스크에 쓰지 못해 시작하지 않았습니다. 바뀐 것은 없습니다. 남은 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",undefined,{cause:error});
         const unknown = state.begun && error instanceof ServerError && unread.has(error.code);
         if (!unknown) throw error;
         throw new ServerError("unconfirmed","변경을 실행한 뒤 Git이 저장소를 읽지 못했습니다. 이미 적용됐을 수 있으니 현재 상태를 확인하세요.",undefined,{cause:error});

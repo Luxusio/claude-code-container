@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { slashes } from "./files.js";
-import { quoted, samples, type Hook, type HookName, type Hooks } from "./hooks.js";
+import { insideGit, quoted, samples, type Hook, type HookName, type Hooks } from "./hooks.js";
 
 /** Git has changed something before it starts these, and only a hook with this content could say that it has to be taken back. */
 const after: HookName[] = ["reference-transaction","post-applypatch","post-commit","post-checkout","post-merge","post-rewrite","post-index-change","post-receive","post-update"];
@@ -15,13 +15,16 @@ function shellFor(content: Buffer): string | undefined {
     if (!first.startsWith("#!")) return "sh";
     return /^#![ \t]*(\/usr\/bin\/env[ \t]+(?:sh|bash|dash)|\/\S*\/(?:sh|bash|dash)(?:[ \t]+-[eufvx]+)?)[ \t]*$/.exec(first)?.[1];
 }
+/** What `filesIn` (hooks.ts) leaves out, for `find`. */
+const leftOut = (top: boolean) => `${top ? "-path ./.git -prune -o " : ""}-path '*/.git/*' ${[...insideGit,"hooks/*"].map(name => `! -path '*/.git/${name}' `).join("")}-prune -o ! -type d `
+    + samples.map(name => `! -path ./${name} ! -path '*/.git/hooks/${name}' `).join("") + "-print";
 /**
  * What starts an allowed hook, always at its real place and among the real files. The text of a shell script comes from CCC, with the
  * path of the hook. Another program is the real file, and so is everything next to a hook: these are compared right before, and nothing
  * may be new there.
  * Answers for each hook a line that begins with `start`, which is "exec " or nothing.
  */
-export function hookStarter({own,folder,others,ways}: Hooks, content: (path: string) => Buffer, place: string) {
+export function hookStarter({own,folder,others,ways,top}: Hooks, content: (path: string) => Buffer, place: string) {
     if (own) return ({path}: Hook) => (start: string) => `${start}${quoted(slashes(path))} "$@"`;
     const held = join(place,"held"), copies = new Map<string,string>();
     mkdirSync(held,{mode:0o700});
@@ -40,7 +43,7 @@ export function hookStarter({own,folder,others,ways}: Hooks, content: (path: str
     };
     const hashes = (name: string, paths: string[]) => `$(git hash-object --no-filters --stdin-paths < ${lines(name,paths)} 2>/dev/null)`;
     // Like `filesIn` and `readFiles` (hooks.ts).
-    const known = lines("known",ways.map(way => way.startsWith("../") ? way : "./" + way)), listed = "-name .git -prune -o ! -type d " + samples.map(name => `! -path ./${name} `).join("") + "-print";
+    const known = lines("known",ways.map(way => way.startsWith("../") ? way : "./" + way)), listed = leftOut(top === true);
     const found = `$(cd ${quoted(slashes(folder!))} && find -L . ${listed} 2>/dev/null${ways.some(way => way.startsWith("../")) ? "; find -L .. -maxdepth 1 ! -type d -print 2>/dev/null" : ""})`;
     return (hook: Hook) => {
         const shell = shellFor(content(hook.path)), compared = [...(shell ? [] : [hook]),...others].map(({path}) => path), path = quoted(slashes(hook.path));
