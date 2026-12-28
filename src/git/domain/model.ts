@@ -43,7 +43,10 @@ export interface Status {
     behind?: number;
     changes: Row[];
     conflicts: number;
+    /** The list ends at a limit. */
     truncated: boolean;
+    /** Changes that are not in the list because their name is not UTF-8. */
+    unlisted: number;
     operation?: Operation;
     /** Git still changes this folder, maybe since before a restart of the server. */
     running?: boolean;

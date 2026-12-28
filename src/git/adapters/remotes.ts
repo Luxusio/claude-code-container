@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
-import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
+import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { objection, receiverAt, receiving } from "./receivers.js";
 import { commitOf, digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write, writeWithout } from "./run.js";
@@ -18,11 +18,15 @@ async function pushAddress(repo: Repository, remote: string) {
     if (list.length !== 1) throw new ServerError("several-addresses","push 주소가 여러 개인 원격입니다. 터미널에서 push하세요.");
     return list[0];
 }
-/** Asks the remote itself. The local copy of its branches may be old. Empty: the branch does not exist there. */
+/** Asks the remote itself, and passes its words on if it does not answer. */
+async function askRemote(repo: Repository, options: string[], address: string, what: string) {
+    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+    if (code !== 0) throw refused("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.",{output:err.trim(),timedOut:false});
+    return out.toString("utf8");
+}
+/** The local copy of its branches may be old. Empty: the branch does not exist there. */
 async function remoteCommit(repo: Repository, address: string, target: string) {
-    const {out,code} = await read(repo,["ls-remote","--",address,"refs/heads/" + target],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
-    if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
-    return out.toString("utf8").split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
+    return (await askRemote(repo,[],address,"refs/heads/" + target)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
 /** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is. */
@@ -30,9 +34,7 @@ export async function destination(repo: Repository, branch: string): Promise<{re
     const all = await names(repo), own = await maybe(repo,["config","--get","branch." + branch + ".remote"]);
     const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : all.includes("origin") ? "origin" : undefined;
     if (!remote) throw new ServerError("no-remote",all.length ? "원격이 여러 개라 올릴 곳을 정할 수 없습니다." : "이 저장소에는 원격이 없습니다.");
-    const {out,code} = await read(repo,["ls-remote","--symref","--",await pushAddress(repo,remote),"HEAD"],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
-    if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
-    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(out.toString("utf8"))?.[1];
+    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(await askRemote(repo,["--symref"],await pushAddress(repo,remote),"HEAD"))?.[1];
     if (!base) throw new ServerError("no-branch","원격의 기본 브랜치를 알 수 없습니다.");
     return {remote,base};
 }
@@ -92,11 +94,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 throw refused("push-refused","push가 거절되었습니다. " + since,written);
             }
         }
-        if (request.upstream) {
-            await write(repo,["config","--replace-all","branch." + now.branch + ".remote",remote]);
-            await write(repo,["config","--replace-all","branch." + now.branch + ".merge",ref]);
-        }
-        return {state:"done",head:here,branch:target,...(written.code === 0 ? {} : {note:"answer-lost"})};
+        const note = request.upstream ? await follow(repo,now.branch,remote,ref) : undefined;
+        return {state:"done",head:here,branch:target,...(note ? {note} : written.code === 0 ? {} : {note:"answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});
 }
 /** After a lost answer: does the remote have the commit? Sends nothing. */

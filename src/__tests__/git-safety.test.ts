@@ -1,7 +1,7 @@
 import { realProgram } from "./helpers/programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -372,4 +372,24 @@ it("still refuses for certain if Git gives no answer before the commit", async (
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(box.git("rev-parse","HEAD")).toBe(start);
+});
+
+it("asks for a name before a merge commit that the user wants although none is needed", async () => {
+    const head = save("a","1\n"); box.git("switch","-qc","side"); save("a","2\n"); box.git("switch","-q","main");
+    writeFileSync(join(box.home,"gitconfig"),"[user]\n\tuseConfigOnly = true\n");
+    const merge = (mode: "ff" | "no-ff") => f.preview({kind:"merge",source:"refs/heads/side",mode});
+    expect((await merge("no-ff")).blocked?.code).toBe("no-author"); expect((await merge("ff")).blocked).toBeUndefined(); expect(box.git("rev-parse","HEAD")).toBe(head);
+});
+
+it.runIf(process.platform !== "linux")("solves a conflict in a folder whose name has other letters on the disk", async () => {
+    box.git("config","core.ignoreCase","true"); save("Src/f","base\n"); box.git("switch","-qc","side"); save("Src/f","side\n"); box.git("switch","-q","main"); save("Src/f","main\n");
+    renameSync(join(box.root,"Src"),join(box.root,"x")); renameSync(join(box.root,"x"),join(box.root,"src"));
+    await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); const [row] = (await f.status()).changes.filter(r => r.layer === "conflict");
+    expect(await f.api("gitConflict",{id:row.id})).toMatchObject({path:"Src/f"}); await settle(); expect(box.get("src/f")).toBe("side\n");
+});
+
+it.skipIf(process.platform === "win32")("does not write through a folder that became a link while a conflict was open", async () => {
+    save("d/f","base\n"); box.git("switch","-qc","side"); save("d/f","side\n"); box.git("switch","-q","main"); save("d/f","main\n"); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
+    const away = join(box.home,"away"); renameSync(join(box.root,"d"),away); symlinkSync(away,join(box.root,"d")); const before = readFileSync(join(away,"f"),"utf8");
+    await expect(settle()).rejects.toMatchObject({code:expect.any(String)}); expect(readFileSync(join(away,"f"),"utf8")).toBe(before);
 });

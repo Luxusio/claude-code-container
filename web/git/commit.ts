@@ -1,5 +1,6 @@
 import type { CommitDetail } from "../../src/git/domain/model";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
+import { isPartial } from "./facts";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -70,7 +71,7 @@ export class CommitBox {
         if (!this.git.full) return "변경 저장";
         if (this.amend.checked) return "마지막 커밋 고치기";
         if (status?.operation?.kind === "merge") return "병합 커밋";
-        return staged && !status.truncated ? `파일 ${staged}개 커밋` : "커밋";
+        return staged && !isPartial(status) ? `파일 ${staged}개 커밋` : "커밋";
     }
     /** What a commit still needs. */
     private missing() {
@@ -78,7 +79,7 @@ export class CommitBox {
         if (!this.git.full) return status.conflicts || status.operation ? "Git 전체 보기에서 진행 중인 작업을 먼저 마치세요."
             : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.length ? "저장할 변경이 없습니다."
             : this.message.value.trim() ? "" : "무엇을 바꿨는지 적으세요.";
-        const staged = status.truncated || status.changes.some(r => r.layer === "staged");
+        const staged = isPartial(status) || status.changes.some(r => r.layer === "staged");
         if (status.conflicts) return "충돌을 먼저 해결하세요.";
         if (!staged && !this.amend.checked && status.operation?.kind !== "merge") return "스테이징한 변경이 없습니다.";
         return this.message.value.trim() ? "" : "커밋 메시지를 입력하세요.";
@@ -110,12 +111,13 @@ export class CommitBox {
         this.unanswered = undefined;
         return this.git.ask({
             // Not every file could be listed, so the user has not seen them all.
-            quick:!look && !status.truncated,
+            quick:!look && !isPartial(status),
             title:amend ? "마지막 커밋 고치기" : this.git.full ? "커밋" : "변경 저장",
             action:this.git.full ? "커밋" : "저장",
-            ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."})}),
+            ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
+                + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
-            shown:{ids:{index:status.index,head:status.head,branch:status.branch},...(status.truncated ? {} : {files:staged})},
+            shown:{ids:{index:status.index,head:status.head,branch:status.branch},...(isPartial(status) ? {} : {files:staged})},
             done:() => this.forget(place,message),
             lost:() => {
                 this.unanswered = {place,message,amend,head:status.head};

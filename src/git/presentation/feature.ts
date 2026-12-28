@@ -42,7 +42,8 @@ const pointLimit = 1000;
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
-    const looks = new Map<string,Promise<Snapshot>>();
+    /** Looks that go on now, by folder. Several questions share one. */
+    const looks = new Map<string,{common: string; task: Promise<Snapshot>}>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
@@ -53,9 +54,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const found = projects.resolve(project,checkout);
         return {id:found.checkout.id,repo:await openRepository(found.cwd)};
     };
+    function startLook(repo: Repository) {
+        const task: Promise<Snapshot> = snapshot(repo).finally(() => { if (looks.get(repo.cwd)?.task === task) looks.delete(repo.cwd); });
+        looks.set(repo.cwd,{common:repo.common,task});
+        return task;
+    }
     const look = (repo: Repository) => {
-        const task = looks.get(repo.cwd) ?? snapshot(repo).finally(() => looks.delete(repo.cwd));
-        looks.set(repo.cwd,task);
+        const task = looks.get(repo.cwd)?.task ?? startLook(repo);
         return task;
     };
     /** For what changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
@@ -127,7 +132,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         };
     }
     async function changed(project: string, checkout: string, repo: Repository, data: Record<string,string | boolean>) {
-        for (const [id,{common}] of stamps) if (common === repo.common) stamps.delete(id);
+        // A look that began before the change may show the time before it.
+        for (const map of [stamps,looks]) for (const [id,{common}] of map) if (common === repo.common) map.delete(id);
         events.publish({type:"git.changed",project,data:{checkout,repository:repo.common,...data}});
     }
 
@@ -147,7 +153,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     const {repo} = await locate(place);
                     return {repo,now:await look(repo)};
                 });
-                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated,
+                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated || now.unlisted > 0,
                     ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
             } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
         }))};
@@ -227,7 +233,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
 
     context.services.git = {async summary(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await look(repo), kind = now.operation?.kind;
-        return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
+        return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length + now.unlisted > 0,...(kind && kind !== "am" ? {operation:kind} : {})};
     },async unfinished(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
@@ -241,9 +247,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         if (!now.branch || !now.head) throw new ServerError("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.");
         const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true,unattended:true};
         if (now.branch === base) throw new ServerError("not-permitted","기본 브랜치 " + base + "에는 바로 올리지 않습니다. 따로 만든 브랜치에서 작업하세요.");
-        const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length > 0};
-        if (blocked?.code === "up-to-date") return sent;
-        if (blocked) throw new ServerError(blocked.code,blocked.message);
+        const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length + now.unlisted > 0};
+        const isThere = blocked?.code === "up-to-date";
+        if (blocked && !isThere) throw new ServerError(blocked.code,blocked.message);
+        // The remote took a while to answer. By now the folder can be on another branch.
+        if (facts.branch !== now.branch || facts.head !== now.head) throw new ServerError("changed","원격에 묻는 동안 이 폴더의 브랜치나 커밋이 바뀌었습니다. 보낸 내용은 없습니다. 다시 시도하세요.");
+        if (isThere) return sent;
         if (confirm) throw new ServerError("diverged","원격의 " + now.branch + " 브랜치에 이 폴더에 없는 커밋이 있습니다. 확인하고 직접 올리세요.");
         if (!facts.targetSha && !facts.commitCount) throw new ServerError("nothing","올릴 커밋이 없습니다." + (sent.dirty ? " 커밋하지 않은 변경만 있습니다." : ""));
         await gitRun({...place,requestId:randomUUID(),request,seen:ids});

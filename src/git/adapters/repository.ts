@@ -4,6 +4,7 @@ import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
+import { rowLimit } from "../domain/limits.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
 import { clear, digest, fileState, isOwnDirectory } from "./files.js";
@@ -22,11 +23,9 @@ export interface Snapshot extends Omit<Status,"changes"> {
     changes: Item[];
     /** Every change, also those beyond the limit of the list. */
     all: Unseen[];
-    /** Changes of tracked files that cannot be named here. */
-    unlisted: number;
+    /** Those among `unlisted` that are new files. */
+    unlistedNew: number;
 }
-/** Per layer, so that many edited files never hide a staged one. */
-const rowLimit = 1000;
 
 const rowId = (layer: Layer, path: string) => digest(layer,path);
 
@@ -236,10 +235,10 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);
     return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,
-        changes,all,unlisted:status.unlisted,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
+        changes,all,unlisted:status.unlisted,unlistedNew:status.unlistedNew,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
         stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted]),...changes.map(c => c.seen))};
 }
-export const publicStatus = ({changes,all:_all,unlisted:_unlisted,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
+export const publicStatus = ({changes,all:_all,unlistedNew:_unlistedNew,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
 
 /** Commit ID of a name that Git itself listed or created. */
 export async function commitOf(repo: Repository, name: string) {

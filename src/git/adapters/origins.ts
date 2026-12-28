@@ -1,6 +1,8 @@
 import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { sameSpelling } from "../../real-path.js";
+import { iterateWorkspaceSourceBasenames } from "../../workspace/domain/workspace-naming.js";
 import { line, readLink, real } from "./files.js";
 
 /** Another working tree of a repository. `origin`: the folder it was made from. `branch`: missing if it is on none.
@@ -35,14 +37,20 @@ export function treeOf(path: string): Tree | undefined {
 const foldersIn = (path: string) => {
     try { return readdirSync(path,{withFileTypes:true}).filter(e => e.isDirectory() && !e.name.startsWith(".")).map(e => join(path,e.name)); } catch { return []; }
 };
-/** `ccc @branch` makes one of a folder with several repositories as well: a folder with a working tree of each, under the same names. */
+/** Whether `ccc @branch` could have named `path` after `origin`. */
+const isNamedAfter = (path: string, origin: string) =>
+    [...iterateWorkspaceSourceBasenames(basename(path))].some(name => sameSpelling(join(dirname(origin),name),origin));
+/** The home folder and the top of a disk hold everything of a person, so no working tree stands for them. */
+const holdsEverything = (path: string) => dirname(path) === path || sameSpelling(path,real(homedir()) ?? homedir());
+/** `ccc @branch` makes one of a folder with several repositories as well: a folder with a working tree of each, under the same names.
+ *  A person can collect working trees under the same names too. Only the name of the folder tells the two apart. */
 function workspaceOf(path: string): Tree | undefined {
     const inside = foldersIn(path).filter(folder => readLink(folder).kind !== "none");
     if (!inside.length) return undefined;
     const trees = inside.map(folder => readLink(folder).kind === "worktree" ? treeOf(folder) : undefined), first = trees[0];
     if (!first) return undefined;
     const origin = dirname(first.origin);
-    if (sameSpelling(origin,path) || !trees.every((t,i) => t && sameSpelling(t.origin,join(origin,basename(inside[i]))))) return undefined;
+    if (holdsEverything(origin) || !isNamedAfter(path,origin) || !trees.every((t,i) => t && sameSpelling(t.origin,join(origin,basename(inside[i]))))) return undefined;
     return {origin,...(first.branch !== undefined && trees.every(t => t!.branch === first.branch) ? {branch:first.branch} : {}),sure:true};
 }
 /** The working trees that were made from this folder and are still there. */

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { composed } from "../../repository/adapters/places.js";
 import { typed } from "../../server/presentation/feature.js";
+import { chosenLimit } from "../domain/limits.js";
 import type { Request } from "../domain/model.js";
 
 const checkout = {project:z.uuid(),checkout:z.uuid().optional()};
@@ -11,7 +12,7 @@ const point = z.union([sha,ref]);
 const name = typed(z.string().min(1).max(250),"이름은 1자부터 250자까지 쓸 수 있습니다.");
 // The name that Git will answer with, for every later comparison.
 const branch = name.transform(composed);
-const files = z.array(row).min(1).max(1000);
+const files = z.array(row).min(1).max(chosenLimit);
 // A path inside a commit. It is only compared with entries of that commit.
 const path = z.string().min(1).max(4096).refine(p => !p.includes("\0"));
 const flag = z.boolean().optional();

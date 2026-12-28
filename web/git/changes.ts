@@ -1,6 +1,7 @@
 import type { Row } from "../../src/git/domain/model";
 import { button, h, icon, iconButton, setButton } from "../ui";
 import type { Git } from "./git";
+import { isPartial } from "./facts";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
 import { VirtualList } from "./list";
 import { pathText, split } from "./words";
@@ -37,7 +38,7 @@ export class Changes {
         this.draw();
         this.body.focus();
     },{kind:"quiet"});
-    private readonly partly = h("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시");
+    private readonly partly = h("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 이름을 읽을 수 없는 파일은 제외합니다."},"일부만 표시");
     private readonly stash = button("Stash…",() => this.git.stashes.create(),{kind:"quiet"});
     private readonly shape = iconButton("tree","폴더별로 보기",() => {
         this.folders = !this.folders;
@@ -68,13 +69,13 @@ export class Changes {
     }
     draw() {
         const {status} = this.git.folder, all = status?.changes ?? [];
-        this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${status.truncated ? "+" : ""}개` : "변경된 파일이 없습니다";
-        this.partly.hidden = !status?.truncated;
+        this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${isPartial(status) ? "+" : ""}개` : "변경된 파일이 없습니다";
+        this.partly.hidden = !status || !isPartial(status);
         this.closer.hidden = this.git.full;
         this.clear.hidden = !this.picked.size;
         this.shape.hidden = !all.length;
         setButton(this.shape,{pressed:this.folders});
-        this.stash.hidden = !this.git.full || !all.length && !status?.truncated;
+        this.stash.hidden = !this.git.full || !all.length && !(status && isPartial(status));
         setButton(this.stash,{blocked:this.git.folder.blocked});
         if (!this.git.full) {
             const rows = [...all].sort(byPath), lines: Line<Row>[] = this.folders ? tree(rows,path => this.closed.has("unstaged:" + path)) : rows.map(row => ({row,depth:0}));

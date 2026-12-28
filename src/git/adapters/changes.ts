@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
@@ -190,6 +190,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     for (const row of picked ? rows : []) { paths.add(row.path); if (row.from) paths.add(row.from); }
     const layers = (layer: string) => new Set(rows.filter(row => row.layer === layer).map(row => row.path)), loose = layers("untracked"), twice = layers("unstaged");
     const both = [...layers("staged")].filter(path => twice.has(path)), others = picked ? [...new Set(now.all.filter(row => row.layer === "staged" && !paths.has(row.path)).map(row => row.path))] : [];
+    const nameless = untracked ? now.unlisted : now.unlisted - now.unlistedNew;
     // For the whole folder Git resets everything, also what it was told not to look at and what took the place of a file.
     const quiet = picked ? [] : await hidden(repo,"reset"), back = picked || !now.head ? [] : [...await absent(repo,now.head),...displaced(now)];
     // Between two commits of a series nothing is being applied, and Git keeps its list. A local edit may be all that is in the way.
@@ -204,7 +205,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         if (!head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다. " + await aftermath(repo,now),written);
         if (written.code !== 0) throw refused("stash-partial","변경은 stash에 넣었지만 작업 폴더를 정리하지 못했습니다. 변경 목록을 확인하세요.",written);
         return {state:"done",head};
-    },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(now.unlisted && !picked ? [`이름을 표시할 수 없는 변경 ${now.unlisted}개도 함께 들어갑니다.`] : [])],
+    },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
         : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,back,path => stored.has(path)) ?? {}))});
@@ -266,10 +267,11 @@ async function markedFile(repo: Repository, path: string) {
     return markers.test(tail + "\n");
 }
 async function working(repo: Repository, path: string) {
-    // Parents of the file must be real folders inside the working copy.
-    const full = join(repo.cwd,path), parent = dirname(full);
-    const inside = async (folder: string): Promise<boolean> => { try { return relative(repo.cwd,await realpath(folder)) === relative(repo.cwd,folder); } catch { return folder !== repo.cwd && inside(dirname(folder)); } };
-    if (relative(repo.cwd,full).startsWith(".." + sep) || !await inside(parent)) throw new ServerError("outside","작업 폴더 안의 파일이 아닙니다.");
+    const full = join(repo.cwd,path), outside = () => new ServerError("outside","작업 폴더 안의 파일이 아닙니다.");
+    if (relative(repo.cwd,full).split(sep)[0] === "..") throw outside();
+    // No parent of the file may be a link. Its name on the disk can have other letters than the one that Git knows.
+    for (let parent = dirname(full); parent !== repo.cwd; parent = dirname(parent))
+        if ((await lstat(parent).catch(() => undefined))?.isSymbolicLink()) throw outside();
     const stat = await lstat(full).catch(() => undefined);
     return {full,stat};
 }

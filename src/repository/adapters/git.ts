@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
@@ -8,6 +8,7 @@ import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } fr
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
+import { movedBack, tryMove } from "./moving.js";
 import { clone, correctMarker, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
@@ -19,7 +20,8 @@ const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
     const reason = explain(err);
-    if (/authentication failed|could not read (username|password)|permission denied|terminal prompts disabled|access denied|403|401/i.test(err))
+    // Git repeats the address, which can contain any word and number, and a folder of this computer can refuse access as well.
+    if (/authentication failed for|could not read (username|password) for|terminal prompts disabled|the requested url returned error: 40[13]\b|permission denied \([a-z,-]+\)|^remote: .*access denied/im.test(err))
         return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
     if (/host key verification failed/i.test(err)) return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
@@ -488,11 +490,10 @@ export const nativeGit: Git = {
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
         const windows = process.platform === "win32";
+        if (!existsSync(path) && movedBack(path)) throw new RepositoryError("changed","The folder of this working copy was found again: " + path + ". Look at it once more.");
         // A program that works in there keeps its folder. Git would find out only after it has deleted the rest.
         if (windows && existsSync(path)) {
-            const aside = join(dirname(path),".ccc-removing-" + randomUUID().slice(0,8));
-            try { renameSync(path,aside); } catch { throw new RepositoryError("files-open","Another program uses this folder or a file in it."); }
-            renameSync(aside,path);
+            await tryMove(path);
             absoluteLink(path);
         }
         const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);

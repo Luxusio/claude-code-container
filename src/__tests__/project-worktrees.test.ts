@@ -65,6 +65,20 @@ it("knows what ccc makes of a folder with several repositories", () => {
     expect(treeOf(made)).toBeUndefined();
 });
 
+it("does not take a folder in which somebody collects working trees for one of the folder with their repositories", () => {
+    const app = repository("app"), other = repository("src","app"), places = join(home,"worktrees"), more = join(home,"trees");
+    git(app,"worktree","add","-q","-b","a",join(places,"app")); git(other,"worktree","add","-q","-b","b",join(more,"app"));
+    expect([treeOf(places),treeOf(more),treesOf(home),treesOf(join(home,"src"))]).toEqual([undefined,undefined,[],[]]);
+    const projects = nativeProjects();
+    expect(projects.open(places).project.checkouts.map(c => c.path)).toEqual([places]);
+    // Not even with a name that fits: the home folder holds everything.
+    const beside = home + "--x";
+    try {
+        git(app,"worktree","add","-q","-b","x",join(beside,"app"));
+        expect(treeOf(beside)).toBeUndefined();
+    } finally { rmSync(beside,{recursive:true,force:true}); }
+});
+
 it("opens a working tree in the project of its repository, and leaves one alone that has a project", () => {
     const shop = repository("shop"), a = tree(shop,"a","a"), b = tree(shop,"b","b"), projects = nativeProjects();
     const first = projects.open(a,"다른 이름");

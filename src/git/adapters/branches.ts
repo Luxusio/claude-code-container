@@ -5,7 +5,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { clear, text as fileText } from "./files.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
@@ -14,7 +14,7 @@ import { notAllowed, type Setting } from "./settings.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
-export const usedBy = (list: Worktree[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
+export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
 const apart = {config:[withoutSubmodules]};
 const symbolic = async (repo: Repository) => await maybe(repo,["symbolic-ref","--quiet","HEAD"]) ?? "";
 const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경 ${now.all.length}개는 그대로 따라갑니다. 겹치는 파일이 있으면 Git이 거절합니다.`] : [];
@@ -66,9 +66,8 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     return plan({from:from ?? "gone",name:taken ?? "free",...(request.switch ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
             await must(repo,["branch","--no-track",name,from!],"branch-failed","브랜치를 만들지 못했습니다.");
-            if (remote) { await write(repo,["config","--replace-all","branch." + name + ".remote",remote]); await write(repo,["config","--replace-all","branch." + name + ".merge","refs/heads/" + tracked!.slice(remote.length + 1)]); }
-            if (!request.switch) return {state:"done",head:from,branch:name};
-            return switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ");
+            const note = remote && await follow(repo,name,remote,"refs/heads/" + tracked!.slice(remote.length + 1));
+            return withNote(request.switch ? await switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ") : {state:"done",head:from,branch:name},note);
         },{...reason,...left?.confirm,warnings:request.switch ? [...sessionWarning(sessions),...carried(now)] : []});
 }
 export async function renameBranch({repo}: Context, request: Of<"branch-rename">): Promise<Plan> {
@@ -81,6 +80,8 @@ export async function renameBranch({repo}: Context, request: Of<"branch-rename">
         return {state:"done",branch:name,head:sha};
     },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
 }
+/** The expected commit is part of the deletion, so a branch that moved meanwhile stays. */
+export const dropBranch = (repo: Context["repo"], ref: string, at: string) => write(repo,["update-ref","-d",ref,at]);
 export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-delete">): Promise<Plan> {
     const [sha,list,links] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(args => text(repo,args,{limit:32 * 1024 * 1024}))]);
     const real = links.get(branch);
@@ -95,8 +96,8 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
     const warnings = [...(real ? [`${short(real)} 브랜치의 다른 이름입니다. 이 이름만 지우고 ${short(real)} 브랜치는 그대로 둡니다.`] : []),
         ...(others.length ? ["이 브랜치의 다른 이름은 더 이상 쓸 수 없게 됩니다: " + names(others.map(short))] : [])];
     return plan({branch:sha ?? "gone",alias:real ?? ""},{branch:short(branch),targetSha:sha,lost:only.commits,commitCount:only.total},async () => {
-        // The expected commit is part of the deletion, so a branch that moved meanwhile stays.
-        await must(repo,["update-ref","-d",branch,sha!],"branch-failed","브랜치를 지우지 못했습니다.");
+        const written = await dropBranch(repo,branch,sha!);
+        if (written.code !== 0) throw refused("branch-failed","브랜치를 지우지 못했습니다.",written);
         await write(repo,["config","--remove-section","branch." + short(branch)]);
         return {state:"done",head:sha,branch:short(branch)};
     },{warnings,...(!sha || !branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : user ? blocked("branch-in-use","작업 사본에서 사용 중이거나 rebase 중인 브랜치입니다: " + user.path) : {}),
@@ -193,7 +194,7 @@ export async function createTag({repo}: Context, request: Of<"tag-create">): Pro
         return {state:"done",head:from};
     },!from ? blocked("missing","태그를 붙일 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 태그가 있습니다.") : {});
 }
-const unnamed = ({unlisted}: Snapshot) => unlisted ? [`이름을 표시할 수 없는 변경 ${unlisted}개는 목록에 없습니다.`] : [];
+const unnamed = ({unlisted,unlistedNew}: Snapshot) => unlisted > unlistedNew ? [`이름을 표시할 수 없는 변경 ${unlisted - unlistedNew}개는 목록에 없습니다.`] : [];
 const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";
 /** Commands that Git runs from the list of a stopped rebase. A session can write that list. Each is allowed on its own, because the list gets shorter. */
 function listedCommands(repo: Repository): Setting[] {

@@ -3,13 +3,13 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
-import { realBranch, usedBy } from "./branches.js";
+import { dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { correctMarker, readLink } from "./files.js";
 import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
-import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, withNote, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { worktreeList } from "./reading.js";
 import type { Settings } from "./settings.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
@@ -58,7 +58,6 @@ async function made(repo: Repository, around: Surroundings, path: string): Promi
     const {checkout,note} = around.connect(real);
     return {state:"done",head:found.head,branch:found.branch?.replace("refs/heads/",""),checkout,...(note ? {note} : {})};
 }
-const withNote = (outcome: Outcome, note?: string): Outcome => note ? {...outcome,note:[note,outcome.note].filter(Boolean).join(" ")} : outcome;
 const noFiles = "작업 사본은 만들었지만 파일을 쓰지 못했습니다. 그 폴더의 터미널에서 git reset --hard를 실행하세요.";
 /** Git writes the index last, once all files are there. */
 function filled(path: string) {
@@ -96,7 +95,8 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const existing = name ? await commitOf(repo,ref) : undefined;
     const from = existing ?? await commitOf(repo,request.from), user = existing && (usedBy(list,ref) ?? usedBy(list,await realBranch(repo,ref)));
     // The place is chosen here, next to the main working copy. The page only chooses the branch.
-    const label = (name ?? from?.slice(0,8) ?? "copy").replace(/[^\p{L}\p{N}._-]+/gu,"-");
+    // It is the one where `ccc @branch` looks. Windows has no folders with these characters, so nothing looks for them there.
+    const wanted = name ?? from?.slice(0,8) ?? "copy", label = process.platform === "win32" ? wanted.replace(/[<>"|]+/g,"-") : wanted;
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
         /** The hooks are always those of this folder, which the user has allowed. */
@@ -110,11 +110,17 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
             refused("worktree-failed","작업 사본을 만들지 못했습니다.",written ?? {output:"",timedOut:false});
         const empty = (start: string[], commit: string) => add(["--no-checkout",...start,"--",path,commit]);
         const start = name ? [] : ["--detach"], again = name ?? from!;
-        const own = around.copies.maker(repo.commonDir);
+        const own = around.copies.maker(repo.commonDir), isNew = name !== undefined && !existing;
+        if (isNew) await must(repo,["branch","--no-track",name,from!],"worktree-failed","작업 사본을 만들지 못했습니다.");
+        /** The new branch goes with the copy that it was made for, unless it has moved since. */
+        const without = async (error: Error) => {
+            if (isNew && !usedBy(await worktrees(repo),ref)) await dropBranch(repo,ref,from!);
+            return error;
+        };
         await own.addFolder(path,async () => {
-            const first = await (name && !existing ? empty(["--no-track","-b",name],from!) : empty(start,again));
+            const first = await empty(start,again);
             if (first.code !== 0) throw failed(first);
-        });
+        }).catch(async error => { throw await without(error as Error); });
         // As `git worktree list` names it: the name can stand for another branch.
         const branch = name && await realBranch(repo,ref);
         const allowed = await guardedFiles(path);
@@ -124,7 +130,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
             const cleared = await own.takeBack(true).then(() => true,() => false);
             const whole = cleared ? await add([...start,"--",path,again],{...repo,settings:allowed}) : undefined;
             // Git takes the copy away again if a filter fails. A hook may fail after everything was made.
-            if (whole?.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw failed(whole);
+            if (whole?.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw await without(failed(whole));
             if (!filled(path)) note = noFiles;
             else if (whole?.code !== 0) note = "작업 사본은 만들었지만 Git이 마지막에 오류를 알렸습니다. post-checkout 훅을 확인하세요.";
         }

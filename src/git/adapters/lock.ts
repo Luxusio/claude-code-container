@@ -17,12 +17,23 @@ function recorded(file: string) {
 }
 /** Git that this server runs now. It is known to live, without asking the system about it again and again. */
 const own = new Set<number>();
+/** What was found out about the process behind a record. The system answers that slowly on Windows, and everything waits for it. */
+const known = new Map<string,{same: boolean; at: number}>(), knownFor = 10000;
 function isAlive({pid,started}: z.infer<typeof run>) {
     if (own.has(pid)) return true;
-    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return false;
+    const key = pid + " " + started;
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") { known.delete(key); return false; }
+    if (!started) return true;
     // The number may belong to a later process by now.
-    const now = readStableProcessStart(pid);
-    return !now || !started || now === started;
+    const keep = (now: string | null) => { const found = {same:!now || now === started,at:performance.now()}; known.set(key,found); return found.same; };
+    const last = known.get(key);
+    if (!last) return keep(readStableProcessStart(pid));
+    // What was another process stays another one. For the same one the answer is renewed while the last one still counts.
+    if (last.same && performance.now() - last.at > knownFor) {
+        last.at = performance.now();
+        void readStableProcessStartAsync(pid).then(keep,() => undefined);
+    }
+    return last.same;
 }
 /** Git that changes this repository right now, even if the server that started it has ended. */
 export function surviving(common: string): {cwd: string} | undefined {

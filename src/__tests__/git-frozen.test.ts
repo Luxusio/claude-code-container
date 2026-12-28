@@ -247,6 +247,13 @@ describe("the main folder and its copies", () => {
     });
 });
 
+it("removes what a killed server left of a merge that it only tried", () => {
+    const left = join(box.home,"ccc-git-merge-999999999-x"), own = join(box.home,`ccc-git-merge-${process.pid}-x`);
+    for (const folder of [left,own]) mkdirSync(folder);
+    clearPlaces(box.home);
+    expect([existsSync(left),existsSync(own)]).toEqual([false,true]);
+});
+
 describe("settings during a change", () => {
     it("uses the ones that were allowed, whatever a program writes meanwhile", async () => {
         save("a","1\n");

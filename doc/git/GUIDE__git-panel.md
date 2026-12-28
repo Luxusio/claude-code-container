@@ -167,6 +167,8 @@ A deleted branch comes back at its commit, but without its settings, such as the
   is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
+- `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
+  UTF-8. They stop no simple save, whose message names them. An untracked repository inside the folder is no change.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
 - Switch, merge, rebase, continue, abort, skip, stash and stash apply are refused, with the names, when they would write
@@ -233,6 +235,8 @@ A deleted branch comes back at its commit, but without its settings, such as the
   another copy reads objects from it (`objects/info/alternates`), or a folder outside is a worktree of a repository in it
   (`used-elsewhere`, with the folders). Such a worktree inside the copy would go with it and refuses it as `nested`. An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
+- A new copy gets the folder where `ccc @branch` looks for it, or the next free one. If the copy cannot be made, its new branch
+  goes again, unless it has moved since.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.

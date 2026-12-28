@@ -246,7 +246,7 @@ const isRunning = (pid: number) => { try { process.kill(pid,0); return true; } c
 /** Removes the settings that a killed process left behind: they can hold a login. */
 export function clearPlaces(folder: string) {
     for (const name of readdirSync(folder)) {
-        const pid = Number(/^ccc-git-(?:view|copy|change)-(\d+)-/.exec(name)?.[1]);
+        const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
         if (!pid || isRunning(pid)) continue;
         // Git goes on without the server that started it.
         let git = 0;
@@ -261,9 +261,9 @@ export function clearPlaces(folder: string) {
     }
 }
 const cleared = new Set<string>();
-/** A folder for copies of settings: a view stays while this process runs, a copy only for one piece of work, and a change for one
+/** A folder for copies of settings: a view stays while this process runs, a copy or the objects of a merge only for one piece of work, and a change for one
  *  run of Git. That one also holds programs, which some systems do not start from their folder for temporary files. */
-export function temporaryPlace(kind: "view" | "copy" | "change") {
+export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
     const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
     if (!cleared.has(folder)) clearPlaces(folder);
     cleared.add(folder);

@@ -1,12 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+import { realProgram } from "./helpers/programs.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>, bare: string;
 const inBare = (...args: string[]) => execFileSync("git",args,{cwd:bare,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
@@ -17,7 +18,7 @@ beforeEach(() => {
     box = gitSandbox(); f = box.feature(); bare = join(box.home,"원격.git"); mkdirSync(bare);
     inBare("init","-q","--bare"); box.git("remote","add","origin",bare);
 });
-afterEach(() => box.close());
+afterEach(() => { vi.unstubAllEnvs(); box.close(); });
 
 it("pushes, fetches and names what a forced push would remove", async () => {
     const first = save("1");
@@ -148,4 +149,40 @@ it("reads the remote after a lost answer and never sends twice", async () => {
         expect([inBare("rev-parse","main"),line.writes]).toEqual([two,2]);
         expect(await code(f.go(push))).toBe("up-to-date");
     } finally { line.stop(); }
+});
+
+it("passes on why a remote gave no answer before a push, without the login in its address", async () => {
+    save("1");
+    box.git("remote","set-url","origin","file://kim:secret@localhost" + box.home + "/nowhere");
+    const error = await f.preview(push).catch(e => e);
+    expect(error).toMatchObject({code:"remote-unreachable",details:{output:expect.stringMatching(/nowhere/)}});
+    expect(error.details.output).not.toContain("secret");
+    expect(await f.services.git!.publish!(f.base.project,f.base.checkout).catch(e => e)).toMatchObject({code:"remote-unreachable",details:{output:expect.stringMatching(/nowhere/)}});
+});
+
+it("says that a branch is not connected with its remote if Git could not write that", async () => {
+    const head = save("1"), config = join(box.root,".git/config"), said = {state:"done",note:expect.stringContaining("연결하지 못했습니다")};
+    await f.go({...push,target:"team"}); await f.go({kind:"fetch",remote:"origin"});
+    writeFileSync(config + ".lock","");
+    expect(await f.go({...push,upstream:true})).toMatchObject({...said,head});
+    expect(inBare("rev-parse","main")).toBe(head);
+    const request = {kind:"branch-create" as const,name:"mine",from:head,track:"refs/remotes/origin/team",switch:true};
+    expect(await f.go(request)).toMatchObject({...said,branch:"mine"});
+    expect(box.git("branch","--show-current")).toBe("mine");
+    rmSync(config + ".lock");
+    expect((await f.go({...request,name:"other"})).note).toBeUndefined();
+    expect(box.git("rev-parse","--abbrev-ref","other@{upstream}")).toBe("origin/team");
+});
+
+it.skipIf(process.platform === "win32")("does not publish another branch that the folder was switched to while the remote answered", async () => {
+    save("1"); await f.go(push); box.git("switch","-qc","job"); save("2"); box.git("branch","job2","main");
+    const publish = () => f.services.git!.publish!(f.base.project,f.base.checkout), bin = join(box.home,"bin"), real = realProgram("git"), path = process.env.PATH;
+    mkdirSync(bin);
+    script(join(bin,"git"),`case " $* " in *" ls-remote --symref "*) mkdir "${box.home}/once" 2>/dev/null && "${real}" -C "${box.root}" switch -q job2;; esac\nexec "${real}" "$@"\n`);
+    vi.stubEnv("PATH",bin + delimiter + path);
+    expect(await code(publish())).toBe("changed");
+    expect(inBare("branch","--list")).toBe("* main");
+    box.git("switch","-q","job");
+    expect(await publish()).toMatchObject({branch:"job",base:"main"});
+    expect(inBare("log","-1","--format=%s","job")).toBe("2");
 });
