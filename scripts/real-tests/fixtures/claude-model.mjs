@@ -8,6 +8,8 @@ export function pictureOf(base64, type) {
     const bytes = Buffer.from(base64.slice(0,64),"base64");
     return bytes.subarray(1,4).toString("latin1") === "PNG" ? bytes.readUInt32BE(16) + "x" + bytes.readUInt32BE(20) : type;
 }
+/** Every question with the key or login that it came with, and the tools that the CLI offered. */
+export const asked = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
 export const replies = [];
@@ -28,9 +30,13 @@ function answerTo(request) {
     if (request.tools?.length) seen.push({text,results,pictures,raw});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
     for (const reply of replies) { const out = reply({text,results,tools:request.tools.map(t => t.name),use}); if (out) return {text,out}; }
+    // Claude Code names the tools of plugins only when the model looks for them.
+    const found = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : []).find(c => c.type === "tool_reference");
+    if (found) return {text,out:[use(found.tool_name,{text:"모델이 남긴 말"})]};
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
     if (text.includes("명령")) return {text,out:[use("Bash",{command:"touch made-by-claude",description:"파일 만들기"})]};
+    if (text.includes("메모")) return {text,out:[use("ToolSearch",{query:"notes_add",max_results:1})]};
     // The main agent asks through CCC, which has the only tool of this name.
     const asks = text.includes("물어봐") && request.tools.find(t => t.name.endsWith("__ask_user"));
     if (asks) return {text,out:[use(asks.name,{question:question.question,choices:question.options.map(o => o.label)})]};
@@ -46,6 +52,7 @@ export async function model() {
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request);
+            if (request.tools?.length) asked.push({key:req.headers["x-api-key"] ?? req.headers.authorization?.replace("Bearer ",""),text,tools:request.tools.map(t => t.name)});
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};

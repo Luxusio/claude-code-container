@@ -89,6 +89,8 @@ export async function task(id, title, run, options = {}) {
     const t = {
         home, env, windows, mod, models, pages,
         said: {claude:claude.seen,codex:codex.seen}, codexPictures: codex.pictures,
+        /** The same with the key of the account that it came with. */
+        asked: {claude:claude.asked,codex:codex.asked},
         step: attempt,
         /** A step whose failure does not end the task. */
         async also(name, body) { try { return await attempt(name,body); } catch (error) { at = undefined; await failed(name,error); } },
@@ -197,6 +199,15 @@ export async function task(id, title, run, options = {}) {
             await choose(page,{runtime:tool,environment});
             await page.locator("dialog[open] button[type=submit]").click();
             await page.locator("dialog[open]").waitFor({state:"detached"});
+        },
+        /** Opens a section of 계정 및 설정. The rare ones are folded away. */
+        async settings(page, id) {
+            if (!await page.locator(".sections").isVisible()) await page.locator("#settings").click();
+            const entry = page.locator(`.sections [data-section="${id}"]`);
+            await entry.waitFor({state:"attached"});
+            if (await entry.evaluate(e => !!e.closest("details:not([open])"))) await page.locator(".sections summary").click();
+            await entry.click();
+            await page.locator(".section-panel:visible h2").waitFor();
         },
         /** What the shown terminal of the page has on its screen. */
         screen: (page, where = '[data-panel="session"]') => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),

@@ -6,6 +6,8 @@ import { pictureOf } from "./claude-model.mjs";
 export const seen = [];
 /** The pictures that came with it, see `pictureOf`. */
 export const pictures = [];
+/** Every question with the key that it came with. */
+export const asked = [];
 export const settings = (port, folder) => `model = "stand-in"
 model_provider = "stand"
 check_for_update_on_startup = false
@@ -41,6 +43,7 @@ export async function model() {
             if (!req.url.endsWith("/responses")) return res.writeHead(404).end();
             n++;
             const {text,item} = answerTo(JSON.parse(body)), response = {id:"r" + n,usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
+            asked.push({key:req.headers.authorization?.replace("Bearer ",""),text});
             setTimeout(() => {
                 res.writeHead(200,{"content-type":"text/event-stream"});
                 for (const [type,data] of [["response.created",{response:{id:response.id}}],["response.output_item.added",{output_index:0,item:{...item,...(item.content ? {content:[]} : {})}}],

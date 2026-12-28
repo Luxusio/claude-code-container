@@ -159,7 +159,7 @@ beforeEach(() => {
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
-    fixture.liveProfile.mockReturnValue([]);
+    fixture.liveProfile.mockReturnValue({ sessions: [], kept: [] });
     fixture.workspaceThere = true;
     fixture.migrate.mockImplementation(() => undefined);
     fixture.native.mockImplementation(() => { throw new Error("Unexpected native command"); });
@@ -292,10 +292,12 @@ describe("normalized main command dispatch", () => {
         expectNoAlternativeEffects();
     });
 
-    it("keeps a profile that a session still uses", async () => {
+    it.each([[["claim"], [], "1 session(s) still use"], [[], ["claim"], "press 중지"], [["claim"], ["other"], "press 중지"]])("keeps a profile that is still in use, and says what to end: %j %j", async (sessions, kept, words) => {
         fixture.profiles.add("work");
-        fixture.liveProfile.mockReturnValue(["claim"]);
+        fixture.liveProfile.mockReturnValue({ sessions, kept });
+        const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
         await expect(run(["profile", "rm", "work", "--yes"])).rejects.toMatchObject({ status: 1 });
+        expect(said.mock.calls.flat().join("\n")).toContain(words);
         expect(fixture.liveProfile).toHaveBeenCalledExactlyOnceWith("work");
         expectNoAlternativeEffects();
     });

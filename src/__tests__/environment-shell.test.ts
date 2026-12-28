@@ -11,6 +11,7 @@ import type { Coordinator } from "../agent/adapters/server.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { observeContainer } from "../environment/adapters/container.js";
+import { liveSessionsOfProfile } from "../profile-sessions.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
@@ -52,8 +53,8 @@ import {setTimeout as delay} from "node:timers/promises";
 import {acquireHostSessionOwnership,cleanupSession,confirmSessionOwnership,setSessionCleanupEnabled} from ${JSON.stringify(import.meta.resolve("../session.ts"))};
 import {inspectSessionContainerOwnership} from ${JSON.stringify(import.meta.resolve("../docker.ts"))};
 import {getProjectId} from ${JSON.stringify(import.meta.resolve("../utils.ts"))};
-const [name,tool,how]=process.argv.slice(2),root=${JSON.stringify(root)};
-await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool},async r=>{
+const [name,tool,how,profile]=process.argv.slice(2),root=${JSON.stringify(root)};
+await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool,...(profile?{profile}:{})},async r=>{
   if(how==="fails") throw new Error("no answer");
   if(how==="hangs"){ writeFileSync(${JSON.stringify(home + "/")}+name+"-ready",""); await delay(600000); }
   return {...inspectSessionContainerOwnership(r.projectPath,r.profile),runtime:"docker",...(how==="unnamed"?{containerId:null}:{})};
@@ -87,8 +88,8 @@ function run(command: string, args: string[]) {
     return {pid:child.pid!,gone:once(child,"exit"),text:() => text,end:() => child.kill(),ended:() => new Promise<{code: number | null; text: string}>(done => { if (child.exitCode !== null) done({code:child.exitCode,text}); else child.once("close",code => done({code,text})); })};
 }
 /** One `ccc` command. `unnamed`: it still prepares and has named no container. `hangs`: Docker does not answer it. `end` is what its CLI does when the user leaves it. */
-async function session(name: string, tool: string, how?: "unnamed" | "hangs") {
-    const child = run(process.execPath,[join(home,"session.mts"),name,tool,...(how ? [how] : [])]);
+async function session(name: string, tool: string, how?: "unnamed" | "hangs", profile = "") {
+    const child = run(process.execPath,[join(home,"session.mts"),name,tool,how ?? "",profile]);
     await until(() => expect(existsSync(join(home,name + "-ready"))).toBe(true)).catch(() => { throw new Error("Not started: " + child.text()); });
     return {pid:child.pid,gone:child.gone,end() { writeFileSync(join(home,name + "-end"),""); return child.ended(); }};
 }
@@ -120,6 +121,15 @@ it.skipIf(process.platform === "win32").each([["and stops the container that nob
     expect(await agent.end()).toEqual({code:0,text:""});
     expect(stops()).toBe(kept ? 0 : 1);
     await keeper?.end();
+});
+
+it.skipIf(process.platform === "win32")("tells a container that the page keeps from the sessions of a profile",async () => {
+    const keeper = await session("keeper","environment",undefined,"work"), agent = await session("agent","codex",undefined,"work"), count = () => { const {sessions,kept} = liveSessionsOfProfile("work"); return [sessions.length,kept.length]; };
+    expect(count()).toEqual([1,1]);
+    await agent.end();
+    expect(count()).toEqual([0,1]);
+    await keeper.end();
+    expect(count()).toEqual([0,0]);
 });
 
 it.skipIf(process.platform === "win32")("knows without an answer of Docker whether the page keeps the container",async () => {

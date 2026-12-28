@@ -1245,9 +1245,11 @@ export async function main(): Promise<void> {
                     }
                     checkForgettable();
                     const refuseWhileInUse = () => {
-                        const sessions = liveSessionsOfProfile(name).length;
-                        if (sessions === 0) return;
-                        console.error(`Error: ${sessions} session(s) still use profile "${name}". Nothing was removed. Close them first.`);
+                        const { sessions, kept } = liveSessionsOfProfile(name);
+                        if (!sessions.length && !kept.length) return;
+                        const container = `CCC keeps ${kept.length} container(s) of it running. In CCC, open 계정 및 설정 > 실행 환경, choose "${name}" as 컨테이너의 프로필 and press 중지.`;
+                        console.error(sessions.length ? `Error: ${sessions.length} session(s) still use profile "${name}". Nothing was removed. Close them first.${kept.length ? "\n" + container : ""}`
+                            : `Error: Profile "${name}" is still in use. Nothing was removed.\n${container}`);
                         process.exit(1);
                     };
                     refuseWhileInUse();
