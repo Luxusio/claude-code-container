@@ -12,7 +12,7 @@ export async function rollbackBrokerMacosCreate<Effect>(ports: BrokerMacosVmLife
     const remaining = ports.remainingMs ? ports.remainingMs() : Infinity;
     if (!(remaining >= 1)) return {attempted: false, ok: false, reason: "macos-tart-create-budget-exhausted"};
     const target = String(device.providerInstance);
-    const result = await ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: Math.min(ports.commandTimeoutMs, remaining), outputLimit: ports.outputLimit, ...(ports.remainingMs ? {remainingMs: ports.remainingMs} : {})});
+    const result = await ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: Math.min(ports.machineTimeoutMs, remaining), outputLimit: ports.outputLimit, ...(ports.remainingMs ? {remainingMs: ports.remainingMs} : {})});
     return {attempted: true, ok: brokerMacosCommandSucceeded(result), result};
 }
 export function createBrokerMacosRecord(ownerId: string, parsed: BrokerMacosLifecycleRequest, ports: {timestamp: () => string}): Record<string,unknown> {
@@ -109,7 +109,7 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             const size = brokerMacosSize(parsed.create);
             if (provisioned && size) {
                 const instance = brokerMacosInstance(ownerId,parsed,parsed.create || {});
-                const limit = Math.min(ports.commandTimeoutMs, ports.remainingMs ? ports.remainingMs() : Infinity);
+                const limit = Math.min(ports.machineTimeoutMs, ports.remainingMs ? ports.remainingMs() : Infinity);
                 const sized = await ports.execute(ports.prepareResize(command.effect,instance,size),{timeoutMs: limit, outputLimit: ports.outputLimit, ...(ports.remainingMs ? {remainingMs: ports.remainingMs} : {})});
                 if (!brokerMacosCommandSucceeded(sized)) {
                     const rollback = await rollbackBrokerMacosCreate(ports,createRecord(ownerId,parsed),null,command);
@@ -171,7 +171,7 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
         if (starting && !(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution: noExecution, success: false, invoked: false, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted"};
         let execution: BrokerMacosProviderResult;
         try {
-            const timeoutMs = starting ? Math.min(ports.commandTimeoutMs, remainingMs()) : ports.commandTimeoutMs;
+            const timeoutMs = starting ? Math.min(ports.commandTimeoutMs, remainingMs()) : ports.machineTimeoutMs;
             execution = command.kind === "metadata-only"
                 ? await ports.executeMetadata(command.purpose,{timeoutMs, outputLimit: ports.outputLimit})
                 : found === "running" ? {ok: true, mode: "noop", provider: command.provider, resourceMissing: false, receipt: null}

@@ -140,11 +140,13 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(c.records()).toEqual([]); expect(c.calls).toEqual([]);
             const created = await c.invoke(create); expect(created).toMatchObject({ status: 200, payload: { result: { device: { id: "ios-broker", udid: "created-udid", authority: "host-broker", status: "stopped" } } } });
             expect(c.calls[0]).toMatchObject({ command: { args: ["simctl", "list", "devices", "-j"] } });
-            expect(c.calls[1]).toMatchObject({ command: { provider: "simctl", args: ["simctl", "create", `ccc-${c.ownerId}-broker`, "phone-type", "runtime-id"] }, timeoutMs: 5000, outputLimit: 32768 });
+            expect(c.calls[1]).toMatchObject({ command: { provider: "simctl", args: ["simctl", "create", `ccc-${c.ownerId}-broker`, "phone-type", "runtime-id"] }, timeoutMs: 60000, outputLimit: 32768 });
             expect((await c.invoke(create)).status).toBe(409);
             const start = await c.invoke({ command: "device_start", deviceId: "ios-broker", waitForBoot: true });
             expect(start).toMatchObject({ status: 200, payload: { result: { device: { status: "running", bootReady: true }, boot: { ready: true, provider: "simctl" }, invoked: true } } });
-            expect(c.calls.filter(row => row.command.args?.includes("bootstatus"))).toMatchObject([{ command: { args: ["simctl", "bootstatus", "created-udid", "-b"] }, timeoutMs: 60000 }]);
+            expect(c.calls.filter(row => row.command.args?.includes("bootstatus"))).toMatchObject([{ command: { args: ["simctl", "bootstatus", "created-udid", "-b"] } }]);
+            const waited = c.calls.find(row => row.command.args?.includes("bootstatus"))!.timeoutMs;
+            expect(waited).toBeLessThanOrEqual(60000); expect(waited).toBeGreaterThan(30000);
             expect(await c.invoke({ command: "device_stop", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { device: { status: "stopped" }, invoked: true } } });
             const before = c.calls.length;
             expect(await c.invoke({ command: "device_stop", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { invoked: true, execution: { mode: "exec" } } } });
@@ -389,7 +391,7 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(commands.map(call => call.command.args)).toEqual([
                 ["simctl", "shutdown", original.udid], ["simctl", "shutdown", original.udid],
             ]);
-            expect(commands[0].timeoutMs).toBe(5000);
+            expect(commands[0].timeoutMs).toBe(60000);
             expect(commands[1].timeoutMs).toBeLessThan(commands[0].timeoutMs);
             expect(commands[1].timeoutMs).toBeGreaterThan(0);
             expect(commands.every(call => call.outputLimit === 32768)).toBe(true);

@@ -72,10 +72,4 @@ export function correctMarker(path: string, common: string) {
     truncateSync(marker,text.length);
 }
 
-/** The links of a working tree, checked in both directions. */
-export function linked(path: string) {
-    const link = readLink(path);
-    if (link.kind === "none" || link.kind === "broken") throw new RepositoryError("links-broken","The Git links of this folder do not match its path.");
-    return link;
-}
 export const names = (all: string[]) => all.slice(0,5).join(", ") + (all.length > 5 ? ` 외 ${all.length - 5}개` : "");

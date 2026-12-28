@@ -18,7 +18,7 @@ import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
 import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
-import { status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
+import { isUntouched, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
 import { triggerValues, type Declared } from "../domain/trigger.js";
@@ -163,7 +163,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const moment = (more: Intl.DateTimeFormatOptions = {hour:"2-digit",minute:"2-digit"}) => new Date(now()).toLocaleString("ko-KR",{month:"long",day:"numeric",...more});
     const waitingRuns = (rule: string) => runs.open().filter(r => r.rule === rule && !r.admitted);
     /** Earlier times of a clock that did not get their turn. The next time takes their place, so they never pile up. */
-    const overtaken = (rule: string) => waitingRuns(rule).filter(r => r.event.type === "schedule" && !r.paused);
+    const overtaken = (rule: string) => waitingRuns(rule).filter(r => r.event.type === "schedule" && isUntouched(r));
     /** Tells that a rule missed something. False if the Inbox could not store it. */
     function tellAbout(rule: Rule, what: "full" | "dropped" | "trigger", text: string) {
         const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what};

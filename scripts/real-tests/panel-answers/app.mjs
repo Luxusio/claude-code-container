@@ -85,6 +85,26 @@ export const parts = {
         const {params} = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "dashboardSave")).then(h => h.evaluate(c => ({params:c.params})));
         assert.deepEqual(params.doc.root.children.map(c => c.tabs),[["session"],["one","three"]]);
     },
+    async "every Ctrl+Z takes back one step of a screen layout, and none of them changes its name"(t) {
+        const saved = {id:"own",revision:1,builtin:false,doc:{schemaVersion:1,id:"own",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["files","git"]}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"own",standard:saved.doc}});
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"화면 배치",exact:true}).click();
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        const name = t.page.getByLabel("이름",{exact:true}), groups = () => t.page.locator(".dash-group").evaluateAll(all => all.map(g => [...g.querySelectorAll(".dash-chip")].map(c => c.dataset.panel).join()));
+        await name.click();
+        await t.page.keyboard.press("End");
+        await t.page.keyboard.type("가나");
+        await t.page.locator('.dash-chip[data-panel="git"]').focus();
+        await t.page.keyboard.press("ArrowLeft");
+        await t.page.keyboard.press("ArrowRight");
+        await t.page.keyboard.press("Delete");
+        assert.deepEqual(await groups(),["session","files"]);
+        const seen = [];
+        for (let i = 0; i < 3; i++) { await t.page.keyboard.press("Control+z"); seen.push([await groups(),await name.inputValue()]); }
+        assert.deepEqual(seen,[[["session","files,git"],"배치가나"],[["session,git","files"],"배치가나"],[["session","files,git"],"배치가나"]]);
+    },
     async "a folder that was connected keeps the focus, and Enter does not go on to the next one"(t) {
         await t.on("projectList",{answer:{projects:[]}});
         const talk = id => ({id,at:Date.now(),title:id,runtime:"claude",environment:"local",profile:"default"});

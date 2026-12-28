@@ -63,5 +63,7 @@ it("gives a clean-up as long to turn a device off as an ordinary stop has", () =
     expect(deviceStopLimitMs("android", 5000)).toBeGreaterThan(30000);
     expect(deviceStopLimitMs("windows-vm", 5000)).toBeGreaterThan(120000);
     expect(deviceStopLimitMs("linux-vm", 5000)).toBe(deviceStopLimitMs("windows-vm", 5000));
-    expect(deviceStopLimitMs("ios", 5000)).toBe(5000);
+    expect(deviceStopLimitMs("ios", 5000)).toBe(60000);
+    expect(deviceStopLimitMs("macos", 5000)).toBe(65000);
+    expect(deviceStopLimitMs("windows", 5000)).toBe(65000);
 });

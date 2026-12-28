@@ -113,6 +113,27 @@ export const parts = {
         const {revision,steps:sent} = (await t.calls("taskChange")).at(-1).params;
         assert.deepEqual([revision,sent[0]],[5,{id:"s1",title:"하나",done:true}]);
     },
+    async "what was typed for one task does not appear in the dialog of another with the same words"(t) {
+        await begin(t,[task(1,{title:"청소"}),task(2,{title:"청소"})]);
+        const title = t.page.getByLabel("제목");
+        async function edit(n) {
+            await t.scope({task:id(n)});
+            await t.settle();
+            await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+            await t.page.getByRole("menuitem",{name:"수정"}).click();
+            await title.waitFor();
+        }
+        const leave = async () => { await t.page.keyboard.press("Escape"); await title.waitFor({state:"detached"}); };
+        await t.panel("tasks",{task:id(1)});
+        await edit(1);
+        await title.fill("창고 청소");
+        await leave();
+        await edit(2);
+        assert.equal(await title.inputValue(),"청소");
+        await leave();
+        await edit(1);
+        assert.equal(await title.inputValue(),"창고 청소");
+    },
     async "too many steps are said at the field, and nothing is sent"(t) {
         await begin(t,[]);
         await t.panel("tasks",{});

@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakePng } from "./helpers/fake-png.js";
 import * as commands from "@ccc/device-lab/providers/commands.mjs";
 import * as emulatorState from "@ccc/device-lab/providers/state/android-state.mjs";
 import * as physicalState from "@ccc/device-lab/providers/state/android-device-state.mjs";
@@ -16,15 +17,27 @@ const payload = (response: any) => JSON.parse(response.content[0].text);
 
 describe("Android native screenshot compatibility", () => {
     it("publishes PNG bytes even when the native process exits nonzero", () => {
-        const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+        const png = fakePng();
         expect(androidScreenshotResult({ status: 7, stdout: png, stderr: Buffer.from("late native error") }))
             .toMatchObject({ content: [{ type: "image", mimeType: "image/png", data: png.toString("base64") }] });
     });
-    it("retains the failed non-PNG native diagnostic and successful empty image", () => {
+    it("retains the failed non-PNG native diagnostic", () => {
         expect(androidScreenshotResult({ status: 7, stdout: Buffer.from("abc"), stderr: Buffer.from("capture denied") }))
             .toMatchObject({ isError: true, content: [{ type: "text", text: "Error: capture denied" }] });
-        expect(androidScreenshotResult({ status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }))
-            .toMatchObject({ content: [{ type: "image", mimeType: "image/png", data: "" }] });
+    });
+    it("takes no empty or cut output for a picture", () => {
+        const png = fakePng(100), message = /^Error: Android sent no complete picture \(\d+ bytes.*\)\. Take the screenshot again\.$/;
+        for (const stdout of [Buffer.alloc(0), png.subarray(0, 8), png.subarray(0, 60), png.subarray(0, -1), png.subarray(0, -12)])
+            for (const status of [0, 1, null])
+                expect(androidScreenshotResult({ status, stdout, stderr: Buffer.alloc(0) }), `${stdout.length} bytes, ${status}`)
+                    .toMatchObject({ isError: true, content: [{ type: "text", text: expect.stringMatching(message) }] });
+        expect(androidScreenshotResult({ status: 0, stdout: Buffer.from("error: closed"), stderr: Buffer.alloc(0) }))
+            .toMatchObject({ isError: true, content: [{ text: expect.stringContaining("error: closed") }] });
+    });
+    it("leaves out a warning before the picture", () => {
+        const png = fakePng();
+        expect(androidScreenshotResult({ status: 0, stdout: Buffer.concat([Buffer.from("[Warning] Multiple displays were found\n"), png]), stderr: Buffer.alloc(0) }))
+            .toMatchObject({ content: [{ type: "image", data: png.toString("base64") }] });
     });
 });
 let time = 0;

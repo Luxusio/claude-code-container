@@ -1,5 +1,5 @@
 import { RequestError } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, type Next } from "../app/errors";
 import { button, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { time } from "../ui/atoms/time";
@@ -13,7 +13,7 @@ export interface Around {
     /** Of the session that the entry is about, and of its project. */
     name?: string; project?: string; going?: Going;
     /** Written here, and the server has not confirmed it yet. */
-    sending?: "now" | {failed: string};
+    sending?: "now" | {failed: string; next?: Next};
     /** Only the newest one can still be acted on. */
     isLast: boolean;
     /** Of the automation that the entry is about. Undefined: it was deleted. */
@@ -29,13 +29,15 @@ export interface Acts {
     automation(rule: string): void;
     resume(): unknown;
     terminal?(): void;
+    /** Where the user can do something about a failure. */
+    next(step: Next | undefined): Child;
 }
 const quiet = (...content: Child[]) => h("p",{class:"ui-quiet"},...content);
 const reports = {done:"작업을 마쳤습니다",ended:"완료 보고 없이 끝났습니다"};
 
 function own(entry: Entry & {kind: "user"}, {sending}: Around, acts: Acts) {
     const again = button("다시 보내기",() => acts.again(entry),{kind:"quiet"});
-    const note = typeof sending === "object" ? [quiet(sending.failed),again] : sending ? [quiet("보내는 중")]
+    const note = typeof sending === "object" ? [quiet(sending.failed),acts.next(sending.next),again] : sending ? [quiet("보내는 중")]
         : entry.reach === "unsure" ? [quiet("전달됐는지 확인하지 못했습니다."),again] : entry.reach === "waiting" ? [quiet("차례를 기다립니다")] : [];
     return h("div",{class:"talk-own"},h("div",{class:"talk-bubble"},entry.text),note.length > 0 && h("div",{class:"talk-note"},...note));
 }
@@ -83,11 +85,12 @@ function automation({rule,text}: Entry & {kind: "automation"}, {on}: Around, act
 }
 function system(entry: Entry & {kind: "system"}, {isLast,busy}: Around, acts: Acts) {
     const terminal = acts.terminal && button("터미널 열기",acts.terminal,{kind:"quiet"});
+    const cause = entry.code ? explain(new RequestError(entry.code,"",undefined,{action:"assistantSay"})) : undefined;
     const [text,...actions]: [string,...Child[]] = entry.what === "stopped" ? ["멈췄습니다. 이미 맡긴 세션은 계속 일합니다."]
         : entry.what === "fresh" ? ["새로 연 Claude가 이 대화를 이어받았습니다."]
         : entry.what === "turns" ? ["혼자서 할 수 있는 만큼 진행했습니다. 계속할까요?",button("계속하기",acts.resume,{busy})]
-        : [entry.code ? "시작하지 못했습니다. " + (explain(new RequestError(entry.code,"",undefined,{action:"assistantSay"}))?.text ?? "")
-            : "Claude가 답하지 못했습니다. 로그인이 풀렸거나 사용량 한도에 도달했을 수 있습니다.",button("다시 시도",acts.resume,{busy}),!entry.code && terminal];
+        : [entry.code ? "시작하지 못했습니다. " + (cause?.text ?? "")
+            : "Claude가 답하지 못했습니다. 로그인이 풀렸거나 사용량 한도에 도달했을 수 있습니다.",acts.next(cause?.next),button("다시 시도",acts.resume,{busy}),!entry.code && terminal];
     return h("div",{class:"talk-system"},quiet(text),...(isLast ? actions : []));
 }
 export function draw(entry: Entry, around: Around, acts: Acts): HTMLElement {

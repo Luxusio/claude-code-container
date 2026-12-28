@@ -131,6 +131,9 @@
   "src/codex-state-ownership.ts": {
     "fs": 1
   },
+  "src/container-folders.ts": {
+    "fs": 1
+  },
   "src/container-runtime.ts": {
     "fs": 1
   },
@@ -180,9 +183,6 @@
     "fs": 1
   },
   "src/plugin/composition/error-place.ts": {
-    "fs": 1
-  },
-  "src/plugin/composition/installed.ts": {
     "fs": 1
   },
   "src/plugin/composition/kit.ts": {
