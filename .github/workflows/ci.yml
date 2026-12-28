@@ -96,6 +96,101 @@ jobs:
       - name: Test
         run: npx vitest run --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
 
+  # The same tests on the systems of the users, in a folder like theirs: a name with a space and letters beyond ASCII.
+  systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        part: [1, 2, 3, 4]
+    name: ${{ matrix.os }} ${{ matrix.part }}/4
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: "홍길동 test/ccc"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: "홍길동 test/ccc"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "홍길동 test/ccc/package-lock.json"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # Users of Windows with such a name also have it in the path of their temporary folder.
+      - name: Temporary folder with such a name
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p ../tmp
+          echo "TEMP=$(cygpath -w "$PWD/../tmp")" >> "$GITHUB_ENV"
+          echo "TMP=$(cygpath -w "$PWD/../tmp")" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: npx vitest run --shard ${{ matrix.part }}/4 --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
+
+      - name: Test scripts and packages
+        if: matrix.part == 1 && !cancelled()
+        run: npm run test:scripts && npm run test:packages
+
+  e2e-docker:
+    # The real lifecycle with a real Docker, and the image that users of the npm package build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Real Docker
+        run: npx vitest run src/__tests__/e2e.test.ts
+        env:
+          CCC_E2E_SKIP_BUILD: "1"
+
+      - name: Image of the npm package
+        run: node scripts/build-distribution-image.mjs --runtime docker
+
+      - name: Start that image
+        run: docker run --rm ccc bash -lc 'claude --version || true; node --version; git --version'
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && npm ci --prefix desktop --ignore-scripts
+
+      - name: Type check
+        run: npm run typecheck --prefix desktop
+
   chrome-devtools-test:
     runs-on: ubuntu-latest
     steps:
