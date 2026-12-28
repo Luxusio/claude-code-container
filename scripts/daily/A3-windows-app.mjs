@@ -23,7 +23,7 @@ await task("A3","Windows 앱 설치",async t => {
     /** The X of the window. */
     const close = () => { const r = hands("close","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
     /** The console of the test machine lies in front of what a program opens. */
-    const front = async (window = "CCC") => { const began = Date.now(); await until(() => hands("front",window).status === 0,"a window of " + window,60000); console.log(`   ${window} in front after ${Date.now() - began} ms`); };
+    const front = async (window = "CCC") => { const began = Date.now(); await until(() => hands("front",window).status === 0,"a window of " + window,60000).catch(error => { look("no-window"); console.log(t.running().map(p => p.pid + " " + p.command).join("\n")); throw error; }); console.log(`   ${window} in front after ${Date.now() - began} ms`); };
     /** As a double click: the program belongs to nobody and shows its window. */
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); return child; };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",60000);
