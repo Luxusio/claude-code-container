@@ -1975,7 +1975,7 @@ function startProjectContainerLocked(
     const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
-        throw new ContainerSocketAccessError(fullPath, cli, profile);
+        throw new ContainerSocketAccessError(fullPath, cli, profile, listedContainer.containerId ?? undefined);
     }
     const sourceAt = (containerPath: string) => (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
         ?.find(mount => mount?.Destination === containerPath)?.Source;

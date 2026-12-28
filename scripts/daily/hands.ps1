@@ -48,7 +48,7 @@ if ($Do -eq "look") {
 }
 if ($Do -eq "front") {
     for ($end = (Get-Date).AddSeconds($Seconds); (Get-Date) -lt $end; Start-Sleep -Milliseconds 200) {
-        foreach ($w in Windows) { if ((Program $w) -eq $A -or $w.Current.Name -match $A -and $A -match "\^") { Front $w; "to the front: " + $w.Current.Name; exit 0 } }
+        foreach ($w in Windows) { if ((Program $w) -eq $A -or ($A -match "\^" -and $w.Current.Name -match $A)) { Front $w; "to the front: " + $w.Current.Name; exit 0 } }
     }
     "No window of $A"; exit 1
 }

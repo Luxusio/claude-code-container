@@ -1,5 +1,6 @@
 import { button, h, setButton } from "../ui";
 import type { App } from "./contract";
+import { page } from "./page";
 import { createFolders } from "./folders";
 
 /** The first screen of a new installation: one folder, and then the main conversation of its project. */
@@ -15,11 +16,11 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
         const choice = folders.choice();
         if (accept.ariaBusy === "true" || !("path" in choice)) return;
         setButton(accept,{busy:true});
-        const asked = location.hash;
+        const asked = page().store.visits();
         try {
             const {id} = await actions.open(choice.path);
             // The page may have heard of the project before this answer and opened it. Then the user can be somewhere else by now.
-            if (location.hash === asked) app.select({project:id});
+            if (page().store.visits() === asked) app.select({project:id});
         }
         catch (error) { folders.refused(error); }
         finally { setButton(accept,{busy:false}); }

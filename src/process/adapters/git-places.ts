@@ -57,7 +57,7 @@ export function hasCopiesAway(cwd: string, env: NodeJS.ProcessEnv): boolean {
     return commons.some(common => copiesOf(common,isAway).some(copy => copy.away));
 }
 
-/** The answer of `git worktree list --porcelain -z` out of the files alone, with `away` at each copy on another computer. Undefined if they do not say it. */
+/** The answer of `git worktree list --porcelain -z` out of the files alone, with `away` at each copy on another computer. Git writes each path with slashes. Undefined if they do not say it. */
 function listOf(common: string, copies: Copy[]): string | undefined {
     let packed: string[] | undefined;
     const block = (path: string, directory: string, more: string[]) => {
@@ -74,7 +74,7 @@ function listOf(common: string, copies: Copy[]): string | undefined {
         if (!head || !/^[0-9a-f]+$/.test(head)) return undefined;
         return ["worktree " + path,"HEAD " + head,branch === undefined ? "detached" : "branch " + branch,...more].join("\0");
     };
-    const main = basename(common) === ".git" ? dirname(common) : common;
+    const top = basename(common) === ".git" ? dirname(common) : common, main = process.platform === "win32" ? top.replaceAll("\\","/") : top;
     const blocks = [/^\s*bare\s*=\s*true\s*$/im.test(line(join(common,"config")) ?? "") ? "worktree " + main + "\0bare" : block(main,common,[]),
         ...copies.map(({path,directory,away}) => {
             const locked = line(join(directory,"locked"));

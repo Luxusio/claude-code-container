@@ -76,7 +76,10 @@ const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://
 const lines = (file: string) => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 const stored = (file = service) => ({...JSON.parse(readFileSync(file,"utf8")),calls:lines(file + ".calls"),merges:lines(file + ".merges")}) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the plugin only, so the test may change it while the plugin works. */
-const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
+const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value));
+    // Windows refuses this while the stand-in service reads the earlier one.
+    for (let left = 50;; left--) try { renameSync(service + ".next",service + ".faults"); break; }
+    catch (error) { if (!left || (error as NodeJS.ErrnoException).code !== "EPERM") throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20); } };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { 
     const state = stored(), known = state.merges.length;
     apply(state);
