@@ -19,7 +19,7 @@ async function begin(t,states = {}) {
     await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[row("a.txt")]}}});
     await t.page.evaluate(() => { localStorage.setItem("ccc-git-full","1"); });
     await t.panel("git",{project,checkout:"one"});
-    const full = t.page.getByRole("button",{name:"Git 전체 보기"});
+    const full = t.page.getByRole("button",{name:"Git 전체 보기",exact:true});
     if (await full.isVisible()) await full.click();
     await t.settle();
     return {repositories,now,message:t.page.getByLabel("커밋 메시지",{exact:true}),commit:t.page.locator(".git-commit-run .ui-button").first(),
@@ -115,5 +115,19 @@ export const parts = {
         await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitDiff").length > n,asked,{timeout:8000});
         await t.settle();
         assert.equal(await top(),1000);
+    },
+    async "a conflict that ends late leaves the other file that is open, and what is written for it"(t) {
+        const both = ["a.txt","b.txt"].map(path => row(path,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
+        await begin(t,{one:status("one",{changes:both,conflicts:2})});
+        await t.on("gitConflict",{answer:"=>({id:asked.id,seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:true,text:asked.id}})"});
+        const result = t.page.getByLabel("해결한 결과"), show = async path => { await t.page.getByText(path,{exact:true}).first().click(); await t.settle(); };
+        await show("a.txt");
+        await t.page.getByRole("button",{name:"이 내용으로 해결"}).click();
+        const run = await t.open("gitRun");
+        await show("b.txt");
+        await result.fill("b를 고침");
+        await t.answer(run.number,done);
+        await t.settle();
+        assert.equal(await result.inputValue(),"b를 고침");
     },
 };

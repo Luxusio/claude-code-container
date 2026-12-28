@@ -80,4 +80,14 @@ export const parts = {
         assert.deepEqual(shown,[false,true]);
         await t.page.getByRole("menuitem",{name:"이름 바꾸기"}).waitFor();
     },
+    async "a folder that was moved is connected as the same working copy"(t) {
+        await begin(t);
+        await t.on("folderBrowse",{answer:{path:"/w",entries:[]}});
+        await t.on("repositoryRelink",{failure:{}});
+        await t.relink("p","d");
+        await t.page.getByLabel("폴더의 전체 경로").fill("/w/moved");
+        await t.page.getByRole("button",{name:"moved 연결"}).click();
+        await t.settle();
+        assert.deepEqual((await t.calls("repositoryRelink")).map(c => c.params),[{project:"p",path:"/w/moved",checkout:"d"}]);
+    },
 };

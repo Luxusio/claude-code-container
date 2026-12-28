@@ -11,7 +11,7 @@ import { explain } from "./web/app/errors";
 import { createHost } from "./web/app/host";
 import { setPage } from "./web/app/page";
 import { mountPluginView } from "./web/plugins/view";
-import { createSession } from "./web/sessions/create";
+import { connectFolder, createSession } from "./web/sessions/create";
 import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
 import { createTalk } from "./web/talk/view";
@@ -72,6 +72,7 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     go(view) { real.show(view); },
     pluginView(plugin,scope) { mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope).setVisible(true); },
     newSession(id,like) { void createSession(app,id,like); },
+    relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
     /** A button with a menu of its own, as in every list. */
     row() { const own = h("button",{},"줄"); root.append(contextMenu(h("div",{},own),() => [{label:"이름 바꾸기",run() {}}])); own.focus(); },
     /** The free arrangement, with panels that have nothing in them. */
@@ -109,7 +110,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","newSession","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */
