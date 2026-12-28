@@ -310,10 +310,10 @@ describe("device-lab Linux VM container-QEMU provider", () => {
     });
 
     it.each([
-        ["does not answer in time", true, { timeoutMs: 45_000 }, "Give a longer timeoutMs"],
+        ["does not shut down in time", true, { timeoutMs: 45_000 }, "longer with timeoutMs"],
         ["cannot be asked", false, {}, "could not be asked"],
-        ["is cut on purpose", false, { force: true }, null],
-    ] as const)("says that the power was cut when the machine %s, also at a reboot", (_name, asked, args, said) => {
+        ["may lose its power", false, { force: true }, null],
+    ] as const)("cuts the power of a machine only with force, when it %s, also at a reboot", (_name, asked, args, said) => {
         const root = tempRoot(), env = { CCC_PROFILE: "power-cut" };
         const created = createLab({ name: "Power" }, { env, stateRoot: root }).lab;
         assert.ok(created);
@@ -326,7 +326,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             providerName: "container-qemu", scope: () => scope, readLab: () => ({ ok: true, lab: retained }),
             inspectRuntime: () => ({ status: "match" }), requestPowerDown: () => asked,
             waitRuntimeExit: (_runtime, timeoutMs) => { waits.push(timeoutMs); return { exited: cut }; },
-            signalRuntime: () => { cut = true; return { signaled: true }; },
+            signalRuntime: (_runtime, signal) => { expect(signal).toBe("SIGKILL"); cut = true; return { signaled: true }; },
             legacyKillAvailable: () => false, legacyKill: unexpected, clock: () => "now",
             writeLab: (_scope, next) => { retained = next; return undefined; },
             providerStatus: () => ({ ...labProviderStatus({ env, stateRoot: root }), available: true }), runnerUnavailable: () => null,
@@ -338,13 +338,18 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         };
         const application = createQemuLifecycleApplication(ports);
         const stopped = application.stop({ labId: running.id, ...args });
-        expect(stopped.ok).toBe(true);
-        if (said) expect(stopped).toMatchObject({ warning: expect.stringContaining(said) });
-        else expect(stopped).not.toHaveProperty("warning");
+        const refusal = { ok: false, error: "lab-stop-guest-still-running", hint: expect.stringMatching(new RegExp(`${said}.*force`)) };
+        if (said) expect(stopped).toMatchObject(refusal);
+        else expect(stopped).toMatchObject({ ok: true, stopped: true });
+        expect(cut).toBe(said === null);
+        if (said) expect(retained).toBe(running);
         const stopWaits = waits.splice(0);
         if (asked) expect(stopWaits[0]).toBe(45_000);
         retained = running; cut = false;
-        try { application.reboot({ labId: running.id, ...args }); } catch { /* the start is not part of this */ }
+        const rebooted = () => application.reboot({ labId: running.id, ...args });
+        if (said) expect(rebooted()).toMatchObject({ ok: false, error: "lab-reboot-stop-failed", stop: refusal, hint: refusal.hint });
+        else try { rebooted(); } catch { /* the start is not part of this */ }
+        expect(cut).toBe(said === null);
         expect(waits.slice(0, stopWaits.length)).toEqual(stopWaits);
     });
 
@@ -396,9 +401,9 @@ describe("device-lab Linux VM container-QEMU provider", () => {
     });
 
     it.skipIf(process.platform === "win32").each([
-        { guest: "listens", ending: "process.exit(0)", warned: false },
-        { guest: "does not listen", ending: "", warned: true },
-    ])("asks the system of a machine to shut down before it cuts the power, when it $guest", async ({ ending, warned }) => {
+        { guest: "listens", ending: "process.exit(0)", off: true },
+        { guest: "does not listen", ending: "", off: false },
+    ])("asks the system of a machine to shut down and cuts the power only with force, when it $guest", async ({ ending, off }) => {
         const root = tempRoot(), env = { CCC_PROFILE: "powerdown", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
         const lab = createLab({ name: "Power Down" }, { env, stateRoot: root }).lab;
         assert.ok(lab);
@@ -413,9 +418,11 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect(startLab({ labId: lab.id }, { env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
                 commandRunner: () => ({ ok: true, pid: child.pid, processIdentity: identity }) }).ok).toBe(true);
             const stopped = stopLab({ labId: lab.id, timeoutMs: 1500 }, { env, stateRoot: root });
-            expect(stopped).toMatchObject({ ok: true, stopped: true });
-            expect("warning" in stopped).toBe(warned);
+            expect(stopped).toMatchObject(off ? { ok: true, stopped: true } : { ok: false, error: "lab-stop-guest-still-running" });
             expect(readFileSync(received, "utf8")).toBe("system_powerdown\n");
+            if (off) return;
+            expect(runtimeIdentity.readProcessIdentity(child.pid)).toBeTruthy();
+            expect(stopLab({ labId: lab.id, force: true, timeoutMs: 2000 }, { env, stateRoot: root })).toMatchObject({ ok: true, stopped: true });
         } finally { child.kill("SIGKILL"); }
     });
 
@@ -432,7 +439,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect(identity).toBeTruthy();
             expect(startLab({ labId: createdLab.id }, { env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
                 commandRunner: () => ({ ok: true, pid: child.pid, processIdentity: identity }) }).ok).toBe(true);
-            expect(stopLab({ labId: createdLab.id, timeoutMs: 2000 }, { env, stateRoot: root })).toEqual(expect.objectContaining({ ok: true, stopped: true, lab: expect.objectContaining({ runtimeState: "stopped", runtime: null }) }));
+            expect(stopLab({ labId: createdLab.id, force: true, timeoutMs: 2000 }, { env, stateRoot: root })).toEqual(expect.objectContaining({ ok: true, stopped: true, lab: expect.objectContaining({ runtimeState: "stopped", runtime: null }) }));
             expect(JSON.parse(readFileSync(join(createdLab.paths.labDir, "lab.json"), "utf8"))).toEqual(expect.objectContaining({ runtimeState: "stopped", runtime: null }));
             expect(deleteLab({ labId: createdLab.id }, { env, stateRoot: root }).deleted).toBe(true);
             expect(existsSync(createdLab.paths.labDir)).toBe(false);
