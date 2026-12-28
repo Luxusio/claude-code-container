@@ -42,7 +42,7 @@ vi.mock("../docker.js", async original => ({
     startProjectContainer: f.start, isContainerRunning: f.probeRunning,
     prepareProjectContainerStartup: () => ({ start: f.start, initialize: () => {} }),
     restoreCodexConfigHostOwnership: f.restore, prepareCodexConfigForContainer: f.prepare,
-    syncClipboardShims: f.clipboard, ensureContainerManagerSocketAccess: f.socket,
+    syncClipboardShims: f.clipboard, ensureContainerManagerSocketAccess: f.socket, installDockerNote: vi.fn(),
 }));
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
