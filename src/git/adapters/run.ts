@@ -21,7 +21,7 @@ export async function changing(work: () => Promise<Outcome>): Promise<Outcome> {
         // The page knows this one as a whole.
         if (outcome.note === "answer-lost") return outcome;
         const note = [outcome.note,late.size ? "훅이 새로 쓴 파일은 Git이 끝난 뒤에 제자리에 놓여서, 방금 만든 커밋에 없을 수 있습니다. 변경 목록을 확인하세요: " + names([...late]) : "",
-            left.size ? "훅이 쓴 파일을 그 사이 다른 프로그램도 바꿔서, 훅의 내용은 넣지 않았습니다: " + names([...left]) : ""].filter(Boolean).join(" ");
+            left.size ? "훅이 바꾼 것을 그 사이 Git이나 다른 프로그램도 바꿔서, 훅의 내용은 넣지 않았습니다: " + names([...left]) : ""].filter(Boolean).join(" ");
         return note ? {...outcome,note} : outcome;
     }
     catch (error) {
