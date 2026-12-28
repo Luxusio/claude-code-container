@@ -132,12 +132,21 @@ export function safeText(value: unknown, maxLength = 512): value is string {
     return typeof value === "string" && value.length > 0 && value.length <= maxLength && !/[\u0000-\u001f]/.test(value);
 }
 
+/** Text that is typed: line breaks and tabs are keys, other control characters are not. */
+export function safeTypedText(value: unknown, maxLength: number): value is string {
+    return typeof value === "string" && safeText(value.replace(/[\n\r\t]/g, " "), maxLength);
+}
+
 export function safeAbsolutePath(value: unknown) {
     return safeText(value, 1024) && value.startsWith("/") && !value.includes("..") && !value.includes("://");
 }
 
 export function safeAppId(value: unknown) {
     return safeText(value, 256) && /^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+$/.test(value);
+}
+
+export function safeIosBundleId(value: unknown) {
+    return safeText(value, 256) && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(value);
 }
 
 export function safeAndroidComponent(value: unknown) {
@@ -219,7 +228,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
     if (path === "/actions") return isPlainRecord(body) && Array.isArray(body.actions) && body.actions.length > 0 && body.actions.length <= 8
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-actions-body" };
-    if (path === "/keys") return isPlainRecord(body) && safeText(body.text, 4096) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
+    if (path === "/keys") return isPlainRecord(body) && safeTypedText(body.text, 4096) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-keys-body" };
     if (path === "/back") return isPlainRecord(body) && Object.keys(body).length === 0
@@ -247,7 +256,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-install-app-body" };
     if (["/appium/device/activate_app", "/appium/device/remove_app", "/appium/device/terminate_app", "/appium/device/app_state"].includes(path)) {
-        return isPlainRecord(body) && safeAppId(body.appId)
+        return isPlainRecord(body) && (backend.startsWith("ios") ? safeIosBundleId(body.appId) : safeAppId(body.appId))
             ? { ok: true }
             : { ok: false, reason: "invalid", error: "invalid-appium-app-id-body" };
     }

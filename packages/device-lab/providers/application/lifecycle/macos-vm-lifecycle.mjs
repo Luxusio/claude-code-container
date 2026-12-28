@@ -1,5 +1,5 @@
 import { defineMacosImageDevice } from "../../domain/macos-image-snapshots.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig, macosSshTargetRefusal } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { addressWasFound, withoutFoundAddress } from "../../domain/lifecycle/machine-state.mjs";
 import { recordingGenerationMatches } from "../../domain/runtime-generation.mjs";
 /** @typedef {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmDevice} MacosVmDevice */
@@ -268,6 +268,8 @@ export function createMacosVmLifecycleApplication(ports) {
         if (devices.some((device) => device.id === id || macosProviderInstanceReferenced(device, `ccc-${(0, ports.owner)()}-${id}`))) {
             return refused( `Device already exists for this owner: ${id}`);
         }
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const sshKeyPolicy = (0, ports.validateSshKey)(sshKeyPath);
         if (!sshKeyPolicy.ok) return refused( sshKeyPolicy.message);
 
@@ -339,6 +341,8 @@ export function createMacosVmLifecycleApplication(ports) {
         if (devices.some((device) => device.id === id || macosProviderInstanceReferenced(device, `ccc-${(0, ports.owner)()}-${id}`))) {
             return refused( `Device already exists for this owner: ${id}`);
         }
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const sshKeyPolicy = (0, ports.validateSshKey)(sshKeyPath);
         if (!sshKeyPolicy.ok) return refused( sshKeyPolicy.message);
         const ssh = macosSshConfig({ sshHost, sshPort, sshUser, sshKeyPath: sshKeyPolicy.path, sshPassword, provider, image });
@@ -387,6 +391,8 @@ export function createMacosVmLifecycleApplication(ports) {
             return refused( `Refusing to start ${deviceId} while status is ${device.status}${device.lifecycle ? ` and lifecycle operation ${device.lifecycle.operation || "unknown"} is active` : ""}`);
         }
         if (!(budget.remainingMs() >= 1)) return problem({ ok: false, error: timeoutError, device });
+        const sshTargetRefusal = macosSshTargetRefusal(device.ssh);
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const keyPolicy = (0, ports.validateSshKey)(device.ssh?.keyPath);
         if (!keyPolicy.ok) return refused( keyPolicy.message);
         const safeDevice = device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath

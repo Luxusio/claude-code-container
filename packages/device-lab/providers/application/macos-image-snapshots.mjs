@@ -1,4 +1,4 @@
-import { macosProviderInstanceReferenced, macosSshConfig } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, macosSshConfig, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { macosImageProviderRefusal, macosCloneSourceRefusal, selectMacosSnapshot, macosRestoreCandidate, defineMacosImageDevice } from "../domain/macos-image-snapshots.mjs";
 import { recordingGenerationMatches } from "../domain/runtime-generation.mjs";
 /** @param {string} message @returns {import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleOutcome} */
@@ -74,6 +74,10 @@ export function createMacosImageSnapshots(ports, lifecycle) {
         }
         const sourceProvider = sourceDevice?.provider || provider;
         const sourceRef = sourceDevice?.providerInstance || sourceImage;
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) {
+            return refused(sshTargetRefusal);
+        }
         const sshKeyPolicy = ports.validateSshKey(sshKeyPath);
         if (!sshKeyPolicy.ok) {
             return refused(sshKeyPolicy.message);

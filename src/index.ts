@@ -828,9 +828,13 @@ CONTAINER MANAGEMENT:
     ccc devices setup hyper-v --confirm
                             Request elevation and enable Hyper-V; never reboots automatically
     ccc devices stop <id>   Stop a current-project device definition
+    ccc devices stop <id> --force
+                            Turn off a Hyper-V VM whose guest does not shut down
     ccc devices stop --all-projects
                             Stop devices across all projects
     ccc devices delete <id> Delete a current-project stopped device definition
+    ccc devices delete <id> --force
+                            Delete a Hyper-V VM that is still running
     ccc devices prune       Remove stopped current-project device definitions
     ccc devices prune --all-projects
                             Remove stopped definitions across all projects

@@ -205,6 +205,26 @@ describe("Appium request contracts", () => {
         });
     });
 
+    const post = (backend: string, path: string, body: unknown) => validateAppiumRequestParams({ backend, deviceId: "phone", method: "POST", path, body });
+
+    it("keeps the app ID rule of each platform", () => {
+        for (const path of ["activate_app", "remove_app", "terminate_app", "app_state"].map(name => `/appium/device/${name}`)) {
+            for (const backend of ["ios-simulator", "ios-device"]) {
+                expect(post(backend, path, { appId: "com.9gag.ios.mobile" })).toMatchObject({ ok: true });
+                for (const appId of ["", "-com.example", "com.example/app", "com example", "com.example\n"]) {
+                    expect(post(backend, path, { appId })).toMatchObject({ ok: false, error: "invalid-appium-app-id-body" });
+                }
+            }
+            expect(post("android-emulator", path, { appId: "com.example.app" })).toMatchObject({ ok: true });
+            expect(post("android-emulator", path, { appId: "com.9gag.ios.mobile" })).toMatchObject({ ok: false, error: "invalid-appium-app-id-body" });
+        }
+    });
+
+    it("types line breaks and tabs, and refuses other control characters", () => {
+        for (const text of ["first\nsecond", "name\tvalue\r", "\n"]) expect(post("ios-simulator", "/keys", { text, value: [...text] })).toMatchObject({ ok: true });
+        for (const text of ["", "\u0000", "a\u001bb", "a\u0008"]) expect(post("ios-simulator", "/keys", { text, value: [...text] })).toMatchObject({ ok: false, error: "invalid-appium-keys-body" });
+    });
+
     it("rejects a path escaping the broker-owned WebDriver session", () => {
         expect(validateAppiumRequestParams({ backend: "android-emulator", deviceId: "pixel", method: "GET", path: "/../source" })).toEqual({
             ok: false, reason: "invalid", error: "invalid-appium-request-path",

@@ -7,6 +7,8 @@ import { connectX11 } from "./x11-client.mjs";
 
 const run = promisify(execFile);
 const KEY_PRESS = 2, KEY_RELEASE = 3, BUTTON_PRESS = 4, BUTTON_RELEASE = 5, MOTION = 6;
+/** What one character takes at most: xdotool waits 12 ms after it, and an unknown one needs a new key first. */
+const TYPE_MS = 30;
 const BUTTONS = { left: 1, middle: 2, right: 3 };
 // Names of KeyboardEvent.key, with the keysym of X11.
 const KEYS = {
@@ -74,7 +76,7 @@ export function createX11LiveSource(display = DISPLAY) {
         },
         async input(input) {
             if (input.type === "text") {
-                await run("xdotool", ["type", "--clearmodifiers", "--", input.text], { env: { ...process.env, DISPLAY: display }, timeout: 30_000 });
+                await run("xdotool", ["type", "--clearmodifiers", "--", input.text], { env: { ...process.env, DISPLAY: display }, timeout: 30_000 + input.text.length * TYPE_MS });
                 return;
             }
             if (input.type === "key") {

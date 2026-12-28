@@ -1,3 +1,4 @@
+import { sshTargetFault } from "../ssh-target.mjs";
 /** Mutable domain facts retain the native record's open structural shape.
  * @typedef {{host?: string | null, port?: number, user?: string | null, keyPath?: string | null, password?: string | null} & Record<string, unknown>} MacosVmSsh
  * @typedef {{runtimeId: string, operation: string, claimedAt: string, previousStatus?: string}} MacosVmLifecycleClaim
@@ -65,6 +66,12 @@ export function usesDefaultTartMacosCredentials({ provider, image }) {
     return value === "ccc-macos-base" ||
         /^ghcr\.io\/cirruslabs\/macos-[^:]+(?:[:@].*)?$/.test(value) ||
         /^macos-[^-]+-base$/.test(value);
+}
+
+/** @param {{host?: unknown, user?: unknown} | null | undefined} target @returns {string | null} */
+export function macosSshTargetRefusal(target) {
+    const fault = sshTargetFault(target);
+    return fault ? `macOS VM ${fault === "host" ? "sshHost" : "sshUser"} must be a plain ${fault} name` : null;
 }
 
 /** @param {{sshHost?: string, sshPort?: number, sshUser?: string, sshKeyPath?: string | null, sshPassword?: string, provider?: string, image?: string | null}} options */

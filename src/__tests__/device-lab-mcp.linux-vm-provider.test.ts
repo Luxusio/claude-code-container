@@ -2241,7 +2241,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect.objectContaining({ name: "guest-ssh-readiness", status: check, exitStatus: status }),
         ]) }, target: { readiness: state, attachable: ok } });
         expect(execute).toHaveBeenCalledExactlyOnceWith(executable,
-            ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "ccc@127.0.0.1", "test -f /tmp/ready"],
+            ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "test -f /tmp/ready"],
             { cwd: lab.paths.labDir, env, timeoutMs: 4321 });
         const returned = JSON.parse(JSON.stringify(response));
         const persisted = JSON.parse(readFileSync(join(lab.paths.labDir, "lab.json"), "utf8")).readiness;
@@ -2332,7 +2332,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         }));
         expect(calls[0]).toEqual(expect.objectContaining({
             command: "/usr/bin/ssh",
-            args: expect.arrayContaining(["-p", "2222", "-i", keyPath, "ccc@127.0.0.1", "test -f /tmp/ready"]),
+            args: expect.arrayContaining(["-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "test -f /tmp/ready"]),
         }));
         expect(JSON.stringify(readiness)).not.toContain(JSON.stringify(keyPath).slice(1, -1));
         expect(JSON.stringify(readiness)).not.toContain("private-key");
@@ -2370,7 +2370,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         }));
         expect(calls).toEqual(expect.arrayContaining([
             expect.objectContaining({ command: "/usr/bin/ssh", args: expect.arrayContaining(["ccc@127.0.0.1", "mkdir -p /workspace/app"]) }),
-            expect.objectContaining({ command: "/usr/bin/scp", args: expect.arrayContaining(["-P", "2222", "-i", keyPath, "ccc@127.0.0.1:/workspace/app/"]) }),
+            expect.objectContaining({ command: "/usr/bin/scp", args: expect.arrayContaining(["-P", "2222", "-i", keyPath, "--", "ccc@127.0.0.1:/workspace/app/"]) }),
         ]));
         expect(JSON.stringify(pushed)).not.toContain(JSON.stringify(keyPath).slice(1, -1));
         expect(JSON.stringify(pushed)).not.toContain("/usr/bin/scp");
@@ -2469,10 +2469,10 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             }
             const runOptions = { cwd: lab.paths.labDir, env, timeoutMs: 4321 };
             const mkdirCall = [sender,
-                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath,
+                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--",
                     "ccc@127.0.0.1", "mkdir -p /workspace/app"], runOptions];
             const copyCall = [receiver,
-                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r",
+                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r", "--",
                     ...(action === "push" ? [`${lab.paths.workspaceDir}/.`, "ccc@127.0.0.1:/workspace/app/"]
                         : ["ccc@127.0.0.1:/artifacts/run/.", `${destination}/`])], runOptions];
             expect(execute.mock.calls).toEqual(action === "pull" ? [copyCall] : step === "mkdir" ? [mkdirCall] : [mkdirCall, copyCall]);
@@ -2570,7 +2570,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(executed).not.toHaveProperty("lab");
         expect(calls).toEqual([expect.objectContaining({
             command: "/usr/bin/ssh",
-            args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "ccc@127.0.0.1", "uname -a"],
+            args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "uname -a"],
             timeoutMs: 600000,
             cwd: createdLabDir,
         })]);
@@ -2637,7 +2637,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         } else {
             expect(calls).toEqual([{
                 command: nextSsh,
-                args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2244", "-i", keyPath, "ccc@127.0.0.1", "printf 'hello rediscovery'"],
+                args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2244", "-i", keyPath, "--", "ccc@127.0.0.1", "printf 'hello rediscovery'"],
                 cwd: lab.paths.labDir, env, timeoutMs: 4321,
             }]);
             assert.ok("result" in executed);
@@ -2822,6 +2822,10 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(createLab({ name: "Bad Host", guestSshHost: "bad host", guestSshUser: "ccc" }, { env, stateRoot: root })).toEqual({
             ok: false,
             error: "invalid-guest-ssh-host",
+        });
+        expect(createLab({ name: "Bad User", guestSshHost: "127.0.0.1", guestSshUser: "-ccc" }, { env, stateRoot: root })).toEqual({
+            ok: false,
+            error: "invalid-guest-ssh-user",
         });
         expect(createLab({ name: "Outside Key", guestSshHost: "127.0.0.1", guestSshUser: "ccc", guestSshKeyPath: "/tmp/outside-key" }, { env, stateRoot: root })).toEqual(expect.objectContaining({
             ok: false,

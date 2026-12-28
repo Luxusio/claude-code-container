@@ -1,4 +1,5 @@
 import {addressWasFound, reachedAsync, type MachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
+import {sshTargetFault} from "../../../../providers/domain/ssh-target.mjs";
 import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosVmLifecyclePorts} from "../../ports/lifecycle/macos-vm-lifecycle.js";
@@ -18,6 +19,8 @@ export function createBrokerMacosRecord(ownerId: string, parsed: BrokerMacosLife
 export function planBrokerMacosCreateCommand<Effect>(ownerId: string, parsed: BrokerMacosLifecycleRequest, ports: Pick<BrokerMacosVmLifecyclePorts<Effect>, "prepareCreate">, create = parsed.create || {}): BrokerMacosPlannedCommand<Effect> {
     const provider = create.provider === "auto" || !create.provider ? "tart" : String(create.provider);
     if (!["tart","vz","utmctl"].includes(provider)) return {kind: "unavailable", error: "unsupported-provider-command", missing: ["provider"]};
+    const fault = sshTargetFault({host: create.sshHost, user: create.sshUser});
+    if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     if (provider !== "tart") return {kind: "metadata-only", purpose: "definition-only"};
     const image = typeof create.image === "string" && create.image ? create.image : null;
     if (!image) return {kind: "metadata-only", purpose: "image-unset"};
@@ -31,6 +34,8 @@ export function planBrokerMacosExistingCommand<Effect>(_ownerId: string, parsed:
         return {kind: "metadata-only", purpose: "stopped-definition-delete"};
     }
     if (!instance) return {kind: "unavailable", error: "missing-provider-metadata", missing: ["providerInstance"]};
+    const fault = parsed.command === "device_start" ? sshTargetFault((device as {ssh?: Record<string, unknown> | null} | null)?.ssh) : null;
+    if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     const headless = parsed.command === "device_start" && provider === "tart"
         ? (typeof parsed.headless === "boolean" ? parsed.headless : Boolean(device && typeof device === "object" && (device as Record<string,unknown>).headless === true))
         : false;

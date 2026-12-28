@@ -66,6 +66,24 @@ function expectPending(value: unknown) {
     expect(Object.keys((value as { lifecycle: object }).lifecycle).sort()).toEqual(["claimedAt", "operation", "runtimeId"]);
 }
 
+describe("broker macOS SSH target", () => {
+    it.each([["user", { sshUser: "-guest" }], ["host", { sshHost: "-host", sshUser: "guest" }]])("refuses creation with an unfit %s, for an image and for a definition alone", async (part, target) => {
+        for (const more of [{ image: "base" }, {}, { provider: "vz" }]) {
+            const f = fixture(null), input = f.input("device_create", { create: { name: "Unit", ...more, ...target } });
+            expect(await createBrokerMacosVmLifecycle(f.ports).create(input)).toMatchObject({ kind: "refused", error: `invalid-macos-vm-ssh-${part}` });
+            expect(f.trace).toEqual([]);
+        }
+    });
+
+    it("refuses to start a stored machine with an unfit target, and still stops and deletes it", async () => {
+        const f = fixture({ ...device(), ssh: { user: "-guest" } }), app = createBrokerMacosVmLifecycle(f.ports);
+        expect(await app.start(f.input())).toMatchObject({ kind: "refused", error: "invalid-macos-vm-ssh-user" });
+        expect(f.trace).toEqual([]);
+        expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed" });
+        expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "completed" });
+    });
+});
+
 describe("broker macOS launch reservation and recovery", () => {
     it.each(["refused", "throws"])("dispatches nothing when the prelaunch reservation %s", async failure => {
         const original = device(), f = fixture(original);

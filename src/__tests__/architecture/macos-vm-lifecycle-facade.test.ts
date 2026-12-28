@@ -105,6 +105,27 @@ async function recorderStopFixture() {
     };
 }
 
+describe("macOS SSH target", () => {
+    const running = async (ssh: Record<string, unknown>) => {
+        const deviceId: string = payload(await create({ sshHost: "192.0.2.44", sshUser: "guest" })).device.id;
+        state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", ssh }));
+        commands.executables.set("ssh", "/fixture/ssh"); commands.executables.set("scp", "/fixture/scp");
+        commands.timed.mockClear();
+        return handleMacosTool("device_exec", { deviceId, command: "whoami" });
+    };
+
+    it("separates the target from the options", async () => {
+        await running({ host: "192.0.2.44", user: "guest", port: 22 });
+        const args = commands.timed.mock.calls.at(-1)?.[1] as string[];
+        expect(args.slice(-3)).toEqual(["--", "guest@192.0.2.44", "whoami"]);
+    });
+
+    it.each([{ host: "192.0.2.44", user: "-guest" }, { host: "a b", user: "guest" }])("runs nothing for the stored target %j", async ssh => {
+        expect(await running(ssh)).toMatchObject({ isError: true });
+        expect(commands.timed).not.toHaveBeenCalled();
+    });
+});
+
 describe("actual macOS recorder exit allowance", () => {
     it("confirms timely recorder exit using the saved birth and shrinking native allowance", async () => {
         const f = await recorderStopFixture(), observed: number[] = [];

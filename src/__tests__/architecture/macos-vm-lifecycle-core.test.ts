@@ -293,6 +293,23 @@ describe("macOS independent inward policy controls",()=>{
         expect(f.trace).toEqual([]);
         expect(f.read()).toBeUndefined();
     });
+    const unfit = [{sshUser:"-guest"},{sshUser:"guest name"},{sshHost:"-host",sshUser:"guest"},{sshHost:"host name",sshUser:"guest"}];
+    it.each(unfit)("refuses a new machine with the SSH target %j before anything is made or stored",async target=>{
+        const f=nativeLeaves(),app=createMacosVmLifecycleApplication(f.ports);
+        const images=createMacosImageSnapshots(imagePorts(f),app);
+        for(const create of [app.create,app.createImage,images.clone]) {
+            expect((await create({backend:"macos-vm",name:"Unit",sourceImage:"base",...target}))?.kind).toBe("refused");
+        }
+        expect(new Set(f.trace)).toEqual(new Set(["read"]));
+        expect(f.read()).toBeUndefined();
+    });
+    it.each([{user:"-guest",host:"192.0.2.4"},{user:"guest",host:"-host"}])("refuses to start a stored machine with the SSH target %j",async ssh=>{
+        const stored:MacosVmDevice={id:"unit",status:"stopped",provider:"tart",ssh};
+        const f=nativeLeaves(stored);
+        expect((await createMacosVmLifecycleApplication(f.ports).start({deviceId:"unit"}))?.kind).toBe("refused");
+        expect(f.trace).not.toContain("spawn");
+        expect(f.read()).toBe(stored);
+    });
     it("refuses an entropy collision without recovering or deleting the historical definition",()=>{
         const historical:MacosVmDevice={id:"unit",name:"Historical",status:"starting",provider:"tart",providerInstance:"ccc-owner-unit",lifecycle:{runtimeId:"old",operation:"start",claimedAt:"2020-01-01T00:00:00.000Z"}};
         const f=nativeLeaves(historical);

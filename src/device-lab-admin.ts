@@ -270,9 +270,9 @@ const REBOOT_OPTIONS = new Set(["force", "startIfStopped", "waitForBoot", "bootT
 function lifecycleUsage(action?: DeviceLifecycleAction): string {
     if (action === "create") return "Usage: ccc devices create <backend> <name-for-VM-or-device-id> [--name <name>] [provider options]";
     if (action === "start") return "Usage: ccc devices start <device-id> [--minimized|--no-minimized] [provider options]";
-    if (action === "stop") return "Usage: ccc devices stop <device-id>";
+    if (action === "stop") return "Usage: ccc devices stop <device-id> [--force]";
     if (action === "reboot") return "Usage: ccc devices reboot <device-id> [--force] [--start-if-stopped] [--wait-for-boot|--no-wait-for-boot] [--boot-timeout-ms <ms>]";
-    if (action === "delete") return "Usage: ccc devices delete <device-id>";
+    if (action === "delete") return "Usage: ccc devices delete <device-id> [--force]";
     if (action === "status") return "Usage: ccc devices status <device-id>";
     return "Usage: ccc devices <create|start|stop|reboot|delete|status> ...";
 }
@@ -354,14 +354,17 @@ function parseDeviceLifecycleArgs(args: string[], cwd: string, profile?: string)
         if (matches.length > 1) return { ok: false, message: `Device id is ambiguous across backends: ${deviceId}` };
         const match = matches[0];
         if (!match) return { ok: false, message: `Device not found for current owner: ${deviceId}` };
-        if ((action === "status" || action === "stop" || action === "delete") && args.length !== 2) {
+        const hyperV = match.backend.name === "windows-vm" || match.backend.name === "linux-vm";
+        const force = (action === "stop" || action === "delete") && args.length === 3 && args[2] === "--force";
+        if ((action === "status" || action === "stop" || action === "delete") && args.length !== 2 && !force) {
             return { ok: false, message: lifecycleUsage(action) };
         }
-        if (action === "delete" && match.device.status !== "stopped" && match.device.status !== "detached") {
+        if (force && !hyperV) return { ok: false, message: `Device ${action} --force is supported only for windows-vm and linux-vm: ${deviceId}` };
+        if (action === "delete" && !force && match.device.status !== "stopped" && match.device.status !== "detached") {
             return { ok: false, message: `Refusing to delete ${deviceId} while status is ${match.device.status || "unknown"}; run 'ccc devices stop ${deviceId}' first.` };
         }
         const options: { ok: true; params: Record<string, unknown> } | { ok: false; message: string } = action !== "start" && action !== "reboot"
-            ? { ok: true, params: {} }
+            ? { ok: true, params: force ? { force: true } : {} }
             : parseLifecycleOptions(args.slice(2));
         if (!options.ok) return options;
         if (action === "start") {
@@ -369,7 +372,7 @@ function parseDeviceLifecycleArgs(args: string[], cwd: string, profile?: string)
             if (!validated.ok) return validated;
         }
         if (action === "reboot") {
-            if (match.backend.name !== "windows-vm" && match.backend.name !== "linux-vm") {
+            if (!hyperV) {
                 return { ok: false, message: `Device reboot is supported only for windows-vm and linux-vm: ${deviceId}` };
             }
             const unsupported = Object.keys(options.params).filter((key) => !REBOOT_OPTIONS.has(key));
@@ -1507,6 +1510,9 @@ export async function devicesCliAsync(
         });
         if (!result.ok) {
             console.error(formatLifecycleError(parsed.action, result));
+            if (parsed.action === "stop" && parsed.params.force !== true && (parsed.backend === "windows-vm" || parsed.backend === "linux-vm")) {
+                console.error(`If the guest does not shut down, 'ccc devices stop ${parsed.deviceId} --force' turns the VM off; what the guest has not saved is lost.`);
+            }
             return 1;
         }
         const returnedDevice = brokerRpcDevice(result);

@@ -146,6 +146,38 @@ describe.skipIf(!available)("generated Sandbox PowerShell bootstrap", () => {
     });
 });
 
+describe.skipIf(!available)("recordings of the generated helper", () => {
+    it("hands out a finished recording again and still refuses an unknown one", () => {
+        const f = fixture();
+        const outbox = join(f.root, "outbox"), request = join(f.root, "one-shot.json");
+        writeFileSync(f.script, windowsHelperScript({ guestInboxDir: join(f.root, "inbox"), guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
+        const ask = (id: string, type: string, sessionId: string) => {
+            writeFileSync(request, JSON.stringify({ id, type, sessionId }));
+            expect(execute(f.script, ["-OnceRequestPath", request]).status).toBe(0);
+            return JSON.parse(readFileSync(join(outbox, `${id}.json`), "utf8"));
+        };
+        try {
+            const archivePath = join(f.downloads, "finished.zip");
+            writeFileSync(archivePath, "archive");
+            writeFileSync(join(f.downloads, "unfinished.zip.partial"), "archive");
+            for (const type of ["record_stop", "record_status"]) {
+                expect(ask(type, type, "finished")).toMatchObject({ ok: true, recording: { sessionId: "finished", active: false, archivePath } });
+            }
+            expect(ask("unfinished-stop", "record_stop", "unfinished")).toMatchObject({ ok: false, error: "No recording active: unfinished" });
+            expect(ask("unfinished-status", "record_status", "unfinished").recording).toBeNull();
+        } finally { rmSync(f.root, { recursive: true, force: true }); }
+    });
+});
+
+it("publishes a recording archive only when it is complete, and looks for it when the recorder is gone", () => {
+    const helper = windowsHelperScript({ guestInboxDir: "in", guestOutboxDir: "out", guestUploadsDir: "up", guestDownloadsDir: "down" });
+    expect(helper).toContain("CreateFromDirectory($SourcePath, $PartialPath,");
+    expect(helper).toContain("Move-Item -Force -LiteralPath $PartialPath -Destination $DestinationPath");
+    const part = (from: string, to: string) => helper.slice(helper.indexOf(from), helper.indexOf(to, helper.indexOf(from)));
+    expect(part("'record_stop' {", "default {")).toContain('} elseif (-not (Test-Path -LiteralPath $ArchivePath)) { throw "No recording active: $SessionId" }');
+    expect(part("'record_status' {", "'record_stop' {")).toContain("(Test-Path -LiteralPath $ArchivePath)");
+});
+
 it("keeps both generated programs compatible with the single-instance contract", () => {
     const helper = windowsHelperScript({ guestInboxDir: "C:\\ccc\\scratch\\inbox", guestOutboxDir: "C:\\ccc\\scratch\\outbox", guestUploadsDir: "C:\\ccc\\scratch\\uploads", guestDownloadsDir: "C:\\ccc\\scratch\\downloads" });
     const bootstrap = windowsHelperBootstrapScript({ guestToolsDir: "C:\\ccc\\tools", guestHelperScript: "C:\\ccc\\scratch\\ccc-guest-helper.ps1", guestDownloadsDir: "C:\\ccc\\scratch\\downloads" });
