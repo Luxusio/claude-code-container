@@ -288,16 +288,21 @@ export function changeAttached(id: string, next: (before: AttachedFolder[]) => A
 /** Whether CCC attached anything to this container at any time. */
 export const attachedBefore = (id: string) => existsSync(recordFile(id));
 
-/** Whether these places are attached now. A container that somebody else restarted has none of them. Undefined: Docker did not answer. */
+/** Whether these places are attached now, each with the folder that is on the computer today: another one can be at the same path since.
+ *  A container that somebody else restarted has none of them. Undefined: Docker did not answer. */
 export function hasFolders(id: string, targets: readonly string[]): boolean | undefined {
     try {
         const now = look(id);
         if (!now) return false;
-        const known = new Set(recorded(id,now.started).folders.map(r => r.target));
+        const known = new Set(recorded(id,now.started).folders.filter(isThere).map(r => r.target));
         if (!targets.every(target => known.has(target))) return false;
         const mounted = mountsOf(id);
         return mounted && targets.every(target => mounted.has(target));
     } catch { return undefined; }
+}
+
+function isThere({host,identity}: Recorded) {
+    try { return bindMountSourceIdentityDigest(captureBindMountSourceIdentity(host)) === identity; } catch { return false; }
 }
 
 /** Forgets containers that are gone. */

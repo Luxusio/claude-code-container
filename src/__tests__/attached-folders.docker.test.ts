@@ -1,6 +1,6 @@
 // Runs the real helper with a real Docker engine. Without one, or without an image that has Perl, there is nothing to check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachFolders, changeAttached, FolderInUseError, hasFolders } from "../container/adapters/attached-folders.js";
@@ -167,6 +167,22 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
             expect(() => { attachFolders(id,[at(below,"/project/second")]); }).toThrow("another folder is in its place");
         } finally { run.mockImplementation(ask); remote.mockReset(); }
     });
+    it("notices that another folder is at the path now, and attaches that one",() => {
+        const project = join(home,"project"), one = [at(project,"/project/p")];
+        mkdirSync(project);
+        writeFileSync(join(project,"file"),"old");
+        attachFolders(id,one);
+        docker("exec","-d",id,"sh","-c","cd /project/p && exec sleep 300");
+        expect(hasFolders(id,["/project/p"])).toBe(true);
+        renameSync(project,project + "-old");
+        expect(hasFolders(id,["/project/p"])).toBe(false);
+        mkdirSync(project);
+        writeFileSync(join(project,"file"),"new");
+        expect(hasFolders(id,["/project/p"])).toBe(false);
+        attachFolders(id,one);
+        expect(hasFolders(id,["/project/p"])).toBe(true);
+        expect(inside("cat /project/p/file").stdout).toBe("new");
+    });
     it("takes a folder back also when another one is gone from the computer",() => {
         const gone = join(home,"gone");
         mkdirSync(gone);
@@ -174,7 +190,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         rmSync(gone,{recursive:true});
         changeAttached(id,before => before.filter(f => f.host !== photos),"/project/photos");
         expect(inside("ls /project/photos/file").status).not.toBe(0);
-        expect(hasFolders(id,["/project/gone"])).toBe(true);
+        expect(saved()).toMatchObject({folders:[{target:"/project/gone"}]});
     });
     it("takes a withdrawn folder away also if nothing was written down about it",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
