@@ -4,7 +4,9 @@ import {
     assertWorkspaceReady, createWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, hasGitMetadata, initWithSubmodules, isWorktreeWorkspace,
     removeWorkspace, repairWorkspace, repairWorkspaceRootOwnership,
 } from "../../worktree.js";
+import { isMissingOrEmpty } from "../../workspace/adapters/files.js";
 import { interrupted } from "../../workspace/adapters/moves.js";
+import { clearEmptiedWorkspace } from "../../workspace/composition/creation.js";
 import { settleInterrupted } from "../../workspace/composition/recovery.js";
 
 // `ccc @branch`, `ccc @branch rm -f` and `ccc` in a workspace, without containers and questions. For helpers/killed.ts.
@@ -16,11 +18,11 @@ const settle = async (workspace: string, source?: string, force?: boolean) => {
 };
 export async function open(source: string, branch: string) {
     const path = getWorkspacePath(resolve(source),branch), messages = await settle(path,source);
-    if (existsSync(path)) {
+    if (!isMissingOrEmpty(path)) {
         if (hasGitMetadata(source)) repairWorkspaceRootOwnership(path,source,branch,{confirmedMissingRegistration:true});
         repairWorkspace(source,path,branch);
         for (const {name} of detectBrokenWorktrees(source,path)) fixBrokenWorktree(source,path,name,branch,true);
-    } else createWorkspace(source,branch);
+    } else { clearEmptiedWorkspace(source,branch); createWorkspace(source,branch); }
     assertWorkspaceReady(path,undefined,source,{allowTrackedGitlinks:true});
     return {path,messages};
 }

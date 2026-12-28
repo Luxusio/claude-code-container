@@ -630,7 +630,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("git worktree prune");
+        expect(outwardTrace()[1]).toContain("run `ccc @<branch>` in the source folder");
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -653,7 +653,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("reports a stranded-remedy formatter failure after success with one outward exit", async () => {
-        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", lockedPaths: [] }]);
+        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", held: [{ path: "/old/tree", locked: false }] }]);
         fixture.removalLiteralFailure = new Error("terminal formatter failed");
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace().slice(-3)).toEqual(["stdout:Workspace removed.", "stderr:Error: terminal formatter failed", "exit:1"]);
@@ -662,18 +662,18 @@ describe("actual CLI workspace removal composition", () => {
         expectOneFailureExit();
     });
 
-    it("renders shell-safe stranded unlock and prune remedies after successful removal", async () => {
+    it("renders shell-safe stranded unlock and remove remedies after successful removal", async () => {
         fixture.removalStranded.mockReturnValue([
-            { repository: "/source/owner's $(repo)", lockedPaths: ["/old/worktree $(touch marker)"] },
-            { repository: "/source/other repo", lockedPaths: [] },
+            { repository: "/source/owner's $(repo)", held: [{ path: "/old/worktree $(touch marker)", locked: true }] },
+            { repository: "/source/other repo", held: [{ path: "/old/tree", locked: false }] },
         ]);
         await run(["@feature", "rm"]);
         expect(output()).toContain("Workspace removed.");
         expect(console.error).toHaveBeenCalledTimes(1);
         const notice = outwardTrace().at(-1)!;
         expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree unlock -- '/old/worktree $(touch marker)'");
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree prune");
-        expect(notice).toContain('git -C "/source/other repo" worktree prune');
+        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree remove --force -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain('git -C "/source/other repo" worktree remove --force -- /old/tree');
         expect(fixture.removalTrace.indexOf("stdout:Workspace removed.")).toBeLessThan(fixture.removalTrace.indexOf(notice));
         expect(process.exit).not.toHaveBeenCalled();
         expect(fixture.removalLocked).toBe(false);
