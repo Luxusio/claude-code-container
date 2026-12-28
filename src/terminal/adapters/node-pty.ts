@@ -12,6 +12,7 @@ import { usedRequests } from "../../used-requests.js";
 import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
+import { askedVariable, ending } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
 import { consoleBuild, headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
@@ -197,13 +198,13 @@ async function clean(command: Pick<Command,"cleanup">) {
 const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
-    const {file,args} = alone(command.file,command.args);
+    const {file,args} = alone(command.file,command.args), listens = windows && command.env[askedVariable] !== undefined;
     const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
-        windowsHide:true,stdio:["ignore","pipe","ignore"]});
+        windowsHide:true,stdio:["ignore","pipe","ignore",...(listens ? ["ipc" as const] : [])]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
     child.once("error",() => finish());
-    child.stdout.setEncoding("utf8").on("data",data);
+    child.stdout!.setEncoding("utf8").on("data",data);
     child.once("close",code => finish(code ?? undefined));
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;
@@ -211,13 +212,14 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
         pid, started:startOf(pid),
         write() { throw new TerminalError("invalid","This session does not accept terminal input."); },
         resize() { /* no terminal */ },
-        pause:() => { child.stdout.pause(); },
-        resume:() => { child.stdout.resume(); },
+        pause:() => { child.stdout!.pause(); },
+        resume:() => { child.stdout!.resume(); },
         async kill() {
             const cleaned = await clean(command);
+            // CCC releases its container claim and ends its helpers. If it does not, it ends alone below, and its guardian does that.
+            if (listens) child.send(ending,() => { /* It has ended already. */ });
             // Windows ends only the program itself, and what it started cannot be found any more after that.
-            if (windows) await endTree(ended ? undefined : pid);
-            // Let CCC release its container claim. Its helpers end with it.
+            else if (windows) await endTree(ended ? undefined : pid);
             else child.kill("SIGTERM");
             for (let waited = 0; waited < 5000 && !ended; waited += 50) await new Promise(next => setTimeout(next,50));
             if (!ended) {
