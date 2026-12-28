@@ -11,7 +11,7 @@ import { handleAndroidRealTool } from "#device-lab/providers/backends/android-de
 import { ownerId as currentOwnerId } from "#device-lab/providers/context.mjs";
 import { listOwnedAndroidAvdArtifacts, ownedAndroidAvdName, removeOwnedAndroidAvdArtifacts } from "#device-lab/providers/state/android-avd-storage.mjs";
 import { hiddenWindowsPowerShellArgs } from "#device-lab/providers/state/windows-system-powershell.mjs";
-import { readPhysicalLeases, releaseOwnedPhysicalLeaseResidue } from "#device-lab/providers/state/physical-lease-store.mjs";
+import { claimPhysicalLease, readPhysicalLeases, releasePhysicalLease } from "#device-lab/providers/state/physical-lease-store.mjs";
 import {
     describeProcessIdentities,
     identityForPid,
@@ -847,6 +847,24 @@ async function detachAndroidPhysicalRecoveryDevice(device) {
     }
 }
 
+/** Takes a phone lease that a test left behind and gives it back. A lease that somebody still holds stays. */
+export function releasePhysicalLeaseResidue(backend, expected, { requireExpired = false } = {}, leases = {}) {
+    const { read = readPhysicalLeases, claim = claimPhysicalLease, release = releasePhysicalLease } = leases;
+    const listed = read(backend).filter((lease) => lease.hardwareId === expected.hardwareId);
+    if (listed.length !== 1) return { ok: false, error: listed.length ? "physical-lease-residue-ambiguous" : "physical-lease-residue-not-found" };
+    const [lease] = listed;
+    if (lease.deviceId !== expected.deviceId || lease.claimId !== expected.claimId || lease.claimNonce !== expected.claimNonce) {
+        return { ok: false, error: "physical-lease-residue-not-found" };
+    }
+    if (requireExpired && !(Date.parse(lease.expiresAt) <= Date.now())) return { ok: false, error: "physical-lease-residue-active" };
+    // Only a lease without a holder, or with one whose time is up, is handed out anew.
+    const taken = claim(backend, lease.hardwareId, lease.deviceId, { claimNonce: lease.claimNonce });
+    if (!taken.ok) return { ok: false, error: "physical-lease-residue-lock-conflict" };
+    if (taken.reused) return { ok: false, error: "physical-lease-residue-authoritative-lock-present" };
+    return release(backend, lease.hardwareId, lease.deviceId, { claimId: taken.lease.claimId })
+        ? { ok: true } : { ok: false, error: "physical-lease-residue-lock-conflict" };
+}
+
 export async function recoverAndroidPhysicalDeviceResidue(options = {}) {
     const initial = androidDeviceRecoveryState(options);
     const detachStateDevice = options.detachStateDevice || detachAndroidPhysicalRecoveryDevice;
@@ -874,7 +892,7 @@ export async function recoverAndroidPhysicalDeviceResidue(options = {}) {
         throw new Error(`Android physical recovery device state remained: ${afterDetach.devices.map((device) => device.id).join(", ")}`);
     }
 
-    const releaseResidue = options.releaseLeaseResidue || releaseOwnedPhysicalLeaseResidue;
+    const releaseResidue = options.releaseLeaseResidue || releasePhysicalLeaseResidue;
     const allowActiveAggregateOrphans = options.allowActiveAggregateOrphans === true;
     const leases = readLeases("android-device").filter((lease) => lease?.ownerId === initial.owner
         && String(lease?.deviceId || "").startsWith(initial.devicePrefix));
