@@ -2285,3 +2285,86 @@ describe("device-lab shared mutation lock", () => {
         }
     });
 });
+
+describe("the time that asking Windows about a process takes", () => {
+    type Record = { token: string; pid: number; host: string; createdAt: string; processIdentity?: object };
+    async function slowWindows(question: number, held?: { ends: number; status: string }) {
+        const { createSharedMutationLock } = await import("@ccc/device-lab/providers/application/shared-mutation-lock.mjs");
+        const clock = { value: 0 }, file = "state.lock", identity = { pid: 1, startToken: "windows:2026-01-01T00:00:00.0000000Z", commandHash: "a".repeat(64) };
+        const files = new Map<string, Record>(), other = testToken();
+        if (held) files.set(file, { token: other, pid: 2, host: "here", createdAt: "2000-01-01T00:00:00.000Z", processIdentity: { ...identity, pid: 2 } });
+        const ends = () => { if (held && clock.value >= held.ends && files.get(file)?.token === other) files.delete(file); };
+        const asked = (ms: number) => { clock.value += ms; ends(); };
+        // Timers run in the order of their times on a clock of their own.
+        const timers: Array<{ at: number; run: () => void }> = [];
+        const later = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+            const timer = { at: clock.value + ms, run: resolve };
+            timers.push(timer);
+            signal?.addEventListener("abort", () => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); reject(new Error("aborted")); });
+        });
+        const step = () => {
+            const next = timers.sort((one, other) => one.at - other.at).shift();
+            if (next) { asked(Math.max(0, next.at - clock.value)); next.run(); }
+        };
+        const lock = createSharedMutationLock<never[]>({
+            pid: () => 1, platform: () => "win32", host: () => "here", machine: () => null, boot: () => "windows:unknown",
+            monotonic: () => clock.value, now: () => Date.now(), timestamp: () => new Date().toISOString(), token: testToken, key: (name: string) => name + question + JSON.stringify(held ?? null),
+            alive: () => true, mtime: () => 0,
+            identitySync: () => { asked(question); return identity; },
+            identityAsync: async () => { await later(question); return identity; },
+            observe: (_: unknown, __: number, remaining?: () => number) => {
+                const allowed = Math.min(question, remaining?.() ?? question); asked(allowed);
+                return allowed < question ? "unavailable" : held!.status;
+            },
+            compare: async () => held!.status,
+            capture: () => [], check: () => undefined, archives: () => [], ownerContext: () => [],
+            runOwnerContext: (_: string, __: string, operation: () => unknown) => operation(),
+            readRaw: (name: string) => files.has(name) ? { kind: "value", value: files.get(name) } : { kind: "missing" },
+            openClaim: (name: string) => { if (files.has(name)) throw Object.assign(new Error("held"), { code: "EEXIST" }); files.set(name, {} as Record); return 3; },
+            writeClaim: (_: number, text: string) => { files.set(file, JSON.parse(text) as Record); }, closeClaim: () => undefined,
+            moveQualified: (name: string, token: string) => files.get(name)?.token === token && files.delete(name),
+            moveMalformed: () => false, removeArchive: () => false,
+            pauseSync: asked, pause: later,
+            errorCode: (error: unknown) => (error as { code?: string })?.code,
+            timeout: () => Object.assign(new Error("Timed out"), { code: "shared-mutation-lock-timeout" }),
+        } as never);
+        return { clock, held: () => files.get(file)?.token === other, sync: (options = {}) => lock.withLock(file, () => "done", options), async: async (options = {}) => {
+            let settled = false;
+            const result = lock.withLockAsync(file, () => "done", options).finally(() => { settled = true; });
+            result.catch(() => undefined);
+            for (;;) {
+                await new Promise(setImmediate);
+                if (settled) return result;
+                step();
+            }
+        } };
+    }
+
+    it("does not use up the wait for a lock that nobody holds", async () => {
+        expect((await slowWindows(9000)).sync()).toBe("done");
+        expect(await (await slowWindows(9000)).async()).toBe("done");
+    });
+    it("finds out that the holder is gone although the answer takes longer than the wait", async () => {
+        expect((await slowWindows(9000, { ends: Infinity, status: "mismatch" })).sync()).toBe("done");
+        expect(await (await slowWindows(9000, { ends: Infinity, status: "mismatch" })).async()).toBe("done");
+    });
+    it("takes a lock that was given back while the question about its holder is still open", async () => {
+        const waiting = await slowWindows(9000, { ends: 12_000, status: "match" });
+        expect(await waiting.async()).toBe("done");
+        expect(waiting.clock.value).toBeLessThan(13_000);
+    });
+    it("still gives up on a living holder, and never takes its lock", async () => {
+        for (const way of ["sync", "async"] as const) {
+            const waiting = await slowWindows(9000, { ends: Infinity, status: "match" });
+            await expect((async () => waiting[way]())()).rejects.toMatchObject({ code: "shared-mutation-lock-timeout" });
+            expect(waiting.held()).toBe(true);
+            expect(waiting.clock.value).toBeLessThan(60_000);
+        }
+    });
+    it("gives a caller with a budget of its own no more than that", async () => {
+        const waiting = await slowWindows(9000, { ends: Infinity, status: "match" });
+        const waitBudget = { remaining: () => 3000 - waiting.clock.value };
+        expect(() => waiting.sync({ waitBudget })).toThrow(expect.objectContaining({ code: "shared-mutation-lock-timeout" }));
+        expect(waiting.clock.value).toBeLessThanOrEqual(3010);
+    });
+});
