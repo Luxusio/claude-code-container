@@ -19,7 +19,7 @@ import { createWaitBudget } from "../wait-budget.mjs";
 import { spawn } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "fs";
-import { constants, homedir, tmpdir } from "os";
+import { constants, tmpdir } from "os";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "path";
 import { appiumInstallation } from "../adapters/appium-installation.mjs";
 import { commandPath, run, runWithInput, runWithTimeout } from "../commands.mjs";
@@ -28,7 +28,7 @@ import { validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult, truncateDiagnosticText } from "../responses.mjs";
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
-import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { ownerStateDir, withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
@@ -108,7 +108,7 @@ function iosDeviceId(name) {
 }
 
 function iosRecordingDir(device) {
-    return join(homedir(), ".ccc/devices/owners", ownerId(), "ios", device.id, "recordings");
+    return join(ownerStateDir("ios"), device.id, "recordings");
 }
 
 function iosRecordingLocalPath(device) {

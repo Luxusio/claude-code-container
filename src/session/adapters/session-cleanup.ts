@@ -64,6 +64,14 @@ export function settleNativeLeftDuty({ containerId, runtimeInvocation, projectPa
     return stopNativeSessionContainer(() => containerId, runtimeInvocation);
 }
 
+/** A warning: the session that ends now has done its own part. */
+export function reportNativeLeftDutyFailure({ containerId, runtimeInvocation: { runtime, transport } }: LeftDuty, error: unknown, givenUp: boolean): undefined {
+    const id = containerId.slice(0, 12), at = transport.kind === "docker" ? ` --host ${transport.host}` : "";
+    console.error(`[ccc] Warning: container ${id} of an earlier session could not be stopped: ${error instanceof Error ? error.message : String(error)}\n`
+        + `[ccc] ${givenUp ? "CCC does not try it again." : "CCC tries it again after the next session of this project."} `
+        + `If it still runs, stop it with: ${runtime}${at} stop ${id}`);
+}
+
 export function stopNativeSessionContainer(readContainerId: () => string | null, runtimeInvocation: NativeRuntimeInvocation): undefined {
     const runner = bindNativeRuntimeInvocation(runtimeInvocation);
     const containerId = readContainerId();

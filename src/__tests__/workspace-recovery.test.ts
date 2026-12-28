@@ -171,3 +171,20 @@ it("forgets a repair that was stopped before its last folder was gone", async ()
     expect(git(folder + "--feature/inner","symbolic-ref","--short","HEAD")).toBe("feature");
     expect([notes(),strays(folder)]).toEqual([[],[]]);
 });
+
+it.each([["the note of Git",{}],["the checkout",{HEAD:"0".repeat(40)}],["the head",{HEAD:undefined}]] as [string,{HEAD?: string}][])("starts again after Git was stopped between %s and the rest", async (name,left) => {
+    for (const how of ["open","remove","force"]) {
+        const [folder] = await killedAt("open",/ worktree add /,name => [repository(name),"feature"]), workspace = folder + "--feature";
+        // What `git worktree add` has written by then.
+        const registration = join(folder,".git/worktrees/work--feature");
+        for (const file of readdirSync(workspace)) if (file !== ".git") rmSync(join(workspace,file),{recursive:true});
+        rmSync(join(registration,"index"),{force:true}); writeFileSync(join(registration,"locked"),"initializing\n");
+        if ("HEAD" in left) { if (left.HEAD) writeFileSync(join(registration,"HEAD"),left.HEAD + "\n"); else rmSync(join(registration,"HEAD")); }
+        else rmSync(join(workspace,".git"));
+        if (how === "open") { await open(folder,"feature"); isWhole(folder,""); }
+        else {
+            expect((await remove(folder,"feature",how === "force")).errors,name).toEqual([]);
+            expect([existsSync(workspace),notes(),git(folder,"worktree","list").split("\n").length]).toEqual([false,[],1]);
+        }
+    }
+});

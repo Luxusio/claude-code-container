@@ -21,14 +21,20 @@ const facts = new Set(["task.changed","agent.activity","session.ended","session.
 /** The conversation of the user with their main agent, and the session that answers there. */
 export const createAssistantFeature: FeatureFactory = context => {
     const {services,events,report} = context, engine = claudeEngine(context,instructions(!!services.automations));
-    async function work(places: Place[]) {
+    async function work(places: (Place & {moved?: number})[]) {
         const found = new Map<string,SessionWork>();
         await Promise.all([...new Set(places.map(p => p.project))].map(async project => {
             const own = places.filter(p => p.project === project).map(p => p.session);
             try { (await services.tasks?.work(project,own))?.forEach((w,i) => found.set(own[i],w)); } catch (error) { report(error); }
         }));
-        const registries = new Map(context.agents?.().map(a => [a.project,a.registry]));
-        return places.map(p => ({...(found.get(p.session) ?? {...p,asks:false,tasks:[]}),begun:registries.get(p.project)?.prompted(p.session) !== undefined}));
+        const registries = new Map(context.agents?.().map(a => [a.project,{prompted:a.registry.prompted,listed:new Map(a.registry.list().map(s => [s.id,s]))}]));
+        return places.map(p => {
+            const now = found.get(p.session) ?? {...p,asks:false,tasks:[]}, registry = registries.get(p.project), {activity,subagents} = registry?.listed.get(now.session) ?? {};
+            // One that was opened again waits until it gets a prompt.
+            const isUnasked = p.moved !== undefined && !activity && (registry?.prompted(now.session) ?? 0) <= p.moved, isOver = activity?.state === "ready" || activity?.state === "idle";
+            const rests = subagents?.some(a => a.state === "running") ? undefined : isUnasked ? p.moved : isOver ? activity.since : undefined;
+            return {...now,begun:registry?.prompted(p.session) !== undefined,...(rests === undefined ? {} : {rests})};
+        });
     }
     const assistant = createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),engine,work,later:(ms,run) => { setTimeout(run,ms).unref(); },now:Date.now,dayOf:at => new Date(at).toDateString(),id:randomUUID,report,codeOf,
         changed:() => { events.publish({type:"assistant.changed"}); },
@@ -37,7 +43,7 @@ export const createAssistantFeature: FeatureFactory = context => {
         made:(session,since) => services.automations?.madeBy?.(session,since) ?? [],
         answered:question => services.inbox?.close(noticeOf(question))});
     services.inbox?.onAnswer("assistant",({id,choice,text}) => {
-        const question = assistant.question(id), said = text?.trim() || (choice === undefined ? undefined : question?.choices[Number(choice)]);
+        const question = assistant.question(id), said = [choice === undefined ? undefined : question?.choices[Number(choice)],text?.trim()].filter(Boolean).join("\n");
         if (!question || !said) throw new ServerError("gone","이 질문은 더 이상 답할 수 없습니다.");
         assistant.answer(id,said);
     },({id}) => assistant.question(id)?.answer === undefined ? "not-done" : "done");

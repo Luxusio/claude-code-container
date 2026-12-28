@@ -10,7 +10,7 @@ export type SessionClaimOwnershipKind = "direct" | "monitored";
 
 /** Every CCC, also an earlier one, compares the start of a Windows process with the ticks since the year 1.
  *  Whoever claims for another process knows it as a date with the same precision. */
-function claimToken(token: string | null): string | null {
+export function claimToken(token: string | null): string | null {
     const date = typeof token === "string" ? /^windows:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.(\d{7})Z$/.exec(token) : null;
     return date ? `windows:${BigInt(Date.parse(date[1] + "Z")) * 10_000n + BigInt(date[2]) + 621_355_968_000_000_000n}` : token;
 }

@@ -275,6 +275,24 @@ function foreignTables(block: readonly TomlStatement[], again: readonly string[]
     });
 }
 
+/** Whether these settings of Codex choose a service that knows no login of OpenAI. Codex then asks for none. */
+export function hasOtherModelProvider(configToml: string): boolean {
+    let table: string[] = [], chosen: string | undefined;
+    const withLogin = new Set(["openai"]);
+    for (const {code} of tomlStatements(configToml)) try {
+        const text = code.trim();
+        if (isTomlTableHeader(code)) { table = tomlKeyComponents(text.replace(/^\[+|\]+$/g, "").trim()) ?? [""]; continue; }
+        const [, key, value] = /^((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'=])+)=\s*([\s\S]*)$/.exec(text) ?? [];
+        const path = key === undefined ? [] : [...table, ...tomlKeyComponents(key.trim()) ?? [""]];
+        if (path.length === 1 && path[0] === "model_provider" && tomlStringEnd(value, 0) === value.length) chosen = tomlStringValue(value);
+        else if (path[0] !== "model_providers") continue;
+        else if (path.length === 3 && path[2] === "requires_openai_auth" && value === "true") withLogin.add(path[1]);
+        // `name = { … }` holds everything in one line.
+        else if (path.length < 3 && /requires_openai_auth["']?\s*=\s*true/.test(value)) withLogin.add(path[1] ?? chosen ?? "");
+    } catch { /* A line that CCC cannot read says nothing. */ }
+    return chosen !== undefined && chosen !== "" && !withLogin.has(chosen);
+}
+
 /** Servers that the text defines, in whatever way TOML allows. With `starts` only those with a program or an address. */
 function definedServers(statements: readonly TomlStatement[], starts = false): Set<string> {
     const names = new Set<string>();

@@ -6,6 +6,7 @@ import { CccError } from "../../failure/domain/index.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
+import { allowedFolders } from "../../folder-access.js";
 import { listProfiles } from "../../profile.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { copies, readCopy, readFolder, revisionOf } from "../adapters/copies.js";
@@ -100,11 +101,13 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         const own = real(path), within = (outer: string, inner: string) => { const way = relative(outer,inner); return way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
         try {
             for (const {id,checkouts} of context.projects.list(true)) {
-                const near = checkouts.filter(c => { const folder = real(c.path); return within(folder,own) || within(own,folder); }).map(c => c.id);
+                const touches = (path: string) => { const folder = real(path); return within(folder,own) || within(own,folder); };
+                // The user can also open other folders for the container of a project.
+                const near = checkouts.filter(c => touches(c.path) || allowedFolders(c.path).some(f => !f.readonly && touches(f.path))).map(c => c.id);
                 if (near.length && (await context.sessions.list(id)).sessions.some(({refs}) => "environment" in refs && refs.environment === "docker" && refs.checkouts.some(c => near.includes(c)))) return true;
             }
             return false;
-        } catch (error) { report(error); return true; } // Nobody knows, so the user decides.
+        } catch (error) { report(error); return undefined; }
     }
     const lifecycle: Lifecycle = createLifecycle({
         store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,
@@ -159,14 +162,16 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         changed:registry.changed,
         hold:lifecycle.hold,release:lifecycle.release,settings:id => lifecycle.settings(id),
     };
+    const lookAround = () => void lifecycle.lookAround().catch(report);
     const ended = new AbortController();
     const unsubscribe = events.subscribe(event => {
         // The built-in listeners below hear it also while the state cannot be read.
         try { lifecycle.dispatch(event); } catch (error) { report(error); }
+        if (event.type === "session.started" || event.type === "environment.chosen") lookAround();
         for (const listener of service.list("sessionListeners")) if (!listener.plugin.revision && listener.events.includes(event.type))
             void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
     });
-    return {service,registry,lifecycle,renew,servers,enabled,enabledOne,
+    return {service,registry,lifecycle,lookAround,renew,servers,enabled,enabledOne,
         /** Every skill of the plugins that are on in this project. One that cannot be read is left out, and the card says why. */
         async skillList(project?: string): Promise<SkillEntry[]> {
             const found: SkillEntry[] = [];

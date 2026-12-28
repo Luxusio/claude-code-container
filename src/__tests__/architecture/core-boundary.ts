@@ -57,6 +57,7 @@ const sharedProviderRules = [
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
     "providers/domain/operation-limits.mjs", // how long a device operation may take
     "providers/domain/macos-vm-size.mjs", // the memory and processors of a macOS machine
+    "providers/domain/owned-instance.mjs", // whose machine a name stands for
     "providers/domain/ssh-target.mjs", // which SSH targets are usable
     "providers/domain/device-name.mjs", // which id a name gives
     "providers/domain/android-wireless.mjs", // which Android serials are network addresses

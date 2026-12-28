@@ -177,6 +177,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
                 for (const session of (await context.sessions.list(project.id)).sessions) if (session.state === "running" || session.state === "unknown") alive.add(session.id);
             } catch (error) { complete = false; context.report(error); }
             // In the background: a slow plugin must not keep the page from opening. Its contributions are listed at once.
+            installed.lookAround();
             void lifecycle.start(session => !complete || alive.has(session)).catch(context.report);
         },
         stop:() => installed.stop(),

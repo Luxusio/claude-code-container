@@ -93,7 +93,13 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
 }));
 vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
-vi.mock("../container/adapters/ssh-agent-link.js", () => ({ pointSshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, keepEarlierAgentPath: () => earlierAgentPathKept }));
+vi.mock("../container/adapters/ssh-agent-link.js", () => ({
+    sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
+    presentSshAgent: () => process.env.SSH_AUTH_SOCK && mockExistsSync(process.env.SSH_AUTH_SOCK) ? process.env.SSH_AUTH_SOCK : null,
+    standInForAgent: (place: string) => { agentSteps.push(`stand in ${place}`); return earlierAgentPathKept ? () => { agentSteps.push("take away"); } : undefined; },
+    startedWithAgent: (_name: string, _source: string, agent: string) => agent === "/tmp/first/agent",
+}));
+const agentSteps: string[] = [];
 let earlierAgentPathKept = true;
 vi.mock("../wsl-bind-source-proof.js", () => ({
     proveWslBindSourceIdentity: (...args: unknown[]) => mockProveWslBindSourceIdentity(...args),
@@ -547,6 +553,12 @@ function fullCredentialMountsJson(
                 Source: join(deviceStateRoot, "owners", deviceLabOwnerId("/home/user/my-project")),
                 Destination: `/home/ccc/.ccc/devices/owners/${deviceLabOwnerId("/home/user/my-project")}`,
                 Type: "bind",
+                RW: false,
+            },
+            {
+                Source: join(dirname(deviceStateRoot), "container-devices", deviceLabOwnerId("/home/user/my-project")),
+                Destination: "/home/ccc/.ccc/own-devices",
+                Type: "bind",
                 RW: true,
             },
             { Source: "", Destination: "/home/ccc/.ccc/devices/broker/auth", Type: "tmpfs", RW: true },
@@ -615,6 +627,7 @@ describe("docker.ts module exports", () => {
         effectiveContainerIdentity = "1000:1000:ccc:/home/ccc";
         silentContainer = undefined;
         earlierAgentPathKept = true;
+        agentSteps.length = 0;
         mockIdentity.uid = 1000;
         mockIdentity.gid = 1000;
         mockEnsureIdentityImage.mockClear();
@@ -4715,6 +4728,7 @@ describe("docker.ts module exports", () => {
         it.each([
             { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
             { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: false, replaced: true },
+            { platform: "linux", desktop: true, source: "/host_mnt/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
             // Docker did not say that it is Docker Desktop.
             { platform: "darwin", desktop: false, source: "/run/host-services/ssh-auth.sock", kept: false, replaced: false },
             { platform: "darwin", desktop: true, source: undefined, kept: false, replaced: false },
@@ -4732,6 +4746,35 @@ describe("docker.ts module exports", () => {
             const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
             if (replaced) expect(start).toThrow("bind source changed for /tmp/ssh-agent.sock"); else start();
             expect(guard).toHaveBeenCalledTimes(replaced ? 1 : 0);
+            if (platform === "linux") expect(agentSteps).toEqual([...(desktop ? [] : ["point"]), "stand in /tmp/ssh-XXXX/agent.1",
+                ...(replaced ? [] : [...(desktop ? [] : ["point"]), "take away"])]);
+        });
+
+        it.each([
+            { running: true, desktop: false, agent: "/tmp/second/agent", says: "next start" },
+            { running: true, desktop: false, agent: "/tmp/first/agent", says: undefined },
+            { running: false, desktop: false, agent: "/tmp/second/agent", says: undefined },
+            { running: false, desktop: true, agent: "/tmp/second/agent", says: "Only a new container" },
+            { running: false, desktop: true, agent: "/tmp/first/agent", says: undefined },
+            { running: true, desktop: false, agent: undefined, says: undefined },
+        ])("tells when the agent of this login arrives: running $running, Docker Desktop $desktop, $agent", ({ running, desktop, agent, says }) => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            vi.stubEnv("SSH_AUTH_SOCK", agent);
+            const exists = mockExistsSync.getMockImplementation();
+            mockExistsSync.mockImplementation((path: string) => path === agent || (exists?.(path) ?? false));
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: desktop ? "docker-desktop" : "docker-native", remote: false, dockerDesktop: desktop });
+            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
+            const inspected = JSON.parse(fullCredentialMountsJson([], { status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: lab.status === "ready" })) as { Mounts: Array<{ Destination: string }>; State: unknown };
+            inspected.Mounts = inspected.Mounts.filter(mount => mount.Destination !== "/tmp/ssh-agent.sock");
+            inspected.Mounts.push({ Source: "/tmp/first/agent", Destination: "/tmp/ssh-agent.sock", Type: "bind", RW: true } as { Destination: string });
+            inspected.State = { Running: running };
+            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: running, startTransitionsToRunning: true });
+            const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+            startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false });
+            const notes = printed.mock.calls.map(call => String(call[0])).filter(line => line.includes("SSH agent"));
+            expect(notes).toEqual(says ? [expect.stringContaining(says)] : []);
+            // The link of a container that runs still says which agent it has.
+            if (running) expect(agentSteps).toEqual([]);
         });
 
         it.each(["/var/run/docker.sock.raw", "/run/host-services/docker.proxy.sock"])("restarts a stopped Docker Desktop container whose socket source is %s", source => {

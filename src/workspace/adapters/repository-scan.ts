@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { observedRealpath, pathExistsStrict, relativePathEscapesRoot } from "./file-identity.js";
 import {
-    gitLinkKind, isBrokenWorktreeLink, isLinkedWorktreeCheckout, primarySourceRepositoryForWorktree, UNREACHABLE_PATH_CODES,
+    gitFileRecordedDirectory, gitLinkKind, isBrokenWorktreeLink, isLinkedWorktreeCheckout, primarySourceRepositoryForWorktree, UNREACHABLE_PATH_CODES,
     unreachableRecordedGitPath,
 } from "./git-links.js";
 import { hasGitMetadata } from "./git-queries.js";
@@ -99,8 +99,7 @@ export function scanDirectory(
 /** The folder with the data of the repository, if this is another working tree of one. Only what the file says. */
 function repositoryOfWorktree(path: string): string | undefined {
     if (!isLinkedWorktreeCheckout(path)) return undefined;
-    const recorded = /^gitdir:\s*(.+)$/.exec(readFileSync(join(path, ".git"), "utf-8").trim())?.[1] ?? "";
-    const directory = dirname(dirname(resolve(path, recorded)));
+    const directory = dirname(dirname(gitFileRecordedDirectory(join(path, ".git")) ?? path));
     return existsSync(directory) ? observedRealpath(directory) : undefined;
 }
 
@@ -110,20 +109,36 @@ const leftOut = new Set<string>();
 function noticeLeftOut(path: string): void {
     if (leftOut.has(path)) return;
     leftOut.add(path);
-    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is another working tree of a repository, so a workspace leaves it out.\n`);
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is another working tree of a repository, so ccc leaves it alone.\n`);
 }
 
-/** What a workspace of this folder gets. Another working tree of a repository beside it, such as an own workspace of that one, is no repository of its own. */
+/** When Git made this working tree. It never writes this file again. The main one is older than all others. */
+const madeAt = (path: string) => {
+    const recorded = gitFileRecordedDirectory(join(path, ".git"));
+    return recorded === null ? 0 : statSync(join(recorded, "commondir"), { throwIfNoEntry: false })?.mtimeMs ?? Infinity;
+};
+
+/** Of several working trees of one repository side by side, all but the one that stands for it: the main one, that with its name, or the oldest. */
+function otherWorktrees(entries: readonly WorkspaceEntry[]): Set<string> {
+    const together = new Map<string, WorkspaceEntry[]>();
+    for (const entry of entries) {
+        if (!entry.isGitRepo) continue;
+        const git = join(entry.path, ".git"), repository = lstatSync(git).isDirectory() ? observedRealpath(git) : repositoryOfWorktree(entry.path);
+        if (repository !== undefined) together.set(repository, [...together.get(repository) ?? [], entry]);
+    }
+    return new Set([...together].flatMap(([repository, trees]) => {
+        if (trees.length < 2) return [];
+        const name = basename(repository) === ".git" ? basename(dirname(repository)) : basename(repository, ".git");
+        const [first] = [...trees].sort((a, b) => Number(b.name === name) - Number(a.name === name) || madeAt(a.path) - madeAt(b.path) || a.name.localeCompare(b.name));
+        return trees.filter(tree => tree !== first).map(({ path }) => path);
+    }));
+}
+
+/** The repositories and other entries of a folder, without further working trees of the same repositories. */
 export function scanSourceDirectory(dirPath: string, options: { strict?: boolean } = { strict: true }): WorkspaceEntry[] {
-    const entries = scanDirectory(dirPath, options);
-    const repositories = new Set(entries.filter(({ isGitRepo }) => isGitRepo).map(({ path }) => join(path, ".git"))
-        .filter(path => lstatSync(path).isDirectory()).map(path => observedRealpath(path)));
-    return entries.filter(({ path, isGitRepo }) => {
-        const repository = isGitRepo ? repositoryOfWorktree(path) : undefined;
-        if (repository === undefined || !repositories.has(repository)) return true;
-        noticeLeftOut(path);
-        return false;
-    });
+    const entries = scanDirectory(dirPath, options), others = otherWorktrees(entries);
+    for (const path of others) noticeLeftOut(path);
+    return entries.filter(({ path }) => !others.has(path));
 }
 
 function nestedRepositoryCandidateIsSafe(
@@ -247,6 +262,8 @@ export function scanUnifiedNestedRepositories(
         // then may a tracked submodule with no `.git` be skipped instead of aborting — see the
         // branch that reads this.
         openingExistingWorkspace?: boolean;
+        // Also further working trees of the same repositories, which ccc leaves alone otherwise.
+        everyWorktree?: boolean;
         // A new workspace would lack the files of a submodule that the source lacks. One that exists already
         // can be opened and deleted without them.
         refuseUninitialized?: boolean;
@@ -265,8 +282,14 @@ export function scanUnifiedNestedRepositories(
             options.strict === true,
         );
         const trackedPathSet = new Set(trackedPaths);
-        for (const entry of scanDirectory(currentRepository, options)) {
+        const entries = scanDirectory(currentRepository, options);
+        const others = options.everyWorktree ? new Set<string>() : otherWorktrees(entries.filter(({ name }) => !trackedPathSet.has(name)));
+        for (const entry of entries) {
             if (!entry.isGitRepo) continue;
+            if (others.has(entry.path)) {
+                noticeLeftOut(entry.path);
+                continue;
+            }
             if (!trackedPathSet.has(entry.name)) {
                 const ignored = hostGit(
                     "git",
@@ -348,7 +371,7 @@ export function scanUnifiedNestedRepositories(
                 candidate.path,
                 options.strict === true,
                 options.allowRegisteredWorktrees === true,
-                trackedPathSet.has(candidate.name) ? "none"
+                trackedPathSet.has(candidate.name) || options.everyWorktree ? "none"
                     : options.allowRegisteredWorktrees ? "own" : "every",
                 options.unreachable,
             )) continue;

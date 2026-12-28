@@ -182,6 +182,16 @@ it("compares the values of events that are too large to keep, and does not guess
     expect(s.run(unclear).activities.last).toMatchObject({state:"failed",error:{message:expect.stringContaining("비교할 값을 다른 것으로")}});
 });
 
+it("does not take a large event of an earlier CCC for one without the value", async () => {
+    const s = await serve(), same = {field:"issue.service",value:"결제"}, rule = enable(s,define([step("many","events.count",{minutes:10,...same})],{limit:20}));
+    const found = async (n: number) => { const {runs:[run]} = await s.receive({id:"e" + n,type:"issue.found",project,data:{issue:{key:"A-" + n,service:"결제"}}}); await s.engine.idle(); return s.run(run).activities.many; };
+    pastEvents.keep(rule,{id:"old",type:"issue.found",at:clock});
+    expect(await found(1)).toMatchObject({state:"failed",error:{message:expect.stringContaining("비교할 값을 다른 것으로")}});
+    // Outside the asked time it says nothing.
+    clock += 11 * 60000;
+    expect(await found(2)).toMatchObject({state:"done",output:{count:1}});
+});
+
 it("knows the hours and days of a place, also past midnight", async () => {
     const s = await serve();
     // 2026-12-21 is a Monday.

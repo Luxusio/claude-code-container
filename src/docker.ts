@@ -24,9 +24,10 @@ import { homedir } from "os";
 import { basename, dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
 import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/domain/managed-names.js";
-import { keepEarlierAgentPath, pointSshAgentLink } from "./container/adapters/ssh-agent-link.js";
+import { pointSshAgentLink, presentSshAgent, sshAgentLink, standInForAgent, startedWithAgent } from "./container/adapters/ssh-agent-link.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
+import { CONTAINER_DEVICES_CONTAINER_DIR } from "./container/domain/container-launch-arguments.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
@@ -142,7 +143,7 @@ const DEVICE_BROKER_AUTH_CONTAINER_FILE = "/run/ccc-device-broker-auth/owner.jso
 const DEVICE_LAB_MOUNT_IDENTITY_LABEL = "ccc.device-lab.mount-identity";
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
 
-const DEVICE_LAB_MOUNT_CONTRACT_VERSION = "2";
+const DEVICE_LAB_MOUNT_CONTRACT_VERSION = "3";
 const VERIFICATION_RETRY_DELAYS_MS = [100, 200, 400, 800] as const;
 export const CODEX_CONFIG_PREPARE_TIMEOUT_MS = 15_000;
 const CODEX_CONFIG_MUTATION_INNER_TIMEOUT_SECONDS = 10;
@@ -175,6 +176,7 @@ type MountSourceIdentity = {
 type PreparedDeviceLabMountSources = {
     stateRoot: MountSourceIdentity;
     ownerRoot: MountSourceIdentity;
+    containerRoot: MountSourceIdentity;
     ownerAuthPath: string;
     ownerAuthFile?: MountSourceIdentity;
     contractIdentity: string;
@@ -265,9 +267,10 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
 function deviceLabMountContractIdentity(
     stateRoot: MountSourceIdentity,
     ownerRoot: MountSourceIdentity,
+    containerRoot: MountSourceIdentity,
     ownerAuthFile?: MountSourceIdentity,
 ): string {
-    const sourceIdentity = [stateRoot, ownerRoot, ownerAuthFile ?? null]
+    const sourceIdentity = [stateRoot, ownerRoot, containerRoot, ownerAuthFile ?? null]
         .map((identity) => identity
             ? `${identity.kind}:${identity.dev}:${identity.ino}`
             : "absent")
@@ -283,6 +286,8 @@ function prepareDeviceLabMountSources(stateRoot: string, ownerId: string): Prepa
     const stableStateRoot = ensureStableDirectory(join(cccRoot.path, "devices"), "device-lab state root");
     const ownersRoot = ensureStableDirectory(join(stableStateRoot.path, "owners"), "device-lab owners root");
     const ownerRoot = ensureStableDirectory(join(ownersRoot.path, ownerId), "device-lab owner root");
+    // What a container writes about devices of its own. Nothing on the host acts on it.
+    const containerRoot = ensureStableDirectory(join(ensureStableDirectory(join(cccRoot.path, "container-devices"), "container devices root").path, ownerId), "container devices owner root");
     const brokerRoot = ensureStableDirectory(join(stableStateRoot.path, "broker"), "device broker root");
     const authRoot = ensureStableDirectory(join(brokerRoot.path, "auth"), "device broker auth root");
     const ownerAuthPath = join(authRoot.path, `${ownerId}.json`);
@@ -290,18 +295,21 @@ function prepareDeviceLabMountSources(stateRoot: string, ownerId: string): Prepa
     return {
         stateRoot: stableStateRoot,
         ownerRoot,
+        containerRoot,
         ownerAuthPath,
         ownerAuthFile,
-        contractIdentity: deviceLabMountContractIdentity(stableStateRoot, ownerRoot, ownerAuthFile),
+        contractIdentity: deviceLabMountContractIdentity(stableStateRoot, ownerRoot, containerRoot, ownerAuthFile),
     };
 }
 
 function assertPreparedDeviceLabMountSources(prepared: PreparedDeviceLabMountSources): void {
     const stateRoot = assertStableDirectory(prepared.stateRoot.path, "device-lab state root");
     const ownerRoot = assertStableDirectory(prepared.ownerRoot.path, "device-lab owner root");
+    const containerRoot = assertStableDirectory(prepared.containerRoot.path, "container devices owner root");
     const ownerAuthFile = stableRegularFile(prepared.ownerAuthPath, "device broker owner auth file");
     if (!sameMountSourceIdentity(stateRoot, prepared.stateRoot)
         || !sameMountSourceIdentity(ownerRoot, prepared.ownerRoot)
+        || !sameMountSourceIdentity(containerRoot, prepared.containerRoot)
         || Boolean(ownerAuthFile) !== Boolean(prepared.ownerAuthFile)
         || (ownerAuthFile && prepared.ownerAuthFile
             && !sameMountSourceIdentity(ownerAuthFile, prepared.ownerAuthFile))) {
@@ -353,6 +361,7 @@ export interface DockerRunArgsOptions {
      */
     labRunner?: LabRunnerRunConfig | null;
     deviceLabStateHostDir?: string;
+    containerDevicesHostDir?: string;
     deviceLabOwnerId?: string;
     deviceLabOwnerAuthFile?: string;
     deviceLabMountIdentity?: string;
@@ -1743,13 +1752,14 @@ function startProjectContainerLocked(
         }
     } else if (process.platform !== "win32") {
         // The agent of Windows listens at a named pipe, which no container can open.
-        const hostSock = process.env.SSH_AUTH_SOCK;
-        if (hostSock && existsSync(hostSock)) sshAgentSocket = hostSock;
+        sshAgentSocket = presentSshAgent();
     }
+    const presentAgent = sshAgentSocket;
     // Only an engine that sees the files of this computer follows a link on it.
-    const agentLink = process.platform === "linux" && !runtimeInfo.dockerDesktop && !isContainerHostRemote()
-        && process.env.container !== CONTAINER_ENV_VALUE;
-    if (agentLink) sshAgentSocket = pointSshAgentLink(containerName, sshAgentSocket);
+    const ownPaths = process.platform === "linux" && process.env.container !== CONTAINER_ENV_VALUE;
+    const agentLink = ownPaths && !runtimeInfo.dockerDesktop && !isContainerHostRemote();
+    if (agentLink) sshAgentSocket = sshAgentLink(containerName);
+    const pointAgent = () => { if (agentLink) pointSshAgentLink(containerName, presentAgent); };
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
@@ -1795,8 +1805,9 @@ function startProjectContainerLocked(
         filesystemBind(
             currentDeviceLabOwnerRoot,
             `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`,
-            false,
+            true,
         ),
+        filesystemBind(preparedDeviceLabSources.containerRoot.path, CONTAINER_DEVICES_CONTAINER_DIR, false),
         {
             hostPath: "tmpfs",
             containerPath: "/home/ccc/.ccc/devices/broker/auth",
@@ -1928,9 +1939,25 @@ function startProjectContainerLocked(
     const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
     const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
         ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    // Docker Desktop on Linux names the folders of the computer below its own. On Windows its name for one says nothing.
+    const agentPlace = typeof agentPath !== "string" || !ownPaths || agentPath.startsWith("/run/desktop/") ? undefined
+        : runtimeInfo.dockerDesktop ? agentPath.replace(/^\/host_mnt(?=\/)/, "") : agentPath;
+    const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
+    // While it runs, the link says which agent it was started with.
+    if (!alreadyRunning) pointAgent();
+    let takeStandInAway: (() => void) | undefined;
+    let agentNote: string | undefined;
+    if (agentPlace && presentAgent) {
+        if (!agentLink && agentPlace !== presentAgent) {
+            agentNote = "This container was made with the SSH agent of an earlier login and cannot use the one of this login. Only a new container gets it. "
+                + "To replace this one, run `ccc rm` and then `ccc`; what was installed or saved in it outside of the project is lost then.";
+        } else if (agentLink && alreadyRunning && !startedWithAgent(containerName, agentPlace, presentAgent)) {
+            agentNote = "This container still has the SSH agent of an earlier login. It gets the one of this login at its next start, after the last session in it has ended.";
+        }
+    }
     if (typeof agentPath === "string" && agentPath !== verificationMounts[agentIndex].hostPath
         && (process.platform === "darwin" ? agentPath === DESKTOP_AGENT
-            : agentLink && ((previousContainer?.State as { Running?: boolean } | undefined)?.Running || keepEarlierAgentPath(agentPath, sshAgentSocket!)))) {
+            : agentPlace && (alreadyRunning || (takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null))))) {
         verificationMounts[agentIndex] = { hostPath: agentPath, containerPath: "/tmp/ssh-agent.sock", readonly: false, type: "bind",
             presence: "optional", perLogin: true, sourceProof: { kind: "path", canonical: false } };
     }
@@ -1996,7 +2023,7 @@ function startProjectContainerLocked(
             ? (id) => { assertRetainedTarget(true); onReady(id, { startedByInvocation }); }
             : undefined);
     };
-    const existingLifecycle = createNativeContainerExistingLifecycle({
+    const existingContainer = createNativeContainerExistingLifecycle({
         listContainer: getListedContainerId,
         identity: getContainerIdentity,
         managedIdentity: (name, path) => getManagedProjectContainerIdentity(name, path, bindGuard),
@@ -2050,7 +2077,10 @@ function startProjectContainerLocked(
     }, {
         startCli: cli,
         beforeStop: beforeMutation,
-        beforeStart: existingContainerId === undefined ? prepareRetainedState : () => { assertRetainedTarget(false); },
+        beforeStart: () => {
+            if (existingContainerId === undefined) prepareRetainedState(); else assertRetainedTarget(false);
+            pointAgent();
+        },
         afterStart: (id) => {
             if (existingContainerId !== undefined) {
                 assertRetainedTarget(true);
@@ -2063,15 +2093,22 @@ function startProjectContainerLocked(
         requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
-    }).run({
-        containerName,
-        debug,
-        managedProjectPath: fullPath,
-        initiallyRunningContainerId,
-        replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-        onRecreate,
     });
-    if (existingLifecycle.kind === "joined") return containerName;
+    let existingLifecycle: ReturnType<typeof existingContainer.run>;
+    try {
+        existingLifecycle = existingContainer.run({
+            containerName,
+            debug,
+            managedProjectPath: fullPath,
+            initiallyRunningContainerId,
+            replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
+            onRecreate,
+        });
+    } finally { takeStandInAway?.(); }
+    if (existingLifecycle.kind === "joined") {
+        if (agentNote) console.error(`[ccc] ${agentNote}`);
+        return containerName;
+    }
     if (existingContainerId !== undefined) {
         throw new Error("Retained recovery target became unavailable; creation and replacement were refused.");
     }
@@ -2117,6 +2154,7 @@ function startProjectContainerLocked(
         createCli: cli,
         prepareRunArgs: () => {
             beforeMutation();
+            pointAgent();
             // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
             // heuristics get it wrong (exotic VPN/networking setups, mirrored
             // mode we failed to recognize, etc). Without the proxy only the host
@@ -2142,6 +2180,7 @@ function startProjectContainerLocked(
                 projectMountIdentity,
                 labRunner,
                 deviceLabStateHostDir,
+                containerDevicesHostDir: preparedDeviceLabSources.containerRoot.path,
                 deviceLabOwnerId: currentDeviceLabOwnerId,
                 deviceLabOwnerAuthFile: currentDeviceLabOwnerAuthFile,
                 deviceLabMountIdentity: preparedDeviceLabSources.contractIdentity,

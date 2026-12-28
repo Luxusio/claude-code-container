@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
 
@@ -163,7 +164,7 @@ describe("runDoctor", () => {
         mockObserveActiveSessionsForContainer.mockReturnValue([locks[0]]);
         mockFamily.mockReturnValueOnce(locks);
         expect(runDoctor("/project/myproject", "work")).toBe(true);
-        expect(mockGetContainerName).toHaveBeenLastCalledWith("/project/myproject", "work");
+        expect(mockGetContainerName).toHaveBeenLastCalledWith(resolve("/project/myproject"), "work");
         const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
         expect(printed).toMatch(/Sessions: 2/);
         expect(printed).not.toContain("stale lock");

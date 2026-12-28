@@ -1,4 +1,4 @@
-import { changeAttached } from "../../container/adapters/attached-folders.js";
+import { changeAttached, FolderInUseError } from "../../container/adapters/attached-folders.js";
 import { getContainerIdentity, getContainerName, isContainerExists, withProjectContainerStateLockAsync } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
 import { normalizeProfile } from "../../home-layout.js";
@@ -19,10 +19,10 @@ export async function changeFolder({root,path,open,readonly}: FolderChange): Pro
             changeAttached(container.containerId,before => {
                 const others = before.filter(f => f.target !== target);
                 return open ? [...others,{host:path,target,...(readonly ? {readonly:true} : {})}] : others;
-            });
+            },open ? undefined : target);
             changed++;
         } catch (error) { problems.push(error); }
-        if (problems.length) throw problems[0];
+        if (problems.length) throw problems.find(p => !(p instanceof FolderInUseError)) ?? problems[0];
         return changed;
     });
 }

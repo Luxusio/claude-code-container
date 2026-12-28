@@ -9,6 +9,8 @@ export interface LeftDuty {
     readonly runtimeInvocation: NativeRuntimeInvocation;
     readonly projectPath: string;
     readonly profile?: string;
+    /** When it first failed. */
+    readonly failedSince?: number;
 }
 
 /** Qualified file effects used only while the caller holds the exact lifecycle guard. */
@@ -29,6 +31,9 @@ export interface SessionClaimResponsibilityPorts {
         write(prefix: string, duties: readonly LeftDuty[]): undefined;
         /** Fails if the container could not be stopped. */
         settle(duty: LeftDuty): undefined;
+        /** Tells the user. `givenUp`: nobody tries it again. */
+        reportFailure(duty: LeftDuty, error: unknown, givenUp: boolean): undefined;
+        now(): number;
     };
 }
 

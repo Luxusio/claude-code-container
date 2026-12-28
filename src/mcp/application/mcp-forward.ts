@@ -43,7 +43,7 @@ export function createMcpConfigRegenerator<ClaudeBinding, CodexBinding>(ports: M
                 catch { config = {}; }
             }
             const before = JSON.stringify(config.mcpServers);
-            config.mcpServers = {...mcpServers, ...ports.ownServers ? {} : profileOwnServers(config.mcpServers, hostServers, ports.copiedServers)};
+            config.mcpServers = {...mcpServers, ...ports.ownServers ? {} : profileOwnServers(config.mcpServers, forwarded, ports.copiedServers)};
             if (isNew || JSON.stringify(config.mcpServers) !== before) ports.publishClaudeProfile(claude, JSON.stringify(config, null, 2));
         });
         return forwarded;

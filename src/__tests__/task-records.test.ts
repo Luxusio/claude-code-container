@@ -10,7 +10,7 @@ import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createTasks } from "../task/application/index.js";
 import { limits, type Task } from "../task/domain/index.js";
-import { createTaskFeature } from "../task/presentation/feature.js";
+import { createTaskFeature, workText } from "../task/presentation/feature.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -63,6 +63,11 @@ async function server(folder = "/nowhere") {
         }};
 }
 const reported = {state:"done",result:"고쳤습니다",evidence:["commit abc1234"]};
+
+it.each(["/clear 화면 고치기","  /help","!rm x","# 정리"])("gives the CLI the task %s as words, not as an order to itself", title => {
+    const text = workText({id:"t",title,steps:[]});
+    expect(text).toContain(title); expect(text).toMatch(/^Task: /); expect(workText({id:"t",title:"로그인 고치기",steps:[]})).toMatch(/^로그인 고치기\n/);
+});
 
 it("shows what an agent registers, finishes step by step and reports as done, and the user reopens it", async () => {
     const s = await server(), a = await s.agent();

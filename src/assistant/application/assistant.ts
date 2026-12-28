@@ -1,9 +1,9 @@
-import { forUserOnly, meaningOf as meaning, standingOf as progressNow, startup, type Seen } from "../../board/domain/index.js";
+import { forUserOnly, meaningOf as meaning, quiet, standingOf as progressNow, startup, type Seen } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, nextTurns, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat, type TurnEvent, type Turns } from "../domain/index.js";
 
 /** `linked`: CCC can wake its CLI. `at`: when the main agent started it. */
-type Work = Place & {linked?: boolean; at?: number; told?: string};
+type Work = Place & {linked?: boolean; at?: number; moved?: number; told?: string};
 interface State extends Turns { agreed?: number; engine?: Place; seen?: string; works: Work[]; fresh?: boolean; repeats?: Repeat[] }
 interface Ports {
     log: {entries(): Entry[]; find(id: string): Entry | undefined; put(entry: Entry): void};
@@ -14,7 +14,7 @@ interface Ports {
         /** Undefined: nobody can tell now. */
         runs(place: Place): Promise<boolean | undefined>;
     };
-    work(places: Place[]): Promise<Seen[]>;
+    work(places: (Place & {moved?: number})[]): Promise<Seen[]>;
     later(ms: number, run: () => void): void;
     /** The user is asked in the inbox too, and an answer in one place closes the other. */
     ask(entry: Entry & {kind: "question"}): void;
@@ -48,7 +48,7 @@ export function createAssistant(ports: Ports) {
     let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
     /** The last start came to nothing: the CLI did not open, or has not asked for anything yet. Another one would do the same, so only the user or a new server tries again. */
     let isUnproven = false;
-    let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, wantsStop = false;
+    let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, isTimed = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
     function put(entry: Entry) { log.put(entry); changed(); return entry; }
@@ -224,11 +224,25 @@ export function createAssistant(ports: Ports) {
         if (!isUnproven) void ensure();
         else if (hasNoWord()) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
     }
+    /** The works and what their sessions do. A session that was opened again has another ID, and its work goes on under that one. */
+    async function present() {
+        const before = state.read().works, seen = await ports.work(before), moved = new Map(before.flatMap((w,i) => seen[i].session === w.session ? [] : [[w.session,seen[i].session] as const]));
+        if (moved.size) state.update(s => {
+            for (const w of s.works.filter(w => moved.has(w.session))) {
+                const session = moved.get(w.session)!;
+                if (s.works.some(o => o.session === session)) s.works.splice(s.works.indexOf(w),1);
+                // How the new one was started, nobody here knows.
+                else { w.session = session; w.moved = now(); delete w.linked; delete w.at; }
+            }
+        });
+        const works = new Map(state.read().works.map(w => [w.session,w])), all = new Map(seen.map(one => [one.session,one]));
+        return [...all].flatMap(([session,one]) => { const work = works.get(session); return work ? [{work,seen:one}] : []; });
+    }
     /** Compares what the sessions do now with what the conversation said last. */
     async function look() {
-        const works = state.read().works;
-        if (!works.length) return;
-        const seen = await ports.work(works), found = works.map((w,i) => ({work:w,progress:progressNow(w,seen[i],now())}));
+        if (!state.read().works.length) return;
+        const found = (await present()).map(({work,seen}) => ({work,progress:progressNow(work,seen,now()),isResting:seen.rests !== undefined}));
+        if (!isTimed && found.some(f => f.isResting && f.progress.state === "doing")) { isTimed = true; ports.later(quiet + 1000,() => { isTimed = false; follow(); }); }
         const news = found.filter(({work,progress}) => meaning(progress) !== work.told);
         if (!news.length) return;
         for (const {work:{project,session},progress:{state:now,why,text,evidence}} of news) if (now !== "doing")
@@ -257,7 +271,8 @@ export function createAssistant(ports: Ports) {
     const isLate = (e: Entry) => "reach" in e && (e.reach === "handed" || e.reach === "read");
     /** What a session said before it was asked is no answer. Asked first, so that only what changes afterwards is told. */
     async function standing(place: Place): Promise<Work> {
-        const {project,session} = place, [seen] = await ports.work([{project,session}]);
+        await present();
+        const {project} = place, [seen] = await ports.work([{project,session:place.session}]), {session} = seen;
         return {project,session,told:meaning(progressNow(place,seen,now()))};
     }
     function noted(work: Work, what: "started" | "asked", text: string, own: string) {
@@ -384,7 +399,7 @@ export function createAssistant(ports: Ports) {
             if (link?.busy) { wantsStop = true; wake(); }
         },
         async room() {
-            const works = state.read().works, busy = (await ports.work(works)).filter((w,i) => w.runs !== false && progressNow(works[i],w,now()).state !== "done").length;
+            const busy = (await present()).filter(({work,seen}) => { const {state,why} = progressNow(work,seen,now()); return seen.runs !== false && state !== "done" && why !== "quiet"; }).length;
             if (busy >= maximumWorking) throw new AssistantError("limit","Already " + maximumWorking + " sessions work for you. Wait until CCC reports that one is done.");
         },
         noted,standing,
@@ -413,8 +428,7 @@ export function createAssistant(ports: Ports) {
         },
         /** How many of its sessions work now. */
         async working() {
-            const works = state.read().works;
-            return (await ports.work(works)).filter((w,i) => w.runs === true && progressNow(works[i],w,now()).state === "doing").length;
+            return (await present()).filter(({work,seen}) => seen.runs === true && progressNow(work,seen,now()).state === "doing").length;
         },
         /** Continues after a restart of CCC what was left open. */
         start() {

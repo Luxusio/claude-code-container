@@ -278,7 +278,8 @@ printf '1.0.0\\n'
         expect((spawnSyncMock.mock.calls[1][1] as string[]).at(-1)).toContain("[ -x /home/ccc/.local/bin/opencode ]");
     });
 
-    it.skipIf(process.platform === "win32").each([["22", "codex"], ["24", ""]])("replaces a launcher only if it names another Node version: %s", async (version, answer) => {
+    // macOS has no `timeout`, which the image has.
+    it.skipIf(process.platform !== "linux").each([["22", "codex"], ["24", ""]])("replaces a launcher only if it names another Node version: %s", async (version, answer) => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "codex\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n"));
         spawnSyncMock.mockReturnValue(makeResult(0));

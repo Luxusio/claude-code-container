@@ -227,6 +227,7 @@ const writers: Record<string,string[]> = {
     "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
     // Below ~/.ccc/run.
+    "container/adapters/attached-folders.ts":[],
     "session/adapters/session-claims-store.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],

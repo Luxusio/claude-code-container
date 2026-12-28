@@ -62,7 +62,8 @@ describe("a server that is killed while a rebase goes on", () => {
         expect(() => box.git("rebase","side")).toThrow();
         box.put("a","both\n"); box.git("add","a");
         await kill();
-        await expect.poll(() => box.git("status","--porcelain","--","c").slice(0,2),{timeout:20000}).toBe("AA");
+        // Without a lock: `git status` writes the index when it can, and the Git that still runs would find it taken.
+        await expect.poll(() => box.git("--no-optional-locks","status","--porcelain","--","c").slice(0,2),{timeout:20000}).toBe("AA");
         box.git("add","-A"); box.git("commit","-qm","mine");
         const mine = box.git("rev-parse","HEAD"), f = await restarted(), status = await f.status();
         expect([status.head,box.git("cat-file","-t",status.kept!.commit!)]).toEqual([mine,"commit"]);

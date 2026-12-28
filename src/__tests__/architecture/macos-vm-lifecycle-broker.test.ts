@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 const stateFile = () => join(backendRoot(owner, "macos"), "devices.json");
 const devices = (): Array<Record<string, unknown>> => JSON.parse(readFileSync(stateFile(), "utf8")).devices;
-const device = () => ({ id: "unit", name: "Unit", backend: "macos-vm", provider: "tart", providerInstance: "owned-unit", status: "stopped", createdAt: "2026-10-10T00:00:00.000Z", recording: null });
+const device = () => ({ id: "unit", name: "Unit", backend: "macos-vm", provider: "tart", providerInstance: `ccc-${owner}-unit`, status: "stopped", createdAt: "2026-10-10T00:00:00.000Z", recording: null });
 async function start(runner?: NonNullable<DeviceBrokerOptions["commandRunner"]>, options: Partial<DeviceBrokerOptions> = {}) {
     server = createDeviceBrokerServer({ cwd: home, host: "127.0.0.1", port: 0, platform: "darwin", providerPaths: { tart: "/fixture/tart", vz: "/fixture/vz", utmctl: "/fixture/utmctl" }, commandRunner: runner, ...options });
     return listen(server);
@@ -422,7 +422,7 @@ describe("authenticated macOS broker lifecycle", () => {
         const result = await invoke(base, "device_start", { waitForBoot: false });
         expect(result.status).toBe(502); expect(result.body.error).toBe("provider-command-failed");
         expect(result.body.result).toMatchObject({ invoked: true, execution: { mutatesHost: true }, device: { status: "starting" } });
-        expect(devices()[0]).toMatchObject({ status: "starting", providerInstance: "owned-unit",
+        expect(devices()[0]).toMatchObject({ status: "starting", providerInstance: `ccc-${owner}-unit`,
             lifecycle: { runtimeId: expect.any(String), operation: "start", claimedAt: expect.any(String) } });
     });
     it.each([true, false])("retains a timed-out start for fresh owner cleanup; confirmed stop=%s", async confirmed => {
@@ -488,7 +488,7 @@ describe("authenticated macOS broker lifecycle", () => {
     });
     it("refuses to publish over a successor after provider execution", async () => {
         writeBrokerDevices(owner, "macos", [device()]);
-        const successor = { ...device(), providerInstance: "successor-unit", successorMarker: true };
+        const successor = { ...device(), providerInstance: `ccc-${owner}-successor`, successorMarker: true };
         const base = await start(command => {
             writeBrokerDevices(owner, "macos", [successor]);
             return { ...command, status: 0, stdout: "", stderr: "" };
