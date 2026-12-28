@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
+import { endUnlessHeld } from "../../server/adapters/jobs.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import { taskImages } from "../adapters/images.js";
@@ -39,7 +40,7 @@ export const createTaskFeature: FeatureFactory = context => {
         images:{copy:async (project,session,file) => taskImages.copy(project,await foldersOf(project,session),file),keep:taskImages.keep},
         begin:async (project,task,tool,request) => (await startWork(context,{project,title:task.title.slice(0,80),text:workText(task),tool,requestId:requestOf(request),client})).session,
         // One that the user has begun to type in belongs to them, and is not ended.
-        end:(project,id) => owner.call("stop",{project,id,client}).then(() => undefined,report),
+        end:(project,id) => endUnlessHeld(owner,{project,id,client}).then(() => undefined,report),
         changed:(project,{id,state,session}: Task) => { events.publish({type:"task.changed",project,...(session ? {session} : {}),data:{id,state}}); }});
     context.services.tasks = {
         tools:(server,project,session) => registerTaskTools(server,tasks,project,session),

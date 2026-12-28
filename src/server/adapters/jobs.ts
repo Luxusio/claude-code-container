@@ -75,6 +75,14 @@ export async function firstQuestion(owner: OwnerClient, session: {project: strin
     return false;
 }
 
+/** Ends the process of a session that CCC opened, unless a window that is open holds the terminal. */
+export async function endUnlessHeld(owner: OwnerClient, session: {project: string; id: string; client: string}): Promise<boolean> {
+    try { await callAboutListed(owner,"claim",{...session,open:[]}); }
+    catch (error) { if (["not-found","owner-absent","not-owner"].includes(String(code(error)))) return false; throw error; }
+    await callAboutListed(owner,"stop",session);
+    return true;
+}
+
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
 export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void, again = 1000) {
     async function output(id: string) {
@@ -128,13 +136,6 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             if (code(error) !== "not-found" && code(error) !== "owner-absent") throw error;
         }
     }
-    /** Ends the process unless a window that is open holds the terminal. */
-    async function rest(id: string) {
-        try { await callAboutListed(owner,"claim",{project,id,client,open:[]}); }
-        catch (error) { if (["not-found","owner-absent","not-owner"].includes(String(code(error)))) return false; throw error; }
-        await callAboutListed(owner,"stop",{project,id,client});
-        return true;
-    }
     function handle(id: string, ready: Promise<unknown>): Handle {
         let outcome: Promise<boolean | undefined> | undefined;
         return {cancelled:() => outcome, cancel() {
@@ -166,6 +167,6 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             void follow(id,provider,finish,job);
             return job.cancel;
         },
-        stop,rest,
+        stop,rest:(id: string) => endUnlessHeld(owner,{project,id,client}),
     };
 }
