@@ -1167,11 +1167,14 @@ describe("createWorkspace", () => {
         expect(readFileSync(join(configDir, "tools", "target.txt"), "utf8")).toBe("target");
     });
 
-    it("leaves nothing behind when an entry cannot be copied", () => {
+    // The path in the workspace gets longer than the system allows. Windows has no such limit here.
+    it.skipIf(process.platform === "win32")("leaves nothing behind when an entry cannot be copied", () => {
         initRepo(join(sourceDir, "repo-a"));
-        mkdirSync(join(sourceDir, "config", ...Array.from({ length: 22 }, () => "d")), { recursive: true });
+        let deep = join(sourceDir, "config");
+        for (const limit = (process.platform === "darwin" ? 1024 : 4096) - 10; limit - deep.length > 1;) deep = join(deep, "d".repeat(Math.min(100, limit - deep.length - 1)));
+        mkdirSync(deep, { recursive: true });
 
-        expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("nesting is too deep");
+        expect(() => createWorkspace(sourceDir, "failed-copy")).toThrow("ENAMETOOLONG");
         const workspace = getWorkspacePath(sourceDir, "failed-copy");
         expect(branchExistsInRepo(join(sourceDir, "repo-a"), "failed-copy")).toBe("none");
         expect(existsSync(workspace)).toBe(false);
@@ -3352,7 +3355,7 @@ describe("removeWorkspace", () => {
 
         const { removed, errors } = removeWorkspace(sourceDir, "feature", { force: true });
         expect([removed, errors.length]).toEqual([[], 1]);
-        expect(errors[0]).toMatch(/^foreign: .*did not make.*Move .*or delete it yourself/);
+        expect(errors[0]).toMatch(/^foreign: .*nowhere else.*Move .*delete .* yourself/);
         expect(existsSync(join(result.workspacePath, "repo-a", ".git"))).toBe(true);
         expect(existsSync(foreign)).toBe(true);
     });
@@ -8271,6 +8274,12 @@ describe("removeWorkspace (unified mode)", () => {
         expect(readFileSync(join(legacyRepository, "precious.txt"), "utf-8"))
             .toBe("preserve");
         expect(existsSync(wsResult.workspacePath)).toBe(true);
+
+        // Its commit is nowhere else, so it has to leave the workspace first.
+        const kept = removeWorkspace(tmpDir, "legacy-ignored-remove", { force: true });
+        expect(kept.errors).toEqual([expect.stringContaining("nowhere else")]);
+        expect(existsSync(legacyRepository)).toBe(true);
+        rmSync(legacyRepository, { recursive: true });
 
         const forced = removeWorkspace(tmpDir, "legacy-ignored-remove", {
             force: true,

@@ -300,7 +300,7 @@ export function assertWorkspaceOwnership(
                 if (kind === "gitlink" && options.allowTrackedGitlinks && isNestedTrackedGitlink(
                     workspacePath, destinationRepositories, destination,
                 )) continue;
-                throw new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+                throw new Error(`Workspace contains unowned Git repository '${destination.name}'. Move ${terminalSafe(destination.path)} elsewhere, or delete it. Then run this command again.`);
             }
             const kind = gitLinkKind(join(destination.path, ".git"));
             if (kind === "gitlink"
@@ -360,7 +360,7 @@ export function assertWorkspaceOwnership(
             const former = formerRepository(destination);
             // Somebody works with a repository of their own in there.
             if (!former && gitLinkKind(join(destination.path, ".git")) === "directory") continue;
-            throw former ?? new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+            throw former ?? new Error(`Workspace contains unowned Git repository '${destination.name}'. Move ${terminalSafe(destination.path)} elsewhere, or delete it. Then run this command again.`);
         }
     }
 }
