@@ -356,10 +356,13 @@ export function assertWorkspaceOwnership(
         const destination = join(workspacePath, source.name);
         if (!pathExistsStrict(destination) || !options.allowMissingRepositories && isMissingOrEmpty(destination)) {
             if (options.allowMissingRepositories) continue;
+            const places = sourceRepositories.map(({ name }) => join(workspacePath, name)), isLeft = places.some(place => !isMissingOrEmpty(place));
+            // `ccc rm` takes a folder without Git data for one that somebody made, also an empty one.
+            const emptied = places.filter(place => pathExistsStrict(place) && isMissingOrEmpty(place)).map(terminalSafe).join(", ");
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
-                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, sourceRepositories.map(({ name }) => join(workspacePath, name)))}`
-                + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
+                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, places)}`
+                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm @<branch>`
                     : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
             );
         }

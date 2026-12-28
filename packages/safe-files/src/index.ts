@@ -291,7 +291,7 @@ export function makeFolders(root: string, path: string, mode = 0o777) {
         catch (error) { if (codeOf(error) !== "EEXIST") throw error; }
     });
 }
-export interface Writing { mode?: number; /** Of folders that are made on the way. */ folders?: number; /** Waits until the disk has it. */ flush?: boolean }
+export interface Writing { mode?: number; /** The new file gets all of `mode`, also what the user's umask takes from others. */ exact?: boolean; /** Of folders that are made on the way. */ folders?: number; /** Waits until the disk has it. */ flush?: boolean }
 function fill(fd: number, bytes: string | Uint8Array, flush = false) {
     writeFileSync(fd,bytes);
     if (flush) fsyncSync(fd);
@@ -310,12 +310,12 @@ function openNew(held: Held, name: string, mode: number) {
     return fd;
 }
 /** Creates a file that must not exist. */
-export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush}: Writing = {}) {
+export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,exact,folders,flush}: Writing = {}) {
     const {folder,name} = parted(path);
     makeFolders(root,folder,folders);
     within(root,folder,held => {
         const target = join(held.at,name), fd = openNew(held,name,mode);
-        try { try { fill(fd,bytes,flush); } finally { closeSync(fd); } }
+        try { try { if (exact) fchmodSync(fd,mode); fill(fd,bytes,flush); } finally { closeSync(fd); } }
         catch (error) {
             try { unlinkSync(target); } catch { /* already deleted */ }
             throw error;

@@ -12,6 +12,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { restoredSessions } from "../server/adapters/closed.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
@@ -28,6 +29,7 @@ vi.mock("../tool/adapters/local.js",async original => ({...await original<typeof
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
 let invocation: PreparedDocker["invocation"], container: string;
+let continued: ReturnType<typeof vi.fn>;
 let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never", suspended: boolean;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
@@ -60,6 +62,7 @@ beforeEach(async () => {
     agents = coordinator(() => () => {},20000);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,claim:async () => undefined,
+        restored:{...restoredSessions(),continued:(continued = vi.fn()) as never},
         names:sessionNames({enabled:() => true,report:error => { throw error; }}),
         // Docker agents join a container that the user prepared before.
         container:(_root,cwd) => ({invocation,containerId:container,cwd})});
@@ -120,6 +123,20 @@ it("keeps the name that an issue or the user gave when the conversation goes on"
 /** What the prompt hook of a CLI reports, and the end of its process. */
 const says = (session: string, id: string, runtime = "codex", profile: {profile?: string} = {profile:"work"}) => context.services.accounts!.conversation!(session,id,{...profile,runtime});
 const end = (id: string) => { open.find(s => s.id === id)!.state = "exited"; };
+
+it("tells which lost sessions had the conversation that goes on, so that these do not come back by themselves", async () => {
+    await connect();
+    const first = await start(), talk = randomUUID();
+    says(first.id,talk);
+    end(first.id);
+    const second = await start({resumeOf:first.id}), other = await start();
+    says(other.id,randomUUID());
+    for (const s of open) s.state = "lost";
+    expect(continued.mock.calls.flatMap(([lost]) => lost)).toEqual([]);
+    await expect(start({resumeOf:randomUUID()})).rejects.toThrow();
+    await start({resumeOf:first.id});
+    expect(continued.mock.calls.at(-1)![0].map((s: {id: string}) => s.id)).toEqual([first.id,second.id]);
+});
 
 it("continues exactly the reported conversation, with the account it had, and refuses once that is gone", async () => {
     await connect();

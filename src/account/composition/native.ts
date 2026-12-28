@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
-import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, profileIdentity, sharedIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { hasOtherModelProvider } from "../../mcp/domain/mcp-managed-toml.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -22,21 +22,22 @@ const tellsNothing: Usage = {state:"unsupported",windows:[]};
 export function nativeAccountPorts(changed: () => void): AccountPorts {
     /** Profiles without settings of their own share the login in ~/.gemini of this computer. Where that has none, as with one in the
      *  Keychain, a sign-in in a container stays with the containers of its profile. */
-    function antigravityFolder(profile: string): {place: string; folder: string} {
+    function antigravityFolder(profile: string): {identity: string; folder: string} {
         const separate = separateFolder(".gemini",profile), home = join(homedir(),".gemini"), own = ownToolFolder(".gemini",profile);
-        if (separate !== undefined) return {place:profile,folder:separate};
-        return !antigravityLogin(home,"home") && antigravityLogin(own,profile) ? {place:profile,folder:own} : {place:"home",folder:home};
+        const identity = profileIdentity("agy",profile), shared = sharedIdentity("agy","home");
+        if (separate !== undefined) return {identity,folder:separate};
+        return !antigravityLogin(home,shared) && antigravityLogin(own,identity) ? {identity,folder:own} : {identity:shared,folder:home};
     }
     function loginOf(runtime: Runtime, profile?: string): OwnLogin | undefined {
         if (profile === undefined) return computerLogin(runtimeFacts[runtime].tool);
         if (runtime === "claude") return claudeLogin(profile);
         if (runtime === "codex") {
             const login = codexLogin(profile);
-            if (!login) dropUsage(placeIdentity("codex",profile));
+            if (!login) dropUsage(profileIdentity("codex",profile));
             return login;
         }
-        const {place,folder} = antigravityFolder(profile);
-        return antigravityLogin(folder,place);
+        const {identity,folder} = antigravityFolder(profile);
+        return antigravityLogin(folder,identity);
     }
     /** What was told about this login. The one that Codex has now can be of another account than the one before at the same place. */
     function reported(identity: string) {
@@ -55,7 +56,7 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
             needsNone:(runtime,profile) => runtime === "claude" ? claudeWithoutLogin(profile) : runtime === "codex" && hasOtherModelProvider(codexSettings(profile) ?? ""),
             placeOf(runtime,profile) {
                 if (runtime === "claude") return undefined;
-                return runtime === "codex" ? placeIdentity("codex",profile) : placeIdentity("agy",antigravityFolder(profile).place);
+                return runtime === "codex" ? profileIdentity("codex",profile) : antigravityFolder(profile).identity;
             },
             returnEarlier:() => earlierLogins().filter(profile => {
                 try { return !returnEarlierLogin(profile); }

@@ -909,18 +909,26 @@ const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, str
     "podman-service": "Please start the Podman service (`sudo systemctl start podman.socket`) and try again.",
 };
 
-export function ensureDockerRunning(): void {
+/** What is wrong with the engine and what to do about it. Undefined if it answers. */
+export function engineTrouble(): { problem: string; help: string } | undefined {
     let said = "";
     const result = createContainerRuntimeReadiness({
         isRunning: () => { const answer = askEngine(); said = answer.said; return answer.runs; },
         runtimeInfo: () => getRuntimeInfo(),
     }).run();
-    if (result.kind === "ready") return;
+    if (result.kind === "ready") return undefined;
 
-    const advice = containerEngineAdvice(said), problem = `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`;
-    console.error(`Error: ${problem}`);
-    console.error(advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new ContainerEngineUnavailableError(problem);
+    const advice = containerEngineAdvice(said);
+    return { problem: `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`,
+        help: advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory] };
+}
+
+export function ensureDockerRunning(): void {
+    const trouble = engineTrouble();
+    if (!trouble) return;
+    console.error(`Error: ${trouble.problem}`);
+    console.error(trouble.help);
+    throw new ContainerEngineUnavailableError(trouble.problem);
 }
 
 /** The engine takes the filter for a pattern, and a profile name may contain a dot. */
@@ -1784,7 +1792,7 @@ function startProjectContainerLocked(
     ];
     // Before any container has them, also one that runs already.
     recordContainerFolders([...requiredMounts.flatMap(mount => mount.sourceProof?.kind === "filesystem" && !mount.readonly ? [mount.hostPath] : []),
-        ...allowedFolders(fullPath).flatMap(folder => folder.readonly ? [] : [folder.path])]);
+        ...allowedFolders(fullPath).flatMap(folder => folder.readonly || !isSameFolder(folder, fullPath) ? [] : [folder.path])]);
     /** What a container was not made with. */
     let later: RequiredContainerMount[] = [];
     const attachAll = (id: string) => {

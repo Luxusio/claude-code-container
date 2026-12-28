@@ -98,6 +98,16 @@ describe("multi removal facade retains native ownership", () => {
         expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
     });
+    it("names a way to delete the rest that works after the folder of a repository was emptied", () => {
+        createWorkspace(source, "emptied"); const folder = getWorkspacePath(source, "emptied"), alpha = join(folder, "alpha");
+        rmSync(alpha, { recursive: true }); mkdirSync(alpha);
+        expect(() => removeWorkspace(source, "emptied")).toThrow(/delete the folder/);
+        const said = () => { try { assertWorkspaceReady(folder, spawnSync, source); return ""; } catch (error) { return (error as Error).message; } };
+        expect(said()).toContain(`To delete the rest of the workspace, first delete what is empty (${JSON.stringify(alpha)}), then run: ccc rm @<branch>`);
+        rmSync(alpha, { recursive: true });
+        expect(said()).toContain("To delete the rest of the workspace: ccc rm @<branch>");
+        expect(removeWorkspace(source, "emptied").errors).toEqual([]); expect(existsSync(folder)).toBe(false);
+    });
     it.each([
         ["a plain folder", (folder: string) => mkdirSync(folder), /contains no worktree of [^]*delete its content yourself/],
         ["a repository of its own", (folder: string) => init(folder), /is a Git repository of its own/],

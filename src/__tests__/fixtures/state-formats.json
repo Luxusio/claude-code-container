@@ -5783,6 +5783,35 @@
     "folders"
    ],
    "type": "object"
+  },
+  "2": {
+   "properties": {
+    "earlier": {
+     "const": true,
+     "type": "boolean"
+    },
+    "folders": {
+     "items": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "known": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "since": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "since",
+    "folders"
+   ],
+   "type": "object"
   }
  },
  "dashboard/documents.json": {
@@ -7394,6 +7423,34 @@
      "id",
      "meaning",
      "state",
+     "at"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "plugins/running.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "at": {
+      "type": "number"
+     },
+     "by": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "type": "integer"
+     },
+     "pid": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "pid",
+     "by",
      "at"
     ],
     "type": "object"

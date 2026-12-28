@@ -225,13 +225,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
         more.hidden = !state || trouble;
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
-        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !refused(state!));
+        prepare.hidden = !(now?.state === "none" || (now?.empty || now?.state === "stopped") && !refused(state!));
         access.hidden = !state;
         const openedNow = state?.folders ?? [];
         update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
-        keep.hidden = !(now?.state === "running" && !now.kept);
+        keep.hidden = !(now?.state === "running" && !now.kept && !now.empty);
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
         const work = running(), blocked = work ? "컨테이너 " + containerActions[work.action] + " 작업이 끝난 뒤 누를 수 있습니다." : "";
@@ -269,6 +269,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
             : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
+        if (now.empty) found.push(["지금 프로젝트 폴더가 컨테이너에 연결되어 있지 않습니다. 준비를 누르면 연결합니다.","wait"]);
         if (now.outdated) found.push(["더 새로운 이미지가 있습니다. 지금 컨테이너도 그대로 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다.","off"]);
         if (now.socket) found.push(["지금 컨테이너는 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
             + (newSocket ? "" : " 끄려면 교체하세요. 그 전에는 새 세션을 시작하지 않습니다."),"wait"]);

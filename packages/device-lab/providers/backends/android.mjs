@@ -200,7 +200,7 @@ function androidAvdProcessState(avdName, budget) {
             "-Command",
             windowsSystemModulesOnly + "; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }",
         ], { timeout })
-        : run("/bin/ps", ["-eo", "args="], { timeout });
+        : run("/bin/ps", ["-ww", "-eo", "args="], { timeout });
     if (result.status !== 0 || result.error || result.signal || String(result.stderr || "").trim()
         || (process.platform !== "win32" && !result.stdout)
         || (result.stdout && !String(result.stdout).endsWith("\n"))) return { ok: false, active: false };

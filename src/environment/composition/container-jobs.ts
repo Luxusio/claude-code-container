@@ -46,7 +46,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const before = observeContainer(root,job.profile);
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
-    if (before.state === "running" && before.kept) return ready();
+    if (before.state === "running" && before.kept && !before.empty) return ready();
     const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
     const ports: ContainerExecPorts<string> = {...native,
         acquireOwnership:(request,inspect) => native.acquireOwnership({...request,toolName:keeper},inspect),

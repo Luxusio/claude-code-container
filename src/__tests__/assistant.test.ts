@@ -223,6 +223,17 @@ it("begins anew with what CCC knows when a CLI ends at once with its earlier con
     expect(talk(a).filter(e => e.kind === "system")).toMatchObject([{what:"fresh"}]);
 });
 
+it("returns to the earlier conversation when the new CLI ends at once as well", async () => {
+    const a = await begin(); await turn(a,"첫 답"); const long = assistantState(0).read().engine;
+    alive.clear(); now += 60000; a.say(randomUUID(),"두 번째"); await vi.waitFor(() => expect(opened).toHaveLength(2)); await a.isMain("");
+    expect(opened[1]).toEqual(long);
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(opened).toHaveLength(3)); await a.isMain("");
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    // The user has signed in again.
+    a.say(randomUUID(),"이제 돼?"); await vi.waitFor(() => expect(opened).toHaveLength(4)); expect(opened[3]).toEqual(long); await a.isMain("");
+    expect(a.context()).toBe("");
+});
+
 it("goes on with a conversation only while Claude still has its file", async () => {
     const id = randomUUID(), folder = join(home,"claude/projects/x"), begun = vi.fn<(request: {resumeOf?: string}) => void>(); vi.stubEnv("CLAUDE_CONFIG_DIR",join(home,"claude"));
     const engine = claudeEngine({report,projects:{own:() => "home"},sessions:{start:async (request: object) => { begun(request); return {id:"new"}; }},services:{accounts:{conversationsOf:() => new Map([["old",id]])}}} as never,"");

@@ -1,5 +1,5 @@
-import { workspaceMark } from "./workspace-command.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { workspaceMark } from "./workspace-command.js";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { pathExistsStrict } from "./file-identity.js";
