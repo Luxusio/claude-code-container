@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { wholeLink } from "../repository/adapters/git.js";
+import { wholeLink } from "../repository/adapters/moving.js";
 import { createWorkspace, isWorktreeWorkspace, repairWorkspace } from "../worktree.js";
 import { at, git, home, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
