@@ -41,7 +41,7 @@ await sandbox(async ({serve,home,root}) => {
     const {id} = await server.api("sessionStart",{project,environment:"local",runtime:"claude",client:crypto.randomUUID(),cols:100,rows:30,requestId:crypto.randomUUID()});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
-        const page = await browser.newPage({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}), errors = [];
+        const context = await browser.newContext({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}), page = await context.newPage(), errors = [];
         page.setDefaultTimeout(15000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
@@ -148,6 +148,21 @@ await sandbox(async ({serve,home,root}) => {
         await page.waitForTimeout(500);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await shot("talk-390");
+        // The words of a closed window come in while the conversation is followed already. It goes on with them.
+        await field.fill("닫기 전에 쓴 말");
+        await page.waitForTimeout(700);
+        const again = await context.newPage(), late = again.locator(".term").getByLabel("세션에 할 말"), spoken = again.getByRole("log",{name:"대화"});
+        again.setDefaultTimeout(15000);
+        again.on("pageerror",e => errors.push(e.message));
+        await page.close();
+        await again.goto(server.url + "#p/" + project + "/" + id);
+        await until(async () => await late.isVisible() && await late.inputValue() === "닫기 전에 쓴 말");
+        await spoken.getByText("사라지면 안 되는 말").waitFor();
+        const answers = () => spoken.locator(".talk-answer").count(), before = await answers();
+        await late.press("Enter");
+        await spoken.locator(".talk-bubble").getByText("닫기 전에 쓴 말").waitFor();
+        await until(async () => await answers() > before);
+        console.log("PASS a conversation goes on after the words of a closed window came back");
         assert.deepEqual(errors,[]);
     } catch (error) { await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(process.argv[2] ?? home,"failed.png")}); throw error; }
     finally { await browser.close(); }

@@ -143,11 +143,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
 
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
-        const own = asking = new AbortController(), {signal} = own, mine = room();
+        const own = asking = new AbortController(), {signal} = own;
+        let mine = room();
         for (let first = true, pause = 1000; !signal.aborted; first = false) {
             try {
                 const answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(mine.answer ? {known:mine.answer.state} : {}),wait:first ? 0 : waitMs},signal);
                 if (signal.aborted) return;
+                // The conversation can have become one with another meanwhile, and only that one is shown. What was known is still what this answer goes on from.
+                const known = mine.answer;
+                mine = room();
+                mine.answer ??= known;
                 mine.answer = {...answer,entries:answer.entries ?? mine.answer?.entries ?? [],more:answer.more ?? mine.answer?.more,missed:answer.missed ?? mine.answer?.missed,asks:answer.asks ?? mine.answer?.asks,shown:answer.shown ?? mine.answer?.shown};
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
