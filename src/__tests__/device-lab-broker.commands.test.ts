@@ -3127,7 +3127,7 @@ describe("device-lab host broker lifecycle commands", () => {
             const lateBeforeState = readFileSync(lateStateFile, "utf8"), lateBeforeCalls = commandRunner.mock.calls.length;
             let lateWallNow = Date.now();
             const lateClock = vi.spyOn(Date, "now").mockImplementation(() => lateWallNow);
-            afterNativeStopEffect = () => {monotonicOffset += 60_000; lateWallNow -= 86_400_000;};
+            afterNativeStopEffect = () => {monotonicOffset += 200_000; lateWallNow -= 86_400_000;};
             try {
                 const lateCleanup = await fetch(ownerRpcEndpoint(baseUrl, ownerId), {method: "POST", headers: ownerRpcHeaders(ownerId),
                     body: JSON.stringify({method: "broker.cleanup.owner", params: {backend: "windows-vm"}})});

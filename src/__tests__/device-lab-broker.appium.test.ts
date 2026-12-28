@@ -3841,7 +3841,7 @@ describe("device-lab host broker Appium session authority", () => {
             if (isStop(command)) {
                 expect(options.timeoutMs).toBeLessThanOrEqual(1000);
                 stopObserved = true;
-                now += 2000;
+                now += stateKey === "android" ? 40000 : 2000;
             }
             return {...command, status: 0, stderr: "", stdout: command.provider === "xcrun" && command.args?.join(" ") === "simctl list devices -j"
                 ? JSON.stringify({devices: {runtime: [{name: simulatorName, udid: "LATE-SIM-UDID", state: "Booted"}]}}) : ""};

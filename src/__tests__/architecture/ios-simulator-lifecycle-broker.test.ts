@@ -118,8 +118,8 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(c.calls[0]).toMatchObject({ command: { provider: "simctl", args: ["simctl", "create", `ccc-${c.ownerId}-broker`, "phone-type", "runtime-id"] }, timeoutMs: 5000, outputLimit: 32768 });
             expect((await c.invoke(create)).status).toBe(409);
             const start = await c.invoke({ command: "device_start", deviceId: "ios-broker", waitForBoot: true });
-            expect(start).toMatchObject({ status: 200, payload: { result: { device: { status: "running" }, invoked: true } } });
-            expect(c.calls.some(row => row.command.args?.includes("bootstatus"))).toBe(false);
+            expect(start).toMatchObject({ status: 200, payload: { result: { device: { status: "running", bootReady: true }, boot: { ready: true, provider: "simctl" }, invoked: true } } });
+            expect(c.calls.filter(row => row.command.args?.includes("bootstatus"))).toMatchObject([{ command: { args: ["simctl", "bootstatus", "created-udid", "-b"] }, timeoutMs: 60000 }]);
             expect(await c.invoke({ command: "device_stop", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { device: { status: "stopped" }, invoked: true } } });
             const before = c.calls.length;
             expect(await c.invoke({ command: "device_stop", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { invoked: true, execution: { mode: "exec" } } } });
@@ -311,6 +311,18 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(c.calls.filter(call => call.command.args?.[1] === "shutdown")).toHaveLength(1);
         }, { commandTimeoutMs: 100, now: () => clock });
     });
+    it("finds its simulator among many others", async () => {
+        await withHttp(async c => {
+            const own = { name: `ccc-${c.ownerId}-broker`, udid: "created-udid", state: "Booted" };
+            c.write([{ id: "ios-broker", backend: "ios-simulator", simulatorName: own.name, udid: own.udid, status: "stopped" }]);
+            const others = Array.from({ length: 200 }, (_, index) => ({ name: `Other ${index}`, udid: `other-${index}`, state: "Shutdown", dataPath: "x".repeat(400) }));
+            c.setNative(command => ({ ...command, status: 0, stderr: "", stdout: command.args?.[1] === "list" ? JSON.stringify({ devices: { runtime: [...others, own] } }) : "" }));
+            expect(await c.invoke({ command: "device_start", deviceId: "ios-broker" })).toMatchObject({ status: 200, payload: { result: { device: { status: "running" } } } });
+            const lists = c.calls.filter(call => call.command.args?.[1] === "list");
+            expect(lists.length).toBeGreaterThan(0);
+            for (const call of lists) expect(call.outputLimit).toBeGreaterThan(JSON.stringify(others).length);
+        });
+    });
     it.each([false, true])("confirms Shutdown after the real guarded reissue and separately renders a failed retry=%s", async retryFails => {
         let clock = 0;
         await withHttp(async c => {
@@ -322,7 +334,8 @@ describe("iOS authenticated broker lifecycle", () => {
                 if (command.args?.[1] === "shutdown") {
                     shutdowns++; clock += 10;
                     if (shutdowns === 2) {
-                        expect(existsSync(mutationLock)).toBe(true);
+                        // Others may write the records while the command runs.
+                        expect(existsSync(mutationLock)).toBe(false);
                         expect(c.records()).toEqual([original]);
                     }
                     return { ...command, status: shutdowns === 2 && retryFails ? 7 : 0,

@@ -58,7 +58,7 @@ function appiumCapabilityContracts<Runtime>(ports: BrokerAppiumPorts<Runtime>): 
     createBrokerAppiumApplication({ ...ports, publish: async () => ({ found: true, matched: true, currentAppium: null, device: null }) });
     // @ts-expect-error Manifest publication must settle before npm execution or runtime reuse.
     createBrokerAppiumApplication({ ...ports, writeManifest: async () => undefined });
-    // @ts-expect-error Synchronous installation commands require a concrete completed execution.
+    // An installation takes minutes and must not stop the broker.
     createBrokerAppiumApplication({ ...ports, installRuntime: async () => ({ ok: true, receipt: {} }) });
     const { launchServer, ...withoutLaunch } = ports;
     // @ts-expect-error Server launch is a required finite native effect.
@@ -92,7 +92,7 @@ function appiumCapabilityContracts<Runtime>(ports: BrokerAppiumPorts<Runtime>): 
             return outcome.response.body;
         }
     };
-    // @ts-expect-error Instrumentation reset settles each effect before the next step.
+    // Each reset step is awaited before the next one.
     createBrokerAppiumApplication({ ...ports, resetInstrumentation: async () => ({ ok: true, receipt: {} }) });
     // @ts-expect-error The core cannot construct an arbitrary native process recipe.
     ports.execute({ executable: "appium", args: [] });
@@ -174,8 +174,8 @@ void appiumEffectContracts;
 
 function appiumCommandContracts<Runtime>(ports: BrokerAppiumPorts<Runtime>, runtime: Runtime): void {
     const launch: Promise<BrokerAppiumExecution> = ports.launchServer(runtime, { backend: "android-emulator", port: 4723, timeoutMs: 1000 });
-    const installation: BrokerAppiumExecution = ports.installRuntime(runtime, 300000);
-    const reset: BrokerAppiumExecution = ports.resetInstrumentation("emulator-5580", "force-stop-server");
+    const installation: BrokerAppiumExecution | PromiseLike<BrokerAppiumExecution> = ports.installRuntime(runtime, 300000);
+    const reset: BrokerAppiumExecution | PromiseLike<BrokerAppiumExecution> = ports.resetInstrumentation("emulator-5580", "force-stop-server");
     const semantic = { ok: true, pid: 12345, processIdentity: Symbol("process identity"), receipt: Symbol("native evidence") };
     const semanticLaunch: BrokerAppiumPorts<Runtime>["launchServer"] = async () => semantic;
     const semanticInstall: BrokerAppiumPorts<Runtime>["installRuntime"] = () => semantic;

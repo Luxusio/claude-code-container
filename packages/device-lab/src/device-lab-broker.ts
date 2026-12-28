@@ -50,9 +50,14 @@ import { validateLeaseParams, type LeaseParamSuccess, type LeaseFailure } from "
 import { createBrokerWindowsSandboxLifecycle } from "./device-lab/application/lifecycle/windows-sandbox-lifecycle.js";
 import { brokerWindowsSandboxReplacement } from "./device-lab/domain/lifecycle/windows-sandbox-lifecycle.js";
 import type { BrokerWindowsSandboxLifecyclePorts } from "./device-lab/ports/lifecycle/windows-sandbox-lifecycle.js";
+import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
+import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
+import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
+import { deviceStopLimitMs } from "./device-lab/domain/operation-limits.js";
+import { IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
-import { brokerIosReplacement, brokerIosUniqueFields, type BrokerIosConditionalShutdownExecution } from "./device-lab/domain/lifecycle/ios-simulator-lifecycle.js";
+import { brokerIosReplacement, brokerIosUniqueFields } from "./device-lab/domain/lifecycle/ios-simulator-lifecycle.js";
 import { brokerMacosReplacement, brokerMacosUniqueFields, isBrokerMacosTartImageCreate, BROKER_MACOS_TART_CLONE_TIMEOUT_MS, BROKER_MACOS_TART_CREATE_TIMEOUT_MS, type BrokerMacosMetadataPurpose, type BrokerMacosHelperPreparation } from "./device-lab/domain/lifecycle/macos-vm-lifecycle.js";
 import type { BrokerIosSimulatorLifecyclePorts } from "./device-lab/ports/lifecycle/ios-simulator-lifecycle.js";
 import type { BrokerMacosVmLifecyclePorts } from "./device-lab/ports/lifecycle/macos-vm-lifecycle.js";
@@ -629,7 +634,7 @@ const DEVICE_BROKER_MUTATING_RPC_METHODS = new Set([
     "broker.appium.session.delete",
     "broker.appium.request",
 ]);
-const brokerOwnerMutationTails = new Map<string, Promise<void>>();
+const enqueueBrokerRequest = createBrokerRequestQueue();
 const brokerAuthNonces = new Map<string, number>();
 const DEVICE_BROKER_SERVICE_ACTIONS = new Set(["status"]);
 
@@ -2862,7 +2867,7 @@ const observeBrokerStatus = (ownerId: string, normalized: NormalizedBrokerOption
     address: normalized => ({ host: normalized.host, port: normalized.port, url: `http://${normalized.host}:${normalized.port}` }),
     hostId: () => hostname(),
     pid: () => process.pid,
-    startToken: () => readDeviceRuntimeProcessStartToken(process.pid),
+    startToken: ownProcessStartToken,
     startedAt: normalized => normalized.startedAt,
     paths: (root, ownerId) => ({ root, ownerRoot: join(root, "owners", ownerId), brokerRoot: join(root, "broker"), locksRoot: join(root, "broker", "locks"), logsRoot: join(root, "broker", "logs") }),
     exists: root => existsSync(root),
@@ -3576,7 +3581,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
                 ...(admission.failure ? { leaseError: admission.failure.error } : {}), remedy: "attach the physical device before using host-backed device tools" };
         },
         observeProcess: observeStoredBrokerProcess, publish: transitionOwnerRecordingRuntime,
-        resolveIosTarget: (owner, device) => resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized), localPath: ownerRecordingLocalPath,
+        resolveIosTarget: (owner, device) => resolveIosRecordingTarget(owner, device, normalized), localPath: ownerRecordingLocalPath,
         prepareOutput: path => {
             assertRecordingOutput(normalized.cwd, path);
             mkdirSync(dirname(path), {recursive: true});
@@ -4721,6 +4726,13 @@ type AndroidEmulatorPortAllocation =
     | { ok: true; port: number }
     | { ok: false; status: number; error: string; allowed?: string; detail?: string };
 
+/** Chosen for a device that is still being made, so that it is in no list yet. */
+const androidPortsBeingClaimed = new Set<number>();
+function withAndroidPortAllocation<T>(operation: () => Promise<T> | T): Promise<T> {
+    return withSharedMutationLockAsync(androidEmulatorPortAllocationLockFile(), operation,
+        { waitMs: DEVICE_BROKER_ANDROID_PORT_LOCK_WAIT_MS, staleMs: DEVICE_BROKER_ANDROID_PORT_LOCK_STALE_MS });
+}
+
 function resolveAndroidEmulatorCreatePort(ownerId: string, parsed: CommandParamSuccess, additionalUsedPorts: Iterable<number> = []): AndroidEmulatorPortAllocation {
     const allocation = observeAndroidPreviewPort(ownerId, parsed, additionalUsedPorts);
     if (allocation.kind === "allocated") return { ok: true, port: allocation.port };
@@ -4902,7 +4914,7 @@ async function resolveAndroidEmulatorCreatePortForInvoke(
     normalized: NormalizedBrokerOptions,
 ): Promise<AndroidEmulatorPortAllocation> {
     const observation = await allocateBrokerAndroidCreatePort(ownerId, parsed, {
-        previewAllocation: (ownerId, parsed, additionalUsedPorts) => {const result = resolveAndroidEmulatorCreatePort(ownerId, parsed, additionalUsedPorts); if(result.ok) return result; const {status, ...facts} = result; return {...facts, reason: nativeAndroidFailureReason(status)};},
+        previewAllocation: (ownerId, parsed, additionalUsedPorts) => {const result = resolveAndroidEmulatorCreatePort(ownerId, parsed, [...additionalUsedPorts || [], ...androidPortsBeingClaimed]); if(result.ok) return result; const {status, ...facts} = result; return {...facts, reason: nativeAndroidFailureReason(status)};},
         livePorts: () => brokerAndroidLifecyclePorts(normalized).livePorts(),
     });
     if (observation.ok) return observation;
@@ -6514,8 +6526,8 @@ class CleanupOperationDeadlineError extends Error {
 function assertCleanupDeadline(normalized: NormalizedBrokerOptions) {
     if (cleanupExitBudget(normalized, 1) <= 0) throw new CleanupOperationDeadlineError();
 }
-function runLifecycleEffect(normalized: NormalizedBrokerOptions, command: ProviderCommand, options: ProviderCommandRunnerOptions) {
-    const execution = normalized.commandRunner(command, options);
+async function runLifecycleEffect(normalized: NormalizedBrokerOptions, command: ProviderCommand, options: ProviderCommandRunnerOptions) {
+    const execution = await runBudgetedProviderCommand(normalized, command, options);
     if (normalized.cleanupObservation) normalized.cleanupObservation.execution = execution;
     return execution;
 }
@@ -6661,7 +6673,7 @@ function brokerOwnerCleanupApplication(normalized: NormalizedBrokerOptions) {
         equal: isDeepStrictEqual,
         publish: (ownerId, stateKey, deviceId, expected, replacement) => publishLifecycleDevice(deviceOptions, ownerId, stateKey, deviceId, expected, () => replacement),
         withDeviceOperation: (ownerId, stateKey, deviceId, operation) => withOwnerDeviceOperation(ownerId, stateKey, deviceId, () => {
-            deviceOptions = { ...normalized, cleanupDeadlineAt: Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + normalized.commandTimeoutMs) };
+            deviceOptions = { ...normalized, cleanupDeadlineAt: Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(stateKey, normalized.commandTimeoutMs)) };
             return operation();
         }, { remaining: () => (normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY) - normalized.hyperVMonotonicNow() }),
         withLeaseGuard: (ownerId, stateKey, record, operation) => withOwnerPhysicalLeaseReleaseGuard(ownerId, stateKey, record, guard => {
@@ -7221,10 +7233,10 @@ function nativeHyperVParamFailure(parsed: CommandParamError): HyperVLifecycleOut
     return {kind: "admission-refused", reason: parsed.status === 403 ? "forbidden" : parsed.status === 404 ? "missing" : parsed.status === 409 ? "conflict" : "invalid", error: parsed.error, allowed: parsed.allowed, detail: parsed.detail, journalDisposition: "clear", recoveryDisposition: "required"};
 }
 
-function nativeHyperVLifecyclePlanning(ownerId: string, params: unknown, normalized: NormalizedBrokerOptions, expected?: {device?: unknown}, admittedDeviceId?: string): HyperVLifecyclePlan<NativeHyperVConnection, ProviderCommandResult> {
+async function nativeHyperVLifecyclePlanning(ownerId: string, params: unknown, normalized: NormalizedBrokerOptions, expected?: {device?: unknown}, admittedDeviceId?: string): Promise<HyperVLifecyclePlan<NativeHyperVConnection, ProviderCommandResult>> {
     const parsed = validateCommandParams(params, admittedDeviceId);
     if (!parsed.ok) return {kind: "plan-refused", failure: nativeHyperVParamFailure(parsed)};
-    const observation = observeLifecyclePreview(ownerId, parsed, normalized, false, expected);
+    const observation = await observeLifecyclePreview(ownerId, parsed, normalized, false, expected);
     const base = {ownerId, backend: parsed.backend, deviceId: parsed.deviceId};
     const refuse = (reason: "invalid" | "missing" | "conflict" | "provider-unavailable" | "state-write-failed", error: string, facts: {detail?: string; allowed?: string | string[]; conflicts?: string[]; remedy?: string} = {}): HyperVLifecyclePlan<NativeHyperVConnection, ProviderCommandResult> => {
         if (reason === "state-write-failed") return {kind: "plan-refused", failure: {...base, ...facts, kind: "operation-failed", reason, error, journalDisposition: "clear", recoveryDisposition: "required"}};
@@ -7499,8 +7511,8 @@ function planBrokerAndroidExistingCommand(owner: string, parsed: CommandParamSuc
 function planBrokerIosCreateCommand(owner: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, create = parsed.create || {}) {
     return nativePreparedCommand(semanticIosCreate(owner, parsed, brokerIosLifecyclePorts(normalized), create));
 }
-function planBrokerIosExistingCommand(owner: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions) {
-    return nativePreparedCommand(semanticIosExisting(owner, parsed, device, brokerIosLifecyclePorts(normalized)),
+async function planBrokerIosExistingCommand(owner: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions) {
+    return nativePreparedCommand(await semanticIosExisting(owner, parsed, device, brokerIosLifecyclePorts(normalized)),
         "iOS Simulator delete without deleteSimulator=true deletes only owner broker metadata");
 }
 function planBrokerMacosCreateCommand(owner: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, create = parsed.create || {}) {
@@ -7584,54 +7596,29 @@ function providerCommandForCreate(ownerId: string, parsed: CommandParamSuccess, 
     return { mode: "noop", provider: "host-broker-state", reason: "device_create writes owner-scoped broker metadata" };
 }
 
-function brokerIosSimulatorPrefix(ownerId: string): string {
-    return `ccc-${ownerId}-`;
+function iosSimulatorInventory(normalized: NormalizedBrokerOptions, timeoutMs = Infinity): { command: ProviderCommand; options: ProviderCommandRunnerOptions } {
+    return { command: { mode: "exec", provider: "xcrun", executable: executableFor("xcrun", normalized), args: ["simctl", "list", "devices", "-j"] },
+        options: { timeoutMs: Math.min(normalized.commandTimeoutMs, 30000, timeoutMs), outputLimit: IOS_SIMULATOR_INVENTORY_LIMIT_BYTES } };
+}
+async function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unknown, normalized: NormalizedBrokerOptions, options?: {timeoutMs: number}) {
+    const refusal = iosSimulatorOwnerRefusal(ownerId, device);
+    if (refusal) return refusal;
+    const request = iosSimulatorInventory(normalized, options?.timeoutMs);
+    const inventory = await runBudgetedProviderCommand(normalized, request.command, request.options);
+    return resolveOwnedIosSimulator(ownerId, device, inventory, commandSucceeded(inventory));
+}
+/** Recordings are still prepared without a pause between the check and the launch. */
+function resolveIosRecordingTarget(ownerId: string, device: unknown, normalized: NormalizedBrokerOptions) {
+    const refusal = iosSimulatorOwnerRefusal(ownerId, device);
+    if (refusal) return refusal;
+    const request = iosSimulatorInventory(normalized);
+    const inventory = normalized.commandRunner(request.command, request.options);
+    return resolveOwnedIosSimulator(ownerId, device, inventory, commandSucceeded(inventory));
 }
 
-function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unknown, normalized: NormalizedBrokerOptions, options?: {timeoutMs: number; outputLimit: number}) {
-    const simulatorName = field(device, "simulatorName");
-    const recordedUdid = field(device, "udid");
-    if (!simulatorName || !simulatorName.startsWith(brokerIosSimulatorPrefix(ownerId))) {
-        return { ok: false as const, error: "ios-simulator-not-owner-scoped", missing: ["owner-prefixed simulatorName"] };
-    }
-    const executable = executableFor("xcrun", normalized);
-    const inventory = normalized.commandRunner({
-        mode: "exec",
-        provider: "xcrun",
-        executable,
-        args: ["simctl", "list", "devices", "-j"],
-    }, {
-        timeoutMs: Math.min(normalized.commandTimeoutMs, 30000, options?.timeoutMs ?? Infinity),
-        outputLimit: Math.min(DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, options?.outputLimit ?? Infinity),
-    });
-    if (!commandSucceeded(inventory)) {
-        return { ok: false as const, error: "ios-simulator-owner-inventory-unavailable", missing: ["readable simctl device inventory"], inventory };
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(inventory.stdout || "{}");
-    } catch {
-        return { ok: false as const, error: "ios-simulator-owner-inventory-invalid", missing: ["valid simctl JSON device inventory"], inventory };
-    }
-    const groups = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        && (parsed as { devices?: unknown }).devices && typeof (parsed as { devices?: unknown }).devices === "object"
-        && !Array.isArray((parsed as { devices?: unknown }).devices)
-        ? Object.values((parsed as { devices: Record<string, unknown> }).devices)
-        : [];
-    const simulators = groups.flatMap((group) => Array.isArray(group) ? group : [])
-        .filter((candidate): candidate is Record<string, unknown> => Boolean(candidate && typeof candidate === "object" && !Array.isArray(candidate)));
-    const matches = recordedUdid
-        ? simulators.filter((candidate) => field(candidate, "udid") === recordedUdid)
-        : simulators.filter((candidate) => field(candidate, "name") === simulatorName);
-    if (matches.length !== 1) {
-        return { ok: false as const, absent: matches.length === 0 && groups.length > 0, error: "ios-simulator-owner-identity-unverified", missing: ["exactly one matching host simulator"], matchCount: matches.length, inventory };
-    }
-    const hostName = field(matches[0], "name");
-    const hostUdid = field(matches[0], "udid");
-    if (hostName !== simulatorName || !hostName.startsWith(brokerIosSimulatorPrefix(ownerId)) || !hostUdid) {
-        return { ok: false as const, error: "ios-simulator-owner-identity-mismatch", missing: ["matching owner-prefixed host simulator name and UDID"], hostName, hostUdid, inventory };
-    }
-    return { ok: true as const, target: hostUdid, simulatorName: hostName, state: field(matches[0], "state"), inventory };
+/** Only a simulator has to be looked up on the computer before its command is known. */
+async function plannedCommandFor(ownerId: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions) {
+    return parsed.backend === "ios-simulator" ? await planBrokerIosExistingCommand(ownerId, parsed, device, normalized) : providerCommandFor(ownerId, parsed, device, normalized);
 }
 
 function providerCommandFor(ownerId: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions): ProviderCommand | { error: string; missing: string[] } {
@@ -7645,8 +7632,6 @@ function providerCommandFor(ownerId: string, parsed: CommandParamSuccess, device
         if (parsed.command === "device_status" || parsed.command === "device_start") return { error: "missing-provider-metadata", missing: ["serial"] };
         return { mode: "noop", provider: "android-device", reason: "physical Android stop/delete does not power off or disconnect the real device" };
     }
-
-    if (parsed.backend === "ios-simulator") return planBrokerIosExistingCommand(ownerId, parsed, device, normalized);
 
     if (parsed.backend === "ios-device") {
         const udid = field(device, "udid");
@@ -9795,7 +9780,7 @@ function hyperVCreateConfigurationConflicts(device: Record<string, unknown>, par
     return hyperVPreviewConflicts(device, parsed, () => hyperVSecureBootConfiguration(parsed.backend));
 }
 
-function lifecycleCommandPlanning(ownerId: string, params: unknown, normalized?: NormalizedBrokerOptions, redactSecrets = true, expected?: {
+async function lifecycleCommandPlanning(ownerId: string, params: unknown, normalized?: NormalizedBrokerOptions, redactSecrets = true, expected?: {
     device?: unknown;
 }, admittedDeviceId?: string) {
     const parsed = admittedDeviceId ? validateCommandParams(params, admittedDeviceId) : admitCommandParams(params);
@@ -9803,7 +9788,7 @@ function lifecycleCommandPlanning(ownerId: string, params: unknown, normalized?:
         const response = commandParamError(parsed);
         return { response, result: undefined };
     }
-    const observation = observeLifecyclePreview(ownerId, parsed, normalized, redactSecrets, expected);
+    const observation = await observeLifecyclePreview(ownerId, parsed, normalized, redactSecrets, expected);
     if (observation.kind === "state-failed") {
         const response = ownerDeviceStateFailure(observation.error, { backend: parsed.backend, stateKey: parsed.stateKey });
         return { response, result: undefined };
@@ -9839,7 +9824,9 @@ function lifecycleCommandPlanning(ownerId: string, params: unknown, normalized?:
     }
 }
 
-function lifecycleCommandPlan(ownerId:string,params:unknown,normalized?:NormalizedBrokerOptions,redactSecrets=true,expected?:{device?:unknown},admittedDeviceId?:string){return lifecycleCommandPlanning(ownerId,params,normalized,redactSecrets,expected,admittedDeviceId).response;}
+async function lifecycleCommandPlan(ownerId: string, params: unknown, normalized?: NormalizedBrokerOptions, redactSecrets = true, expected?: { device?: unknown }, admittedDeviceId?: string) {
+    return (await lifecycleCommandPlanning(ownerId, params, normalized, redactSecrets, expected, admittedDeviceId)).response;
+}
 
 
 class NativeLifecyclePreviewPlan {
@@ -9849,11 +9836,11 @@ class NativeLifecyclePreviewPlan {
     }
 }
 
-function observeLifecyclePreview(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions | undefined, redactSecrets: boolean, expected?: {
+async function observeLifecyclePreview(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions | undefined, redactSecrets: boolean, expected?: {
     device?: unknown;
 }) {
     const deferredHyperVPlan = new NativeLifecyclePreviewPlan(undefined, true);
-    const observation = createLifecyclePreview<CommandParamSuccess, NormalizedBrokerOptions, NativeLifecyclePreviewPlan, AndroidEmulatorPortAllocation>({
+    const observation = await createLifecyclePreview<CommandParamSuccess, NormalizedBrokerOptions, NativeLifecyclePreviewPlan, AndroidEmulatorPortAllocation>({
         read: (ownerId, parsed: CommandParamSuccess) => {
             const devices = readOwnerDevices(ownerId, parsed.stateKey);
             if (expected)
@@ -9870,7 +9857,7 @@ function observeLifecyclePreview(ownerId: string, parsed: CommandParamSuccess, n
         createDefinition: (ownerId, parsed) => createOwnerDeviceRecord(ownerId, parsed),
         assertWritable: read => assertOwnerDeviceStateWritable(read(), DEVICE_BROKER_INVENTORY_FILE_LIMIT),
         createPlan: (ownerId, parsed, normalized: NormalizedBrokerOptions) => redactSecrets && isHyperVBackend(parsed.backend) ? deferredHyperVPlan : new NativeLifecyclePreviewPlan(providerCommandForCreate(ownerId, parsed, normalized)),
-        existingPlan: (ownerId, parsed, device, normalized) => redactSecrets && isHyperVBackend(parsed.backend) ? deferredHyperVPlan : new NativeLifecyclePreviewPlan(providerCommandFor(ownerId, parsed, device, normalized)),
+        existingPlan: async (ownerId, parsed, device, normalized) => redactSecrets && isHyperVBackend(parsed.backend) ? deferredHyperVPlan : new NativeLifecyclePreviewPlan(await plannedCommandFor(ownerId, parsed, device, normalized)),
         attachmentMatches: (ownerId, parsed, device) => physicalDeviceLeaseMatches(ownerId, parsed.stateKey, parsed.deviceId, device),
     })(ownerId, parsed, normalized);
     const unwrapped = observation.kind === "create"
@@ -9940,7 +9927,13 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         ownedAvdName: ownedAndroidAvdName, approvedAvdRoot: root => approvedAndroidAvdRoot(root, normalized.platform),
         avdArtifacts: (owner, root) => listOwnedAndroidAvdArtifactsAsync(owner, { root }),
         removeAvdArtifacts: (name, owner, root, verifyInactive) => removeOwnedAndroidAvdArtifactsAsync(name, owner, { root, verifyInactive }),
-        claimDefinition: (owner, parsed, device) => claimOwnerDevice(owner, parsed.stateKey, device, createOwnerDeviceUniqueFields(parsed)),
+        claimDefinition: (owner, parsed, device) => withAndroidPortAllocation(() => {
+            // Another CCC on this computer may have taken the port while the device was being made.
+            if (validAndroidEmulatorPort(device.port) && allocatedAndroidEmulatorPorts().has(device.port)) {
+                return { ok: false as const, error: "android-emulator-port-conflict", field: "port", value: device.port, existing: {} };
+            }
+            return claimOwnerDevice(owner, parsed.stateKey, device, createOwnerDeviceUniqueFields(parsed));
+        }),
         cleanupAuxiliary: (owner, parsed, expected) => cleanupLifecycleAuxiliaryRuntimeAsync(owner, parsed, normalized, expected),
         transition: (owner, parsed, expected, replace) => publishLifecycleDevice(normalized, owner, parsed.stateKey, parsed.deviceId, expected, candidate => {
             const replacement = replace(candidate);
@@ -10064,39 +10057,45 @@ function nativeLifecycleObservation(receipt: ProviderCommandResult, preparedComm
 }
 function brokerIosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerIosSimulatorLifecyclePorts<NativeProviderLifecycleEffect> {
     return {
-        execute: (effect, options) => nativeLifecycleObservation(runLifecycleEffect(normalized, effect.command, options)),
-        executeShutdownIfCurrent: (owner, parsed, expected, effect, options) => {
+        execute: async (effect, options) => nativeLifecycleObservation(await runLifecycleEffect(normalized, effect.command, options)),
+        executeShutdownIfCurrent: async (owner, parsed, expected, effect, options) => {
             const waitMs = Math.floor(options.remainingMs());
             if (!(waitMs >= 1)) return {kind: "timed-out"};
+            // The lock of this device's operation stays held while the command runs; the lock of the
+            // records does not, because others wait for it without giving way to anything else.
+            let device: Record<string, unknown> | undefined;
             try {
-                return withSharedMutationLock<BrokerIosConditionalShutdownExecution>(ownerDevicesMutationLockFile(owner, parsed.stateKey), () => {
-                    const device = readOwnerDevices(owner, parsed.stateKey).find(candidate => cleanupRecord(candidate) && candidate.id === parsed.deviceId);
-                    if (!device || !isDeepStrictEqual(device, expected)) return {kind: "state-conflict", found: Boolean(device), device: device || null};
-                    const timeoutMs = Math.floor(options.remainingMs());
-                    if (!(timeoutMs >= 1)) return {kind: "timed-out"};
-                    return {kind: "executed", execution: nativeLifecycleObservation(runLifecycleEffect(normalized, effect.command, {timeoutMs, outputLimit: options.outputLimit}))};
-                }, {waitMs, waitBudget: {remaining: options.remainingMs}});
+                device = withSharedMutationLock(ownerDevicesMutationLockFile(owner, parsed.stateKey), () => readOwnerDevices(owner, parsed.stateKey)
+                    .find((candidate): candidate is Record<string, unknown> => cleanupRecord(candidate) && candidate.id === parsed.deviceId), {waitMs, waitBudget: {remaining: options.remainingMs}});
             } catch (cause) {
                 if (isDeviceOperationLockTimeout(cause) && !(Math.floor(options.remainingMs()) >= 1)) return {kind: "timed-out"};
                 throw cause;
             }
+            if (!device || !isDeepStrictEqual(device, expected)) return {kind: "state-conflict", found: Boolean(device), device: device || null};
+            const timeoutMs = Math.floor(options.remainingMs());
+            if (!(timeoutMs >= 1)) return {kind: "timed-out"};
+            return {kind: "executed", execution: nativeLifecycleObservation(await runLifecycleEffect(normalized, effect.command, {timeoutMs, outputLimit: options.outputLimit}))};
         },
-        executeCreate: (effect, options) => {
-            const receipt = normalized.commandRunner(effect.command, options);
+        executeCreate: async (effect, options) => {
+            const receipt = await runBudgetedProviderCommand(normalized, effect.command, options);
             return { ...nativeLifecycleObservation(receipt),
                 createdUdid: commandSucceeded(receipt) && receipt.mode !== "noop" ? iosSimulatorCreatedUdid(receipt.stdout) : null,
             };
         },
-        observeState: (effect, owner, device, options) => {
-            const observed = resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
+        observeState: async (effect, owner, device, options) => {
+            const observed = await resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
             return observed.ok && observed.target === effect.command.args?.[2] ? observed.state : null;
         },
-        observeShutdown: (effect, owner, device, options) => {
+        confirmBoot: async (effect, options) => {
+            const receipt = await runBudgetedProviderCommand(normalized, { ...effect.command, args: ["simctl", "bootstatus", effect.command.args?.[2] || "", "-b"] }, options);
+            return {ready: commandSucceeded(receipt)};
+        },
+        observeShutdown: async (effect, owner, device, options) => {
             const command = effect.command;
             const target = command.args?.[2];
             if (command.mode !== "exec" || command.provider !== "xcrun" || command.args?.length !== 3
                 || command.args[0] !== "simctl" || command.args[1] !== "shutdown" || !target) return {ok: false, state: null};
-            const observed = resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
+            const observed = await resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
             if (!observed.ok || observed.target !== target) return {ok: false, state: null};
             const state = observed.state;
             return state === "Shutdown" || state === "Booted" || state === "Shutting Down"
@@ -10324,11 +10323,11 @@ function nativePhysicalAdmission(ownerId: string, match: DeviceToolMatch, device
     return outcome.kind === "renewed" ? { kind: "admitted" } : { kind: "refused", failure: outcome };
 }
 
-function nativeStatusPreview(ownerId: string, params: unknown, normalized: NormalizedBrokerOptions): DeviceStatusPreparation<NativeStatusConnection> {
+async function nativeStatusPreview(ownerId: string, params: unknown, normalized: NormalizedBrokerOptions): Promise<DeviceStatusPreparation<NativeStatusConnection>> {
     const parsed = validateCommandParams(params);
     if (!parsed.ok)
         return { kind: "refused", reason: "invalid", error: parsed.error, ...(parsed.allowed ? { allowed: parsed.allowed } : {}), ...(parsed.detail ? { detail: parsed.detail } : {}) };
-    const observation = observeLifecyclePreview(ownerId, parsed, normalized, false);
+    const observation = await observeLifecyclePreview(ownerId, parsed, normalized, false);
     const base = { ownerId, backend: parsed.backend, deviceId: parsed.deviceId };
     switch (observation.kind) {
         case "state-failed": return { kind: "refused", ...nativeHyperVStateFailure(observation.error, parsed) };
@@ -10417,7 +10416,7 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
     const expectedObservation: {
         device?: unknown;
     } = {};
-    const plan = lifecycleCommandPlan(ownerId, params, normalized, false, expectedObservation, parsed.deviceId);
+    const plan = await lifecycleCommandPlan(ownerId, params, normalized, false, expectedObservation, parsed.deviceId);
     let expectedDevice = expectedObservation.device;
     if (plan.status !== 200)
         return plan;
@@ -10523,7 +10522,7 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
         let execution: ProviderCommandResult = { mode: "noop", provider: "host-broker-state", status: 0, stdout: "", stderr: "" };
         if (providerCommand && providerCommand.mode !== "noop") {
             execution =
-                normalized.commandRunner(providerCommand, {
+                await runBudgetedProviderCommand(normalized, providerCommand, {
                     timeoutMs: normalized.commandTimeoutMs,
                     outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
                 });
@@ -10755,7 +10754,7 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
                     timeoutMs: hyperVRemainingTimeout(hyperVDeadlineAt, 120000, normalized.hyperVMonotonicNow),
                     outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
                 })
-                : normalized.commandRunner(effectiveProviderCommand, {
+                : await runBudgetedProviderCommand(normalized, effectiveProviderCommand, {
                     timeoutMs: normalized.commandTimeoutMs,
                     outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
                 });
@@ -10953,38 +10952,33 @@ async function lifecycleCommandInvokeDeviceLocked(ownerId: string, params: unkno
     if (parsed.backend !== "android-emulator" || (parsed.command !== "device_create" && parsed.command !== "device_start")) {
         return await lifecycleCommandInvokeUnlocked(ownerId, params, normalized, undefined, hyperVDeadlineAt, hyperVCleanupDeadlineAt, parsed.deviceId);
     }
+    const invoke = (request: unknown) => lifecycleCommandInvokeUnlocked(ownerId, request, normalized, undefined, hyperVDeadlineAt, hyperVCleanupDeadlineAt, parsed.deviceId);
+    const plan = await lifecycleCommandPlan(ownerId, params, normalized, false);
+    if (plan.status !== 200) return plan;
+    if (parsed.dryRun || parsed.command === "device_start") return await invoke(params);
+    // Only the choice is made alone: making the device takes minutes, and others would give up waiting.
+    let port: number | undefined;
     try {
-        return await withSharedMutationLockAsync(
-            androidEmulatorPortAllocationLockFile(),
-            async () => {
-                const initialPlan = lifecycleCommandPlan(ownerId, params, normalized, false);
-                if (initialPlan.status !== 200) return initialPlan;
-                if (parsed.dryRun) return await lifecycleCommandInvokeUnlocked(ownerId, params, normalized, undefined, hyperVDeadlineAt, hyperVCleanupDeadlineAt, parsed.deviceId);
-                if (parsed.command === "device_start") {
-                    return await lifecycleCommandInvokeUnlocked(ownerId, params, normalized, undefined, hyperVDeadlineAt, hyperVCleanupDeadlineAt, parsed.deviceId);
-                }
-                const allocation = await resolveAndroidEmulatorCreatePortForInvoke(ownerId, parsed, normalized);
-                if (!allocation.ok) {
-                    return {
-                        status: allocation.status,
-                        payload: {
-                            ok: false,
-                            error: allocation.error,
-                            ...(allocation.allowed ? { allowed: allocation.allowed } : {}),
-                            ...(allocation.detail ? { detail: allocation.detail } : {}),
-                            ownerId,
-                            backend: parsed.backend,
-                            deviceId: parsed.deviceId,
-                        },
-                    };
-                }
-                return await lifecycleCommandInvokeUnlocked(ownerId, {
-                    ...(params as Record<string, unknown>),
-                    port: allocation.port,
-                }, normalized);
-            },
-            { waitMs: DEVICE_BROKER_ANDROID_PORT_LOCK_WAIT_MS, staleMs: DEVICE_BROKER_ANDROID_PORT_LOCK_STALE_MS },
-        );
+        const allocation = await withAndroidPortAllocation(async () => {
+            const chosen = await resolveAndroidEmulatorCreatePortForInvoke(ownerId, parsed, normalized);
+            if (chosen.ok) androidPortsBeingClaimed.add(port = chosen.port);
+            return chosen;
+        });
+        if (!allocation.ok) {
+            return {
+                status: allocation.status,
+                payload: {
+                    ok: false,
+                    error: allocation.error,
+                    ...(allocation.allowed ? { allowed: allocation.allowed } : {}),
+                    ...(allocation.detail ? { detail: allocation.detail } : {}),
+                    ownerId,
+                    backend: parsed.backend,
+                    deviceId: parsed.deviceId,
+                },
+            };
+        }
+        return await invoke({ ...(params as Record<string, unknown>), port: allocation.port });
     } catch (error) {
         if (!isDeviceOperationLockTimeout(error)) throw error;
         return {
@@ -10998,6 +10992,8 @@ async function lifecycleCommandInvokeDeviceLocked(ownerId: string, params: unkno
                 detail: error instanceof Error ? error.message : String(error),
             },
         };
+    } finally {
+        if (port !== undefined) androidPortsBeingClaimed.delete(port);
     }
 }
 
@@ -11008,7 +11004,7 @@ async function cleanupVirtualStopLocked(ownerId: string, target: { backend: stri
     const parsed = admitCommandParams(params);
     if (!parsed.ok) return { attempted: false, ok: false, error: parsed.error, changed: false };
     const cleanupObservation: NonNullable<NormalizedBrokerOptions["cleanupObservation"]> = { changed: false };
-    const deadline = Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + normalized.commandTimeoutMs);
+    const deadline = Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(target.stateKey, normalized.commandTimeoutMs));
     let response: BrokerRpcResult;
     const options: NormalizedBrokerOptions = { ...normalized, cleanupObservation, cleanupDeadlineAt: deadline,
         commandRunner: (command, settings) => {
@@ -11263,13 +11259,13 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
                 : normalized.commandRunner(command, { timeoutMs: request.timeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }));
         },
         installAvailable: runtime => { runtime.installExecutable = resolveExecutablePath(normalized.platform === "win32" ? "npm.cmd" : "npm") || resolveExecutablePath("npm") || ""; return Boolean(runtime.installExecutable); },
-        installRuntime: (runtime, timeoutMs) => observation(normalized.commandRunner({ mode: "exec", provider: "npm-appium-runtime",
+        installRuntime: async (runtime, timeoutMs) => observation(await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "npm-appium-runtime",
             executable: runtime.installExecutable,
             args: ["ci", "--prefix", runtime.runtimeRoot, "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"] }, { timeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT })),
         instrumentationAvailable: () => Boolean(providerExecutable("adb", normalized)),
-        resetInstrumentation: (serial, step) => {
+        resetInstrumentation: async (serial, step) => {
             const commands: Record<BrokerAppiumInstrumentationStep, string[]> = { "force-stop-server": ["shell", "am", "force-stop", "io.appium.uiautomator2.server"], "force-stop-test": ["shell", "am", "force-stop", "io.appium.uiautomator2.server.test"], "uninstall-server": ["uninstall", "io.appium.uiautomator2.server"], "uninstall-test": ["uninstall", "io.appium.uiautomator2.server.test"], "uninstall-settings": ["uninstall", "io.appium.settings"] };
-            return observation(normalized.commandRunner({ mode: "exec", provider: "adb-appium-recovery", executable: providerExecutable("adb", normalized) || "adb", args: ["-s", serial, ...commands[step]] }, { timeoutMs: 30000, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }));
+            return observation(await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "adb-appium-recovery", executable: providerExecutable("adb", normalized) || "adb", args: ["-s", serial, ...commands[step]] }, { timeoutMs: 30000, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }));
         },
         instrumentationReceipt: serial => new NativeAppiumInstrumentationReceipt({ adb: providerExecutable("adb", normalized), serial }),
         readManifest: (runtime, kind) => {
@@ -11287,7 +11283,7 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         removeMarker: runtime => { unlinkSync(runtime.markerFile); return undefined; },
         writeMarker: (runtime, marker) => { writeJsonFileAtomically(runtime.markerFile, { ...marker, packageRoot: runtime.packageRoot }); return undefined; },
         manifestDigest: (packageText, lockText) => createHash("sha256").update(packageText).update(lockText).digest("hex"),
-        withInstallLock: (operation, options) => withSharedMutationLock(brokerAppiumRuntimeInstallLockFile(), operation, options),
+        withInstallLock: (operation, options) => withSharedMutationLockAsync(brokerAppiumRuntimeInstallLockFile(), operation, options),
         timestamp: () => new Date().toISOString(), now: Date.now, monotonicNow: () => performance.now(), runtimeId: () => randomBytes(16).toString("hex"), sleep,
     });
 }
@@ -11407,7 +11403,7 @@ function authorizeBrokerRpc(
     const nonce = req.headers["x-ccc-device-auth-nonce"];
     const claimedStartedAt = req.headers["x-ccc-device-broker-started-at"];
     const claimedStartToken = req.headers["x-ccc-device-broker-start-token"];
-    const processStartToken = readDeviceRuntimeProcessStartToken(process.pid);
+    const processStartToken = ownProcessStartToken();
     const timestampMs = typeof timestamp === "string" ? Number(timestamp) : Number.NaN;
     const now = Date.now();
     if (typeof signature !== "string"
@@ -11451,20 +11447,6 @@ function brokerRpcMutatesOwnerState(body: unknown): boolean {
     if (params.backend === undefined || params.backend === null || params.backend === "windows-vm" || params.backend === "linux-vm") return true;
     return typeof params.tool !== "string"
         || !DEVICE_BROKER_READ_ONLY_TOOL_METHODS.has(params.tool);
-}
-
-async function serializeBrokerOwnerMutation(ownerId: string, task: () => Promise<BrokerRpcResult>): Promise<BrokerRpcResult> {
-    const previous = brokerOwnerMutationTails.get(ownerId) || Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => { release = resolve; });
-    brokerOwnerMutationTails.set(ownerId, current);
-    await previous;
-    try {
-        return await task();
-    } finally {
-        release();
-        if (brokerOwnerMutationTails.get(ownerId) === current) brokerOwnerMutationTails.delete(ownerId);
-    }
 }
 
 export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Server {
@@ -11569,8 +11551,9 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
                     ? Promise.resolve({status: 504, payload: {ok: false, error: "macos-tart-create-budget-exhausted"}})
                     : handleBrokerRpc(ownerId, body.body, requestNormalized, startedAt);
                 const result = brokerRpcMutatesOwnerState(body.body)
-                    ? await serializeBrokerOwnerMutation(ownerId, dispatch)
+                    ? await enqueueBrokerRequest(ownerId, brokerRequestLanes(String(rpc?.method), cleanupRecord(rpc?.params) ? rpc.params : {}), () => !req.socket.destroyed, dispatch)
                     : await dispatch();
+                if (!result) return;
                 writeJson(res, result.status, result.payload);
                 return;
             }

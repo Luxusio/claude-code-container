@@ -105,7 +105,7 @@ export interface HyperVCreateStartPorts<Session,Connection,Receipt,ProvisionMedi
  snapshotJournalPath(owner:string,backend:string,id:string):string;
  forgetConsole(owner:string,backend:string,id:string):undefined;
  reconcileOperation(owner:string,backend:string,id:string,deadline:number,preserveNetwork:boolean):Promise<HyperVReplayResult>;
- planning(owner:string,params:unknown,expected?:{device?:unknown},admittedDeviceId?:string):HyperVLifecyclePlan<Connection,Receipt>;
+ planning(owner:string,params:unknown,expected?:{device?:unknown},admittedDeviceId?:string):HyperVLifecyclePlan<Connection,Receipt>|PromiseLike<HyperVLifecyclePlan<Connection,Receipt>>;
  parse(params:unknown,admittedDeviceId?:string):{ok:true;request:HyperVCreateStartRequest}|{ok:false;failure:HyperVLifecycleOutcome<Connection,Receipt>};
  resolveImage(owner:string,request:HyperVLifecycleRequest,params:unknown,deadline:number):Promise<HyperVImageResolution>;
  allocateNetwork(owner:string,id:string,incarnation:string,deadline:number):Promise<import('../../domain/hyper-v-network-trust.js').HyperVNetworkAllocationResult>;

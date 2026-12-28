@@ -6,19 +6,19 @@ import type { BrokerIosSimulatorLifecyclePorts } from "../../../packages/device-
 type Effect = { readonly token: unique symbol };
 
 // Consumed by the normal strict compiler; this function is never invoked.
-function contracts(ports: BrokerIosSimulatorLifecyclePorts<Effect>, input: BrokerIosLifecycleInput<Effect>, effect: Effect, outcome: BrokerIosLifecycleResponse<Effect>) {
+async function contracts(ports: BrokerIosSimulatorLifecyclePorts<Effect>, input: BrokerIosLifecycleInput<Effect>, effect: Effect, outcome: BrokerIosLifecycleResponse<Effect>) {
     const app = createBrokerIosSimulatorLifecycle(ports);
     const outcomes: Promise<BrokerIosLifecycleResponse<Effect>>[] = [app.create(input), app.start(input), app.stop(input), app.delete(input)];
-    const plan = app.planExisting(input.ownerId, input.parsed, input.expectedDevice);
+    const plan = await app.planExisting(input.ownerId, input.parsed, input.expectedDevice);
     if (plan.kind === "ready") {
         const prepared: Effect = plan.effect;
-        const result: BrokerIosProviderResult = ports.execute(prepared, { timeoutMs: 5000, outputLimit: 32768 });
+        const result: BrokerIosProviderResult = await ports.execute(prepared, { timeoutMs: 5000, outputLimit: 32768 });
         void result;
         // @ts-expect-error opaque native effects expose no process arguments
         prepared.args;
     }
     const deletion: Effect = ports.prepareDelete(effect, "owned");
-    const creation: BrokerIosCreateResult = ports.executeCreate(effect, { timeoutMs: 5000, outputLimit: 32768 });
+    const creation: BrokerIosCreateResult = await ports.executeCreate(effect, { timeoutMs: 5000, outputLimit: 32768 });
     const { executeCreate, ...withoutCreateObservation } = ports;
     // @ts-expect-error create requires its settled native identity observation
     createBrokerIosSimulatorLifecycle(withoutCreateObservation);
@@ -27,9 +27,7 @@ function contracts(ports: BrokerIosSimulatorLifecyclePorts<Effect>, input: Broke
     createBrokerIosSimulatorLifecycle(withoutPreparation);
     // @ts-expect-error preparation settles synchronously before execution
     createBrokerIosSimulatorLifecycle({ ...ports, prepareExisting: async () => ({ kind: "metadata-only" }) });
-    // @ts-expect-error native effect observations are synchronous
     createBrokerIosSimulatorLifecycle({ ...ports, execute: async () => ({ ok: true, mode: "exec", provider: "simctl", receipt: null }) });
-    // @ts-expect-error create identity observations are synchronous
     createBrokerIosSimulatorLifecycle({ ...ports, executeCreate: async () => ({ ok: true, mode: "exec", provider: "simctl", createdUdid: "created-udid", receipt: null }) });
     // @ts-expect-error publication reports found and matched independently
     createBrokerIosSimulatorLifecycle({ ...ports, publish: () => ({ matched: true, device: null }) });
@@ -41,7 +39,6 @@ function contracts(ports: BrokerIosSimulatorLifecyclePorts<Effect>, input: Broke
     outcome.status;
     // @ts-expect-error semantic outcomes have no HTTP payload
     outcome.payload;
-    // @ts-expect-error owned target verification is synchronous
     createBrokerIosSimulatorLifecycle({ ...ports, verifyOwnedTarget: async () => ({ ok: true, target: "udid" }) });
     const { observeShutdown, ...withoutShutdownObservation } = ports;
     // @ts-expect-error native shutdown confirmation is required
@@ -52,18 +49,16 @@ function contracts(ports: BrokerIosSimulatorLifecyclePorts<Effect>, input: Broke
     const { sleep, ...withoutPause } = ports;
     // @ts-expect-error shutdown polling must yield through its required pause port
     createBrokerIosSimulatorLifecycle(withoutPause);
-    // @ts-expect-error each native inventory observation settles synchronously
     createBrokerIosSimulatorLifecycle({ ...ports, observeShutdown: async () => ({ ok: true, state: "Shutdown" }) });
     const { executeShutdownIfCurrent, ...withoutConditionalShutdown } = ports;
     // @ts-expect-error a reissue requires the complete-record guard and execution in one port
     createBrokerIosSimulatorLifecycle(withoutConditionalShutdown);
-    const conditional: BrokerIosConditionalShutdownExecution = ports.executeShutdownIfCurrent(input.ownerId, input.parsed,
+    const conditional: BrokerIosConditionalShutdownExecution = await ports.executeShutdownIfCurrent(input.ownerId, input.parsed,
         input.expectedDevice, effect, { remainingMs: () => 100, outputLimit: 32768 });
     if (conditional.kind === "executed") {
         const observed: BrokerIosProviderResult = conditional.execution;
         void observed;
     }
-    // @ts-expect-error the guarded native leaf must settle while holding the synchronous state lock
     createBrokerIosSimulatorLifecycle({ ...ports, executeShutdownIfCurrent: async () => ({ kind: "timed-out" }) });
     // @ts-expect-error a conflict must report whether the current record was found
     createBrokerIosSimulatorLifecycle({ ...ports, executeShutdownIfCurrent: () => ({ kind: "state-conflict", device: null }) });
@@ -84,6 +79,7 @@ function shutdownFixture(options: {
     nativeDuration?: number; observationDuration?: number; timeoutMs?: number;
     states?: ShutdownState[]; nativeOk?: boolean; observationOk?: boolean;
     auxiliaryCommitted?: boolean; auxiliaryFailed?: boolean; successor?: boolean; publicationDuration?: number;
+    bootDuration?: number;
     retryOk?: boolean; conditionalDuration?: number; replaceOnObservation?: boolean;
 } = {}) {
     let clock = 0, observationCount = 0;
@@ -100,13 +96,13 @@ function shutdownFixture(options: {
     const effect: StopEffect = { kind: "shutdown" };
     const ports: BrokerIosSimulatorLifecyclePorts<StopEffect> = {
         execute(executedEffect, allowance) { trace.push("execute"); executions.push(allowance); executedEffects.push(executedEffect); clock += options.nativeDuration || 0; return executions.length === 1 ? execution : retryExecution; },
-        executeShutdownIfCurrent(owner, parsed, expected, guardedEffect, allowance) {
+        async executeShutdownIfCurrent(owner, parsed, expected, guardedEffect, allowance) {
             trace.push("conditional");
             conditionalGuards.push({ owner, parsed, expected, effect: guardedEffect, remainingMs: allowance.remainingMs() });
             clock += options.conditionalDuration || 0;
             if (!(Math.floor(allowance.remainingMs()) > 0)) return { kind: "timed-out" };
             if (JSON.stringify(current) !== JSON.stringify(expected)) return { kind: "state-conflict", found: current !== null, device: current };
-            return { kind: "executed", execution: ports.execute(guardedEffect, { timeoutMs: Math.floor(allowance.remainingMs()), outputLimit: allowance.outputLimit }) };
+            return { kind: "executed", execution: await ports.execute(guardedEffect, { timeoutMs: Math.floor(allowance.remainingMs()), outputLimit: allowance.outputLimit }) };
         },
         executeCreate() { throw new Error("unexpected create"); },
         prepareCreate() { throw new Error("unexpected create planning"); },
@@ -133,6 +129,7 @@ function shutdownFixture(options: {
         commandTimeoutMs: options.timeoutMs ?? 1000, outputLimit: 32768,
         verifyOwnedTarget: () => ({ ok: true, target: original.udid }),
         observeState: () => null,
+        async confirmBoot(_effect, allowance) { trace.push("boot"); clock += options.bootDuration || 0; return { ready: (options.bootDuration || 0) <= allowance.timeoutMs }; },
         observeShutdown(observedEffect, owner, device, allowance) {
             trace.push("observe"); observations.push({ effect: observedEffect, owner, device, ...allowance });
             clock += options.observationDuration || 0;
@@ -151,17 +148,34 @@ function shutdownFixture(options: {
         observations, pauses, publications, current: () => current, replace: (value: unknown) => { current = value; }, advance: (ms: number) => { clock += ms; } };
 }
 
+describe("broker iOS start", () => {
+    it.each([
+        [{ waitForBoot: true }, 10, true, ["execute", "boot", "publish"]],
+        [{ waitForBoot: true, bootTimeoutMs: 5000 }, 6000, false, ["execute", "boot", "publish"]],
+        [{}, 10, undefined, ["execute", "publish"]],
+    ] as const)("says whether the simulator can be used after %j", async (request, bootDuration, ready, trace) => {
+        const f = shutdownFixture({ bootDuration });
+        const changes: unknown[] = [];
+        const ports = { ...f.ports, publish: (...args: Parameters<typeof f.ports.publish>) => { changes.push(args[4]); return f.ports.publish(...args); } };
+        const result = await createBrokerIosSimulatorLifecycle(ports).start({ ...f.input, parsed: { ...f.input.parsed, command: "device_start", ...request } });
+        expect(result).toMatchObject({ kind: "completed", success: true });
+        expect("simulatorBoot" in result ? result.simulatorBoot?.ready : undefined).toBe(ready);
+        expect(f.trace).toEqual(trace);
+        expect(changes).toEqual([{ kind: "start", ...(ready === undefined ? {} : { ready }) }]);
+    });
+});
+
 describe("broker iOS shutdown settlement allowance", () => {
     it("reissues shutdown once when native state remains Booted until the second command", async () => {
         const f = shutdownFixture({ nativeDuration: 10 });
         const ports: BrokerIosSimulatorLifecyclePorts<StopEffect> = {
             ...f.ports,
-            executeShutdownIfCurrent(owner, parsed, expected, effect, options): BrokerIosConditionalShutdownExecution {
+            async executeShutdownIfCurrent(owner, parsed, expected, effect, options): Promise<BrokerIosConditionalShutdownExecution> {
                 expect(owner).toBe(f.input.ownerId);
                 expect(parsed).toBe(f.input.parsed);
                 expect(expected).toBe(f.original);
                 expect(effect).toBe(f.executedEffects[0]);
-                return { kind: "executed", execution: f.ports.execute(effect, { timeoutMs: options.remainingMs(), outputLimit: options.outputLimit }) };
+                return { kind: "executed", execution: await f.ports.execute(effect, { timeoutMs: options.remainingMs(), outputLimit: options.outputLimit }) };
             },
             observeShutdown() { return { ok: true, state: f.executions.length < 2 ? "Booted" : "Shutdown" }; },
         };
@@ -331,8 +345,8 @@ describe("broker iOS shutdown settlement allowance", () => {
         const f = shutdownFixture({ states: [state, null] });
         const ports: BrokerIosSimulatorLifecyclePorts<StopEffect> = {
             ...f.ports,
-            observeShutdown(...args: Parameters<BrokerIosSimulatorLifecyclePorts<StopEffect>["observeShutdown"]>) {
-                const observation = f.ports.observeShutdown(...args);
+            async observeShutdown(...args: Parameters<BrokerIosSimulatorLifecyclePorts<StopEffect>["observeShutdown"]>) {
+                const observation = await f.ports.observeShutdown(...args);
                 return observation.state === null ? { ok: false, state: null } : observation;
             },
         };
