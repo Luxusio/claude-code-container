@@ -109,10 +109,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-        return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"아직 컨테이너에 남아 있을 수 있습니다") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
-            await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다. 이미 그 폴더의 파일을 열어 둔 프로그램은 끝날 때까지 쓸 수 있습니다.",run:request => request("environmentFolderClose",{...at,path})});
-            await load();
-        },{data:{key:"folder-" + path}}));
+        return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
+            try { await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
+            finally { await load(); }
+        },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop"),{data:{key:"folder-stop-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
@@ -228,7 +228,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated && !differs(state!));
         access.hidden = !state;
         const openedNow = state?.folders ?? [];
-        update(opened,[openedNow,target()],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
+        update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
         keep.hidden = !(now?.state === "running" && !now.kept);

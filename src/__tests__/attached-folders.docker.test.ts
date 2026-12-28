@@ -3,15 +3,22 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { attachFolders, changeAttached, hasFolders } from "../container/adapters/attached-folders.js";
+import { attachFolders, changeAttached, FolderInUseError, hasFolders } from "../container/adapters/attached-folders.js";
+import { runtimeSpawnSync } from "../container-runtime.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+vi.mock("../container-runtime.js",async original => {
+    const actual = await original<typeof import("../container-runtime.js")>();
+    return {...actual,runtimeSpawnSync:vi.fn(actual.runtimeSpawnSync)};
+});
 const docker = (...args: string[]) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const image = process.platform !== "linux" ? undefined : ["ccc","ubuntu:24.04"].find(name => spawnSync("docker",["image","inspect",name],{stdio:"ignore",timeout:20_000}).status === 0);
 
 describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
     let home: string, photos: string, music: string, id = "";
     const inside = (command: string) => spawnSync("docker",["exec","-u","root",id,"sh","-c",command],{encoding:"utf8"});
+    const file = () => join(home,".ccc","run","attached",id + ".json");
+    const saved = () => JSON.parse(readFileSync(file(),"utf8")) as object, save = (value: object) => { writeFileSync(file(),JSON.stringify(value)); };
     const at = (host: string, target: string, readonly?: true) => ({host,target,...(readonly ? {readonly} : {})});
     beforeAll(() => {
         home = realpathSync.native(temporaryHome());
@@ -42,21 +49,93 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         changeAttached(id,() => []);
         expect(inside("ls /project/photos/file").status).not.toBe(0);
     });
-    it("says so when the place of a folder was moved, as often as it is asked",() => {
+    it("finds a folder wherever its place was moved to",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
         expect(inside("mv /project /elsewhere").status).toBe(0);
+        changeAttached(id,() => [],"/project/photos");
+        expect(inside("ls /elsewhere/photos/file").status).not.toBe(0);
+    });
+    it("says so, as often as it is asked, when an earlier version wrote down only the place and that was moved",() => {
+        attachFolders(id,[at(photos,"/project/photos")]);
+        const {folders,...rest} = saved() as {folders: {mount?: string}[]};
+        save({...rest,folders:folders.map(({mount:_mount,...f}) => f)});
+        inside("mv /project /elsewhere");
         for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,() => []); }).toThrow(/photos could not be taken away.*Stop the container/);
         inside("mv /elsewhere /project");
         changeAttached(id,() => []);
         expect(inside("ls /project/photos/file").status).not.toBe(0);
     });
+    it.each([
+        ["stands in it","cd /project/photos && exec sleep 300"],
+        ["has a file of it open","exec 7>>/project/photos/file; exec sleep 300"],
+        ["has made it its root","mkdir -p /project/photos/bin; exec perl -e 'chroot q(/project/photos); sleep 300'"],
+        ["runs a program from it","cp /usr/bin/sleep /project/photos/s && exec /project/photos/s 300"],
+    ])("says that a folder is still in use when a program %s, until that ends",(_title,command) => {
+        attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
+        docker("exec","-d",id,"sh","-c",command);
+        spawnSync("sleep",["1"]);
+        const others = (before: {host: string}[]) => before.filter(f => f.host !== photos) as never;
+        for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,others,"/project/photos"); }).toThrow(FolderInUseError);
+        expect(inside("ls /project/photos/file").status).not.toBe(0);
+        expect(inside("ls /project/music/file").status).toBe(0);
+        // Another one is not concerned, and the container still runs.
+        changeAttached(id,() => [],"/project/music");
+        inside("kill -9 -1");
+        changeAttached(id,() => [],"/project/photos");
+        expect(saved()).not.toHaveProperty("held");
+    });
+    it("finds the copy that a program made for itself",() => {
+        docker("rm","-f",id);
+        id = docker("run","-d","--privileged","--entrypoint","sleep",image!,"600");
+        attachFolders(id,[at(photos,"/project/photos")]);
+        docker("exec","-d",id,"unshare","-m","sleep","300");
+        spawnSync("sleep",["1"]);
+        const copies = () => inside("cat /proc/[0-9]*/mountinfo | grep -c /project/photos").stdout.trim();
+        expect(Number(copies())).toBeGreaterThan(2);
+        changeAttached(id,() => [],"/project/photos");
+        expect(copies()).toBe("0");
+        attachFolders(id,[at(photos,"/project/photos")]);
+        docker("exec","-d",id,"unshare","-m","sh","-c","cd /project/photos && exec sleep 300");
+        spawnSync("sleep",["1"]);
+        for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
+        inside("kill -9 -1");
+        changeAttached(id,() => [],"/project/photos");
+    });
+    it("leaves everything as it is while Docker does not answer",() => {
+        attachFolders(id,[at(photos,"/project/photos")]);
+        const before = saved(), refuses = vi.mocked(runtimeSpawnSync), ask = refuses.getMockImplementation()!;
+        const mounts = () => inside("grep photos /proc/1/mountinfo").stdout, own = mounts();
+        // The first question inside gets no answer. The kernel is asked beside the container then.
+        const silent = {status:null,stdout:"",stderr:"",error:new Error("ETIMEDOUT")} as never;
+        refuses.mockImplementation((args,options) => args[0] === "exec" ? silent : ask(args,options));
+        try {
+            expect(hasFolders(id,["/project/photos"])).toBeUndefined();
+            attachFolders(id,[at(photos,"/project/photos")]);
+            refuses.mockImplementation(() => silent);
+            expect(() => { attachFolders(id,[at(photos,"/project/photos")]); }).toThrow("did not answer");
+        } finally { refuses.mockImplementation(ask); }
+        expect([saved(),mounts()]).toEqual([before,own]);
+    });
+    it("attaches what is wanted again when nobody can read what was written down, and takes the rest away",() => {
+        attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
+        writeFileSync(file(),"{");
+        expect(() => { changeAttached(id,() => []); }).toThrow("cannot read");
+        attachFolders(id,[at(photos,"/project/photos")]);
+        expect(inside("ls /project/photos/file").status).toBe(0);
+        expect(inside("ls /project/music/file").status).not.toBe(0);
+    });
+    it("takes a withdrawn folder away also if nothing was written down about it",() => {
+        attachFolders(id,[at(photos,"/project/photos")]);
+        save({...saved(),folders:[]});
+        changeAttached(id,() => [],"/project/photos");
+        expect(inside("ls /project/photos/file").status).not.toBe(0);
+    });
     it("takes away what an interrupted change left behind",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
-        const file = join(home,".ccc","run","attached",id + ".json"), saved = JSON.parse(readFileSync(file,"utf8")) as object;
-        writeFileSync(file,JSON.stringify({...saved,folders:[],unsure:["/project/photos","/project/never"]}));
+        save({...saved(),folders:[],unsure:["/project/photos","/project/never"]});
         changeAttached(id,() => []);
         expect(inside("ls /project/photos/file").status).not.toBe(0);
-        expect(JSON.parse(readFileSync(file,"utf8"))).not.toHaveProperty("unsure");
+        expect(saved()).not.toHaveProperty("unsure");
     });
     it("needs nothing after somebody restarted the container",() => {
         attachFolders(id,[at(photos,"/project/photos")]);

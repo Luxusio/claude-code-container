@@ -70,7 +70,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
  *  because this command does not load the server that defines them. */
-const expected = ["AgentError", "ContainerEngineUnavailableError", "FolderAttachError", "ProjectError", "ServerError", "TerminalError"];
+const expected = ["AgentError", "ContainerEngineUnavailableError", "FolderAttachError", "FolderInUseError", "ProjectError", "ServerError", "TerminalError"];
 
 /** The error that CCC raised on purpose, also when a step around it added its own. */
 function cause(error: unknown): unknown {
