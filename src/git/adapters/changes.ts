@@ -306,7 +306,9 @@ export async function conflict({repo,now}: {repo: Repository; now: Snapshot}, id
     const file = await workingBytes(repo,row.path), result = decode(file.data,"결과",file.exists);
     const crlf = (result.text?.match(/\r\n/g)?.length ?? 0), lf = (result.text?.match(/\n/g)?.length ?? 0);
     return {id,seen:row.seen,path:row.path,kind:kinds[code] ?? "",base:await side(0,"공통 조상"),ours:await side(1,ours),theirs:await side(2,theirs),
-        result:{...result,crlf:crlf > 0,editable:(file.regular || !file.exists) && !row.submodule && !result.binary && !result.tooLarge && (result.text?.length ?? 0) <= editLimit && (crlf === 0 || crlf === lf)}};
+        result:{...result,crlf:crlf > 0,editable:(file.regular || !file.exists) && !row.submodule && !result.binary && !result.tooLarge && (result.text?.length ?? 0) <= editLimit && (crlf === 0 || crlf === lf)
+            // A text field makes a line end of a single CR.
+            && !/\r(?!\n)/.test(result.text ?? "")}};
 }
 export async function resolve({repo,now}: Context, request: Of<"resolve">): Promise<Plan> {
     const [row] = rowsOf(now,[request.file],["conflict"]), {choice} = request;

@@ -82,11 +82,15 @@ export class Remotes {
         finally { end(); }
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
-    private async pull(way?: string) {
-        const {folder,branchActions,message} = this.git, upstream = folder.status!.upstream!, here = this.git.choices.now("folder");
-        if (!await this.fetch() || !here()) return;
-        if (folder.status?.behind === 0) message.say("이미 최신입니다.");
-        else await branchActions.merge("refs/remotes/" + upstream,upstream,true,way);
+    private async pull(way?: string, seen = this.git.folder.status!, {remote} = this.target) {
+        const {folder,branchActions,message} = this.git, upstream = seen.upstream!, here = this.git.choices.now("folder");
+        if (!await this.fetch(remote) || !here()) return;
+        const now = await folder.now().catch(error => { this.git.failed(error); return undefined; });
+        if (!now || !here()) return;
+        // The remote branch belongs to the branch that was shown, and to no other.
+        if (now.branch !== seen.branch || now.upstream !== upstream) message.say(`가져오는 동안 현재 브랜치가 바뀌어 합치지 않았습니다. ${now.branch || "지금 상태"}에서 받으려면 Pull을 다시 누르세요.`,{kind:"state"});
+        else if (now.behind === 0) message.say("이미 최신입니다.");
+        else await branchActions.merge("refs/remotes/" + upstream,upstream,now,way);
     }
     private push() {
         // What the user sees now. A branch that an agent turns to meanwhile is another one, with another place on the remote.
@@ -97,7 +101,7 @@ export class Remotes {
         const {remote,branch} = target, here = this.git.choices.now("folder");
         return form({title:"원격에 새 커밋이 있습니다",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
             failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
-            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull() : this.send(status,target); });
+            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,target) : this.send(status,target); });
     }
     private send(status: Status, {remote,branch}: Remotes["target"]) {
         const {refs} = this.git.folder;
