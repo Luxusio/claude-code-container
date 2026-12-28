@@ -95,9 +95,14 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
 export function confirm({title,text,effects,action,
     danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
-    return dialog<true>(title,close => {
+    let actions: HTMLElement | undefined;
+    const answer = dialog<true>(title,close => {
         const no = button("취소",() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
         (danger || sudden ? no : yes).autofocus = true;
-        return [text && h("p",{},text),effects,h("div",{class:"ui-actions end"},no,yes)];
+        return [text && h("p",{},text),effects,actions = h("div",{class:"ui-actions end"},no,yes)];
     },{signal,back}).then(value => value === true);
+    // The browser shows the focus, and with a long text that is the end of it.
+    const box = actions?.closest("dialog");
+    if (box) box.scrollTop = 0;
+    return answer;
 }

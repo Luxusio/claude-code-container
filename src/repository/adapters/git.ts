@@ -279,7 +279,8 @@ async function foreign(git: View, path: string, commit: string) {
         if (mode === "120000" && stat.isSymbolicLink()) {
             const target = readlinkSync(join(path,name),{encoding:"buffer"});
             if (createHash(sha.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== sha) changed.add(name);
-        } else if (mode.startsWith("100") && stat.isFile()) check.push(name); else changed.add(name);
+        // Where Git makes no links (core.symlinks) it writes a file with the target in its place.
+        } else if ((mode.startsWith("100") || mode === "120000") && stat.isFile()) check.push(name); else changed.add(name);
     }
     // As the commit has it, or as a filter or a line ending setting of the user wrote it. A filter that fails proves nothing.
     for (let i = 0; i < check.length; i += 200) {
