@@ -2009,7 +2009,7 @@ try {
             expect(spawnImpl).toHaveBeenCalledWith(
                 process.execPath,
                 ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", String(port)],
-                expect.objectContaining({ cwd, detached: true }),
+                expect.objectContaining({ cwd: join(homedir(), ".ccc", "devices"), detached: true }),
             );
             expect(JSON.stringify(result.attempts)).toContain("runtimeBindHostMismatch");
         } finally {
@@ -3146,7 +3146,7 @@ try {
             process.execPath,
             ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", "65534"],
             expect.objectContaining({
-                cwd: "/project/broker-auto-spawn-test",
+                cwd: join(homedir(), ".ccc", "devices"),
                 detached: true,
                 windowsHide: true,
             }),
