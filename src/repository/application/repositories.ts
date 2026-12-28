@@ -50,7 +50,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                     if (!copy.checkout) copy = undefined;
                 }
                 if (copy && !records.members[checkout.id]) records.members[checkout.id] = {repository:copy.repository};
-                const repository = assign(records,checkout.id,links[i],clock.id);
+                const repository = assign(records,checkout.id,links[i],clock.id,places.exists);
                 return {checkout,link:links[i],repository:repository && {...repository},copy:copy && {...copy}};
             });
         });
@@ -217,6 +217,14 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         throw errors[0];
     }
     const planned = (request: string, repository: string) => store.read().copies.find(c => c.request === request && c.repository === repository);
+    /** The user deleted this copy with Git. What is noted about it must not keep a new one from its place. */
+    async function forgetLost({path,id}: Copy) {
+        const lost = store.read().copies.find(c => c.path === path && c.id !== id && c.state === "ready");
+        if (!lost || places.exists(path)) return;
+        const common = store.read().repositories.find(r => r.id === lost.repository)?.common;
+        if (common && places.exists(common) && (await git.worktrees(common)).some(w => w.path === path)) return;
+        store.update(records => { records.copies = records.copies.filter(c => c.id !== lost.id); });
+    }
     /** Stores the plans before Git changes anything. A second process with the same request gets the first plan. */
     function save(plans: {copy: Copy; repository: Repository}[]): Work[] {
         return store.update(records => plans.map(({copy,repository}) => {
@@ -267,6 +275,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const {head = "",branch} = await git.status(checkout.path);
             return [item.repository,{repository:item.repository,checkout:checkout.id,path:checkout.path,branch:branch ?? "",base:head}] as const;
         })));
+        for (const {copy} of plans) await forgetLost(copy);
         const saved = save(plans);
         await make(saved);
         if (saved.length) ports.changed(project);
@@ -333,6 +342,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                     copy = {...await plan(request,project,repository,{base,branch,sharing:true}),upstream:"origin/" + base};
                 }
             }
+            await forgetLost(copy);
             const [work] = save([{copy,repository}]);
             await make([work]);
             ports.changed(project);
@@ -489,6 +499,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         /** Continues a copy whose preparation was interrupted. */
         async resume(project: string, id: string) {
             const copy = ownCopy(project,id);
+            if (making.has(id)) throw stillMaking();
             const repository = store.read().repositories.find(r => r.id === copy.repository)!;
             await marked([id],() => guarded(repository,async () => { const work = {copy,repository,did:{maker:folders.maker(repository.common)}}; await build(work); await connect(work); }));
             ports.changed(project);
@@ -554,12 +565,17 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                     return {...common,...status,operation:git.operation(link.directory),emptySubmodules:await git.emptySubmodules(checkout.path)};
                 } catch { return {...common,unreadable:true}; }
             }));
-            store.update(records => { for (const [id,head] of Object.entries(heads)) if (records.members[id] && !records.members[id].head) records.members[id].head = head; });
+            // The latest one, because an older commit goes when the user rewrites the history. It shows later that a moved folder is this repository.
+            const {members:noted} = store.read();
+            if (Object.entries(heads).some(([id,head]) => noted[id] && noted[id].head !== head))
+                store.update(records => { for (const [id,head] of Object.entries(heads)) if (records.members[id]) records.members[id].head = head; });
             const {repositories,copies} = store.read();
             const connected = new Set(members.map(m => m.checkout.id));
             return {folders,repositories:repositories.filter(r => members.some(m => m.repository?.id === r.id)).map(({id,kind,name,url}) => ({id,kind,name,url})),
                 /** Made by CCC, but interrupted or disconnected. */
-                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,missing:!places.exists(c.path)}))};
+                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,missing:!places.exists(c.path),
+                    /** CCC works on it right now, so there is nothing to continue. */
+                    ...(making.has(c.id) ? {making:true} : {})}))};
         },
     };
 }

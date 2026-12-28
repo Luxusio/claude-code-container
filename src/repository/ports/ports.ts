@@ -86,7 +86,7 @@ export interface Places {
     /** Where a managed original lives. One place per repository. */
     original(key: string, name: string): string;
     /** Runs `fill` on a new folder and moves the finished result into place. Removes what earlier attempts left. */
-    publish<T>(directory: string, fill: (partial: string) => Promise<T>): Promise<T>;
+    publish(directory: string, fill: (partial: string) => Promise<void>): Promise<void>;
     digest(text: string): string;
 }
 /** A session of CCC, in the words of the page. */
