@@ -1,7 +1,7 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
-import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
+import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
@@ -11,6 +11,7 @@ import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
 import { RequestError } from "../app/contract";
 import { page } from "../app/page";
+import { meansFiles } from "../app/pasted";
 import { scopeOf } from "../app/where";
 import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
@@ -141,7 +142,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     function ready() {
         // The paths of the files go with the words.
-        const {files:given} = room(), long = tooLong(withFiles(field.value.trim(),given.flatMap(f => f.path ? [f.path] : [])),32_000);
+        const {files:given} = room(), long = tooLong(withFiles(spoken(field.value),given.flatMap(f => f.path ? [f.path] : [])),32_000);
         setText(over,long);
         over.hidden = !long;
         setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
@@ -196,7 +197,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         field.focus();
     }
     async function write() {
-        const to = target(), {mine} = to, text = field.value.trim(), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
+        const to = target(), {mine} = to, text = spoken(field.value), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
         if (!session && !opening || submit.getAttribute("aria-disabled") === "true" || !text && !paths.length) return;
         field.value = mine.draft = "";
         drop();
@@ -373,11 +374,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
     field.addEventListener("paste",event => {
-        const all = [...event.clipboardData?.files ?? []];
-        // Office programs add a picture of copied text, and the text is what the user wants then.
-        if (!all.length || event.clipboardData?.getData("text/plain").trim() && !all.some(f => event.clipboardData!.getData("text/plain").includes(f.name))) return;
+        const files = [...event.clipboardData?.files ?? []];
+        if (!meansFiles(event.clipboardData?.getData("text/plain") ?? "",files)) return;
         event.preventDefault();
-        give(all);
+        give(files);
     });
     root.addEventListener("dragover",event => { if (!compose.hidden && event.dataTransfer?.types.includes("Files")) { event.preventDefault(); root.dataset.drop = ""; } });
     root.addEventListener("dragleave",event => { if (!root.contains(event.relatedTarget as Node | null)) delete root.dataset.drop; });

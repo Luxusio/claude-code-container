@@ -1,7 +1,7 @@
 // A stand-in for the model behind the real Claude CLI, so that a test spends nothing of an account. It chooses by the words of the user.
 import { createServer } from "node:http";
 
-/** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
+/** What the CLI sent. `raw`: every text with the space around it. Of files that it read only the kinds of their parts are kept. */
 export const seen = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** A new home in which the CLI asks nothing before its first turn. */
@@ -13,10 +13,10 @@ const question = {question:"어디에 배포할까요?",header:"배포",multiSel
 function answerTo(request) {
     const from = request.messages.findLastIndex(m => m.role === "assistant") + 1;
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
-    const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
+    const raw = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()), text = raw.join("\n").trim();
     const results = blocks.filter(b => b.type === "tool_result").map(r => Array.isArray(r.content) ? r.content.map(c => c.type).join("+") : String(r.content).slice(0,300));
     const files = [...text.matchAll(/^- (\/.*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
-    if (request.tools?.length) seen.push({text,results});
+    if (request.tools?.length) seen.push({text,results,raw});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
@@ -27,7 +27,8 @@ function answerTo(request) {
 export async function model() {
     const server = createServer((req,res) => {
         let body = "";
-        req.on("data",d => { body += d; }).on("end",() => {
+        // A character can come in two pieces.
+        req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});

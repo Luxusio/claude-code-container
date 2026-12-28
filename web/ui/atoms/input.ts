@@ -22,9 +22,9 @@ export const input = (options: Common & {type?: "text" | "password" | "search" |
     range?: [number,number]} = {}) =>
     h("input",{type:options.type ?? "text",autocomplete:"off",...common(options),
         ...(options.range ? {min:String(options.range[0]),max:String(options.range[1])} : {})});
-/** For a field where long text is pasted. With `max` the browser would cut it without a word. Counted as the server does, without the space around it. */
+/** For a field where long text is pasted. With `max` the browser would cut it without a word. `text`: what would be sent. */
 export function tooLong(text: string, max: number) {
-    const more = text.trim().length - max;
+    const more = text.length - max;
     return more > 0 ? `한 번에 ${max.toLocaleString("ko-KR")}자까지 보낼 수 있습니다. ${more.toLocaleString("ko-KR")}자를 줄이거나 나누어 보내세요.` : "";
 }
 export function textarea({rows = 3,...options}: Common & {rows?: number} = {}) {
